@@ -328,6 +328,15 @@ def _options(view: SiteView, report: GapReport, warnings: list[str], failures: l
     return tuple(kept)
 
 
+def kept_classification(original: GapReport, repaired: GapReport) -> GapReport:
+    """The repaired report with the original's ``kind`` and ``severity`` where the repair left them out: a repair only
+    fixes options and edit anchors, and a missing kind would otherwise reject a gap the investigation classified."""
+
+    return repaired.model_copy(
+        update={"kind": repaired.kind or original.kind, "severity": repaired.severity or original.severity}
+    )
+
+
 def validate_report(view: SiteView, report: GapReport) -> Validation:
     """The checks of a ``gap`` report (module docstring); ``failures`` empty means it passed."""
 
@@ -610,7 +619,7 @@ class Checker:
         turn: FinalTurn = await self.run.gateway.structured(
             REPAIR_CALL_CLASS, None, messages, FinalTurn, prompt=REPAIR_PROMPT
         )
-        return report_of(turn.report)
+        return kept_classification(report, report_of(turn.report))
 
     async def _duplicates_and_pointer(self, site: Site, report: GapReport, warnings: tuple[str, ...]) -> Checked:
         signature = self.run.signature(site, report) if self.run.signature is not None else ""

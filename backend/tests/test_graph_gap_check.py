@@ -323,6 +323,21 @@ async def test_a_repairable_report_gets_one_repair_call() -> None:
     assert rejected.outcome == "not_a_gap" and rejected.rejected == ("options_count",)
 
 
+async def test_a_repair_that_drops_the_kind_keeps_the_investigated_kind() -> None:
+    mini, orders, payments = graph()
+    good, broken = report(orders, payments), report(orders, payments)
+    broken = broken.model_copy(update={"options": broken.options[:1]})
+    unclassified = good.model_copy(update={"kind": None, "severity": None}).model_dump(mode="json")
+    gateway = RecordedGapGateway(recordings={}).handle(
+        REPAIR_PROMPT, lambda _request: {"action": "report", "report": unclassified}
+    )
+
+    repaired = await checker(mini, gateway).check(site(orders, payments), result(mini, orders, payments, broken))
+
+    assert repaired.outcome == "gap" and repaired.report is not None
+    assert (repaired.report.kind, repaired.report.severity) == (good.kind, good.severity)
+
+
 def _raise(request: ScriptedRequest) -> Any:
     raise LLMError("exhausted", prompt=request.prompt)
 
