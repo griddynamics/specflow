@@ -39,6 +39,7 @@ from graph.gap.steps.snapshot import GraphSnapshot
 from graph_support import ScriptedRequest
 
 PROJECT = "shop"
+TOKEN_LINE = "ACC-021 The access token has exp = iat + 300 seconds."
 
 
 def rules(**relevance: Any) -> Any:
@@ -98,6 +99,22 @@ async def test_rules_decide_spec_and_tracking_and_the_model_settles_uncertain_se
     assert {row.relevance for row in records.relevance_rows[PROJECT].values()} == {"spec", "mixed", "tracking"}
     assert outcome.counts() == {"mixed": {"model": 1}, "spec": {"rules": 1}, "tracking": {"rules": 1}}
     assert_all_recorded(scripted)
+
+
+async def test_rule_ids_alone_do_not_decide_tracking_and_the_model_settles_the_section() -> None:
+    graph = MiniGraph()
+    graph.section("Authentication", TOKEN_LINE)
+    graph.node("REQ::FR::ACC_021", "FunctionalRequirement", "ACC-021: Access token lifetime", quote=TOKEN_LINE)
+    graph.node("MOD::AUTH", "Module", "Auth")
+    graph.edge("REQ::FR::ACC_021", "PART_OF", "MOD::AUTH")
+    scripted = gateway("spec")
+
+    outcome = await classify_sections(
+        graph.snapshot(), project_id=PROJECT, rules=rules(), records=MemoryGapRecords(), gateway=scripted
+    )
+
+    assert by_heading(outcome) == {"Authentication": ("spec", "model")}
+    assert len(scripted.calls_of("gap_relevance")) == 1
 
 
 async def test_fr_grel_02_a_second_run_reads_the_cache_and_makes_no_call() -> None:
