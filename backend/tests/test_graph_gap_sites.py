@@ -16,6 +16,7 @@ from graph.gap.settings import GapLimits
 from graph.gap.steps.detect import Seed, detect
 from graph.gap.steps.relevance import RelevanceOutcome
 from graph.gap.steps.sites import (
+    lead_detector,
     MAX_SEEDS,
     ExistingGap,
     SiteRun,
@@ -305,3 +306,17 @@ def test_site_ids_and_fingerprints_are_stable() -> None:
     node = snapshot.nodes["REQ::FR::EXPORT"]
     assert node_fingerprint(node) == node_fingerprint(node.model_copy())
     assert node_fingerprint(node) != node_fingerprint(node.model_copy(update={"name": "Other"}))
+
+
+async def test_the_limit_is_shared_in_turns_across_detectors() -> None:
+    graph = MiniGraph()
+    graph.section("Model", "Orders are stored.", "Carts are stored.", "Users are stored.", "Search must be fast.")
+    for name in ("Orders", "Carts", "Users"):
+        graph.node(f"ENT::{name.upper()}", "DataEntity", name, quote=f"{name} are stored.")
+    graph.node("REQ::NFR::SEARCH", "QualityRequirement", "Search", quote="Search must be fast.", stmt="Search is 2 s.")
+    loaded = load_gap_rules(ontology=load_ontology())
+
+    outcome = await sites(graph, limits=loaded.limits.model_copy(update={"sites_full_run": 2}))
+
+    taken = [site for site in outcome.sites if site.state == "investigate"]
+    assert sorted(lead_detector(site) for site in taken) == ["AM-VAGUE", "MS-STORE"]

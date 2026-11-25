@@ -14,8 +14,9 @@ corroboration", "Sites"; FR-GDET-06 to FR-GDET-09).
    reaches from the candidates (``affects``, depth 2) + 2 x the plan tasks implementing them (``PlanView``).
 5. **Follow-ups**: a follow-up gap the run's close step opened is seeded like a raised gap (its question as a fact,
    its quoted lines, its ``ABOUT`` nodes) and joins the site its nodes form, so it is investigated in the same run.
-6. **Known sites**: a site whose input hash has a cached verdict is ``skipped``; the others are investigated in
-   rank order (sites deferred by the last run first) up to the mode's limit; the rest are ``deferred``.
+6. **Known sites**: a site whose input hash has a cached verdict is ``skipped``; the others are investigated up to
+   the mode's limit (sites deferred by the last run first), in turns across their lead detectors and in rank order
+   within each detector (``interleaved``); the rest are ``deferred``.
 
 The step writes every seed (with its site) and the ``skipped`` and ``deferred`` site rows, plus the info notes of
 detection; the sites to investigate are returned and written by the steps after investigation.
@@ -518,9 +519,32 @@ async def _trace(reader: Any, project_id: str, spec_ids: Sequence[str]) -> tuple
     return tuple(sorted({node.spec_id for node in result.nodes} - set(spec_ids)))
 
 
+def lead_detector(site: Site) -> str:
+    """The detector a site is mainly from: its strongest seed's (ties by detector code)."""
+
+    return min(site.seeds, key=lambda seed: (-STRENGTH_WEIGHT[seed.strength], seed.detector)).detector
+
+
+def interleaved(sites: Sequence[Site]) -> list[Site]:
+    """The sites in turns across their lead detectors, each detector's sites in ``rank_score`` order, the detectors
+    in the order of their best site. One detector cannot take the whole limit: a site's reach grows with the nodes it
+    touches, so entity-wide seeds (a data entity without storage) would otherwise always rank above rule-level ones."""
+
+    queues: dict[str, list[Site]] = defaultdict(list)
+    for site in sorted(sites, key=lambda site: (-site.rank_score, site.site_id)):
+        queues[lead_detector(site)].append(site)
+    order = list(queues)
+    result: list[Site] = []
+    for turn in range(max((len(queue) for queue in queues.values()), default=0)):
+        result += [queues[code][turn] for code in order if turn < len(queues[code])]
+    return result
+
+
 async def _states(sites: list[Site], run: SiteRun) -> list[Site]:
     first = set(run.deferred_first)
-    ordered = sorted(sites, key=lambda site: (site.site_id not in first, -site.rank_score, site.site_id))
+    ordered = [site for site in sites if site.site_id in first]
+    ordered = sorted(ordered, key=lambda site: (-site.rank_score, site.site_id))
+    ordered += interleaved([site for site in sites if site.site_id not in first])
     limit = {"update": run.limits.sites_update_run, "full": run.limits.sites_full_run}.get(run.mode)
     result: list[Site] = []
     taken = 0

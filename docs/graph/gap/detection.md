@@ -240,8 +240,10 @@ The step `sites` groups corroborated seeds into sites, the entry points of inves
 | Reach | 1 + the number of nodes reached by trace from the candidates along impact roles to depth 2 + 2 x the number of plan tasks implementing them (from `PlanView`, 0 without a plan) |
 
 A site whose `input_hash` equals that of a site with a cached verdict (`gap_verdict`) reuses the verdict and is
-not investigated (`outcome` `skipped`). Sites are investigated in `rank_score` order up to the mode's limit;
-the rest get `outcome` `deferred` and are first in the next run. Each investigated site is checked, routed and
+not investigated (`outcome` `skipped`). Sites are investigated up to the mode's limit in turns across their
+lead detectors (the detector of a site's strongest seed), each detector's sites in `rank_score` order and the
+detectors in the order of their best site, so no single detector takes the whole limit (reach favours
+entity-wide seeds over rule-level ones); the rest get `outcome` `deferred` and are first in the next run. Each investigated site is checked, routed and
 recorded before the next one starts, so its gaps show while the run goes on ([architecture.md](architecture.md)
 "Run steps").
 
