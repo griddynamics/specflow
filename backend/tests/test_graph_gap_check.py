@@ -37,6 +37,8 @@ from graph.gap.steps.check import (
     check_edit,
     cosine,
     fit,
+    focused,
+    grounded,
     judge_messages,
     snaps,
     validate_report,
@@ -160,6 +162,57 @@ def test_quotes_snap_and_anchors_name_one_line() -> None:
     )
     assert anchor_line(snapshot, orders, LINE) == LINE and anchor_line(snapshot, orders, "1,000 EUR") == LINE
     assert anchor_line(snapshot, orders, "Orders") is None and anchor_line(snapshot, orders, "  ") is None
+
+
+LONG = (
+    "Amounts are recomputed after every change and the order is locked while that happens. "
+    "Each status is derived from the totals and stored with the order for the dashboard. "
+    "Refund events are kept in the history but never change any of the stored amounts. "
+    "Every recalculation is logged with the user who caused it and the time it ran. "
+    "We assume the payment app reports the authorization before any charge arrives."
+)
+
+
+def test_a_copied_line_number_is_ignored_and_a_long_quote_keeps_its_focused_sentences() -> None:
+    mini = MiniGraph()
+    long = mini.section("Payments", LONG)
+    snapshot = mini.snapshot()
+
+    assert grounded(snapshot, long, f"12: {LONG}") == LONG and grounded(snapshot, long, LONG) == LONG
+    assert grounded(snapshot, long, "12: Not in the text.") is None and grounded(snapshot, long, None) is None
+    assert anchor_line(snapshot, long, f"12: {LONG}") == LONG
+    assert len(LONG) > 400
+    kept = focused(LONG, "What happens when a charge arrives before the authorization?")
+    assert kept.endswith("before any charge arrives.") and len(kept) <= 400 and kept in LONG
+    assert focused(LINE, "anything") == LINE
+    assert focused("x" * 500, "") == "x" * 400 and focused("word " * 100, "") == ("word " * 80).strip()
+
+
+def test_a_report_quoting_numbered_or_long_lines_keeps_its_witness_without_the_numbers() -> None:
+    mini, orders, payments = graph()
+    long = mini.section("Charges", LONG)
+    limits = load_gap_rules(ontology=load_ontology()).limits
+    investigated = Investigated(InvestigationResult(), shown_fragment_ids=(orders, payments, long))
+    view = SiteView.of(mini.snapshot(), site(orders, payments), investigated, limits)
+    gap = report(
+        orders,
+        payments,
+        question="What happens when a charge arrives before the authorization?",
+        witness=(WitnessRef(fragment_id=orders, quote=f"3: {LINE}"), WitnessRef(fragment_id=long, quote=LONG)),
+        options=(
+            option("A: 500 EUR", orders, f"3: {LINE}", recommended=True),
+            option("B: 1,000 EUR", payments, OTHER),
+        ),
+    )
+
+    checked = validate_report(view, gap)
+
+    assert checked.failures == [] and checked.report is not None
+    first, second = checked.report.witness
+    assert first.quote == LINE and second.quote is not None and second.quote.endswith("before any charge arrives.")
+    assert len(second.quote) <= 400 and second.quote in LONG
+    assert checked.report.options[0].edits[0].target.anchor_quote == LINE
+    assert "witness_dropped" not in checked.warnings
 
 
 def test_edits_are_checked_against_their_target() -> None:

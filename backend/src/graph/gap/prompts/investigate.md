@@ -54,7 +54,8 @@ The report:
 - `about`: the spec ids the problem is in; `impacts`: the spec ids an answer would also change. Use
   only ids shown in the input or in your reads.
 - `witness`: 1 to 6 entries, each a `fragment_id` with a `quote` copied word for word from that
-  fragment's text, or a `fact` (the index of a seed whose graph fact is the evidence).
+  fragment's text without the line number (at most 400 characters: the sentence that shows the problem),
+  or a `fact` (the index of a seed whose graph fact is the evidence).
 - `options`: 2 to 4 answers a person could choose (none for `info` or a verdict other than `gap`).
   Exactly one is `recommended`. Each has a short `label`, a `detail` with its consequences, and
   `edits`: where its text goes. An edit with `placement` `amend` names a `target` `fragment_id` and an

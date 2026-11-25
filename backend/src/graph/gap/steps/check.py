@@ -49,7 +49,7 @@ from graph.core.errors import GraphError, LLMError
 from graph.core.llm.gateway import estimate_tokens, untrusted
 from graph.gap.gaps import StoredGap
 from graph.gap.identity import normalise_quote
-from graph.gap.models import Edit, GapReport, Quote, ReadResult, ReportOption, WitnessRef
+from graph.gap.models import Edit, EditTarget, GapReport, Quote, ReadResult, ReportOption, WitnessRef
 from graph.gap.names import SiteOutcome
 from graph.gap.ports import GapRecords
 from graph.gap.prompts import AI_ANSWER_PROMPT, JUDGE_PROMPT, REPAIR_PROMPT, prompt_text
@@ -89,6 +89,9 @@ JUDGE_ROLE: Final = "gap_judge"
 OPEN_STATUSES: Final = frozenset({"open", "answered", "applying"})
 REPAIRABLE: Final = frozenset({"options_count", "options_recommended", "options_labels", "option_dropped"})
 _SENTENCE_END: Final = re.compile(r"[.!?](?=\s|$)")
+_LINE_NUMBER: Final = re.compile(r"^[ \t]*(?:\d+|-):[ \t]", re.MULTILINE)
+"""The line-number prefix the investigation shows before each fragment line (``investigate`` text blocks)."""
+_WORD: Final = re.compile(r"\w{3,}")
 _HEADING: Final = re.compile(r"^\s{0,3}#", re.MULTILINE)
 _VERDICT_OUTCOMES: Final[dict[str, SiteOutcome]] = {"not_a_gap": "not_a_gap", "not_spec": "not_spec"}
 
@@ -121,9 +124,62 @@ def snaps(snapshot: GraphSnapshot, fragment_id: str | None, quote: str | None) -
     return fragment is not None and normalise_quote(quote) in normalise_quote(fragment.text)
 
 
-def anchor_line(snapshot: GraphSnapshot, fragment_id: str, anchor: str) -> str | None:
-    """The one line of the fragment the anchor quote names (equal to it, or the only line containing it), or None."""
+def unnumbered(text: str) -> str:
+    """``text`` without the line-number prefixes the investigation input puts before each fragment line."""
 
+    return _LINE_NUMBER.sub("", text)
+
+
+def grounded(snapshot: GraphSnapshot, fragment_id: str | None, quote: str | None) -> str | None:
+    """The quote as found in the fragment: as given, else without the line-number prefixes a model copied from the
+    input; None when neither snaps."""
+
+    if quote is None:
+        return None
+    if snaps(snapshot, fragment_id, quote):
+        return quote.strip()
+    bare = unnumbered(quote)
+    return bare.strip() if bare != quote and snaps(snapshot, fragment_id, bare) else None
+
+
+def focused(quote: str, focus: str) -> str:
+    """A found quote within ``QUOTE_CHARS``: as it is, else the run of its whole sentences within the limit that shares
+    the most words with ``focus`` (the gap's title, question and why; the earliest on a tie), else its start cut at a
+    word break. Every result is a part of the quote, so it still snaps."""
+
+    if len(quote) <= QUOTE_CHARS:
+        return quote
+    starts = [0, *(match.end() for match in _SENTENCE_END.finditer(quote) if match.end() < len(quote))]
+    sentences = [quote[a:b].strip() for a, b in zip(starts, [*starts[1:], len(quote)], strict=True)]
+    wanted = {word.casefold() for word in _WORD.findall(focus)}
+    best, best_score = "", -1
+    for first in range(len(sentences)):
+        text = ""
+        for sentence in sentences[first:]:
+            joined = f"{text} {sentence}".strip()
+            if len(joined) > QUOTE_CHARS:
+                break
+            text = joined
+            score = len(wanted & {word.casefold() for word in _WORD.findall(text)})
+            if score > best_score or (score == best_score and len(text) > len(best) and first == 0):
+                best, best_score = text, score
+    if best:
+        return best
+    head = quote[:QUOTE_CHARS]
+    cut = head.rfind(" ")
+    return head[:cut].rstrip() if cut > 0 else head
+
+
+def anchor_line(snapshot: GraphSnapshot, fragment_id: str, anchor: str) -> str | None:
+    """The one line of the fragment the anchor quote names (equal to it, or the only line containing it; a copied
+    line-number prefix ignored), or None."""
+
+    found = _anchor_line(snapshot, fragment_id, anchor)
+    bare = unnumbered(anchor)
+    return found if found is not None or bare == anchor else _anchor_line(snapshot, fragment_id, bare)
+
+
+def _anchor_line(snapshot: GraphSnapshot, fragment_id: str, anchor: str) -> str | None:
     wanted = normalise_quote(anchor)
     if not wanted:
         return None
@@ -163,13 +219,14 @@ class SiteView:
             and fragment_id in self.snapshot.fragments
         )
 
-    def quote_ok(self, fragment_id: str | None, quote: str | None) -> bool:
-        return (
-            self.fragment_ok(fragment_id)
-            and quote is not None
-            and len(quote) <= QUOTE_CHARS
-            and snaps(self.snapshot, fragment_id, quote)
-        )
+    def quote(self, fragment_id: str | None, quote: str | None, focus: str = "") -> str | None:
+        """The quote to keep: found in a shown, active fragment (``grounded``) and fitted to ``QUOTE_CHARS``
+        (``focused``, the part that best matches ``focus``); None when it is not found."""
+
+        if not self.fragment_ok(fragment_id):
+            return None
+        found = grounded(self.snapshot, fragment_id, quote)
+        return None if found is None else focused(found, focus)
 
 
 @dataclass
@@ -202,12 +259,19 @@ def _ids(view: SiteView, ids: Sequence[str], limit: int, name: str, warnings: li
     return tuple(kept)
 
 
-def _witness_ref(view: SiteView, ref: WitnessRef) -> WitnessRef | None:
+def focus_of(report: GapReport) -> str:
+    """The words a long quote is fitted around: the gap's title, question and why."""
+
+    return f"{report.title} {report.question} {report.why}"
+
+
+def _witness_ref(view: SiteView, ref: WitnessRef, focus: str) -> WitnessRef | None:
     """The entry as one kind of evidence: its quote when it snaps, else its fact when that names a seed's graph fact
     (a model may fill both fields of one entry); None when neither holds."""
 
-    if ref.quote is not None and view.quote_ok(ref.fragment_id, ref.quote):
-        return WitnessRef(fragment_id=ref.fragment_id, quote=ref.quote)
+    quote = view.quote(ref.fragment_id, ref.quote, focus)
+    if quote is not None:
+        return WitnessRef(fragment_id=ref.fragment_id, quote=quote)
     fact = ref.fact
     if fact is not None and 0 <= fact < len(view.site.seeds) and any(i.fact for i in view.site.seeds[fact].witness):
         return WitnessRef(fact=fact)
@@ -216,8 +280,9 @@ def _witness_ref(view: SiteView, ref: WitnessRef) -> WitnessRef | None:
 
 def _witness(view: SiteView, report: GapReport, warnings: list[str]) -> tuple[WitnessRef, ...]:
     kept: list[WitnessRef] = []
+    focus = focus_of(report)
     for ref in report.witness:
-        found = _witness_ref(view, ref)
+        found = _witness_ref(view, ref, focus)
         if found is None:
             warnings.append("witness_dropped")
         elif found not in kept:
@@ -225,11 +290,12 @@ def _witness(view: SiteView, report: GapReport, warnings: list[str]) -> tuple[Wi
     return tuple(kept[:WITNESS_MAX])
 
 
-def _quotes(view: SiteView, quotes: Sequence[Quote], warnings: list[str], name: str) -> tuple[Quote, ...]:
+def _quotes(view: SiteView, quotes: Sequence[Quote], warnings: list[str], name: str, focus: str) -> tuple[Quote, ...]:
     kept = []
     for item in quotes:
-        if view.quote_ok(item.fragment_id, item.quote):
-            kept.append(item)
+        quote = view.quote(item.fragment_id, item.quote, focus)
+        if quote is not None:
+            kept.append(item.model_copy(update={"quote": quote}))
         else:
             warnings.append(f"{name}_dropped")
     return tuple(kept[:BASIS_MAX])
@@ -243,7 +309,22 @@ def check_edit(view: SiteView, edit: Edit, report: GapReport) -> tuple[Edit | No
     failed = "edit_text_length" if text is None else "edit_text_heading" if _HEADING.search(text) else None
     if failed is None:
         failed = _document_target(edit) if edit.placement == "document" else _amend_target(view, edit, report)
-    return (None, failed) if failed is not None else (edit.model_copy(update={"text": text}), None)
+    if failed is not None:
+        return None, failed
+    return edit.model_copy(update={"text": text, "target": _bare_anchor(view, edit)}), None
+
+
+def _bare_anchor(view: SiteView, edit: Edit) -> EditTarget:
+    """The edit's target with an anchor quote that resolves as written: a copied line-number prefix removed, so the
+    later steps (answers.py) find the line without it."""
+
+    target = edit.target
+    anchor = target.anchor_quote
+    if edit.placement != "amend" or not anchor or target.fragment_id is None:
+        return target
+    if _anchor_line(view.snapshot, str(target.fragment_id), anchor) is not None:
+        return target
+    return target.model_copy(update={"anchor_quote": unnumbered(anchor).strip()})
 
 
 def _document_target(edit: Edit) -> str | None:
@@ -310,7 +391,7 @@ def _option(view: SiteView, option: ReportOption, report: GapReport, warnings: l
                 return None
             anchors.add(key)
         edits.append(kept)
-    basis = _quotes(view, option.basis, warnings, "basis")
+    basis = _quotes(view, option.basis, warnings, "basis", f"{option.label} {option.detail}")
     return option.model_copy(update={"label": label, "detail": detail, "edits": tuple(edits), "basis": basis})
 
 
@@ -368,9 +449,11 @@ def validate_report(view: SiteView, report: GapReport) -> Validation:
     if failed:
         return Validation(None, warnings, failed)
     pointer = report.pointer
-    if pointer is not None and not view.quote_ok(pointer.fragment_id, pointer.quote):
-        warnings.append("pointer_dropped")
-        pointer = None
+    if pointer is not None:
+        quote = view.quote(pointer.fragment_id, pointer.quote, focus_of(report))
+        if quote is None:
+            warnings.append("pointer_dropped")
+        pointer = None if quote is None else pointer.model_copy(update={"quote": quote})
     if report.kind not in {seed.kind for seed in view.site.seeds}:
         warnings.append("kind_changed")
     checked = report.model_copy(
