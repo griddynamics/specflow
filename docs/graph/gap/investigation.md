@@ -13,6 +13,15 @@ one and investigates, checks, routes and records each before the next starts ([a
 three questions: is this a real gap or noise, what is it about (every affected node, across documents), and what
 are the reasonable answers. Code then checks the report before anything is written.
 
+The seeds tell the investigation where to look, not what to answer. A seed often names a missing graph
+relation or attribute (no owner, no acceptance criteria, no store) or two similar rules; the investigation
+reads the site's text as a builder would and reports the most important thing a builder would still have to
+guess there (an unmeasured value, an accepted input without an outcome, a rule that disagrees with another rule,
+table, diagram or example, an undefined term or reference, an open decision or unconfirmed assumption, an
+uncovered case), even when it is not what the seed names. Free implementation choices that change nothing a user
+or client observes (storage technology, which internal component provides an operation) and generic good practice
+are not gaps (`prompts/investigate.md`).
+
 ## Investigator port
 
 `graph.gap` does not depend on an agent framework. The investigation is behind a port:

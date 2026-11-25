@@ -94,7 +94,7 @@ async def test_the_structured_loop_writes_gaps_options_and_a_pointer_on_the_live
         return answer
 
     gateway = RecordedGapGateway()
-    gateway.handle("gap.investigate.1", investigate)
+    gateway.handle("gap.investigate.2", investigate)
     gateway.handle(
         "gap.judge.1",
         lambda _request: {"entailed": True, "consistent": True, "confidence": 0.95, "reason": "", "find_words": None},
