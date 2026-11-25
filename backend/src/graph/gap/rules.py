@@ -74,7 +74,7 @@ RULE_PARAMETERS: Final[Mapping[str, frozenset[str]]] = MappingProxyType(
         "dangling_reference": frozenset(),
         "checklist_topic": frozenset({"types", "topic"}),
         "vague_terms": frozenset({"types"}),
-        "no_number": frozenset({"types"}),
+        "no_number": frozenset({"types", "attribute"}),
         "attribute_value": frozenset({"types", "attribute", "value"}),
         "refused_merge": frozenset({"types"}),
         "similar_across_documents": frozenset({"types"}),

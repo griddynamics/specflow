@@ -55,7 +55,6 @@ _LOCAL_ID: Final = re.compile(r"(?<![\w-])([A-Z][A-Z0-9]{1,5})-\d{1,5}(?![\w-])"
 """The document's own rule ids (``ACC-021``): MS-REF resolves them against the ids the documents define."""
 _LINE_LEAD: Final = re.compile(r"^[\s|>*#`+-]*")
 LOCAL_FAMILY_MIN: Final = 2
-STMT_ATTRIBUTE: Final = "stmt"
 """A prefix counts as the documents' own id family when at least this many of its ids start a line."""
 DETECTOR_ERRORS: Final = (GraphError, ArithmeticError, AttributeError, LookupError, RuntimeError, TypeError, ValueError)
 """What a failing detector raises; it is skipped and counted, never fails the run (FR-GDET-10)."""
@@ -419,14 +418,14 @@ def vague_terms(source: DetectInput, rule: DetectorRule) -> Iterator[Seed]:
 
 
 def no_number(source: DetectInput, rule: DetectorRule) -> Iterator[Seed]:
-    """AM-MEASURE: a node whose text holds no number. A node with a ``stmt`` (its one-sentence commitment) is judged
-    by it alone: the evidence line often holds other numbers (a status range, a retry count) that do not measure this
-    quality."""
+    """AM-MEASURE: a node whose text holds no number. With an ``attribute`` (the node's one-sentence statement) a node
+    that has it is judged by it alone: the evidence line often holds other numbers (a status range, a retry count)
+    that do not measure this quality."""
 
     for node in source.nodes(rule):
         lines = source.snapshot.lines(node)
-        stmt = node.attributes.get(STMT_ATTRIBUTE)
-        text = stmt if isinstance(stmt, str) and stmt.strip() else source.snapshot.text(node)
+        own = node.attributes.get(rule.attribute) if rule.attribute else None
+        text = own if isinstance(own, str) and own.strip() else source.snapshot.text(node)
         if not text or _NUMBER.search(text):
             continue
         yield _seed(
@@ -479,7 +478,7 @@ def dangling_reference(source: DetectInput, rule: DetectorRule) -> Iterator[Seed
     no node, heading or document of the project."""
 
     snapshot = source.snapshot
-    index = _ReferenceIndex.of(snapshot)
+    index = _ReferenceIndex.of(snapshot, source.relevance)
     for fragment_id in snapshot.fragments:
         for line in snapshot.fragment_lines(fragment_id):
             missing = index.missing(line.text)
@@ -497,7 +496,7 @@ class _ReferenceIndex:
     families: frozenset[str] = frozenset()
 
     @classmethod
-    def of(cls, snapshot: GraphSnapshot) -> _ReferenceIndex:
+    def of(cls, snapshot: GraphSnapshot, relevance: RelevanceOutcome) -> _ReferenceIndex:
         ontology = snapshot.ontology
         families = [
             family
@@ -523,9 +522,11 @@ class _ReferenceIndex:
             for name in (document.path or "", (document.path or "").rsplit("/", 1)[-1], document.title or "")
             if name
         }
+        # Only spec text defines the documents' own ids: ticket keys starting the lines of a sprint list are not rules.
         defined = {
             found[0]
             for fragment_id in snapshot.fragments
+            if (section := snapshot.section_of_fragment.get(fragment_id)) is None or relevance.of(section) != TRACKING
             for line in snapshot.fragment_lines(fragment_id)
             if (found := _LOCAL_ID.match(_LINE_LEAD.sub("", line.text))) is not None
         }

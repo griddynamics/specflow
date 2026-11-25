@@ -53,7 +53,7 @@ detectors:                      # detection.md "Detector catalogue"; one entry p
   MS-ERROR:     {kind: missing,       family: structure, strength: weak,   types: [interface, integration_requirement], rule: checklist_topic, topic: failure, slice: 2}
   MS-LIFECYCLE: {kind: missing,       family: structure, strength: weak,   types: [data_entity], rule: checklist_topic, topic: lifecycle, slice: 2}
   AM-VAGUE:     {kind: ambiguous,     family: text,      strength: strong, types: [requirement], rule: vague_terms}
-  AM-MEASURE:   {kind: ambiguous,     family: text,      strength: strong, types: [quality_requirement], rule: no_number}
+  AM-MEASURE:   {kind: ambiguous,     family: text,      strength: strong, types: [quality_requirement], rule: no_number, attribute: stmt}
   AM-IMPLIED:   {kind: ambiguous,     family: structure, strength: weak,   types: [requirement], rule: attribute_value, attribute: source_status, value: implied}
   CT-VALUE:     {kind: contradiction, family: text,      strength: strong, types: [requirement], rule: refused_merge}
   CT-CROSS:     {kind: contradiction, family: text,      strength: weak,   types: [requirement], rule: similar_across_documents, slice: 2}
