@@ -67,7 +67,7 @@ detectors:                      # detection.md "Detector catalogue"; one entry p
   AS-FLAG:      {kind: assumption,    family: structure, strength: strong, types: [requirement], rule: attribute_value, attribute: is_assumption, value: "yes"}
 
 placeholder_markers: [TBD, TODO, TBC, "to be defined", "to be decided", "to be confirmed", "???"]
-vague_terms: [fast, quick, simple, easy, user-friendly, intuitive, secure, robust, scalable, flexible, efficient, modern, seamless, appropriate, adequate, as soon as possible, in a timely manner, etc]
+vague_terms: [fast, quick, quickly, promptly, soon, shortly, briefly, short-lived, long-lived, simple, easy, user-friendly, intuitive, secure, robust, scalable, flexible, efficient, modern, seamless, appropriate, adequate, reasonable, reasonably, sufficient, sufficiently, as soon as possible, in a timely manner, etc]
 
 checklist:                      # MS-COVERAGE, MS-ERROR, MS-LIFECYCLE: each topic is covered when a node matches a cue
   security: [authentication, authorisation, authorization, access control, encryption, secret]

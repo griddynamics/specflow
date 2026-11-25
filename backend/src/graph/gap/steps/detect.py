@@ -51,6 +51,12 @@ _DOCUMENT_NAME: Final = re.compile(
     r"(?<![\w./-])([\w-]+\.(?:md|markdown|docx?|pdf|txt|html?|rst|adoc))(?!\w)", re.IGNORECASE
 )
 _NOT_WORD: Final = re.compile(r"[^\w]+")
+_LOCAL_ID: Final = re.compile(r"(?<![\w-])([A-Z][A-Z0-9]{1,5})-\d{1,5}(?![\w-])")
+"""The document's own rule ids (``ACC-021``): MS-REF resolves them against the ids the documents define."""
+_LINE_LEAD: Final = re.compile(r"^[\s|>*#`+-]*")
+LOCAL_FAMILY_MIN: Final = 2
+STMT_ATTRIBUTE: Final = "stmt"
+"""A prefix counts as the documents' own id family when at least this many of its ids start a line."""
 DETECTOR_ERRORS: Final = (GraphError, ArithmeticError, AttributeError, LookupError, RuntimeError, TypeError, ValueError)
 """What a failing detector raises; it is skipped and counted, never fails the run (FR-GDET-10)."""
 
@@ -413,11 +419,14 @@ def vague_terms(source: DetectInput, rule: DetectorRule) -> Iterator[Seed]:
 
 
 def no_number(source: DetectInput, rule: DetectorRule) -> Iterator[Seed]:
-    """AM-MEASURE: a node whose text holds no number."""
+    """AM-MEASURE: a node whose text holds no number. A node with a ``stmt`` (its one-sentence commitment) is judged
+    by it alone: the evidence line often holds other numbers (a status range, a retry count) that do not measure this
+    quality."""
 
     for node in source.nodes(rule):
         lines = source.snapshot.lines(node)
-        text = source.snapshot.text(node)
+        stmt = node.attributes.get(STMT_ATTRIBUTE)
+        text = stmt if isinstance(stmt, str) and stmt.strip() else source.snapshot.text(node)
         if not text or _NUMBER.search(text):
             continue
         yield _seed(
@@ -484,6 +493,8 @@ class _ReferenceIndex:
     leads: frozenset[str]
     numbers: frozenset[str]
     documents: frozenset[str]
+    defined: frozenset[str] = frozenset()
+    families: frozenset[str] = frozenset()
 
     @classmethod
     def of(cls, snapshot: GraphSnapshot) -> _ReferenceIndex:
@@ -512,7 +523,22 @@ class _ReferenceIndex:
             for name in (document.path or "", (document.path or "").rsplit("/", 1)[-1], document.title or "")
             if name
         }
-        return cls(explicit_id_pattern(families), frozenset(leads), frozenset(numbers), frozenset(documents))
+        defined = {
+            found[0]
+            for fragment_id in snapshot.fragments
+            for line in snapshot.fragment_lines(fragment_id)
+            if (found := _LOCAL_ID.match(_LINE_LEAD.sub("", line.text))) is not None
+        }
+        prefixes = Counter(item.split("-", 1)[0] for item in defined)
+        local = frozenset(prefix for prefix, count in prefixes.items() if count >= LOCAL_FAMILY_MIN)
+        return cls(
+            explicit_id_pattern(families),
+            frozenset(leads),
+            frozenset(numbers),
+            frozenset(documents),
+            frozenset(defined),
+            local,
+        )
 
     def missing(self, text: str) -> list[str]:
         """The references of ``text`` that resolve to nothing."""
@@ -523,6 +549,11 @@ class _ReferenceIndex:
                 lead = slug("", normalise_id(match.group(0)))
                 if lead not in self.leads:
                     found.append(match.group(0))
+        for match in _LOCAL_ID.finditer(text):
+            # An id of the documents' own family (ACC-021) that no line defines, such as ORD-025 when the rules
+            # stop at ORD-021.
+            if match[1] in self.families and match[0] not in self.defined and match[0] not in found:
+                found.append(match[0])
         found += [match[1] for match in _NUMBERED_SECTION.finditer(text) if match[1] not in self.numbers]
         found += [match[1] for match in _DOCUMENT_NAME.finditer(text) if match[1].casefold() not in self.documents]
         return found

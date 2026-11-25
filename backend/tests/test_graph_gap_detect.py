@@ -278,6 +278,18 @@ def test_ms_ref_names_the_nodes_on_the_citing_line_and_is_a_text_detector() -> N
     assert [(seed.about, seed.relevance) for seed in seeds] == [(("REQ::FR::ORDER",), "tracking")]
 
 
+def test_ms_ref_resolves_the_documents_own_rule_ids() -> None:
+    graph = MiniGraph()
+    graph.section("Orders", "ORD-020 Orders are fulfilled whole.", "ORD-021 Fulfilment decreases stock.")
+    graph.section("Stock", "| Order fulfilled | stock decreases | orders.md ORD-025 |", "See ORD-021 and AB-1.")
+
+    outcome, _ = run(graph)
+
+    assert [seed.witness[0].quote for seed in by(outcome, "MS-REF")] == [
+        "| Order fulfilled | stock decreases | orders.md ORD-025 |"
+    ]
+
+
 # AM-VAGUE, AM-MEASURE
 
 
@@ -514,3 +526,27 @@ def test_seed_sections_and_signatures() -> None:
 @pytest.mark.parametrize("code", sorted({rule.code for rule in shipped_rules().detectors_of_slice(1)}))
 def test_every_slice_one_detector_has_a_function(code: str) -> None:
     assert shipped_rules().detectors[code].rule in RULES
+
+
+def test_am_vague_reads_quickly_and_short_lived_and_splits_sentences_at_semicolons() -> None:
+    graph = MiniGraph()
+    line = "The access token is short-lived; the refresh token expires after 30 days."
+    graph.section("Tokens", line, "Each attempt must give up quickly on a slow receiver.")
+    graph.node("REQ::FR::TOKEN", "FunctionalRequirement", "Token", quote=line)
+    graph.node("REQ::FR::GIVE_UP", "FunctionalRequirement", "Give up", quote="Each attempt must give up quickly on a slow receiver.")
+
+    outcome, _ = run(graph)
+
+    assert sorted(seed.about for seed in by(outcome, "AM-VAGUE")) == [("REQ::FR::GIVE_UP",), ("REQ::FR::TOKEN",)]
+
+
+def test_am_measure_judges_a_quality_by_its_statement_not_the_numbers_on_its_line() -> None:
+    graph = MiniGraph()
+    line = "Each attempt gives up quickly. A response 200-299 is a success; up to 5 retries."
+    graph.section("Webhooks", line)
+    graph.node("REQ::NFR::GIVE_UP", "QualityRequirement", "Give up", quote=line, stmt="Each attempt gives up quickly.")
+    graph.node("REQ::NFR::RETRY", "QualityRequirement", "Retry", quote=line, stmt="A delivery is retried up to 5 times.")
+
+    outcome, _ = run(graph)
+
+    assert [seed.about for seed in by(outcome, "AM-MEASURE")] == [("REQ::NFR::GIVE_UP",)]
