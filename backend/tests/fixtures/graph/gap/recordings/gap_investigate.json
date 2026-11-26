@@ -2,7 +2,7 @@
   "role": "gap_investigate",
   "calls": [
     {
-      "input_hash": "bab9a79e40e18e61724796ade5d7781cb6ab660551dda9b27f38b39db5b17c78",
+      "input_hash": "8b8d1482f150f1208a6f63ac79bbb0397306ae313bad1526ae4aa9b4ac9771eb",
       "note": "site SITE::02D1427EAAC5 round 1 (AM-MEASURE+AM-VAGUE REQ::NFR::ADMIN_PANEL_FAST)",
       "answer": {
         "action": "report",
@@ -72,7 +72,7 @@
       }
     },
     {
-      "input_hash": "0df7bd135738e3ebb9ab6140da71489e49f99fb8a823059a2d74a6ebb19071a5",
+      "input_hash": "3ee5967e50aa2f18d5e41ec1b971bf236e9253e895381d5507e859853a35d9b8",
       "note": "site SITE::19968E352716 round 1 (MS-CRITERIA REQ::FR::REFUND_TO_ORIGINAL_CARD)",
       "answer": {
         "action": "report",
@@ -97,7 +97,7 @@
       }
     },
     {
-      "input_hash": "aedab11832d65fd99365f04555426266f151fdf7afeab2172080607646b89440",
+      "input_hash": "2a6782f193f2880f3b79ab8bd03dc184ca3eb0d747e7756eff4a268d469eac28",
       "note": "site SITE::1B92214C2E59 round 1 (MS-CRITERIA+MS-OWNER REQ::FR::EXPORT_ORDERS_CSV)",
       "answer": {
         "action": "report",
@@ -172,7 +172,7 @@
       }
     },
     {
-      "input_hash": "471aef23d26a6e81b67d852524af9c86f6ff4bac0bf2f59b60ed08e526366d3c",
+      "input_hash": "5f192559f5d900708b2bef787ad3f98cff257dcaf3434b3ce45929aedf3de97c",
       "note": "site SITE::3BD332B843F9 round 1 (MS-CRITERIA REQ::FR::PAY_BY_CARD)",
       "answer": {
         "action": "report",
@@ -197,7 +197,7 @@
       }
     },
     {
-      "input_hash": "6d0a6db19f4e4597e38275dcab8c9ce2bb97d335efe14497feaa149eb64747ff",
+      "input_hash": "63132d69b812ae614175c0101236cbd726dcff10ac5e10751d0880bec1523ef4",
       "note": "site SITE::56DC4050727C round 1 (MS-STORE ENT::REFUND)",
       "answer": {
         "action": "report",
@@ -267,7 +267,7 @@
       }
     },
     {
-      "input_hash": "f541e55b54bfb7b73af7814a0635f275dd5ba4fd42c7ebdcd628c6aeba118d94",
+      "input_hash": "a5ab39e7dae4990653a7ecad60a8fa4cc9b81c798fa29b4f81a8c2f9e14ade39",
       "note": "site SITE::5ABBD8F67B55 round 1 (MS-PROVIDER IFC::REPORTING_API)",
       "answer": {
         "action": "report",
@@ -342,7 +342,7 @@
       }
     },
     {
-      "input_hash": "feaf2997a671eaa526bb68c226d70adfac174a38e12358a0ada96de488a07572",
+      "input_hash": "d76f19130d3c6e7f7dadf3b7bad32ddcd4369a50df89c6d7a430f04ba436acd4",
       "note": "site SITE::62C47EA01C6D round 1 (CT-VALUE REQ::BR::HOLD_ORDERS_OVER_500_EUR,REQ::BR::REVIEW_ORDERS_OVER_1000_EUR)",
       "answer": {
         "action": "report",
@@ -436,7 +436,7 @@
       }
     },
     {
-      "input_hash": "66c45bc69377e3c630ffb69b93d3d29e8aed1015b6bf2c842091e929bd3fdac9",
+      "input_hash": "219037f7e8694bec95d252a1918340531dc77580fd572dc883f8ff7682d68a7c",
       "note": "site SITE::7C7499AA0780 round 1 (MS-CRITERIA REQ::FR::SEE_PAST_ORDERS)",
       "answer": {
         "action": "report",
@@ -461,7 +461,7 @@
       }
     },
     {
-      "input_hash": "9d6dbdde650a0ddc0b91f54411a47cb269c179c4c9649c3417810664ca5c8004",
+      "input_hash": "71dac69018eac7230f495f2f2c95f6e1538681841ca4a87d71a219eb0f2973fb",
       "note": "site SITE::86A61C681374 round 1 (AS-FLAG REQ::CON::CUSTOMER_HAS_EMAIL)",
       "answer": {
         "action": "report",
@@ -531,7 +531,7 @@
       }
     },
     {
-      "input_hash": "03a4ac2fd4968e8faba3a13c59af56758baf75ab0d812e8d8222d1d8a3555e83",
+      "input_hash": "6c427c2a949f81a48cf869eca37a911d6ceb14183e13341a98b4441a2b18e12b",
       "note": "site SITE::93D15FAEA9D1 round 1 (MS-CRITERIA+MS-OWNER REQ::FR::R2_REFUNDS_THROUGH_PAYMENTS)",
       "answer": {
         "action": "report",
@@ -556,7 +556,7 @@
       }
     },
     {
-      "input_hash": "6b528e4e7ca8d2e13f93d3bac9a4e6a24e41ba9f2c9b4f7c6267a31f3f119c59",
+      "input_hash": "50bb9502a6a681edbd34c47093ca74307ffdb2fe52cde7a1879d13656cda655c",
       "note": "site SITE::9702D02433B3 round 1 (OQ-STATED QST::CANCEL_PAID_ORDER,REQ::FR::PLACE_ORDER)",
       "answer": {
         "action": "report",
@@ -652,7 +652,7 @@
       }
     },
     {
-      "input_hash": "db9bfbdd525eeb818107e62f26d4be2e2db06ce01a4d90b63f30f09719c9c6ae",
+      "input_hash": "779cfb049e595589c34be1230e0cd38b123533d74abda296399adb0ee8757b8f",
       "note": "site SITE::C9EFC4F0CD3E round 1 (MS-CRITERIA REQ::FR::CAPTURE_PAYMENT_ON_ORDER)",
       "answer": {
         "action": "report",
@@ -677,7 +677,7 @@
       }
     },
     {
-      "input_hash": "1a79b42204b9b8779f1c6aa26024e374c1e29fc2551ef22d4b0577032d7d7f89",
+      "input_hash": "c87bbdddd74fd86087fdfa9940a1b4013c1c5059fd6120227d96e3eb2d3f5de0",
       "note": "site SITE::ED033ABC5F71 round 1 (MS-CRITERIA REQ::FR::REVIEW_QUEUE_DECISION)",
       "answer": {
         "action": "report",

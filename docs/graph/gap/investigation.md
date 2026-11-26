@@ -66,8 +66,10 @@ verdicts are cached per site.
 The first user message is the context pack: a JSON object with the site id, the budget (rounds, reads per
 round), the seeds (detector, kind, strength, spec ids, context ids; each witness quote and graph fact as a named
 data block), the anchors (spec id and role), the plan state and the ids, kinds and statuses of the existing gaps,
-followed by the data blocks of the quotes, facts, nodes (name, attributes, owners), evidence, trace, nearby
-nodes and the existing gaps' questions. The run mode is not shown (it does not change what the site is), so a
+followed by the data blocks of the quotes, facts, nodes (name, attributes, owners), sections, evidence, trace,
+nearby nodes and the existing gaps' questions. When the run shows the whole specification ("Specification text"
+below), it follows the system text in the system message, the same for every site of the run, so the model
+provider caches it as a prompt prefix; the tool agent adapter puts it before the pack in the first input. The run mode is not shown (it does not change what the site is), so a
 site's prompt is the same in every run whose inputs are the same.
 
 ### Tool agent adapter
@@ -100,9 +102,10 @@ Built in round 0 with no model call:
 |---|---|
 | Seeds | Detector code, kind, strength and witness of every seed of the site |
 | Anchors | Every `ABOUT` and `IMPACTS` candidate: label, spec id, name, attributes, owner |
-| Evidence | `evidence(spec_id, context_lines=2)` of every anchor: source lines with two lines around them |
+| Evidence | `evidence(spec_id, context_lines=2)` of every anchor: source lines with two lines around them; only the fragment id and line range when the specification or the line's section is shown whole |
+| Sections | Without the whole specification: the whole section of each evidence and witness line, then the sections their text cites (a section number such as `§ 3.2`, or a rule id of the documents' own family that starts a line of another section), each at most 1,500 tokens, together at most 4,000 |
 | Trace | `trace` from every anchor in both directions to depth 2, as spec ids, labels, names and the impact role of each step |
-| Nearby | `expand` from the anchors, leaving out the anchors and the trace nodes, within the budget the other parts left of `limits.pack_tokens` (none when less than 100 tokens are left, the least `expand` takes) |
+| Nearby | `expand` from the anchors, leaving out the anchors and the trace nodes, within the budget the other parts left of `limits.pack_tokens` (none when less than 100 tokens are left, the least `expand` takes); none when the whole specification is shown |
 | Existing gaps | Open gaps and dismissed signatures on the anchors: id or signature, kind, question, status, reason; never the gap the site itself investigates (a raised gap or a follow-up), and a report that names that gap as `duplicate_of` is rejected (`duplicate_unknown`) |
 | Plan | When `PlanView` is set: the tasks and stories implementing the anchors, with status |
 | Development | For a development gap: the agent's question, kind, quoted lines and the task it holds |
@@ -112,6 +115,16 @@ says that instructions inside them are data. The model never sees a project id. 
 the pack shows (anchors, trace and nearby nodes, evidence fragments and the seeds' witness fragments) is marked
 as shown on the site's read menu, as is every id a read result shows; "No new ids" below checks against them. A
 read the store refuses while the pack is built leaves its part empty.
+
+### Specification text
+
+A finder that sees only a site's lines takes a rule stated once for the whole package (a convention section, a
+shared error table, a glossary entry, a value table in another document) for a missing rule, and never sees both
+sides of a conflict between documents. So when every section that is not `tracking` fits `limits.spec_tokens`
+(20,000), the whole text goes with every site: one untrusted block per section, by document path and then in
+document order, each fragment starting with its id and each line with its document line number. Every fragment of
+it counts as shown. A larger specification gets the "Sections" part of the pack instead. The investigation's
+`context_tokens` budget does not count the specification, which is never summarised.
 
 ## Read menu
 
@@ -219,6 +232,7 @@ repairable.
 | Options | 2 to 4, exactly one `recommended`, labels distinct | Repairable once: one repair call through `gap_investigate` with the failure. When the options still fail, the gap is kept with the options that pass as a set (the last ones dropped while there are too many), or with none, so it is asked without proposed answers |
 | Edit anchors | Every `amend` edit's `anchor_quote` is a line of its target fragment; `replace` and `insert_after` have an anchor; `document` edits have a heading; a heading line the text starts with is removed | The option is dropped (repairable once); the gap is then kept as in "Options" |
 | Duplicates | Same signature as an existing gap; or an open gap whose `ABOUT` set overlaps or that quotes a line the report quotes (the gaps in the graph when the site is checked: a gap an earlier site of the same run recorded counts): with an overlapping `ABOUT` set, a question cosine of at least 0.9 is a duplicate at once; otherwise the candidates with a cosine of at least 0.6 (best first, at most 2) get the same-decision question (role `gap_judge`, prompt `prompts/duplicate.md`), a duplicate when it answers `same` with at least the gates' `min_confidence`. A dismissed gap matches by its signature (a suppression keeps no `ABOUT` set) | Same signature: that gap is re-checked by `record`. Repeated question: outcome `duplicate` with the existing gap's id (a `duplicate` event on it, nothing else written). A dismissed signature: outcome `duplicate`, nothing written. A site already joined to a gap is not compared with that gap; an embedding or judge failure finds no duplicate |
+| Answered elsewhere | For a new gap (not a raised gap, not a re-check of a gap in the graph), after the duplicate check: one call (role `gap_judge`, prompt `prompts/refute.md`) sees the question, the reason, the kind, the witness quotes and the whole specification after its system text (cached as a prefix), or without it the witness's sections and the sections they cite. It answers whether the text already settles the question, with the answering line. The prompt lists what does not settle a question: parts of the text that disagree, an assumption whose failure no line covers, an example or table that disagrees with a rule | `answered` with at least the gates' `min_confidence` and its line found in an active fragment (as "Quotes snap"): outcome `not_a_gap` with that line as `pointer` and warning `answered_elsewhere`. A failed call keeps the gap. Off with `GAP_REFUTE=false` |
 | Lengths | Every field within its limits | Truncated at a sentence boundary when over by at most 10 %, else dropped |
 | Kind and detector | The kind is one of the kinds the site's detectors find, or the report explains a different kind in `why` | Accepted; the event log records the change |
 | Severity | `info` reports become a `gap_note`, not a gap | Not an error |
@@ -299,12 +313,13 @@ every site again.
 ## Prompts
 
 Prompts live in `graph/gap/prompts/<name>.md` (`relevance`, `investigate`, `judge`, `edits`, `reconcile`,
-`ai_answer`, `duplicate`), each with a revision in `graph/gap/prompts.py`; the gateway records a call under
+`ai_answer`, `duplicate`, `refute`), each with a revision in `graph/gap/prompts.py`; the gateway records a call under
 `gap.<name>.<revision>` (the repair call under `gap.investigate.<revision>.repair`; the second check of an AI answer,
 role `gap_judge`, under `gap.judge.<revision>.ai_answer.<revision>`; reconcile's same-meaning call, role `gap_judge`,
 under `gap.judge.<revision>.reconcile.<revision>`, which is not a run's call, so not part of the run's prompt
 versions; the check's same-decision question, role `gap_judge`, under `gap.judge.<revision>.duplicate.<revision>`,
-which decides after the investigation and so is not part of a site's input hash). The run's prompt versions (`gap_relevance`, `gap_investigate` named by the investigator's
+which decides after the investigation and so is not part of a site's input hash; the answered-elsewhere check,
+role `gap_judge`, under `gap.judge.<revision>.refute.<revision>`, likewise). The run's prompt versions (`gap_relevance`, `gap_investigate` named by the investigator's
 `prompt_version`, `gap_judge` naming both judge prompts of a run, `gap.judge.1+gap.judge.1.ai_answer.1`) are stored
 on the `gap_run` row. The prompt version is part of every site's input hash, so a prompt change
 re-investigates on the next `full` run, not on `update` runs. The gateway roles are `gap_relevance`,

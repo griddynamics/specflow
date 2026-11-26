@@ -386,6 +386,8 @@ class SitePack(GapModel):
     seeds: tuple[PackSeed, ...]
     context: Mapping[str, Any] = Field(default_factory=_empty)
     development: DevelopmentContext | None = None
+    spec: str = ""
+    """The whole specification text of the run (``steps.spec_text``), rendered; empty when it does not fit."""
 
 
 class WitnessRef(GapModel):

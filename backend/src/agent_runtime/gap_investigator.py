@@ -109,6 +109,16 @@ def agent_instructions() -> str:
     return f"{head}{TOOLS_PARAGRAPH}\n{_REPORT_MARK}{report.rstrip()}\n\n{UNTRUSTED_NOTICE}\n"
 
 
+def first_input(pack: SitePack, budget: SiteBudget) -> str | list[Any]:
+    """The pack message; after the run's whole specification as its own user message when the pack carries it (the
+    same for every site, so it is cached as a prompt prefix)."""
+
+    message = pack_message(pack, budget)
+    if not pack.spec:
+        return message
+    return [{"role": "user", "content": pack.spec}, {"role": "user", "content": message}]
+
+
 @dataclass
 class SiteRun:
     """The run context of one investigation: the only source of what the tools read (FR-GINV-03)."""
@@ -430,13 +440,15 @@ class AgentsInvestigator:
             await self._close()
 
     async def investigate(self, pack: SitePack, reads: SiteReads, budget: SiteBudget) -> InvestigationResult:
+        # The specification is the same for every site and is never compacted.
+        budget = budget.model_copy(update={"context_tokens": budget.context_tokens + estimate_tokens(pack.spec)})
         run = SiteRun(reads=reads, budget=budget, site_id=pack.site_id)
         started = time.monotonic()
         error: str | None = None
         try:
             await Runner.run(
                 build_agent(self._model),
-                pack_message(pack, budget),
+                first_input(pack, budget),
                 context=run,
                 max_turns=budget.rounds + 1,
                 hooks=_Hooks(),

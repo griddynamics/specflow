@@ -38,7 +38,7 @@ from graph.core.llm.gateway import UNTRUSTED_CLOSE, UNTRUSTED_OPEN, estimate_tok
 from graph.gap import run_gap
 from graph.gap.models import Edit, EditTarget, GapReport, Quote, ReportOption, TaskRef, WitnessRef
 from graph.gap.ports import SiteReads
-from graph.gap.prompts import INVESTIGATE_PROMPT, JUDGE_PROMPT, REPAIR_PROMPT
+from graph.gap.prompts import INVESTIGATE_PROMPT, JUDGE_PROMPT, REFUTE_PROMPT, REPAIR_PROMPT
 from graph.gap.rules import load_gap_rules
 from graph.gap.settings import GapSettings
 from graph.gap.steps.investigate import FinalTurn, LoopInvestigator, LoopTurn, pack_message, site_budget
@@ -364,8 +364,9 @@ async def test_fr_ginv_07_report_kind_witness_text_spec_already_answers() -> Non
     assert world.executor.edge_keys("GROUNDED_IN") == {f"{clarification['clr_id']}|GROUNDED_IN|{REFUNDS}"}
     assert world.executor.edge_keys("ANSWERS") == {f"{clarification['clr_id']}|ANSWERS|{gap_id}"}
     assert world.amendments.rows == {} and world.records.option_rows.get(PROJECT, {}) == {}
-    assert result.counts["pointers"] == 1 and result.cost["gap_judge"]["calls"] == 1
-    assert len(world.gateway.calls_of("gap_judge")) == 1
+    # One answered-elsewhere check (not recorded: not answered), then the pointer's second check.
+    assert result.counts["pointers"] == 1 and result.cost["gap_judge"]["calls"] == 2
+    assert [call.prompt for call in world.gateway.calls_of("gap_judge")] == [REFUTE_PROMPT, JUDGE_PROMPT]
 
 
 async def test_fr_ginv_08_investigation_failure_leave_no_partial_gap() -> None:

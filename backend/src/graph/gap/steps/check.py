@@ -55,7 +55,14 @@ from graph.gap.identity import normalise_quote
 from graph.gap.models import Edit, EditTarget, GapReport, Quote, ReadResult, ReportOption, WitnessRef
 from graph.gap.names import SiteOutcome
 from graph.gap.ports import GapRecords
-from graph.gap.prompts import AI_ANSWER_PROMPT, DUPLICATE_PROMPT, JUDGE_PROMPT, REPAIR_PROMPT, prompt_text
+from graph.gap.prompts import (
+    AI_ANSWER_PROMPT,
+    DUPLICATE_PROMPT,
+    JUDGE_PROMPT,
+    REFUTE_PROMPT,
+    REPAIR_PROMPT,
+    prompt_text,
+)
 from graph.gap.rules import Gates
 from graph.gap.services.vector_similarity import cosine
 from graph.gap.settings import GapLimits
@@ -64,6 +71,7 @@ from graph.gap.steps.reads import GraphSiteReads, cut_items
 from graph.gap.steps.route import ai_candidate, recommended
 from graph.gap.steps.sites import Site
 from graph.gap.steps.snapshot import GraphSnapshot
+from graph.gap.steps.spec_text import SpecText, section_parts
 from logger.logger import WARNING, get_logger, log_event
 
 logger = get_logger(__name__)
@@ -595,6 +603,43 @@ class JudgeAnswer(BaseModel):
     find_words: str | None = None
 
 
+class Refutation(BaseModel):
+    """The answered-elsewhere check's answer: whether the specification already answers a gap's question, and the
+    line that does."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    answered: bool = False
+    fragment_id: str | None = None
+    quote: str | None = None
+    confidence: float = Field(default=0.0, ge=0.0, le=1.0)
+    reason: str = ""
+
+
+def refute_messages(report: GapReport, snapshot: GraphSnapshot, spec: SpecText | None) -> list[dict[str, str]]:
+    """The answered-elsewhere question: the gap's question, reason, kind and witness quotes; the run's whole
+    specification after the system text (the same for every gap of a run, so it is cached), else the witness's
+    sections and the sections they cite."""
+
+    blocks = [
+        untrusted("question", report.question),
+        untrusted("reason", report.why),
+        *_witness_blocks(report),
+    ]
+    system = prompt_text("refute")
+    if spec is not None:
+        system = f"{system}\n\n{spec.text}"
+    else:
+        witnessed = [ref.fragment_id for ref in report.witness if ref.fragment_id]
+        blocks += [
+            untrusted(f"section {part['section']}", part["text"])
+            for part in section_parts(snapshot, dict.fromkeys(witnessed))
+        ]
+    head = json.dumps({"kind": report.kind}, sort_keys=True)
+    user = "\n\n".join(["Is this gap answered by the specification? (JSON, then data blocks)", head, *blocks])
+    return [{"role": "system", "content": system}, {"role": "user", "content": user}]
+
+
 @dataclass
 class Usage:
     """Model calls and estimated input tokens of a site's check, per gateway role."""
@@ -717,6 +762,10 @@ class CheckRun:
     """The routing gates; None asks no second check of an AI answer."""
     ai_kinds: Collection[str] = ()
     ai_answers: bool = False
+    spec: SpecText | None = None
+    """The run's whole specification (``steps.spec_text``); None shows the answered-elsewhere check sections."""
+    refute: bool = True
+    """Ask the answered-elsewhere check of every new gap."""
 
 
 @dataclass(frozen=True)
@@ -840,6 +889,10 @@ class Checker:
             if similar is not None:
                 return Checked("duplicate", report, warnings, gap_id=similar)
         new = site.gap_id is None and signature not in self.by_signature
+        if new and self.run.refute:
+            refuted = await self._refuted(report, warnings)
+            if refuted is not None:
+                return refuted
         seed_kinds = tuple(seed.kind for seed in site.seeds)
         if report.pointer is None or "contradiction" in {report.kind, *seed_kinds}:
             return await self._ai_answer(Checked("gap", report, warnings, new=new), seed_kinds)
@@ -857,6 +910,33 @@ class Checker:
             new=new,
         )
         return checked if confirmed else await self._ai_answer(checked, seed_kinds)
+
+    async def _refuted(self, report: GapReport, warnings: tuple[str, ...]) -> Checked | None:
+        """``not_a_gap`` with the answering line as ``pointer`` when the answered-elsewhere check says the
+        specification answers the gap with at least the run's ``min_confidence`` and its line is found in an active
+        fragment (``grounded``); None otherwise. A failed call keeps the gap."""
+
+        messages = refute_messages(report, self.run.snapshot, self.run.spec)
+        self.usage.add(JUDGE_ROLE, messages)
+        try:
+            answer: Refutation = await self.run.gateway.structured(
+                JUDGE_CALL_CLASS, None, messages, Refutation, prompt=REFUTE_PROMPT
+            )
+        except (LLMError, ValidationError) as error:
+            log_event(logger, WARNING, "graph.gap.check.refute_failed", run_id=self.run.run_id, code=_code(error))
+            return None
+        if not answer.answered or answer.confidence < self.run.min_confidence:
+            return None
+        quote = grounded(self.run.snapshot, answer.fragment_id, answer.quote)
+        if quote is None or answer.fragment_id is None:
+            return None
+        pointer = Quote(fragment_id=answer.fragment_id, quote=focused(quote, focus_of(report)))
+        return Checked(
+            "not_a_gap",
+            report.model_copy(update={"options": (), "pointer": pointer}),
+            (*warnings, "answered_elsewhere"),
+            judge=answer.model_dump(mode="json"),
+        )
 
     async def _ai_answer(self, checked: Checked, seed_kinds: Sequence[str]) -> Checked:
         """The second check of an AI answer when the gap is an AI candidate (module docstring); else ``checked``."""

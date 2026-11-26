@@ -237,7 +237,8 @@ async def test_fr_grte_05_ai_answers_stop_at_run_limit_or_node_share() -> None:
 
     world = await eligible_world(25)
 
-    result = await run_gap(world.context(settings=GapSettings(limits={"ai_answers_max_node_share": 1.0})), mode="full")
+    settings = GapSettings(limits={"ai_answers_max_node_share": 1.0}, refute=False)
+    result = await run_gap(world.context(settings=settings), mode="full")
 
     routes = [props["route"] for props in world.gap_nodes().values()]
     assert (routes.count("ai"), routes.count("ask")) == (20, 5)

@@ -264,6 +264,7 @@ From `limits` in the rules file; all are starting values for the test corpus.
 | `reads_per_round` | 4 | Reads one round may request |
 | `context_tokens` | 24,000 | Context of one investigation call |
 | `pack_tokens` | 3,000 | Nearby nodes in the context pack |
+| `spec_tokens` | 20,000 | The whole specification goes with every site when it fits ([investigation.md](investigation.md) "Specification text"); 0 never |
 | `ai_answers_per_run` | 20 | AI answers per run, counted as the run routes its sites one by one |
 | `ai_answers_max_node_share` | 0.05 | Share of spec nodes AI answers of one run may touch |
 | `options_min`, `options_max` | 2, 4 | Options per gap |

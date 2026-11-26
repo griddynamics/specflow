@@ -82,6 +82,7 @@ from graph.gap.steps.check import Checked, Checker, CheckRun
 from graph.gap.steps.close import CloseRun, close_gaps
 from graph.gap.steps.detect import DetectOutcome, Seed, detect
 from graph.gap.steps.investigate import Investigated, InvestigateRun, investigate_site
+from graph.gap.steps.spec_text import SpecText, spec_text
 from graph.gap.steps.record import (
     RecordRun,
     SiteDecision,
@@ -299,6 +300,7 @@ class _Run:
         self.executor = as_executor(self.ctx.executor, None)
         self.artifacts: dict[str, Mapping[str, Any]] = {}
         self.snapshot_read: GraphSnapshot | None = None
+        self._spec: SpecText | None = None
         self.versions = prompt_versions(self.ctx)
         self.steps: dict[StepName, Callable[[], Awaitable[Payload]]] = {
             "scope": self._scope,
@@ -501,6 +503,7 @@ class _Run:
 
         sites, earlier = await self.investigated(), await self.gaps()
         snapshot = await self.snapshot()
+        self._spec = spec_text(snapshot, await self.relevance(), self.limits.spec_tokens)
         valve = Valve(self.limits.ai_answers_per_run, self.limits.ai_answers_max_node_share, len(snapshot.nodes))
         found: dict[str, Payload] = {}
         for site in sites:
@@ -583,6 +586,7 @@ class _Run:
                     reader=self.ctx.reader,
                     gaps=earlier,
                     plan=self.ctx.plan,
+                    spec=self._spec,
                 ),
             )
             finished = _now()
@@ -626,6 +630,8 @@ class _Run:
                 gates=routing.gates,
                 ai_kinds=routing.ai_kinds,
                 ai_answers=self.ctx.settings.ai_answers,
+                spec=self._spec,
+                refute=self.ctx.settings.refute,
             )
         )
         checked = await checker.check(site, investigated)

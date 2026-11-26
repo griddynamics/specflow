@@ -35,6 +35,7 @@ ENV_INVESTIGATOR: Final = "GAP_INVESTIGATOR"
 ENV_AI_ANSWERS: Final = "GAP_AI_ANSWERS"
 ENV_RULES_PATH: Final = "GAP_RULES_PATH"
 ENV_KEEP_TRANSCRIPTS: Final = "GAP_KEEP_TRANSCRIPTS"
+ENV_REFUTE: Final = "GAP_REFUTE"
 ENV_INVESTIGATE_CONCURRENCY: Final = "GAP_INVESTIGATE_CONCURRENCY"
 ENV_CALL_TIMEOUT_SECONDS: Final = "GAP_CALL_TIMEOUT_SECONDS"
 ENV_NAMES: Final = (
@@ -44,6 +45,7 @@ ENV_NAMES: Final = (
     ENV_AI_ANSWERS,
     ENV_RULES_PATH,
     ENV_KEEP_TRANSCRIPTS,
+    ENV_REFUTE,
     ENV_INVESTIGATE_CONCURRENCY,
     ENV_CALL_TIMEOUT_SECONDS,
 )
@@ -62,6 +64,8 @@ class GapLimits(BaseModel):
     reads_per_round: int = Field(gt=0)
     context_tokens: int = Field(gt=0)
     pack_tokens: int = Field(gt=0)
+    spec_tokens: int = Field(default=0, ge=0)
+    """The whole specification goes in front of every site when it fits (steps.spec_text); 0 never."""
     ai_answers_per_run: int = Field(gt=0)
     ai_answers_max_node_share: float = Field(gt=0, le=1)
     options_min: int = Field(ge=OPTIONS_FLOOR)
@@ -96,6 +100,7 @@ class GapSettings(BaseModel):
     every site again (investigation.md "Verdict cache"); ``reconcile`` holds the thresholds of reconcile
     (reconcile.md). ``investigate_concurrency`` is how many sites are investigated at once (their checks and writes
     stay in site order); ``keep_transcripts`` keeps each site's conversation on its run artifact, for evaluation;
+    ``refute`` asks every new gap's answered-elsewhere check (investigation.md "Checks");
     ``call_timeout_s`` caps the timeout of one HTTP attempt of a gap run's chat calls (``gap_llm_config``): a hung
     attempt is retried sooner instead of waiting out the build's longer budget.
     """
@@ -111,6 +116,7 @@ class GapSettings(BaseModel):
     ignore_cache: bool = False
     investigate_concurrency: int = Field(default=8, ge=1, le=32)
     keep_transcripts: bool = False
+    refute: bool = True
     call_timeout_s: float = Field(default=90.0, gt=0, le=600)
     reconcile: ReconcileSettings = Field(default_factory=ReconcileSettings)
 
@@ -145,6 +151,7 @@ def gap_settings_from_env(variables: Mapping[str, str]) -> GapSettings:
         (ENV_AUTO_RUN_AFTER_BUILD, "auto_run_after_build"),
         (ENV_AI_ANSWERS, "ai_answers"),
         (ENV_KEEP_TRANSCRIPTS, "keep_transcripts"),
+        (ENV_REFUTE, "refute"),
     ):
         raw = _raw(variables, name)
         if raw is not None:

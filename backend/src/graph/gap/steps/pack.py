@@ -8,8 +8,14 @@ Parts, in ``SitePack.context``:
 - ``trace``: the core ``trace`` from the site's nodes in both directions, depth 2;
 - ``gaps``: the other open gaps on the anchors or quoting the sections the pack shows (id, kind, status, question; never the gap the site investigates);
 - ``plan``: when the run has a ``PlanView``, the tasks implementing the anchors with their status;
+- ``sections``: when the run shows no whole specification (``steps.spec_text``), the whole sections of the evidence
+  and witness lines and the sections they cite;
 - ``nearby``: the core ``expand`` from the anchors, within the pack budget the other parts left
-  (``limits.pack_tokens`` minus the other parts, at least ``EXPAND_MIN_TOKENS``; none when they used it up).
+  (``limits.pack_tokens`` minus the other parts, at least ``EXPAND_MIN_TOKENS``; none when they used it up, and none
+  when the run shows the whole specification, which already holds that text).
+
+When the run shows the whole specification, the pack carries it (``SitePack.spec``) and every fragment of it counts as
+shown.
 
 Every id the pack shows is marked on the site's reads (``GraphSiteReads.show``), so the site's check knows which ids the
 investigator saw. A read the store refuses leaves its part empty (logged by code); it never fails the site.
@@ -32,6 +38,7 @@ from graph.gap.settings import GapLimits
 from graph.gap.steps.reads import GraphSiteReads
 from graph.gap.steps.sites import Site
 from graph.gap.steps.snapshot import GraphSnapshot, Line
+from graph.gap.steps.spec_text import SpecText, section_parts, shown_fragments
 from logger.logger import WARNING, get_logger, log_event
 
 logger = get_logger(__name__)
@@ -201,6 +208,7 @@ class PackRun:
     limits: GapLimits
     gaps: Sequence[StoredGap] = ()
     plan: PlanView | None = None
+    spec: SpecText | None = None
 
 
 async def build_pack(site: Site, snapshot: GraphSnapshot, reads: GraphSiteReads, run: PackRun) -> SitePack:
@@ -224,12 +232,16 @@ async def build_pack(site: Site, snapshot: GraphSnapshot, reads: GraphSiteReads,
         run.gaps, anchors, site.gap_id, {item["fragment_id"] for item in context["evidence"]} | witnessed
     )
     shown = {*anchors, *(item["spec_id"] for item in context["trace"])}
-    budget = run.limits.pack_tokens - pack_tokens(context, seeds)
-    context["nearby"] = await _nearby(run, anchors, exclude=sorted(shown), budget=budget)
-    shown |= {item["spec_id"] for item in context["nearby"]}
-    fragments = {item["fragment_id"] for item in context["evidence"]} | {
-        item.fragment_id for seed in seeds for item in seed.witness if item.fragment_id
-    }
+    fragments = {item["fragment_id"] for item in context["evidence"]} | witnessed
+    if run.spec is None:
+        own = [item["fragment_id"] for item in context["evidence"]] + sorted(witnessed)
+        context["sections"] = section_parts(snapshot, dict.fromkeys(own))
+        fragments |= shown_fragments(context["sections"])
+        budget = run.limits.pack_tokens - pack_tokens(context, seeds)
+        context["nearby"] = await _nearby(run, anchors, exclude=sorted(shown), budget=budget)
+        shown |= {item["spec_id"] for item in context["nearby"]}
+    else:
+        fragments |= set(run.spec.fragment_ids)
     reads.show(spec_ids=shown, fragment_ids=fragments)
     return SitePack(
         project_id=run.project_id,
@@ -238,4 +250,5 @@ async def build_pack(site: Site, snapshot: GraphSnapshot, reads: GraphSiteReads,
         mode=run.mode,
         seeds=seeds,
         context=context,
+        spec=run.spec.text if run.spec is not None else "",
     )

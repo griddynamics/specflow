@@ -34,6 +34,7 @@ from graph.core import LLMConfig, load_ontology
 from graph.core.errors import LLMError, LLMErrorReason
 from graph.core.reader import GraphFragment, GraphNode
 from graph.gap.names import GATEWAY_ROLES, GatewayRole, ReconcileOutcome
+from graph.gap.prompts import REFUTE_PROMPT
 from graph_plan_support import ShopGraphReader, fixture_graph, write_spec_graph
 from graph_support import NO_ANSWER, GraphProject, ScriptedGateway, ScriptedRequest
 
@@ -344,6 +345,16 @@ def load_recordings(directory: Path = RECORDINGS_DIR) -> dict[GatewayRole, dict[
     return loaded
 
 
+UNREFUTED: Final[Mapping[str, Any]] = {
+    "answered": False,
+    "fragment_id": None,
+    "quote": None,
+    "confidence": 0.0,
+    "reason": "not recorded",
+}
+"""What an unrecorded answered-elsewhere check answers: not answered, so it never changes a recorded run."""
+
+
 class RecordedGapGateway(ScriptedGateway):
     """A ``ScriptedGateway`` that replays the gap gateway roles from recordings by input hash.
 
@@ -398,6 +409,8 @@ class RecordedGapGateway(ScriptedGateway):
             raise LLMError("exhausted", prompt=request.prompt)
         digest = input_hash(role, request.messages)
         recording = self.recordings[role].get(digest)
+        if recording is None and request.prompt == REFUTE_PROMPT:
+            return dict(UNREFUTED)  # an unrecorded answered-elsewhere check keeps the gap
         if recording is None:
             self.unrecorded.append(
                 UnrecordedCall(

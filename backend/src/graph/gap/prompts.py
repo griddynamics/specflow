@@ -11,16 +11,17 @@ from functools import cache
 from importlib.resources import files
 from typing import Final, Literal
 
-PromptName = Literal["relevance", "investigate", "judge", "edits", "reconcile", "ai_answer", "duplicate"]
+PromptName = Literal["relevance", "investigate", "judge", "edits", "reconcile", "ai_answer", "duplicate", "refute"]
 
 REVISIONS: Final[dict[PromptName, int]] = {
     "relevance": 1,
-    "investigate": 2,
+    "investigate": 3,
     "judge": 1,
     "edits": 1,
     "reconcile": 2,
     "ai_answer": 1,
     "duplicate": 1,
+    "refute": 1,
 }
 """The revision of each prompt; raise it whenever the prompt's text or its input format changes."""
 
@@ -55,3 +56,6 @@ its edits."""
 DUPLICATE_PROMPT: Final = f"{JUDGE_PROMPT}.duplicate.{REVISIONS['duplicate']}"
 """The check's same-decision question for a new gap and an open gap that quote a shared line (investigation.md
 "Checks"): role ``gap_judge``, its own system text (``prompts/duplicate.md``) and revision."""
+REFUTE_PROMPT: Final = f"{JUDGE_PROMPT}.refute.{REVISIONS['refute']}"
+"""The check's answered-elsewhere question for a gap (investigation.md "Checks"): role ``gap_judge``, its own system
+text (``prompts/refute.md``) and the run's whole specification, or the witness's sections, after it."""

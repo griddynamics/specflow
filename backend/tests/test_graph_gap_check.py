@@ -26,7 +26,7 @@ from graph.gap.models import (
     Witness,
     WitnessRef,
 )
-from graph.gap.prompts import DUPLICATE_PROMPT, JUDGE_PROMPT, REPAIR_PROMPT
+from graph.gap.prompts import DUPLICATE_PROMPT, JUDGE_PROMPT, REFUTE_PROMPT, REPAIR_PROMPT
 from graph.gap.rules import load_gap_rules
 from graph.gap.steps.check import (
     Checked,
@@ -41,6 +41,7 @@ from graph.gap.steps.check import (
     grounded,
     kept_options,
     loose_match,
+    refute_messages,
     witness_lines,
     judge_messages,
     snaps,
@@ -51,6 +52,7 @@ from graph.gap.steps.investigate import Investigated
 from graph.gap.steps.record import report_signature
 from graph.gap.steps.route import route_report, routed_payload
 from graph.gap.steps.sites import Site
+from graph.gap.steps.spec_text import SpecText
 from graph_support import ScriptedRequest
 
 LINE = "Orders over 1,000 EUR are reviewed."
@@ -369,7 +371,7 @@ async def test_a_repairable_report_gets_one_repair_call() -> None:
     gateway = RecordedGapGateway(recordings={}).handle(
         REPAIR_PROMPT, lambda _request: {"action": "report", "report": good.model_dump(mode="json")}
     )
-    check = checker(mini, gateway)
+    check = checker(mini, gateway, refute=False)
 
     repaired = await check.check(site(orders, payments), result(mini, orders, payments, broken))
 
@@ -531,7 +533,7 @@ async def test_a_pointer_goes_to_the_second_check() -> None:
         return {"entailed": True, "consistent": True, "confidence": 0.9, "reason": "Stated.", "find_words": None}
 
     gateway = RecordedGapGateway(recordings={}).handle(JUDGE_PROMPT, judge)
-    check = checker(mini, gateway)
+    check = checker(mini, gateway, refute=False)
 
     confirmed = await check.check(at, result(mini, orders, payments, missing))
 
@@ -551,9 +553,47 @@ async def test_a_pointer_goes_to_the_second_check() -> None:
     assert not (await checker(mini, no_judge).check(at, result(mini, orders, payments, contradiction))).pointer
     relabelled = await checker(mini, no_judge).check(contradicted, result(mini, orders, payments, missing))
     assert not relabelled.pointer  # a contradiction seed gets no pointer, whatever kind the report names
-    assert no_judge.calls_of("gap_judge") == []
+    assert [call.prompt for call in no_judge.calls_of("gap_judge")] == [REFUTE_PROMPT, REFUTE_PROMPT]
     found = ReadResult(read="find_fragments", items=({"text": LINE},))
     assert "retrieved lines" in str(judge_messages(missing, found)[1]["content"])
+
+
+async def test_a_gap_the_specification_already_answers_becomes_not_a_gap_with_the_answering_line() -> None:
+    mini, orders, payments = graph()
+    missing = report(orders, payments, kind="missing")
+    at = site(orders, payments)
+    asked: list[ScriptedRequest] = []
+
+    def answering(quote: str | None, confidence: float = 0.9) -> Any:
+        def answer(request: ScriptedRequest) -> Any:
+            asked.append(request)
+            fragment = orders if quote else None
+            return {"answered": True, "fragment_id": fragment, "quote": quote, "confidence": confidence, "reason": "x"}
+
+        return answer
+
+    def run(quote: str | None, confidence: float = 0.9, **fields: Any) -> Any:
+        gateway = RecordedGapGateway(recordings={}).handle(REFUTE_PROMPT, answering(quote, confidence))
+        return checker(mini, gateway, **fields).check(at, result(mini, orders, payments, missing))
+
+    answered = await run("Orders are shipped once paid.")
+
+    assert answered.outcome == "not_a_gap" and "answered_elsewhere" in answered.warnings
+    assert answered.report is not None and answered.report.pointer == Quote(
+        fragment_id=orders, quote="Orders are shipped once paid."
+    )
+    assert "Which amount sends an order to review?" in str(asked[0].messages[1]["content"])
+    assert (await run("A line nobody wrote anywhere in the text.")).outcome == "gap"  # the line must be found
+    assert (await run("Orders are shipped once paid.", 0.84)).outcome == "gap"  # below min_confidence
+    asks = len(asked)
+    assert (await run("Orders are shipped once paid.", refute=False)).outcome == "gap" and len(asked) == asks
+    failing = RecordedGapGateway(recordings={}).handle(REFUTE_PROMPT, _raise)
+    assert (await checker(mini, failing).check(at, result(mini, orders, payments, missing))).outcome == "gap"
+    spec = SpecText("the whole specification", (orders, payments), 5)
+    whole = refute_messages(missing, mini.snapshot(), spec)
+    assert whole[0]["content"].endswith("the whole specification") and "section" not in whole[1]["content"]
+    sections = refute_messages(missing, mini.snapshot(), None)
+    assert OTHER in sections[1]["content"]  # without the specification: the witness's sections
 
 
 # Routing

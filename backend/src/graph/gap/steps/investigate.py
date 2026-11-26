@@ -45,6 +45,7 @@ from graph.gap.steps.pack import PackRun, build_pack
 from graph.gap.steps.reads import GraphSiteReads
 from graph.gap.steps.sites import Site
 from graph.gap.steps.snapshot import GraphSnapshot
+from graph.gap.steps.spec_text import SpecText
 from logger.logger import WARNING, get_logger, log_event
 
 logger = get_logger(__name__)
@@ -282,8 +283,23 @@ def pack_message(pack: SitePack, budget: SiteBudget) -> str:
                 for item in anchors
             ),
         )
+    sections = list(context.get("sections", ()))
+    whole = {fragment_id for part in sections for fragment_id in part["fragment_ids"]}
+    payload["sections"] = [
+        {
+            "section_block": blocks.add(f"S{number} {part['role']} section {part['section']}", part["text"]),
+            "role": part["role"],
+        }
+        for number, part in enumerate(sections, start=1)
+    ]
     evidence = []
     for number, item in enumerate(context.get("evidence", ()), start=1):
+        if pack.spec or item["fragment_id"] in whole:
+            # The text is in the specification or a section shown whole: point at its lines.
+            numbers = [line for line, _ in item["lines"] if line is not None]
+            where = {"lines": [min(numbers), max(numbers)]} if numbers else {}
+            evidence.append({"spec_id": item["spec_id"], "fragment_id": item["fragment_id"], **where})
+            continue
         text = "\n".join(f"{line if line is not None else '-'}: {body}" for line, body in item["lines"])
         label = blocks.add(f"E{number} evidence of {item['spec_id']} in {item['fragment_id']}", text)
         evidence.append({"spec_id": item["spec_id"], "fragment_id": item["fragment_id"], "block": label})
@@ -304,6 +320,14 @@ def pack_message(pack: SitePack, budget: SiteBudget) -> str:
         if items:
             payload[f"{name}_block"] = blocks.add(name, "\n".join(render(item) for item in items))
     return "\n\n".join([_PACK_HEADER, json.dumps(payload, ensure_ascii=False, sort_keys=True), *blocks.blocks])
+
+
+def system_text(pack: SitePack) -> str:
+    """The system message: the prompt, then the run's whole specification when the pack carries it (the same for
+    every site of a run, so it is cached as a prompt prefix)."""
+
+    prompt = prompt_text("investigate")
+    return f"{prompt}\n\n{pack.spec}" if pack.spec else prompt
 
 
 def _arguments(request: WireRead) -> dict[str, Any]:
@@ -406,10 +430,12 @@ class LoopInvestigator:
     async def investigate(self, pack: SitePack, reads: SiteReads, budget: SiteBudget) -> InvestigationResult:
         talk = _Conversation(
             [
-                {"role": "system", "content": prompt_text("investigate")},
+                {"role": "system", "content": system_text(pack)},
                 {"role": "user", "content": pack_message(pack, budget)},
             ]
         )
+        # The specification is the same for every site and is never compacted.
+        budget = budget.model_copy(update={"context_tokens": budget.context_tokens + estimate_tokens(pack.spec)})
         records: list[ReadRecord] = []
         calls = tokens = 0
 
@@ -502,6 +528,7 @@ class InvestigateRun:
     reader: Any
     gaps: Sequence[StoredGap] = ()
     plan: PlanView | None = None
+    spec: SpecText | None = None
 
 
 async def investigate_site(
@@ -524,6 +551,7 @@ async def investigate_site(
                 limits=run.limits,
                 gaps=run.gaps,
                 plan=run.plan,
+                spec=run.spec,
             ),
         )
         result = await investigator.investigate(pack, reads, site_budget(run.limits))

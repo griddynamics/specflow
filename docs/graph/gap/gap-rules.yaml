@@ -100,6 +100,7 @@ limits:                         # detection.md "Limits"
   reads_per_round: 4
   context_tokens: 24000
   pack_tokens: 3000
+  spec_tokens: 20000            # whole spec in front of every site when it fits; 0 never
   ai_answers_per_run: 20
   ai_answers_max_node_share: 0.05
   options_min: 2

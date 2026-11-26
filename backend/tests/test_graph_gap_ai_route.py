@@ -121,6 +121,7 @@ def checker(mini: MiniGraph, gateway: Any, **fields: Any) -> Checker:
             gates=fields.pop("gates", GATES),
             ai_kinds=fields.pop("ai_kinds", KINDS),
             ai_answers=fields.pop("ai_answers", True),
+            refute=fields.pop("refute", False),
             **fields,
         )
     )
