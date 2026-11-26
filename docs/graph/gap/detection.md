@@ -150,7 +150,7 @@ measured on the test corpus.
 | CT-EXAMPLE | `contradiction` | strong | `worked_examples`: a paragraph that starts "Example" or "Worked example", with the table right after it ("Artifacts") | The example's lines | 1 |
 | MS-TABLE | `missing` | strong | `decision_tables`: a table in which at least two columns before the last state conditions (comparisons, "otherwise", "not set", "matches", true or false) in at least half of the rows; a state table is IN-STATES's ("Artifacts") | The table | 1 |
 | IN-STATES | `inconsistency` | strong | `state_diagrams`: a fenced `stateDiagram` block, or a table of at least two rows whose first column is headed State or From ("Artifacts") | The diagram or table | 1 |
-| AM-TERM | `ambiguous` | strong | `undefined_terms`: "the A B" whose last word occurs once in the specification and whose first word occurs elsewhere ("Undefined terms") | Up to 12 lines, one seed | 1 |
+| AM-TERM | `ambiguous` | strong | `undefined_terms`: "the A B" whose last word occurs once in the specification and whose first word occurs elsewhere ("Undefined terms") | Up to 12 lines, one seed | 2 |
 | DV-AGENT | any | strong | Not a detector query: a coding agent's report through MCP becomes a seed of its own site ([lifecycle.md](lifecycle.md) "Development gaps") | The agent's quoted lines and spec ids | 5 |
 | DV-PLAN | any | weak | A plan review issue that names a requirement no task can build | Plan artifact | later |
 | AG-FLOW | `missing` | weak | Agent hypothesis: a flow across modules misses a step; the agent must return a re-checked path and quotes | Path and quotes | later |
@@ -190,6 +190,9 @@ A seed's question is the check, not a suspicion: most artifacts are right, and `
 checked.
 
 ## Undefined terms
+
+Slice 2: on the benchmark specs the site reached the seeded term in every run, and the investigator judged it
+settled by the text (one warehouse, so "the fulfilment centre" can only be it), so it raised nothing for its cost.
 
 A term used once and defined nowhere ("the fulfilment centre" in a spec that otherwise says "the store
 warehouse") is term drift: the reader has to guess what it means, and no graph node marks it. AM-TERM finds

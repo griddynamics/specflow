@@ -41,6 +41,7 @@ def run(
     mixed: Iterable[str] = (),
     build: BuildFacts | None = None,
     registry: dict | None = None,
+    slice_: int = 1,
 ) -> tuple[DetectOutcome, GraphSnapshot]:
     """Detect on ``graph``; sections whose heading is in ``tracking``/``mixed`` are judged so, the rest spec."""
 
@@ -54,7 +55,7 @@ def run(
         for section in snapshot.sections
         if section.heading_path[-1] in set(mixed)
     }
-    kwargs = {} if registry is None else {"registry": registry}
+    kwargs: dict = {"slice_": slice_} if registry is None else {"registry": registry, "slice_": slice_}
     outcome = detect(snapshot, rules=shipped_rules(), relevance=RelevanceOutcome(judged), build=build, **kwargs)
     return outcome, snapshot
 
@@ -597,7 +598,8 @@ def test_am_term_seeds_one_site_with_every_phrase_whose_word_occurs_once() -> No
     )
     graph.section("Sprint 3", "the store kiosk opens")
 
-    outcome, _ = run(graph, tracking=["Sprint 3"])
+    assert not by(run(graph, tracking=["Sprint 3"])[0], "AM-TERM")  # slice 2: not shipped
+    outcome, _ = run(graph, tracking=["Sprint 3"], slice_=2)
 
     (seed,) = by(outcome, "AM-TERM")
     (witness,) = seed.witness

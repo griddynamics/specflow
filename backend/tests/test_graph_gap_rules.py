@@ -75,7 +75,6 @@ def test_the_shipped_rules_load_against_the_merged_ontology(ontology: Ontology) 
         "CT-EXAMPLE",
         "MS-TABLE",
         "IN-STATES",
-        "AM-TERM",
     }
     assert rules.detectors["MS-PROVIDER"].relation == "PROVIDED_BY"
     assert rules.detectors["MS-PROVIDER"].direction == "out"
