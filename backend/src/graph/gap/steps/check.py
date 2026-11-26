@@ -55,7 +55,7 @@ from graph.gap.identity import normalise_quote
 from graph.gap.models import Edit, EditTarget, GapReport, Quote, ReadResult, ReportOption, WitnessRef
 from graph.gap.names import SiteOutcome
 from graph.gap.ports import GapRecords
-from graph.gap.prompts import AI_ANSWER_PROMPT, JUDGE_PROMPT, REPAIR_PROMPT, prompt_text
+from graph.gap.prompts import AI_ANSWER_PROMPT, DUPLICATE_PROMPT, JUDGE_PROMPT, REPAIR_PROMPT, prompt_text
 from graph.gap.rules import Gates
 from graph.gap.services.vector_similarity import cosine
 from graph.gap.settings import GapLimits
@@ -85,6 +85,10 @@ BASIS_MAX: Final = 6
 OVER_SHARE: Final = 0.10
 """A text over its limit by at most this share is cut at a sentence boundary; a longer one fails."""
 DUPLICATE_COSINE: Final = 0.9
+DUPLICATE_ASK_COSINE: Final = 0.6
+"""A candidate with a question cosine at least this goes to the same-decision question."""
+DUPLICATE_ASKS: Final = 2
+"""At most this many same-decision questions per report."""
 JUDGE_CALL_CLASS: Final = "judge"
 REPAIR_CALL_CLASS: Final = "extraction"
 INVESTIGATE_ROLE: Final = "gap_investigate"
@@ -535,6 +539,50 @@ def kept_options(report: GapReport) -> tuple[ReportOption, ...]:
 # Model calls of a site's check: the repair call and the second check
 
 
+class SameQuestion(BaseModel):
+    """The answer of the same-decision question (``DUPLICATE_PROMPT``)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    same: bool = False
+    confidence: float = Field(default=0.0, ge=0.0, le=1.0)
+    reason: str = ""
+
+
+def witness_lines(snapshot: GraphSnapshot, fragment_id: str, quote: str) -> set[tuple[str, int]]:
+    """The (fragment, line number) pairs a quote covers: the fragment's lines the quote holds or that hold it."""
+
+    wanted = normalise_quote(quote)
+    if not wanted:
+        return set()
+    found = set()
+    for line in snapshot.fragment_lines(fragment_id):
+        text = normalise_quote(line.text)
+        if line.line_start is not None and text and (text in wanted or wanted in text):
+            found.add((fragment_id, line.line_start))
+    return found
+
+
+def duplicate_messages(report: GapReport, gap: StoredGap) -> list[dict[str, str]]:
+    """The same-decision question: the two questions, their reasons and their quotes as data blocks."""
+
+    def side(name: str, question: str, why: str, quotes: Sequence[str]) -> list[str]:
+        return [
+            untrusted(f"{name} question", question),
+            untrusted(f"{name} reason", why or "-"),
+            untrusted(f"{name} quotes", "\n".join(quotes) or "-"),
+        ]
+
+    blocks = [
+        *side("first", report.question, report.why, [ref.quote for ref in report.witness if ref.quote]),
+        *side("second", str(gap.props.get("question") or ""), str(gap.props.get("why") or ""), [c.quote for c in gap.cites]),
+    ]
+    return [
+        {"role": "system", "content": prompt_text("duplicate")},
+        {"role": "user", "content": "Do these two questions ask for the same decision?\n\n" + "\n\n".join(blocks)},
+    ]
+
+
 class JudgeAnswer(BaseModel):
     """The second check's answer (investigation.md "Second check")."""
 
@@ -835,29 +883,66 @@ class Checker:
         return replace(checked, ai_judge=answer.model_dump(mode="json"))
 
     async def _similar(self, site: Site, report: GapReport) -> str | None:
-        """The open gap whose ``ABOUT`` overlaps and whose question reads the same (cosine at least
-        ``DUPLICATE_COSINE``), or None; an embedding failure finds none."""
+        """The open gap the report repeats, or None; an embedding or judge failure finds none. Candidates are the
+        open gaps whose ``ABOUT`` overlaps or that quote a line the report quotes (``witness_lines``). An ``ABOUT``
+        overlap with a question cosine of at least ``DUPLICATE_COSINE`` is a duplicate at once; otherwise the
+        candidates with a cosine of at least ``DUPLICATE_ASK_COSINE``, best first and at most
+        ``DUPLICATE_ASKS``, go to the same-decision question (``DUPLICATE_PROMPT``), which must say ``same`` with
+        at least the run's ``min_confidence``."""
 
         about = set(report.about)
+        lines = self._report_lines(report)
         candidates = [
-            gap
+            (gap, bool(set(gap.about_ids) & about))
             for gap in self.run.gaps
             if gap.status in OPEN_STATUSES
             and gap.gap_id != site.gap_id
-            and set(gap.about_ids) & about
             and str(gap.props.get("question") or "").strip()
+            and (set(gap.about_ids) & about or lines & self._gap_lines(gap))
         ]
         if not candidates:
             return None
-        texts = [report.question, *(str(gap.props["question"]) for gap in candidates)]
+        texts = [report.question, *(str(gap.props["question"]) for gap, _ in candidates)]
         try:
             vectors = await self.run.gateway.embed(texts)
         except GraphError as error:
             log_event(logger, WARNING, "graph.gap.check.embedding_failed", run_id=self.run.run_id, code=error.code)
             return None
-        scored = [(cosine(vectors[0], vector), gap.gap_id) for vector, gap in zip(vectors[1:], candidates, strict=True)]
-        best = max(scored, default=(0.0, ""))
-        return best[1] if best[0] >= DUPLICATE_COSINE else None
+        scored = sorted(
+            ((cosine(vectors[0], vector), gap, overlap) for vector, (gap, overlap) in zip(vectors[1:], candidates, strict=True)),
+            key=lambda item: -item[0],
+        )
+        for score, gap, overlap in scored:
+            if overlap and score >= DUPLICATE_COSINE:
+                return gap.gap_id
+        for score, gap, _ in [item for item in scored if item[0] >= DUPLICATE_ASK_COSINE][:DUPLICATE_ASKS]:
+            try:
+                answer = await self._same_question(report, gap)
+            except (LLMError, ValidationError) as error:
+                log_event(logger, WARNING, "graph.gap.check.duplicate_failed", run_id=self.run.run_id, code=_code(error))
+                return None
+            if answer.same and answer.confidence >= self.run.min_confidence:
+                return gap.gap_id
+        return None
+
+    def _report_lines(self, report: GapReport) -> set[tuple[str, int]]:
+        return {
+            line
+            for ref in report.witness
+            if ref.fragment_id and ref.quote
+            for line in witness_lines(self.run.snapshot, ref.fragment_id, ref.quote)
+        }
+
+    def _gap_lines(self, gap: StoredGap) -> set[tuple[str, int]]:
+        return {line for cite in gap.cites for line in witness_lines(self.run.snapshot, cite.fragment_id, cite.quote)}
+
+    async def _same_question(self, report: GapReport, gap: StoredGap) -> SameQuestion:
+        messages = duplicate_messages(report, gap)
+        self.usage.add(JUDGE_ROLE, messages)
+        answer: SameQuestion = await self.run.gateway.structured(
+            JUDGE_CALL_CLASS, None, messages, SameQuestion, prompt=DUPLICATE_PROMPT
+        )
+        return answer
 
     async def _judge(self, report: GapReport) -> JudgeAnswer:
         return await self._ask_judge(report, judge_messages, JUDGE_PROMPT)

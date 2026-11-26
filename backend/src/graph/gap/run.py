@@ -22,7 +22,7 @@ finishes the run ``failed`` (so it never blocks later runs) and is raised again;
 leave the run resumable.
 
 Investigation (investigation.md): ``investigate`` investigates up to ``GapSettings.investigate_concurrency`` sites at
-once (each builds its context pack and read menu, with the gaps in the graph when it starts, and calls
+once (each builds its context pack and read menu, with the gaps in the graph when the step started, and calls
 ``ctx.investigator``, the structured loop ``LoopInvestigator`` by default), then takes the sites one by one in their
 order and finishes each before the next, so its gaps are in the graph (and in the inbox) while the run goes on. With
 a concurrency of 1 each site is investigated only after the one before it is recorded. ``check`` validates the
@@ -497,7 +497,7 @@ class _Run:
         and recorded before the next (module docstring); a resumed run goes on from each site's stored state
         (``investigated``, ``routed``, ``recording``, ``recorded``)."""
 
-        sites = await self.investigated()
+        sites, earlier = await self.investigated(), await self.gaps()
         snapshot = await self.snapshot()
         valve = Valve(self.limits.ai_answers_per_run, self.limits.ai_answers_max_node_share, len(snapshot.nodes))
         found: dict[str, Payload] = {}
@@ -514,7 +514,7 @@ class _Run:
         started: set[str] = set()
         pending: dict[str, asyncio.Future[tuple[Investigated, Payload]]] = (
             {
-                site.site_id: asyncio.ensure_future(self._investigate_site(site, slots, started))
+                site.site_id: asyncio.ensure_future(self._investigate_site(site, earlier, slots, started))
                 for site in sites
                 if site.site_id not in found
             }
@@ -526,7 +526,7 @@ class _Run:
                 payload = found.get(site.site_id)
                 if payload is None:
                     task = pending.pop(site.site_id, None)
-                    investigation = await (task or self._investigate_site(site, slots, started))
+                    investigation = await (task or self._investigate_site(site, earlier, slots, started))
                     payload = await self._decide(site, investigation, valve)
                 elif payload["state"] == INVESTIGATED:
                     investigation = (Investigated.from_payload(payload["investigated"]), dict(payload["timing"]))
@@ -560,11 +560,11 @@ class _Run:
         }
 
     async def _investigate_site(
-        self, site: Site, slots: asyncio.Semaphore, started_ids: set[str]
+        self, site: Site, earlier: Sequence[StoredGap], slots: asyncio.Semaphore, started_ids: set[str]
     ) -> tuple[Investigated, Payload]:
-        """One site's investigation, holding one of the run's slots; its pack lists the gaps in the graph when it
-        starts (the ones this run recorded so far included). Stored as ``investigated``; returns the result and its
-        timing."""
+        """One site's investigation, holding one of the run's slots; its pack lists the gaps of ``earlier`` (read
+        when the step started, so the pack does not depend on which sites finished first). Stored as
+        ``investigated``; returns the result and its timing."""
 
         async with slots:
             started_ids.add(site.site_id)
@@ -579,7 +579,7 @@ class _Run:
                     mode=self.mode,
                     limits=self.limits,
                     reader=self.ctx.reader,
-                    gaps=await self.gaps(),
+                    gaps=earlier,
                     plan=self.ctx.plan,
                 ),
             )

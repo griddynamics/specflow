@@ -6,7 +6,7 @@ Parts, in ``SitePack.context``:
   id, label, name, attributes and the spine owners;
 - ``evidence``: each anchor's source lines with two lines around them (from the run's graph snapshot);
 - ``trace``: the core ``trace`` from the site's nodes in both directions, depth 2;
-- ``gaps``: the other open gaps on the anchors (id, kind, status, question; never the gap the site investigates);
+- ``gaps``: the other open gaps on the anchors or quoting the sections the pack shows (id, kind, status, question; never the gap the site investigates);
 - ``plan``: when the run has a ``PlanView``, the tasks implementing the anchors with their status;
 - ``nearby``: the core ``expand`` from the anchors, within the pack budget the other parts left
   (``limits.pack_tokens`` minus the other parts, at least ``EXPAND_MIN_TOKENS``; none when they used it up).
@@ -18,7 +18,7 @@ investigator saw. A read the store refuses leaves its part empty (logged by code
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
 
@@ -37,6 +37,8 @@ from logger.logger import WARNING, get_logger, log_event
 logger = get_logger(__name__)
 
 CONTEXT_LINES: Final = 2
+PACK_GAPS: Final = 12
+"""At most this many open gaps in a pack (those on the anchors first)."""
 TRACE_DEPTH: Final = 2
 TRACE_LIMIT: Final = 40
 EXPAND_MIN_TOKENS: Final = 100
@@ -139,22 +141,31 @@ async def _nearby(run: PackRun, anchors: Sequence[str], *, exclude: Sequence[str
     ]
 
 
-def _gaps(gaps: Sequence[StoredGap], anchors: Sequence[str], own: str | None) -> list[dict[str, Any]]:
-    """The other open gaps on the anchors: a raised gap's or follow-up's own site never lists the gap it
+def _gaps(
+    gaps: Sequence[StoredGap], anchors: Sequence[str], own: str | None, fragments: Collection[str] = ()
+) -> list[dict[str, Any]]:
+    """The other open gaps on the anchors or quoting the sections the pack shows (``fragments``), at most
+    ``PACK_GAPS``, the ones on the anchors first: a raised gap's or follow-up's own site never lists the gap it
     investigates (the model would report the question as a duplicate of itself)."""
 
-    wanted = set(anchors)
-    return [
-        {
-            "gap_id": gap.gap_id,
-            "kind": gap.props.get("kind"),
-            "status": gap.status,
-            "question": str(gap.props.get("question") or ""),
-            "about": sorted(set(gap.about_ids) & wanted),
-        }
+    wanted, shown = set(anchors), set(fragments)
+    found = [
+        (
+            not set(gap.about_ids) & wanted,
+            {
+                "gap_id": gap.gap_id,
+                "kind": gap.props.get("kind"),
+                "status": gap.status,
+                "question": str(gap.props.get("question") or ""),
+                "about": sorted(set(gap.about_ids) & wanted),
+            },
+        )
         for gap in gaps
-        if gap.status in OPEN_STATUSES and set(gap.about_ids) & wanted and gap.gap_id != own
+        if gap.status in OPEN_STATUSES
+        and gap.gap_id != own
+        and (set(gap.about_ids) & wanted or {cite.fragment_id for cite in gap.cites} & shown)
     ]
+    return [item for _, item in sorted(found, key=lambda pair: pair[0])][:PACK_GAPS]
 
 
 async def _plan(plan: PlanView | None, project_id: str, anchors: Sequence[str]) -> list[dict[str, Any]]:
@@ -205,9 +216,12 @@ async def build_pack(site: Site, snapshot: GraphSnapshot, reads: GraphSiteReads,
         + [_anchor(snapshot, spec_id, "context") for spec_id in context_ids],
         "evidence": _evidence(snapshot, anchors),
         "trace": await _trace(run.reader, run.project_id, about, run.run_id) if about else [],
-        "gaps": _gaps(run.gaps, anchors, site.gap_id),
         "plan": await _plan(run.plan, run.project_id, anchors),
     }
+    witnessed = {item.fragment_id for seed in seeds for item in seed.witness if item.fragment_id}
+    context["gaps"] = _gaps(
+        run.gaps, anchors, site.gap_id, {item["fragment_id"] for item in context["evidence"]} | witnessed
+    )
     shown = {*anchors, *(item["spec_id"] for item in context["trace"])}
     budget = run.limits.pack_tokens - pack_tokens(context, seeds)
     context["nearby"] = await _nearby(run, anchors, exclude=sorted(shown), budget=budget)

@@ -13,7 +13,7 @@ from gap_detection_support import PROJECT, MiniGraph
 from gap_port_fakes import MemoryGapRecords
 from graph.core import load_ontology
 from graph.core.errors import GraphError, LLMError
-from graph.gap.gaps import StoredGap, StoredLink
+from graph.gap.gaps import StoredCite, StoredGap, StoredLink
 from graph.gap.models import (
     Edit,
     EditTarget,
@@ -26,7 +26,7 @@ from graph.gap.models import (
     Witness,
     WitnessRef,
 )
-from graph.gap.prompts import JUDGE_PROMPT, REPAIR_PROMPT
+from graph.gap.prompts import DUPLICATE_PROMPT, JUDGE_PROMPT, REPAIR_PROMPT
 from graph.gap.rules import load_gap_rules
 from graph.gap.steps.check import (
     Checked,
@@ -41,6 +41,7 @@ from graph.gap.steps.check import (
     grounded,
     kept_options,
     loose_match,
+    witness_lines,
     judge_messages,
     snaps,
     validate_report,
@@ -473,6 +474,46 @@ async def test_duplicates_by_suppression_and_by_a_similar_question() -> None:
         site(orders, payments, gap_id="GAP::OPEN"), result(mini, orders, payments, good)
     )
     assert joined.outcome == "gap"
+
+
+async def test_a_gap_quoting_the_same_line_is_asked_whether_it_is_the_same_decision() -> None:
+    mini, orders, payments = graph()
+    good = report(orders, payments)
+    at = site(orders, payments)
+    elsewhere = StoredLink("ABOUT", "REQ::FR::HIDDEN", "u", "FunctionalRequirement", "Hidden", "k")
+    cite = StoredCite(fragment_id=orders, document_id=None, quote=LINE, edge_key="c")
+    open_gap = StoredGap(
+        gap_id="GAP::LINE",
+        props={"status": "open", "question": "Which amount triggers a review?", "why": "Two limits."},
+        about=(elsewhere,),
+        cites=(cite,),
+    )
+    asked: list[ScriptedRequest] = []
+
+    def answering(same: bool) -> Any:
+        def answer(request: ScriptedRequest) -> Any:
+            asked.append(request)
+            return {"same": same, "confidence": 0.9, "reason": "One limit decides both."}
+
+        return answer
+
+    def gateway(score: float, same: bool) -> Any:
+        return (
+            RecordedGapGateway(recordings={})
+            .relate(open_gap.props["question"], score, texts=[good.question])
+            .handle(DUPLICATE_PROMPT, answering(same))
+        )
+
+    same = await checker(mini, gateway(0.7, True), gaps=[open_gap]).check(at, result(mini, orders, payments, good))
+    other = await checker(mini, gateway(0.7, False), gaps=[open_gap]).check(at, result(mini, orders, payments, good))
+    asks_before = len(asked)
+    far = await checker(mini, gateway(0.4, True), gaps=[open_gap]).check(at, result(mini, orders, payments, good))
+
+    assert (same.outcome, same.gap_id) == ("duplicate", "GAP::LINE") and other.outcome == "gap"
+    assert far.outcome == "gap" and len(asked) == asks_before == 2
+    assert "Which amount triggers a review?" in str(asked[0].messages[1]["content"])
+    assert witness_lines(mini.snapshot(), orders, LINE) == witness_lines(mini.snapshot(), orders, "1,000 EUR")
+    assert witness_lines(mini.snapshot(), orders, "Not in the text.") == set()
 
 
 async def test_a_pointer_goes_to_the_second_check() -> None:

@@ -218,7 +218,7 @@ repairable.
 | No new ids | No spec id and no fragment id (witness, basis, pointer, edit target) the context pack or a read did not show; the site's own seed nodes and witness fragments count as shown | The id, quote or edit is dropped |
 | Options | 2 to 4, exactly one `recommended`, labels distinct | Repairable once: one repair call through `gap_investigate` with the failure. When the options still fail, the gap is kept with the options that pass as a set (the last ones dropped while there are too many), or with none, so it is asked without proposed answers |
 | Edit anchors | Every `amend` edit's `anchor_quote` is a line of its target fragment; `replace` and `insert_after` have an anchor; `document` edits have a heading; a heading line the text starts with is removed | The option is dropped (repairable once); the gap is then kept as in "Options" |
-| Duplicates | Same signature as an existing gap, or question similarity (embedding cosine) at least 0.9 with an open gap whose `ABOUT` set overlaps (the gaps in the graph when the site is checked: a gap an earlier site of the same run recorded counts); a dismissed gap matches by its signature (a suppression keeps no `ABOUT` set) | Same signature: that gap is re-checked by `record`. Similar question: outcome `duplicate` with the existing gap's id (a `duplicate` event on it, nothing else written). A dismissed signature: outcome `duplicate`, nothing written. A site already joined to a gap is not compared with that gap; an embedding failure finds no duplicate |
+| Duplicates | Same signature as an existing gap; or an open gap whose `ABOUT` set overlaps or that quotes a line the report quotes (the gaps in the graph when the site is checked: a gap an earlier site of the same run recorded counts): with an overlapping `ABOUT` set, a question cosine of at least 0.9 is a duplicate at once; otherwise the candidates with a cosine of at least 0.6 (best first, at most 2) get the same-decision question (role `gap_judge`, prompt `prompts/duplicate.md`), a duplicate when it answers `same` with at least the gates' `min_confidence`. A dismissed gap matches by its signature (a suppression keeps no `ABOUT` set) | Same signature: that gap is re-checked by `record`. Repeated question: outcome `duplicate` with the existing gap's id (a `duplicate` event on it, nothing else written). A dismissed signature: outcome `duplicate`, nothing written. A site already joined to a gap is not compared with that gap; an embedding or judge failure finds no duplicate |
 | Lengths | Every field within its limits | Truncated at a sentence boundary when over by at most 10 %, else dropped |
 | Kind and detector | The kind is one of the kinds the site's detectors find, or the report explains a different kind in `why` | Accepted; the event log records the change |
 | Severity | `info` reports become a `gap_note`, not a gap | Not an error |
@@ -299,11 +299,12 @@ every site again.
 ## Prompts
 
 Prompts live in `graph/gap/prompts/<name>.md` (`relevance`, `investigate`, `judge`, `edits`, `reconcile`,
-`ai_answer`), each with a revision in `graph/gap/prompts.py`; the gateway records a call under
+`ai_answer`, `duplicate`), each with a revision in `graph/gap/prompts.py`; the gateway records a call under
 `gap.<name>.<revision>` (the repair call under `gap.investigate.<revision>.repair`; the second check of an AI answer,
 role `gap_judge`, under `gap.judge.<revision>.ai_answer.<revision>`; reconcile's same-meaning call, role `gap_judge`,
 under `gap.judge.<revision>.reconcile.<revision>`, which is not a run's call, so not part of the run's prompt
-versions). The run's prompt versions (`gap_relevance`, `gap_investigate` named by the investigator's
+versions; the check's same-decision question, role `gap_judge`, under `gap.judge.<revision>.duplicate.<revision>`,
+which decides after the investigation and so is not part of a site's input hash). The run's prompt versions (`gap_relevance`, `gap_investigate` named by the investigator's
 `prompt_version`, `gap_judge` naming both judge prompts of a run, `gap.judge.1+gap.judge.1.ai_answer.1`) are stored
 on the `gap_run` row. The prompt version is part of every site's input hash, so a prompt change
 re-investigates on the next `full` run, not on `update` runs. The gateway roles are `gap_relevance`,

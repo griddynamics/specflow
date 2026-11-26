@@ -104,8 +104,7 @@ How a run uses it:
 Investigation ([investigation.md](investigation.md)): the step `investigate` investigates up to
 `GapSettings.investigate_concurrency` sites at once, then checks, routes and records them one by one, in the order
 of the step `sites`, so a site's gap is in the graph (and in `list_gaps`) while later sites are still investigated.
-For each site: `investigate` builds its context pack (`steps/pack.py`; the gaps it lists are those in the graph when
-its investigation starts) and its read menu `GraphSiteReads` (`steps/reads.py`,
+For each site: `investigate` builds its context pack (`steps/pack.py`; the gaps it lists are those in the graph when the step started) and its read menu `GraphSiteReads` (`steps/reads.py`,
 bound to the project and the run) and calls `ctx.investigator`; the host passes `LoopInvestigator(gateway)`
 (exported), the structured loop over the run's gateway, or with `investigator = "agents"` the host's
 `AgentsInvestigator` on the same gateway configuration ([investigation.md](investigation.md) "Tool agent adapter").

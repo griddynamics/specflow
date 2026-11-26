@@ -87,7 +87,7 @@ next starts; a run interrupted by a shutdown resumes at the first unfinished ste
 
 The step `investigate` runs the first phase on up to `GAP_INVESTIGATE_CONCURRENCY` sites at once (default 8),
 then takes the sites one by one in their order and runs the other three phases on each before it starts the next.
-A site's pack lists the gaps in the graph when its investigation starts. Each site's artifact keeps its timing
+A site's pack lists the gaps in the graph when the step started (on its anchors, or quoting the sections it shows), so packs do not depend on which sites finished first. Each site's artifact keeps its timing
 (started, investigated, checked), and the step's artifact keeps the gateway usage of the run (calls, HTTP requests
 with retries, tokens, seconds). With `GAP_KEEP_TRANSCRIPTS` the site's artifact also keeps its conversation. With a
 concurrency of 1 a site is investigated only after the one before it is recorded:
