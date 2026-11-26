@@ -117,6 +117,23 @@ async def test_rule_ids_alone_do_not_decide_tracking_and_the_model_settles_the_s
     assert len(scripted.calls_of("gap_relevance")) == 1
 
 
+async def test_a_section_of_unlinked_rows_is_not_tracking_by_isolation_alone() -> None:
+    graph = MiniGraph()
+    rows = ("| A + C >= G | FULL |", "| A + C < G | PARTIAL |")
+    graph.section("Checkout payment statuses", *rows)
+    graph.node("REQ::BR::FULL", "BusinessRule", "Authorize status is FULL", quote=rows[0])
+    graph.node("REQ::BR::PARTIAL", "BusinessRule", "Authorize status is PARTIAL", quote=rows[1])
+    scripted = gateway("spec")
+
+    outcome = await classify_sections(
+        graph.snapshot(), project_id=PROJECT, rules=rules(), records=MemoryGapRecords(), gateway=scripted
+    )
+
+    assert by_heading(outcome) == {"Checkout payment statuses": ("spec", "model")}
+    (section,) = outcome.sections.values()
+    assert any(signal.startswith("isolated:") for signal in section.signals)
+
+
 async def test_fr_grel_02_a_second_run_reads_the_cache_and_makes_no_call() -> None:
     records = MemoryGapRecords()
     await classify_sections(corpus(), project_id=PROJECT, rules=rules(), records=records, gateway=gateway("mixed"))

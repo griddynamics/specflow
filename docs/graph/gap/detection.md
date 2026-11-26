@@ -84,10 +84,11 @@ Classification, in order, stops at the first answer:
 3. **Rules.** From `relevance` in the rules file: a title word of `tracking_titles` in the heading path or the
    document title; hits of `tracking_patterns` (ticket key, version, release name, quarter, date) in the
    node names of the section; the share of isolated nodes (no spec relation except `PART_OF` to a document
-   chapter) at least `isolated_share`; and hits of `obligation_cues`. A title or isolation signal without
-   obligation cues decides `tracking`; no tracking signal decides `spec`; everything else is uncertain.
-   Pattern hits alone never decide `tracking`: specs number their own rules like ticket keys (`ACC-021`)
-   and often state them without modal verbs, so such a section goes to the model.
+   chapter) at least `isolated_share`; and hits of `obligation_cues`. A title signal without obligation
+   cues decides `tracking`; no tracking signal decides `spec`; everything else is uncertain. Pattern hits
+   and isolation alone never decide `tracking`: specs number their own rules like ticket keys (`ACC-021`)
+   and often state them without modal verbs, and a section of conventions or table rows is often unlinked
+   (the share changes between builds of the same text), so such a section goes to the model.
 4. **Model.** When `classify_with_model` is true, every uncertain section of the run goes into one batched
    structured call (gateway role `gap_relevance`, at most 40 sections per call), each section as an untrusted
    data block with its heading path and at most 1,500 characters. The answer is one relevance per section
