@@ -44,6 +44,7 @@ import math
 import re
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from functools import cached_property
 from typing import Any, Final
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -71,7 +72,7 @@ from graph.gap.steps.reads import GraphSiteReads, cut_items
 from graph.gap.steps.route import ai_candidate, recommended
 from graph.gap.steps.sites import Site
 from graph.gap.steps.snapshot import GraphSnapshot
-from graph.gap.steps.spec_text import SpecText, section_parts
+from graph.gap.steps.spec_text import SpecText, cited_rule, rule_nodes, section_parts
 from logger.logger import WARNING, get_logger, log_event
 
 logger = get_logger(__name__)
@@ -260,6 +261,30 @@ class SiteView:
             limits=limits,
         )
 
+    @cached_property
+    def rules(self) -> dict[str, tuple[str, ...]]:
+        return rule_nodes(self.snapshot)
+
+    def shown(self, spec_id: str, *, by_rule: bool = False) -> bool:
+        """Whether the investigator saw the node: listed in its input; for a node named by its document rule id
+        (``resolved``), also grounded in a fragment it was shown, since it read that rule's text."""
+
+        node = self.snapshot.nodes.get(spec_id)
+        if node is None:
+            return False
+        if spec_id in self.shown_spec_ids:
+            return True
+        return by_rule and any(line.fragment_id in self.shown_fragment_ids for line in self.snapshot.lines(node))
+
+    def resolved(self, spec_id: str) -> tuple[str, ...]:
+        """The node ids a reported id names: itself when it is a node, else the nodes of the document rule it cites
+        (``feeds.md POL-7`` names the nodes grounded on POL-7's lines); empty when it names none."""
+
+        if spec_id in self.snapshot.nodes:
+            return (spec_id,)
+        rule = cited_rule(spec_id)
+        return self.rules.get(rule, ()) if rule is not None else ()
+
     def fragment_ok(self, fragment_id: str | None) -> bool:
         return (
             fragment_id is not None
@@ -294,13 +319,18 @@ class Validation:
 
 def _ids(view: SiteView, ids: Sequence[str], limit: int, name: str, warnings: list[str]) -> tuple[str, ...] | None:
     kept: list[str] = []
-    for spec_id in dict.fromkeys(ids):
-        if spec_id not in view.snapshot.nodes:
+    for given in dict.fromkeys(ids):
+        found = view.resolved(given)
+        if not found:
             warnings.append(f"{name}_unresolved")
-        elif spec_id not in view.shown_spec_ids:
+            continue
+        by_rule = found != (given,)
+        if by_rule:
+            warnings.append(f"{name}_by_rule")
+        shown = [spec_id for spec_id in found if view.shown(spec_id, by_rule=by_rule)]
+        if not shown:
             warnings.append(f"{name}_not_shown")
-        else:
-            kept.append(spec_id)
+        kept += [spec_id for spec_id in shown if spec_id not in kept]
     if len(kept) > limit:
         if len(kept) > limit * (1 + OVER_SHARE):
             return None
@@ -320,6 +350,11 @@ def _witness_ref(view: SiteView, ref: WitnessRef, focus: str) -> WitnessRef | No
     (a model may fill both fields of one entry); None when neither holds."""
 
     quote = view.quote(ref.fragment_id, ref.quote, focus)
+    if quote is None and ref.quote is not None and "\n" in ref.quote.strip():
+        # A quote over several lines that does not snap as a whole (a line changed, JSON appended): its longest line
+        # that snaps.
+        lines = sorted((line for line in ref.quote.strip().splitlines() if line.strip()), key=len, reverse=True)
+        quote = next((found for line in lines if (found := view.quote(ref.fragment_id, line, focus))), None)
     if quote is not None:
         return WitnessRef(fragment_id=ref.fragment_id, quote=quote)
     fact = ref.fact

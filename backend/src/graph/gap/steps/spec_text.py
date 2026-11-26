@@ -117,6 +117,38 @@ class _Index:
         return found
 
 
+def rule_nodes(snapshot: GraphSnapshot) -> dict[str, tuple[str, ...]]:
+    """The nodes of each rule id of the documents' own family (``ORD-030``): the nodes with an evidence line that
+    starts with the id, or that lies in the paragraph a line starting with the id opens."""
+
+    starts: dict[tuple[str, int], str] = {}
+    for fragment_id in snapshot.fragments:
+        current: str | None = None
+        for line in snapshot.fragment_lines(fragment_id):
+            text = _LINE_LEAD.sub("", line.text)
+            found = _LOCAL_ID.match(text)
+            if found is not None:
+                current = found[1]
+            elif not line.text.strip():
+                current = None
+            if current is not None and line.line_start is not None:
+                starts[(fragment_id, line.line_start)] = current
+    found_nodes: dict[str, list[str]] = {}
+    for node in snapshot.nodes.values():
+        for line in snapshot.lines(node):
+            rule = starts.get((line.fragment_id, line.line_start)) if line.line_start is not None else None
+            if rule is not None and node.spec_id not in found_nodes.setdefault(rule, []):
+                found_nodes[rule].append(node.spec_id)
+    return {rule: tuple(ids) for rule, ids in found_nodes.items()}
+
+
+def cited_rule(text: str) -> str | None:
+    """The rule id a reference names (``feeds.md POL-7``, ``CAT-031``), None when it names none."""
+
+    found = _LOCAL_ID.search(text)
+    return None if found is None else found[1]
+
+
 def section_parts(
     snapshot: GraphSnapshot, fragment_ids: Iterable[str], skip: Collection[Section] = (), *, cited: bool = True
 ) -> list[dict[str, Any]]:

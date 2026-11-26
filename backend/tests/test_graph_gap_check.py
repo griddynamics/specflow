@@ -298,6 +298,32 @@ def test_a_valid_report_keeps_what_holds_and_drops_the_rest() -> None:
     )
 
 
+def test_a_document_rule_id_and_a_node_grounded_in_shown_text_resolve_and_a_broken_long_quote_keeps_a_line() -> None:
+    mini, orders, payments = graph()
+    stock = mini.section(
+        "Stock", "CAT-032 A cancellation releases the allocation.", "Quantity stays.", document="stock.md"
+    )
+    mini.node("REQ::BR::RELEASE", "BusinessRule", "Release", quote="Quantity stays.", fragment=stock)
+    limits = load_gap_rules(ontology=load_ontology()).limits
+    investigated = Investigated(InvestigationResult(), shown_fragment_ids=(orders, payments, stock))
+    view = SiteView.of(mini.snapshot(), site(orders, payments), investigated, limits)
+    broken = "Stock rules:\nCAT-032 A cancellation releases the allocation.\nThe quantity is never changed by it."
+    loose = report(
+        orders,
+        payments,
+        about=("stock.md CAT-032",),
+        impacts=("REQ::BR::HOLD",),
+        witness=(WitnessRef(fragment_id=stock, quote=broken),),
+    )
+
+    checked = validate_report(view, loose)
+
+    kept = checked.report or checked.fallback  # the options amend nodes this report is no longer about
+    assert kept is not None and not {"about_empty", "witness_empty"} & set(checked.failures)
+    assert kept.about == ("REQ::BR::RELEASE",) and "about_by_rule" in checked.warnings
+    assert [ref.quote for ref in kept.witness] == ["CAT-032 A cancellation releases the allocation."]
+
+
 def test_each_defect_fails_its_check() -> None:
     mini, orders, payments = graph()
     view = view_of(mini, orders, payments)

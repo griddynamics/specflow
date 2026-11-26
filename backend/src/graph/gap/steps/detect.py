@@ -530,6 +530,8 @@ def dangling_reference(source: DetectInput, rule: DetectorRule) -> Iterator[Seed
 
 ARTIFACT_LINES: Final = 30
 """At most this many lines of an artifact go into its witness."""
+ARTIFACT_ANCHORS: Final = 6
+"""An artifact that grounds no node is about this many nodes grounded nearest to it."""
 _EXAMPLE: Final = re.compile(r"^(?:worked\s+)?examples?\b(?:\s*\([^)]*\))?\s*[.:]", re.IGNORECASE)
 _TABLE_ROW: Final = re.compile(r"^\s*\|")
 _TABLE_RULE: Final = re.compile(r"^\s*\|[\s:|-]+\|?\s*$")
@@ -587,8 +589,26 @@ def _artifact(source: DetectInput, rule: DetectorRule, lines: Sequence[Line]) ->
         )
         for run in runs
     ]
-    about = {spec_id for line in shown for spec_id in _nodes_on(source.snapshot, line)}
+    about = {spec_id for line in shown for spec_id in _nodes_on(source.snapshot, line)} or set(
+        _nearest_nodes(source.snapshot, shown)
+    )
     return replace(_seed(rule, about, witness), detail=ARTIFACT_DETAILS[rule.rule])
+
+
+def _nearest_nodes(snapshot: GraphSnapshot, lines: Sequence[Line]) -> list[str]:
+    """The ``ARTIFACT_ANCHORS`` nodes grounded nearest to an artifact in its fragments: an example or a diagram often
+    grounds no node itself, and the rules it illustrates stand right before it."""
+
+    fragments = {line.fragment_id for line in lines}
+    start = next((line.line_start for line in lines if line.line_start is not None), None)
+    found: dict[str, int] = {}
+    for node in snapshot.nodes.values():
+        for line in snapshot.lines(node):
+            if line.fragment_id not in fragments:
+                continue
+            distance = abs((line.line_start or 0) - start) if start is not None and line.line_start else 0
+            found[node.spec_id] = min(distance, found.get(node.spec_id, distance))
+    return sorted(found, key=lambda spec_id: (found[spec_id], spec_id))[:ARTIFACT_ANCHORS]
 
 
 def _tables(lines: Sequence[Line]) -> Iterator[list[Line]]:

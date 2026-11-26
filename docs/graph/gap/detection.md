@@ -180,7 +180,8 @@ Worked examples, condition tables and state machines restate rules in another fo
 the rules against them, and a defect in one of them (a value the rules do not give, a combination no row
 covers, a state no rule uses) is found only by doing that check. Their graph nodes hold the rules, not the
 computation. CT-EXAMPLE, MS-TABLE and IN-STATES therefore seed each artifact with its lines as witness (at
-most 30) and a `detail` that says which check to do: recompute each value of an example from the rules it
+most 30), about the nodes grounded on those lines or, when there are none (an example or a diagram rarely grounds
+a node), the six nodes grounded nearest to it in its fragments, and a `detail` that says which check to do: recompute each value of an example from the rules it
 applies, list each combination of a table's conditions and find the row for it, compare a state machine with
 the states and transitions other rules use. Each such seed is a site of its own (it joins no other seed, also
 with places), and a place made only of them is investigated once (no further investigation after a new gap).

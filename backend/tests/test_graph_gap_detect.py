@@ -548,6 +548,20 @@ def test_ct_example_seeds_a_worked_example_with_its_table_and_says_what_to_check
     assert not by(outcome, "MS-TABLE") and not by(outcome, "IN-STATES")
 
 
+def test_an_artifact_that_grounds_no_node_is_about_the_nodes_grounded_nearest_to_it() -> None:
+    graph = MiniGraph()
+    scheduling = graph.section("5 Scheduling", *EXAMPLE)
+    graph.node("REQ::BR::POL_9", "BusinessRule", "Interval", quote=EXAMPLE[0], fragment=scheduling)
+    graph.node("REQ::BR::POL_10", "BusinessRule", "Skip", quote=EXAMPLE[-1], fragment=scheduling)
+    graph.section("6 Other", "OTH-1 Unrelated.")
+    graph.node("REQ::BR::OTHER", "BusinessRule", "Other", quote="OTH-1 Unrelated.")
+
+    outcome, _ = run(graph)
+
+    (seed,) = by(outcome, "CT-EXAMPLE")
+    assert seed.about == ("REQ::BR::POL_10", "REQ::BR::POL_9")
+
+
 def test_ms_table_seeds_condition_tables_but_not_check_lists() -> None:
     graph = MiniGraph()
     graph.section("ENT-4 Filters", "The decision:", "", *FILTER, "", "Every combination matches exactly one row.")
