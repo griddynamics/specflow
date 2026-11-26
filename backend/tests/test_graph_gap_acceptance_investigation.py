@@ -106,9 +106,9 @@ async def test_fr_ginv_01_investigation_go_through_investigator_port_default_ada
     structured = [call for call in world.gateway.calls if call.call_class != "embedding"]
     assert structured and all(gateway_role(call.prompt) is not None for call in structured)
     investigate = world.gateway.calls_of("gap_investigate")
-    assert len(investigate) == result.counts["sites"]["investigated"] == 13
+    assert len(investigate) == result.counts["sites"]["investigated"] == 14
     assert {call.output_type for call in investigate} == {LoopTurn}
-    assert result.cost["gap_investigate"]["calls"] == 13
+    assert result.cost["gap_investigate"]["calls"] == 14
     assert_all_recorded(world.gateway)
 
 
@@ -394,7 +394,7 @@ async def test_fr_ginv_08_investigation_failure_leave_no_partial_gap() -> None:
     assert events == []
     (row,) = [row for row in world.records.sites[PROJECT] if row.site_id == site_id]
     assert row.outcome == "deferred" and row.gap_id is None
-    assert len(world.records.verdicts[PROJECT]) == 12
+    assert len(world.records.verdicts[PROJECT]) == 13
 
 
 async def test_fr_ginv_09_investigator_agents_host_adapter_offer_read_menu() -> None:
@@ -421,7 +421,7 @@ async def test_fr_ginv_09_investigator_agents_host_adapter_offer_read_menu() -> 
     assert found(world.gap_nodes()) == found(loop.gap_nodes()) and len(world.gap_nodes()) == 8
     assert world.records.option_rows[PROJECT].keys() == loop.records.option_rows[PROJECT].keys()
     assert result.counts["sites"] == expected.counts["sites"] and result.counts["rejected"] == 0
-    assert result.cost["gap_investigate"]["calls"] == len(model.calls) == 13
+    assert result.cost["gap_investigate"]["calls"] == len(model.calls) == 14
     assert world.gateway.calls_of("gap_investigate") == []
     assert {call.tools for call in model.calls} == {tuple(tool.name for tool in TOOLS)}
     assert world.records.runs[PROJECT][result.run_id].prompt_versions["gap_investigate"] == PROMPT_VERSION

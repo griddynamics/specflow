@@ -703,6 +703,61 @@ def state_diagrams(source: DetectInput, rule: DetectorRule) -> Iterator[Seed]:
                 yield _artifact(source, rule, table)
 
 
+# Undefined terms (detection.md "Undefined terms")
+
+TERM_LINES: Final = 12
+"""At most this many lines with a candidate term go into the one AM-TERM seed."""
+_TERM: Final = re.compile(r"\bthe ([a-z][a-z-]{2,}) ([a-z][a-z-]{2,})\b")
+_WORD: Final = re.compile(r"[a-z][a-z-]+")
+_CODE: Final = re.compile(r"`[^`]*`")
+_FUNCTION_WORDS: Final = frozenset(
+    "about above after again against all also although among and any are around as at be because been before "
+    "being below beside between beyond both but by can cannot could did does doing done down during each either "
+    "else even ever every few for from had has have having here how however if in into is it its itself just less "
+    "may might more most much must neither never no nor not now of off on once one only onto or other otherwise "
+    "our out over own per same shall should since so some still such than that the their them then there these "
+    "they this those though through thus till to too under unless until upon very via was were what whatever when "
+    "whenever where whether which while who whom whose why will with within without would yet".split()
+)
+_TERM_DETAIL: Final = (
+    "each phrase {terms} uses a word the specification uses nowhere else: decide for each whether it names a thing "
+    "(a role, place, store, state or document) the specification never defines, or defines under another name; "
+    "such a phrase is a gap (which defined thing it means, or what it is). A phrase that is plain wording (a verb, "
+    "an adjective, an ordinary description) is not"
+)
+
+
+def _term_text(line: Line) -> str:
+    return _CODE.sub(" ", line.text.lower())
+
+
+def undefined_terms(source: DetectInput, rule: DetectorRule) -> Iterator[Seed]:
+    """AM-TERM: "the A B" whose last word occurs once in the specification and whose first word occurs elsewhere
+    (a term used once, such as "the fulfilment centre" where the text says "the store warehouse"); one seed over
+    the first ``TERM_LINES`` such lines, whose detail lists the phrases."""
+
+    sections = list(_section_lines(source))
+    counts = Counter(word for lines in sections for line in lines for word in _WORD.findall(_term_text(line)))
+    hits: dict[Line, list[str]] = {}
+    for lines in sections:
+        for line in lines:
+            for first, last in _TERM.findall(_term_text(line)):
+                if {first, last} & _FUNCTION_WORDS or last.endswith("ly"):
+                    continue
+                if counts[last] == 1 and counts[first] > 1:
+                    hits.setdefault(line, []).append(f"the {first} {last}")
+    shown = list(hits)[:TERM_LINES]
+    if not shown:
+        return
+    snapshot = source.snapshot
+    about = {spec_id for line in shown for spec_id in _nodes_on(snapshot, line)}
+    for line in shown:
+        if not _nodes_on(snapshot, line):
+            about.update(_nearest_nodes(snapshot, [line])[:1])
+    terms = ", ".join(f'"{term}"' for line in shown for term in hits[line])
+    yield replace(_seed(rule, about, [line.witness() for line in shown]), detail=_TERM_DETAIL.format(terms=terms))
+
+
 @dataclass(frozen=True)
 class _ReferenceIndex:
     ids: re.Pattern[str] | None
@@ -847,6 +902,7 @@ RULES: Final[Mapping[str, Detector]] = {
     "worked_examples": worked_examples,
     "decision_tables": decision_tables,
     "state_diagrams": state_diagrams,
+    "undefined_terms": undefined_terms,
 }
 """The detector function of each catalogue rule that ships (slice 1)."""
 

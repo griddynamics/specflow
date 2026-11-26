@@ -88,6 +88,7 @@ RULE_PARAMETERS: Final[Mapping[str, frozenset[str]]] = MappingProxyType(
         "worked_examples": frozenset(),
         "decision_tables": frozenset(),
         "state_diagrams": frozenset(),
+        "undefined_terms": frozenset(),
     }
 )
 PARAMETER_KEYS: Final = frozenset().union(*RULE_PARAMETERS.values())
@@ -124,6 +125,7 @@ CATALOGUE: Final[Mapping[str, tuple[str, DetectorFamily, SeedStrength, str]]] = 
         "CT-EXAMPLE": ("contradiction", "text", "strong", "worked_examples"),
         "MS-TABLE": ("missing", "text", "strong", "decision_tables"),
         "IN-STATES": ("inconsistency", "text", "strong", "state_diagrams"),
+        "AM-TERM": ("ambiguous", "text", "strong", "undefined_terms"),
     }
 )
 # The kinds AI may answer (answers.md "Routing"); a rules file may only shrink the list.

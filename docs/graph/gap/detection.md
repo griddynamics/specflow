@@ -150,6 +150,7 @@ measured on the test corpus.
 | CT-EXAMPLE | `contradiction` | strong | `worked_examples`: a paragraph that starts "Example" or "Worked example", with the table right after it ("Artifacts") | The example's lines | 1 |
 | MS-TABLE | `missing` | strong | `decision_tables`: a table in which at least two columns before the last state conditions (comparisons, "otherwise", "not set", "matches", true or false) in at least half of the rows; a state table is IN-STATES's ("Artifacts") | The table | 1 |
 | IN-STATES | `inconsistency` | strong | `state_diagrams`: a fenced `stateDiagram` block, or a table of at least two rows whose first column is headed State or From ("Artifacts") | The diagram or table | 1 |
+| AM-TERM | `ambiguous` | strong | `undefined_terms`: "the A B" whose last word occurs once in the specification and whose first word occurs elsewhere ("Undefined terms") | Up to 12 lines, one seed | 1 |
 | DV-AGENT | any | strong | Not a detector query: a coding agent's report through MCP becomes a seed of its own site ([lifecycle.md](lifecycle.md) "Development gaps") | The agent's quoted lines and spec ids | 5 |
 | DV-PLAN | any | weak | A plan review issue that names a requirement no task can build | Plan artifact | later |
 | AG-FLOW | `missing` | weak | Agent hypothesis: a flow across modules misses a step; the agent must return a re-checked path and quotes | Path and quotes | later |
@@ -187,6 +188,17 @@ the states and transitions other rules use. Each such seed is a site of its own 
 with places), and a place made only of them is investigated once (no further investigation after a new gap).
 A seed's question is the check, not a suspicion: most artifacts are right, and `not_a_gap` says what was
 checked.
+
+## Undefined terms
+
+A term used once and defined nowhere ("the fulfilment centre" in a spec that otherwise says "the store
+warehouse") is term drift: the reader has to guess what it means, and no graph node marks it. AM-TERM finds
+"the A B" where B occurs nowhere else in the specification (outside code spans and tracking sections) and A
+does, skipping function words and words ending in "-ly". Many hits are plain wording ("the entry came from"),
+which a pattern cannot tell from a name, so AM-TERM makes one seed for the whole specification over the first
+12 such lines, with a `detail` that lists the phrases and asks the investigator to keep only those that name a
+thing the specification never defines or defines under another name. The seed is about the nodes on those
+lines (or the node grounded nearest to a line that grounds none) and, like an artifact, is a site of its own.
 
 ## Stated open questions
 

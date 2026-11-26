@@ -586,6 +586,26 @@ def test_in_states_seeds_state_diagrams_and_state_tables_and_skips_tracking_text
     assert not by(outcome, "MS-TABLE")
 
 
+def test_am_term_seeds_one_site_with_every_phrase_whose_word_occurs_once() -> None:
+    graph = MiniGraph()
+    graph.section(
+        "Fulfilment",
+        "ORD-20 The store warehouse holds the stock of the order.",
+        "| 7 | Every warehouse with stock is the fulfilment centre | `fulfilment` |",
+        "The store warehouse holds the order stock for the fulfilment.",
+        "Had the order been cancelled, see `the order zebra`.",
+    )
+    graph.section("Sprint 3", "the store kiosk opens")
+
+    outcome, _ = run(graph, tracking=["Sprint 3"])
+
+    (seed,) = by(outcome, "AM-TERM")
+    (witness,) = seed.witness
+    assert witness.quote is not None and "fulfilment centre" in witness.quote
+    assert '"the fulfilment centre"' in seed.detail and "kiosk" not in seed.detail and "zebra" not in seed.detail
+    assert (seed.kind, seed.strength) == ("ambiguous", "strong")
+
+
 # The driver
 
 

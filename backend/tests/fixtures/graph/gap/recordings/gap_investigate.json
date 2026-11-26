@@ -745,6 +745,31 @@
           "not_spec_reason": null
         }
       }
+    },
+    {
+      "input_hash": "02d12b1efdef84c5e7d6cb8eb455b07e5cc1b42d651fc60a3a7a73682f8125b1",
+      "note": "site SITE::020485DBE856 round 1 (AM-TERM ENT::ORDER,FEAT::REVIEW_QUEUE,MOD::ORDERS_DATABASE,MOD::ORDERS_SERVICE,REQ::FR::PLACE_ORDER,REQ::FR::REVIEW_QUEUE_DECISION)",
+      "answer": {
+        "action": "report",
+        "reads": [],
+        "report": {
+          "verdict": "not_a_gap",
+          "duplicate_of": null,
+          "kind": null,
+          "severity": null,
+          "title": "",
+          "question": "",
+          "why": "Each phrase is plain wording for things the specification defines: the orders waiting for review, the order lifecycle of the status rules and the orders database the service stores orders in.",
+          "about": [],
+          "impacts": [],
+          "witness": [],
+          "options": [],
+          "pointer": null,
+          "ai_answerable": false,
+          "ai_reason": "",
+          "not_spec_reason": null
+        }
+      }
     }
   ]
 }

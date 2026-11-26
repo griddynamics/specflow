@@ -68,6 +68,7 @@ detectors:                      # detection.md "Detector catalogue"; one entry p
   CT-EXAMPLE:   {kind: contradiction, family: text,      strength: strong, rule: worked_examples}
   MS-TABLE:     {kind: missing,       family: text,      strength: strong, rule: decision_tables}
   IN-STATES:    {kind: inconsistency, family: text,      strength: strong, rule: state_diagrams}
+  AM-TERM:      {kind: ambiguous,     family: text,      strength: strong, rule: undefined_terms}
 
 placeholder_markers: [TBD, TODO, TBC, "to be defined", "to be decided", "to be confirmed", "???"]
 vague_terms: [fast, quick, quickly, promptly, soon, shortly, briefly, short-lived, long-lived, simple, easy, user-friendly, intuitive, secure, robust, scalable, flexible, efficient, modern, seamless, appropriate, adequate, reasonable, reasonably, sufficient, sufficiently, as soon as possible, in a timely manner, etc]

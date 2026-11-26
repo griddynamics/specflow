@@ -230,6 +230,8 @@ SEED_FINDINGS: Final[Mapping[str, str]] = {
     "MS-TABLE": "A condition table: check that its rows cover every case (the detail says how).",
     "IN-STATES": "A state machine: check it against the states and transitions other rules use (the detail says "
     "how).",
+    "AM-TERM": "Phrases that use a word found nowhere else in the specification: check whether each names an undefined "
+    "thing (the detail lists them).",
 }
 """What each detector's seed means, in one sentence shown with the seed (a detector code with no entry shows none)."""
 
