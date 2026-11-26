@@ -94,6 +94,7 @@ from graph.gap import (
     LoopInvestigator,
     NoiseReport,
     ensure_gap_schema,
+    gap_llm_config,
     load_gap_rules,
     open_gap_run_store,
     run_gap,
@@ -720,7 +721,7 @@ class GapRunner:
         changes = await self._changes(project_id, build_id)
         facts = await self._facts(project_id, build_id)
         records, amendments = self._deps.ports(self._transaction)
-        gateway = self._deps.gateway_factory(self._llm)
+        gateway = self._deps.gateway_factory(gap_llm_config(self._llm, self._gap))
         investigator = (self._deps.investigator or investigator_for(self._gap.investigator))(gateway)
         try:
             context = GapContext(

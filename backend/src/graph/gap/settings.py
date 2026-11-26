@@ -21,6 +21,7 @@ from pydantic import (
     model_validator,
 )
 
+from graph.core.config import CALL_CLASSES, LLMConfig
 from graph.core.errors import ConfigurationError
 from graph.gap.errors import INVALID_GAP_SETTINGS
 from graph.gap.names import InvestigatorName
@@ -35,6 +36,7 @@ ENV_AI_ANSWERS: Final = "GAP_AI_ANSWERS"
 ENV_RULES_PATH: Final = "GAP_RULES_PATH"
 ENV_KEEP_TRANSCRIPTS: Final = "GAP_KEEP_TRANSCRIPTS"
 ENV_INVESTIGATE_CONCURRENCY: Final = "GAP_INVESTIGATE_CONCURRENCY"
+ENV_CALL_TIMEOUT_SECONDS: Final = "GAP_CALL_TIMEOUT_SECONDS"
 ENV_NAMES: Final = (
     ENV_ENABLED,
     ENV_AUTO_RUN_AFTER_BUILD,
@@ -43,6 +45,7 @@ ENV_NAMES: Final = (
     ENV_RULES_PATH,
     ENV_KEEP_TRANSCRIPTS,
     ENV_INVESTIGATE_CONCURRENCY,
+    ENV_CALL_TIMEOUT_SECONDS,
 )
 _TRUE: Final = frozenset({"1", "true", "yes", "on"})
 _FALSE: Final = frozenset({"0", "false", "no", "off"})
@@ -92,7 +95,9 @@ class GapSettings(BaseModel):
     ``limits`` overrides single limits of the rules file by name; ``ignore_cache`` makes a ``full`` run investigate
     every site again (investigation.md "Verdict cache"); ``reconcile`` holds the thresholds of reconcile
     (reconcile.md). ``investigate_concurrency`` is how many sites are investigated at once (their checks and writes
-    stay in site order); ``keep_transcripts`` keeps each site's conversation on its run artifact, for evaluation.
+    stay in site order); ``keep_transcripts`` keeps each site's conversation on its run artifact, for evaluation;
+    ``call_timeout_s`` caps the timeout of one HTTP attempt of a gap run's chat calls (``gap_llm_config``): a hung
+    attempt is retried sooner instead of waiting out the build's longer budget.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -106,6 +111,7 @@ class GapSettings(BaseModel):
     ignore_cache: bool = False
     investigate_concurrency: int = Field(default=8, ge=1, le=32)
     keep_transcripts: bool = False
+    call_timeout_s: float = Field(default=90.0, gt=0, le=600)
     reconcile: ReconcileSettings = Field(default_factory=ReconcileSettings)
 
     @field_validator("limits")
@@ -149,6 +155,9 @@ def gap_settings_from_env(variables: Mapping[str, str]) -> GapSettings:
     concurrency = _raw(variables, ENV_INVESTIGATE_CONCURRENCY)
     if concurrency is not None:
         values["investigate_concurrency"] = concurrency
+    timeout = _raw(variables, ENV_CALL_TIMEOUT_SECONDS)
+    if timeout is not None:
+        values["call_timeout_s"] = timeout
     rules_path = _raw(variables, ENV_RULES_PATH)
     if rules_path is not None:
         values["rules_path"] = Path(rules_path)
@@ -156,7 +165,7 @@ def gap_settings_from_env(variables: Mapping[str, str]) -> GapSettings:
         return GapSettings.model_validate(values)
     except ValidationError as error:
         field = str(error.errors()[0]["loc"][0])
-        variable = f"GAP_{field.upper()}"
+        variable = ENV_CALL_TIMEOUT_SECONDS if field == "call_timeout_s" else f"GAP_{field.upper()}"
         raise ConfigurationError(INVALID_GAP_SETTINGS, variable=variable) from error
 
 
@@ -172,3 +181,18 @@ def _boolean(name: str, raw: str) -> bool:
     if lowered in _FALSE:
         return False
     raise ConfigurationError(INVALID_GAP_SETTINGS, variable=name)
+
+
+def gap_llm_config(llm: LLMConfig, settings: GapSettings) -> LLMConfig:
+    """``llm`` for a gap run: the per-attempt timeout of every chat call class capped at ``settings.call_timeout_s``
+    (attempts unchanged; embeddings keep their budget)."""
+
+    budgets = {
+        call_class: (
+            budget
+            if call_class == "embedding" or budget.timeout_s <= settings.call_timeout_s
+            else budget.model_copy(update={"timeout_s": settings.call_timeout_s})
+        )
+        for call_class, budget in ((name, llm.budget(name)) for name in CALL_CLASSES)
+    }
+    return llm.model_copy(update={"budgets": budgets})

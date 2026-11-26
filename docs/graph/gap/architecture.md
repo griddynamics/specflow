@@ -151,6 +151,7 @@ The plan's `FindingsReads` port is filled by `GapService`.
 | `GAP_AI_ANSWERS` | `true` | Allows the `ai` route; when off, every gap is asked |
 | `GAP_RULES_PATH` | empty | A project-wide rules file replacing the shipped one |
 | `GAP_INVESTIGATE_CONCURRENCY` | `8` | Sites investigated at once (1–32); check, route and record stay in site order |
+| `GAP_CALL_TIMEOUT_SECONDS` | `90` | Caps the per-attempt timeout of a gap run's chat calls (`gap_llm_config`); attempts unchanged |
 | `GAP_KEEP_TRANSCRIPTS` | `false` | Keeps each site's conversation on its run artifact, for evaluation |
 | Gateway roles `gap_relevance`, `gap_investigate`, `gap_judge`, `gap_edits` | the gateway defaults | Model, token limits and timeouts per role |
 

@@ -120,7 +120,7 @@ from graph.gap.run import RUN_STEPS, estimate_gap, run_gap
 from graph.gap.run_store import FileGapRunStore, GapRunRecord, GapRunStore, MemoryGapRunStore, open_gap_run_store
 from graph.gap.schema import ensure_gap_schema
 from graph.gap.service import GapService
-from graph.gap.settings import GapLimits, GapSettings, gap_settings_from_env
+from graph.gap.settings import GapLimits, GapSettings, gap_llm_config, gap_settings_from_env
 from graph.gap.steps.investigate import LoopInvestigator
 from graph.gap.steps.reads import GraphSiteReads
 
@@ -230,6 +230,7 @@ __all__ = [
     "ensure_gap_schema",
     "estimate_gap",
     "gap_id",
+    "gap_llm_config",
     "gap_settings_from_env",
     "gap_signature",
     "load_gap_rules",

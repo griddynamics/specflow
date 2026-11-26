@@ -72,6 +72,7 @@ Services: **api** (HTTP API), **worker-parse** and **worker-agents** (Temporal w
 | `GAP_AI_ANSWERS` | `true` | api | Allows AI answers to gaps; when off, every gap is asked. |
 | `GAP_RULES_PATH` | empty | api | A rules file that replaces the shipped gap rules. |
 | `GAP_INVESTIGATE_CONCURRENCY` | `8` | api | How many gap sites are investigated at once (1–32); their checks and writes stay in site order. |
+| `GAP_CALL_TIMEOUT_SECONDS` | `90` | api | Caps the timeout of one attempt of a gap run's chat calls, so a hung call is retried sooner. |
 | `GAP_KEEP_TRANSCRIPTS` | `false` | api | Keeps each investigated site's model conversation on the gap run's artifacts, for evaluation. |
 | `SLACK_WORKFLOW_WEBHOOK_URL` | unset | api | Secret. A Slack webhook: the webhook trigger of a Workflow Builder workflow (`https://hooks.slack.com/triggers/...`, paid Slack plans) gets the variables `project`, `new_questions`, `blockers`, `majors` and `url`; an app's incoming webhook (`https://hooks.slack.com/services/...`, any plan) gets the same as one ready message. When set, each gap run of a listed project that asks people new questions sends it the project name, the counts and the link to the Gaps screen, never gap text; the workflow posts them to its channel ([Slack design](slack/gap-answering.md#before-the-app-is-approved)). A failed send is logged as `api.gap.notice_failed` and never fails the run. Unset = no notice. |
 | `SLACK_WORKFLOW_PROJECTS` | unset | api | Required with `SLACK_WORKFLOW_WEBHOOK_URL`: comma-separated ids of the projects the notice announces. |
