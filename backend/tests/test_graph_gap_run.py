@@ -849,3 +849,5 @@ def test_a_place_goes_on_after_a_new_gap_and_a_phrase_list_also_after_a_duplicat
     assert _goes_on({"outcome": "gap"}, bound=False) and not _goes_on({"outcome": "gap", "new": False}, bound=False)
     assert not _goes_on({"outcome": "duplicate"}, bound=False) and _goes_on({"outcome": "duplicate"}, bound=True)
     assert not _goes_on({"outcome": "not_a_gap"}, bound=True)
+    off = {"outcome": "not_a_gap", "rejected": ["term_not_named"]}
+    assert _goes_on(off, bound=True) and not _goes_on(off, bound=False)

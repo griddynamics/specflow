@@ -150,14 +150,18 @@ RUN_ID_PREFIX: Final = "gaprun-"
 
 
 Payload = dict[str, Any]
+OFF_PHRASE: Final = frozenset({"witness_off_seed", "term_not_named"})
+"""Check failures of a ``line_bound`` site's report that was about something else: the next round may hit a phrase."""
 
 
 def _goes_on(checked: Payload, *, bound: bool) -> bool:
     """Whether an investigation's check outcome sends its place round again: a new gap, or for a ``line_bound``
-    site also a duplicate."""
+    site also a duplicate or a gap dropped for not being about a listed phrase (``OFF_PHRASE``)."""
 
     if checked.get("outcome") == "duplicate":
         return bound
+    if bound and set(checked.get("rejected") or ()) & OFF_PHRASE:
+        return True
     return checked.get("outcome") == "gap" and bool(checked.get("new", True))
 
 
