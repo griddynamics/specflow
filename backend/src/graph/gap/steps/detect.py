@@ -722,8 +722,10 @@ _FUNCTION_WORDS: Final = frozenset(
 _TERM_DETAIL: Final = (
     "each phrase {terms} uses a word the specification uses nowhere else: decide for each whether it names a thing "
     "(a role, place, store, state or document) the specification never defines, or defines under another name; "
-    "such a phrase is a gap (which defined thing it means, or what it is). A phrase that is plain wording (a verb, "
-    "an adjective, an ordinary description) is not"
+    "such a phrase is a gap (which defined thing it means, or what it is), witnessed by its line. A phrase that is "
+    "plain wording (a verb, an adjective, an ordinary description) is not. Report only about these phrases: any "
+    "other problem of the sections shown belongs to another site, and when no phrase is a gap the verdict is "
+    "not_a_gap"
 )
 
 
@@ -734,7 +736,7 @@ def _term_text(line: Line) -> str:
 def undefined_terms(source: DetectInput, rule: DetectorRule) -> Iterator[Seed]:
     """AM-TERM: "the A B" whose last word occurs once in the specification and whose first word occurs elsewhere
     (a term used once, such as "the fulfilment centre" where the text says "the store warehouse"); one seed over
-    the first ``TERM_LINES`` such lines, whose detail lists the phrases."""
+    the first ``TERM_LINES`` such lines, whose detail lists the phrases, about the nodes on those lines."""
 
     sections = list(_section_lines(source))
     counts = Counter(word for lines in sections for line in lines for word in _WORD.findall(_term_text(line)))
@@ -749,11 +751,7 @@ def undefined_terms(source: DetectInput, rule: DetectorRule) -> Iterator[Seed]:
     shown = list(hits)[:TERM_LINES]
     if not shown:
         return
-    snapshot = source.snapshot
-    about = {spec_id for line in shown for spec_id in _nodes_on(snapshot, line)}
-    for line in shown:
-        if not _nodes_on(snapshot, line):
-            about.update(_nearest_nodes(snapshot, [line])[:1])
+    about = {spec_id for line in shown for spec_id in _nodes_on(source.snapshot, line)}
     terms = ", ".join(f'"{term}"' for line in shown for term in hits[line])
     yield replace(_seed(rule, about, [line.witness() for line in shown]), detail=_TERM_DETAIL.format(terms=terms))
 

@@ -339,6 +339,32 @@ def _ids(view: SiteView, ids: Sequence[str], limit: int, name: str, warnings: li
     return tuple(kept)
 
 
+LINE_BOUND: Final = frozenset({"AM-TERM"})
+"""Detectors whose site lists the lines to check (``detail``): a gap of a site made only of them witnesses one."""
+
+
+def on_seed_lines(site: Site, witness: Sequence[WitnessRef]) -> bool:
+    """Whether a report may stand on ``witness``: always, unless every seed of the site is ``LINE_BOUND``; then a
+    witness quote shares a line with a seed's witness (a site that lists phrases reports one of them, not another
+    problem of the sections it shows)."""
+
+    if not site.seeds or any(seed.detector not in LINE_BOUND for seed in site.seeds):
+        return True
+    lines = {
+        (item.fragment_id, normalise_quote(item.quote))
+        for seed in site.seeds
+        for item in seed.witness
+        if item.fragment_id and item.quote
+    }
+    for ref in witness:
+        quote = normalise_quote(ref.quote or "")
+        if quote and any(
+            fragment == ref.fragment_id and (quote in line or line in quote) for fragment, line in lines
+        ):
+            return True
+    return False
+
+
 def focus_of(report: GapReport) -> str:
     """The words a long quote is fitted around: the gap's title, question and why."""
 
@@ -531,6 +557,8 @@ def validate_report(view: SiteView, report: GapReport) -> Validation:
     witness = _witness(view, report, warnings)
     if not witness and not note:
         return Validation(None, warnings, ["witness_empty"])
+    if not note and not on_seed_lines(view.site, witness):
+        return Validation(None, warnings, ["witness_off_seed"])
     texts = {
         "title": fit(report.title, TITLE_CHARS),
         "question": fit(report.question, QUESTION_CHARS),

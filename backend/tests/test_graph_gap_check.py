@@ -324,6 +324,29 @@ def test_a_document_rule_id_and_a_node_grounded_in_shown_text_resolve_and_a_brok
     assert [ref.quote for ref in kept.witness] == ["CAT-032 A cancellation releases the allocation."]
 
 
+def test_a_site_that_lists_lines_keeps_only_a_report_witnessed_by_one_of_them() -> None:
+    mini, orders, payments = graph()
+    term = Seed(
+        detector="AM-TERM",
+        kind="ambiguous",
+        family="text",
+        strength="strong",
+        about=("REQ::BR::HOLD",),
+        witness=(Witness(fragment_id=payments, quote=OTHER),),
+    )
+    lined = Site("SITE::2", (term,), term.about, (), "hash-2", 1.0, 0)
+    limits = load_gap_rules(ontology=load_ontology()).limits
+    investigated = Investigated(InvestigationResult(), shown_fragment_ids=(orders, payments))
+    view = SiteView.of(mini.snapshot(), lined, investigated, limits)
+    elsewhere = report(orders, payments, witness=(WitnessRef(fragment_id=orders, quote=LINE),))
+    half = WitnessRef(fragment_id=payments, quote=OTHER[: len(OTHER) // 2])
+    on_line = report(orders, payments, witness=(half,))
+
+    assert validate_report(view, elsewhere).failures == ["witness_off_seed"]
+    assert "witness_off_seed" not in validate_report(view, on_line).failures
+    assert validate_report(view_of(mini, orders, payments), elsewhere).failures == []
+
+
 def test_each_defect_fails_its_check() -> None:
     mini, orders, payments = graph()
     view = view_of(mini, orders, payments)

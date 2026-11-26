@@ -198,7 +198,9 @@ does, skipping function words and words ending in "-ly". Many hits are plain wor
 which a pattern cannot tell from a name, so AM-TERM makes one seed for the whole specification over the first
 12 such lines, with a `detail` that lists the phrases and asks the investigator to keep only those that name a
 thing the specification never defines or defines under another name. The seed is about the nodes on those
-lines (or the node grounded nearest to a line that grounds none) and, like an artifact, is a site of its own.
+lines and, like an artifact, is a site of its own. Its detail says that any other problem of the sections
+shown belongs to another site, and the check rejects a gap from it whose witness is on none of the listed lines
+(`witness_off_seed`, investigation.md).
 
 ## Stated open questions
 
