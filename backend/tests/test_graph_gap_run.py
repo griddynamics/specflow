@@ -32,7 +32,7 @@ from graph.gap.models import BuildFacts, GapChangeReport, InvestigationResult, S
 from graph.gap.ports import SiteReads
 from graph.gap.prompts import INVESTIGATE_PROMPT
 from graph.gap.rules import load_gap_rules
-from graph.gap.run import SITE_ARTIFACT, new_run_id, prompt_versions, relevance_from, seed_from, seed_payload
+from graph.gap.run import SITE_ARTIFACT, _goes_on, new_run_id, prompt_versions, relevance_from, seed_from, seed_payload
 from graph.gap.run_store import GapRunRecord
 from graph.gap.settings import GapSettings
 
@@ -843,3 +843,9 @@ async def test_a_note_and_a_rejected_report_are_stored_once_when_their_sites_are
     assert result.counts["notes"] == len(world.records.notes[PROJECT]) == 1
     rejected = [event for event in world.records.event_rows[PROJECT] if event.event == "report_rejected"]
     assert result.counts["rejected"] == len(rejected) == 1 and len(world.investigator.sites) == 2
+
+
+def test_a_place_goes_on_after_a_new_gap_and_a_phrase_list_also_after_a_duplicate() -> None:
+    assert _goes_on({"outcome": "gap"}, bound=False) and not _goes_on({"outcome": "gap", "new": False}, bound=False)
+    assert not _goes_on({"outcome": "duplicate"}, bound=False) and _goes_on({"outcome": "duplicate"}, bound=True)
+    assert not _goes_on({"outcome": "not_a_gap"}, bound=True)

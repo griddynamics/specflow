@@ -148,7 +148,17 @@ UNCERTAIN: Final = "obligation"
 """The last signal of a section the rules could not decide (``classify_sections``)."""
 RUN_ID_PREFIX: Final = "gaprun-"
 
+
 Payload = dict[str, Any]
+
+
+def _goes_on(checked: Payload, *, bound: bool) -> bool:
+    """Whether an investigation's check outcome sends its place round again: a new gap, or for a ``line_bound``
+    site also a duplicate."""
+
+    if checked.get("outcome") == "duplicate":
+        return bound
+    return checked.get("outcome") == "gap" and bool(checked.get("new", True))
 
 
 def _now() -> datetime:
@@ -603,7 +613,8 @@ class _Run:
         if focused(site.seeds) and not line_bound(site.seeds):
             return None
         checked = payload.get("checked")
-        if not checked or checked.get("outcome") != "gap" or not checked.get("new", True):
+        bound = line_bound(site.seeds)
+        if not checked or not _goes_on(checked, bound=bound):
             return None
         root = site.site_id.split(CONTINUATION_MARK, 1)[0]
         number = site.continuation + 1

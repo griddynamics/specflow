@@ -362,12 +362,12 @@ def on_seed_lines(site: Site, witness: Sequence[WitnessRef]) -> bool:
 
 
 def names_a_term(site: Site, report: GapReport) -> bool:
-    """Whether a report of a ``line_bound`` site names one of its listed words in its title, question or why (on
-    the line of a phrase is not enough: the line may hold another problem)."""
+    """Whether a report of a ``line_bound`` site names one of its listed words in its title or question (on the line
+    of a phrase is not enough: the line may hold another problem, and its why may quote the phrase in passing)."""
 
     if not line_bound(site.seeds):
         return True
-    text = " ".join((report.title, report.question, report.why)).lower()
+    text = " ".join((report.title, report.question)).lower()
     return any(re.search(rf"\b{re.escape(word)}\b", text) for word in listed_terms(site.seeds))
 
 
