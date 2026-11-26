@@ -146,6 +146,8 @@ class SiteReads(Protocol):
 
     async def find_fragments(self, words: str) -> ReadResult: ...
 
+    async def section(self, ident: str) -> ReadResult: ...
+
 
 @runtime_checkable
 class Investigator(Protocol):

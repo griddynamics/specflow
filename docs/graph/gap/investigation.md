@@ -81,7 +81,7 @@ returns the same report, which the site's check checks the same way (FR-GINV-09)
 | Part | As built |
 |---|---|
 | Where it runs | In the process of the gap run (`Runner.run`, which outside a Temporal workflow uses the SDK's own runner), not as a Temporal workflow: its tools are the site's `SiteReads`, which remember the ids they showed for "No new ids" |
-| Tools | `node(spec_id)`, `evidence(spec_id)`, `neighbours(spec_id, relations)`, `trace(spec_id, direction, depth)`, `paths(spec_id, target)`, `similar(subject, limit)`, `find_nodes(words, labels)`, `find_fragments(words)`, `report(report)`. Every id the tools read with comes from the run context (the site's `SiteReads`, bound to the project): no tool parameter carries a project id, a query or a key. A tool that raises (anything but the empty results reads return) raises out of the run, so no error text reaches the model, and the site is deferred |
+| Tools | `node(spec_id)`, `evidence(spec_id)`, `neighbours(spec_id, relations)`, `trace(spec_id, direction, depth)`, `paths(spec_id, target)`, `similar(subject, limit)`, `find_nodes(words, labels)`, `find_fragments(words)`, `section(spec_id)`, `report(report)`. Every id the tools read with comes from the run context (the site's `SiteReads`, bound to the project): no tool parameter carries a project id, a query or a key. A tool that raises (anything but the empty results reads return) raises out of the run, so no error text reaches the model, and the site is deferred |
 | Budget | A turn is a round and a tool call a read: at most `reads_per_round` reads a turn (more, and reads after turn `rounds`, answer an empty result with `read_limit`); after turn `rounds` the tool choice becomes `report` (before it any tool is required), so a site costs at most `rounds + 1` calls; the last read results carry the note to report now |
 | Context | When the input would exceed `context_tokens`, the oldest read results are replaced by one-line summaries (read name, argument names, item count), as in the loop |
 | Messages | The first message is the loop's pack message; each tool result is a JSON head (read, item count, reason) and the items in one untrusted data block. The instructions are the investigate prompt with its JSON turn format replaced by the tools, plus the untrusted-data rule |
@@ -119,15 +119,16 @@ read the store refuses while the pack is built leaves its part empty.
 |---|---|---|---|
 | `node` | spec id | `GraphReader.node` | Label, name, attributes, owner |
 | `evidence` | spec id | `GraphReader.evidence` | Source lines with context |
-| `neighbours` | spec id, optional relation names | `GraphReader.neighbours` | Adjacent nodes with relations |
+| `neighbours` | spec id, optional relation names (any case; a name the graph does not know is ignored, and none left reads every relation) | `GraphReader.neighbours` | Adjacent nodes with relations |
 | `trace` | spec id, direction, depth (at most 3) | `GraphReader.trace` | The directed impact walk |
 | `paths` | two spec ids | `GraphReader.paths` | Whether and how the two are connected (at most 4 hops) |
 | `similar` | spec id or text, limit (at most 10) | `GraphReader.similar` | Near statements that may conflict |
-| `find_nodes` | words, optional labels | `GraphReader.find_nodes` | Nodes whose name or text match |
+| `find_nodes` | words, optional labels (labels alone list the nodes of those labels) | `GraphReader.find_nodes`, `GraphReader.nodes` | Nodes whose name or text match, or the nodes of the labels |
 | `find_fragments` | words | `GraphReader.find_fragments` | Fragments whose text matches, with line ranges |
+| `section` | a fragment id, or a spec id (the fragments of its evidence) | `GraphReader.fragments`, `GraphReader.evidence` | The whole section text with its line numbers and heading |
 | `report` | the report | none | Ends the investigation |
 
-Every read result is truncated to 2,000 tokens (whole items, in order). A read naming an id that does not resolve
+Every read result is truncated to 2,000 tokens (whole items, in order; a first item alone over the budget is kept with its longest text cut). A read naming an id that does not resolve
 returns an empty result with the reason (`unknown_id`), a read the store refuses returns an empty result with the
 error code, never an error to the model. `similar` with a text that names no node searches it as words
 (`find_nodes`). Reads never write. The menu (`GraphSiteReads`) is built per site, bound to the run's project.

@@ -30,6 +30,7 @@ SIMILAR_MAX: Final = 10
 PATH_MAX_HOPS: Final = 4
 SEARCH_LIMIT: Final = 10
 UNKNOWN_ID: Final = "unknown_id"
+UNKNOWN_RELATION: Final = "unknown_relation"
 EMPTY_ARGUMENT: Final = "empty_argument"
 READ_NAMES: Final = (
     "node",
@@ -40,6 +41,7 @@ READ_NAMES: Final = (
     "similar",
     "find_nodes",
     "find_fragments",
+    "section",
 )
 _ID_KEYS: Final = frozenset({"spec_id", "source", "target", "parent", "like"})
 
@@ -53,17 +55,38 @@ def _plain(value: Any) -> Any:
 def cut_items(
     items: Iterable[Mapping[str, Any]], budget: int = READ_TOKENS
 ) -> tuple[tuple[Mapping[str, Any], ...], bool]:
-    """The items that fit in ``budget`` tokens (as compact JSON), in order, and whether any was left out."""
+    """The items that fit in ``budget`` tokens (as compact JSON), in order, and whether any was left out. A first item
+    alone over the budget is kept with its longest text cut to fit, so a read never comes back empty for size."""
 
     kept: list[Mapping[str, Any]] = []
     used = 0
     for item in items:
-        cost = estimate_tokens(json.dumps(item, ensure_ascii=False, separators=(",", ":"), default=str))
+        cost = _cost(item)
         if used + cost > budget:
+            if not kept:
+                kept.append(_shortened(item, budget))
             return tuple(kept), True
         kept.append(item)
         used += cost
     return tuple(kept), False
+
+
+def _cost(item: Mapping[str, Any]) -> int:
+    return estimate_tokens(json.dumps(item, ensure_ascii=False, separators=(",", ":"), default=str))
+
+
+def _shortened(item: Mapping[str, Any], budget: int) -> Mapping[str, Any]:
+    """``item`` with its longest string value cut (at a line end where possible) until it fits ``budget``."""
+
+    texts = [(key, value) for key, value in item.items() if isinstance(value, str)]
+    if not texts:
+        return item
+    key, text = max(texts, key=lambda pair: len(pair[1]))
+    over = _cost(item) - budget
+    keep = max(0, len(text) - over * 4 - 16)
+    cut = text[:keep]
+    line_end = cut.rfind("\n")
+    return {**item, key: (cut[:line_end] if line_end > keep // 2 else cut) + " …"}
 
 
 def _collect(value: Any, spec_ids: set[str], fragment_ids: set[str]) -> None:
@@ -120,10 +143,23 @@ class GraphSiteReads:
         return await self._read("evidence", lambda: self._reader.evidence(self._project_id, spec_id, context_lines=2))
 
     async def neighbours(self, spec_id: str, relations: Sequence[str] = ()) -> ReadResult:
+        """The node's domain edges, of ``relations`` (any case) when given; a relation name the graph does not know
+        reads every relation instead of failing the read."""
+
+        names = [name.strip().upper() for name in relations if name.strip()]
+        known = getattr(self._reader, "domain_relations", None)
+        if known is not None:
+            names = [name for name in names if name in known]
+
         async def call() -> Any:
             if await self._reader.node(self._project_id, spec_id) is None:
                 return None
-            return await self._reader.neighbours(self._project_id, spec_id, list(relations) or None)
+            try:
+                return await self._reader.neighbours(self._project_id, spec_id, names or None)
+            except GraphError as error:
+                if error.code != UNKNOWN_RELATION:
+                    raise
+                return await self._reader.neighbours(self._project_id, spec_id, None)
 
         return await self._read("neighbours", call)
 
@@ -156,12 +192,41 @@ class GraphSiteReads:
         return await self._read("similar", call)
 
     async def find_nodes(self, words: str, labels: Sequence[str] = ()) -> ReadResult:
+        """Nodes matching the words (of ``labels`` when given); with labels and no words, the nodes of those labels
+        by name."""
+
         if not words.strip():
-            return ReadResult(read="find_nodes", reason=EMPTY_ARGUMENT)
+            if not labels:
+                return ReadResult(read="find_nodes", reason=EMPTY_ARGUMENT)
+
+            async def listed() -> Any:
+                found = await self._reader.nodes(self._project_id, list(labels))
+                return [{"spec_id": node.spec_id, "label": node.label, "name": node.name} for node in found]
+
+            return await self._read("find_nodes", listed)
         return await self._read(
             "find_nodes",
             lambda: self._reader.find_nodes(self._project_id, words, list(labels) or None, limit=SEARCH_LIMIT),
         )
+
+    async def section(self, ident: str) -> ReadResult:
+        """The whole text of a section, with its line numbers: the fragment ``ident`` names, or the fragments that
+        hold the evidence of the spec node ``ident`` names."""
+
+        if not ident.strip():
+            return ReadResult(read="section", reason=EMPTY_ARGUMENT)
+
+        async def call() -> Any:
+            fragments = {item.fragment_id: item for item in await self._reader.fragments(self._project_id)}
+            wanted = [ident] if ident in fragments else []
+            if not wanted:
+                evidence = await self._reader.evidence(self._project_id, ident, context_lines=0)
+                if evidence is None:
+                    return None
+                wanted = list(dict.fromkeys(item.fragment_id for item in evidence if item.fragment_id in fragments))
+            return [section_item(fragments[fragment_id]) for fragment_id in wanted] or None
+
+        return await self._read("section", call)
 
     async def find_fragments(self, words: str) -> ReadResult:
         if not words.strip():
@@ -169,3 +234,19 @@ class GraphSiteReads:
         return await self._read(
             "find_fragments", lambda: self._reader.find_fragments(self._project_id, words, limit=SEARCH_LIMIT)
         )
+
+
+def section_item(fragment: Any) -> dict[str, Any]:
+    """A fragment as a read item: its id, heading and text with each line's number."""
+
+    start = fragment.line_start
+    lines = fragment.text.splitlines()
+    numbered = "\n".join(
+        f"{start + offset if start is not None else '-'}: {line}" for offset, line in enumerate(lines)
+    )
+    heading = fragment.heading_path
+    return {
+        "fragment_id": fragment.fragment_id,
+        "heading": " > ".join(heading) if isinstance(heading, tuple | list) else (heading or ""),
+        "text": numbered,
+    }

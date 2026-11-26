@@ -137,8 +137,11 @@ def postgres_ports(transaction: Transaction) -> tuple[PostgresGapRecords, Postgr
     return PostgresGapRecords(transaction), PostgresAmendments(transaction)
 
 
-def graph_reader(store: GraphStore, ontology: Ontology) -> GraphReader:
-    return GraphReader(as_executor(store), ontology)
+def graph_reader(store: GraphStore, ontology: Ontology, gateway: Any = None) -> GraphReader:
+    """The graph reader of a gap run; with the run's ``gateway`` its ``similar`` read compares stored vectors and its
+    searches add the vector list (without one both read the text only)."""
+
+    return GraphReader(as_executor(store), ontology, gateway)
 
 
 def plan_view(store: GraphStore, ontology: Ontology) -> PlanReaderView:
@@ -727,7 +730,11 @@ class GapRunner:
             context = GapContext(
                 project_id=project_id,
                 executor=self._deps.executor(self._store),
-                reader=self._deps.reader(self._store, ontology),
+                reader=(
+                    graph_reader(self._store, ontology, gateway)
+                    if self._deps.reader is graph_reader
+                    else self._deps.reader(self._store, ontology)
+                ),
                 gateway=gateway,
                 ontology=ontology,
                 rules=rules,

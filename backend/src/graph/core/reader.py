@@ -314,6 +314,12 @@ class GraphReader:
         self._scope_params: dict[str, dict[str, int]] = {}
         self._scope_queries = self._scope_paths()
 
+    @property
+    def domain_relations(self) -> tuple[str, ...]:
+        """The relation names domain reads accept (the build's relations), sorted."""
+
+        return self._domain_relations
+
     async def node(self, project_id: str, spec_id: str) -> GraphNode | None:
         """The spec node with this ``spec_id`` or alias, else None."""
 

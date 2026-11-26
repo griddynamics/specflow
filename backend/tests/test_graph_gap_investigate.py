@@ -141,6 +141,32 @@ async def test_a_refused_read_is_an_empty_result_with_the_code_and_results_are_c
     assert cut_items([{"a": 1}]) == (({"a": 1},), False)
 
 
+async def test_reads_forgive_relation_names_list_nodes_by_label_and_show_whole_sections() -> None:
+    graph, fragment = mini()
+    reads = GraphSiteReads(graph.reader(), PROJECT)
+
+    lower = await reads.neighbours("REQ::BR::REVIEW", ["part_of"])
+    unknown = await reads.neighbours("REQ::BR::REVIEW", ["affects", "contradicts"])
+    listed = await reads.find_nodes("", ["Module"])
+    section = await reads.section("REQ::BR::REVIEW")
+    by_fragment = await reads.section(fragment)
+
+    assert [item["relation"] for item in lower.items] == ["PART_OF"] and unknown.items == lower.items
+    assert listed.items == ({"spec_id": "MOD::ORDERS", "label": "Module", "name": "Orders service"},)
+    assert section.items == by_fragment.items and section.items[0]["fragment_id"] == fragment
+    text = section.items[0]["text"]
+    assert "Before the rule." in text and f": {LINE}" in text and "After the rule." in text
+    assert (await reads.section("REQ::NONE")).reason == UNKNOWN_ID
+    assert (await run_read(reads, WireRead(read="find_nodes", labels=["Module"]))).items == listed.items
+
+
+def test_a_single_item_over_the_read_budget_is_cut_not_dropped() -> None:
+    items, cut = cut_items([{"fragment_id": "F", "text": "line\n" * 4000}], budget=500)
+
+    assert cut and len(items) == 1 and items[0]["fragment_id"] == "F"
+    assert items[0]["text"].endswith(" …") and len(items[0]["text"]) < 2100
+
+
 async def test_run_read_maps_each_request_and_reports_missing_arguments() -> None:
     graph, _ = mini()
     reads = GraphSiteReads(graph.reader(), PROJECT)
@@ -159,7 +185,7 @@ async def test_run_read_maps_each_request_and_reports_missing_arguments() -> Non
 
     assert [result.read for result in results] == [request.read for request in requests]
     assert all(result.reason != "missing_argument" for result in results)
-    for bare in ("node", "evidence", "neighbours", "trace", "paths", "similar", "find_nodes", "find_fragments"):
+    for bare in ("node", "evidence", "neighbours", "trace", "paths", "similar", "find_nodes", "find_fragments", "section"):
         assert (await run_read(reads, WireRead(read=bare))).reason == "missing_argument"
     message = reads_message(1, requests[:2], results[:2])
     assert UNTRUSTED_OPEN in message and json.loads(message.split("\n\n")[1])["round"] == 1

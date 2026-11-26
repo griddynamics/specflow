@@ -230,7 +230,16 @@ def test_edits_are_checked_against_their_target() -> None:
         return check_edit(view, Edit.model_validate({**base, **fields}), gap)[1]
 
     assert failed() is None
-    assert failed(text="") == "edit_text_length" and failed(text="# Heading") == "edit_text_heading"
+    assert failed(text="") == "edit_text_length" and failed(text="# Heading") == "edit_text_length"
+    assert failed(text="## Limits\n\nOrders over 500 EUR are reviewed.") is None
+    assert failed(text="Orders over 500 EUR are reviewed.\n## Limits") == "edit_text_heading"
+    copied = Edit(
+        placement="document",
+        operation="append_section",
+        target=EditTarget(heading="Limits"),
+        text="## Limits\nOrders over 500 EUR are reviewed.",
+    )
+    assert check_edit(view, copied, gap)[0].text == "Orders over 500 EUR are reviewed."
     assert failed(placement="document", operation="append_section", target=EditTarget(heading="Limits")) is None
     assert failed(placement="document", operation="append_section", target=EditTarget()) == "edit_document_target"
     assert failed(operation="append_section") == "edit_operation"

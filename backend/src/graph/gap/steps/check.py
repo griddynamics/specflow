@@ -301,11 +301,21 @@ def _quotes(view: SiteView, quotes: Sequence[Quote], warnings: list[str], name: 
     return tuple(kept[:BASIS_MAX])
 
 
+def without_leading_headings(text: str) -> str:
+    """``text`` without the Markdown heading lines it starts with: a model often repeats the section's heading (which
+    belongs in ``target.heading``) as the first line of the text; a heading further down is still refused."""
+
+    lines = text.strip().splitlines()
+    while lines and (_HEADING.match(lines[0]) or not lines[0].strip()):
+        lines.pop(0)
+    return "\n".join(lines)
+
+
 def check_edit(view: SiteView, edit: Edit, report: GapReport) -> tuple[Edit | None, str | None]:
     """One edit of an option against investigation.md "Options and edits" and answers.md "Edits": the kept edit (text
     fitted), or None and the failed rule."""
 
-    text = fit(edit.text, EDIT_TEXT_CHARS)
+    text = fit(without_leading_headings(edit.text), EDIT_TEXT_CHARS)
     failed = "edit_text_length" if text is None else "edit_text_heading" if _HEADING.search(text) else None
     if failed is None:
         failed = _document_target(edit) if edit.placement == "document" else _amend_target(view, edit, report)

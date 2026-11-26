@@ -118,6 +118,7 @@ def test_the_read_tools_take_ids_and_words_only() -> None:
         "similar": {"subject", "limit"},
         "find_nodes": {"words", "labels"},
         "find_fragments": {"words"},
+        "section": {"spec_id"},
     }
     assert all(tool.strict_json_schema for tool in TOOLS)
     assert set(TOOLS[-1].params_json_schema["properties"]) == {"report"}

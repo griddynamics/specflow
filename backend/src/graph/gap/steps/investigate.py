@@ -146,7 +146,9 @@ class WireReport(_Wire):
     not_spec_reason: str | None = None
 
 
-ReadName = Literal["node", "evidence", "neighbours", "trace", "paths", "similar", "find_nodes", "find_fragments"]
+ReadName = Literal[
+    "node", "evidence", "neighbours", "trace", "paths", "similar", "find_nodes", "find_fragments", "section"
+]
 
 
 class WireRead(_Wire):
@@ -290,8 +292,9 @@ def _read_call(reads: SiteReads, request: WireRead) -> Awaitable[ReadResult] | N
         "trace": (bool(spec_id), lambda: reads.trace(spec_id, request.direction or "affects", request.depth or 2)),
         "paths": (bool(spec_id and request.target), lambda: reads.paths(spec_id, request.target or "")),
         "similar": (bool(spec_id or words), lambda: reads.similar(spec_id or words, request.limit or 5)),
-        "find_nodes": (bool(words), lambda: reads.find_nodes(words, tuple(request.labels or ()))),
+        "find_nodes": (bool(words or request.labels), lambda: reads.find_nodes(words, tuple(request.labels or ()))),
         "find_fragments": (bool(words), lambda: reads.find_fragments(words)),
+        "section": (bool(spec_id or request.target), lambda: reads.section(spec_id or request.target or "")),
     }
     ready, call = calls[request.read]
     return call() if ready else None
