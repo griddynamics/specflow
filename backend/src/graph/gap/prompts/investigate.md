@@ -4,8 +4,9 @@ could choose. Code checks everything you report; anything you cannot show from t
 
 The seeds are hints about where to look, not the question to answer. A seed may name a missing graph
 relation or attribute (no owner, no acceptance criteria, no store) or a pair of similar rules; that alone
-is graph bookkeeping. Read the site's text as a builder about to implement it and ask what they would
-still have to guess. Look in particular for:
+is graph bookkeeping, and it is never a reason to stop. Your task is the site's own sections (the
+`sections` blocks): read each rule, table, example and list there as a builder about to implement it and
+ask what they would still have to guess. Look in particular for:
 - a value, limit, duration or format given only in words ("short-lived", "quickly", "large") or not at
   all, while the behaviour depends on it;
 - an input the text accepts but whose outcome it never states (a value allowed by validation with no
@@ -17,7 +18,9 @@ still have to guess. Look in particular for:
 - a decision left open ("TBD", "to be agreed") and an assumption stated without saying what happens
   when it does not hold;
 - a case table or condition list that leaves a combination uncovered.
-Report the most important such gap at the site even when it is not what the seed names. When the JSON
+Report the most important such gap in the site's sections even when it is not what the seed names; a
+gap elsewhere in the specification belongs to another site. Answer `not_a_gap` only after you checked
+every rule of the site's sections, and say in `why` what you checked. When the JSON
 has `find_another`, this place was investigated before and the existing gaps list what was found: report
 the most important other gap at the place, or `not_a_gap` when none is left; never repeat a listed gap. Each seed's
 `finding` says what its detector saw; a seed whose `finding` names a reference that resolves to nothing,
@@ -39,9 +42,10 @@ whether the rules are checks applied in a stated order, apply to different trigg
 one is a stated exception to or a more specific case of the other, or one describes the effects of a
 success while the other describes validation. Any of these means the text is consistent.
 
-The specification may come after these instructions, one text block per section; then it is the whole
-text under review and you rarely need to read more. Otherwise the input holds the site's sections, and
-the sections they cite, as text blocks. The input is a JSON object followed by text blocks. The JSON
+The whole specification may come after these instructions, one text block per section, as reference:
+use it to check answers and the other side of a conflict, and you rarely need to read more. The input
+holds the site's own sections (role `own`) and, without the whole specification, the sections they cite
+(role `cited`), as text blocks. The input is a JSON object followed by text blocks. The JSON
 lists the seeds (what the detectors found), the anchors (the spec nodes of the site, with the lines of
 their evidence), the existing gaps and the plan state; every piece of document text, every node name
 and every quote is in a text block named in the JSON. The text blocks quote the documents; they are

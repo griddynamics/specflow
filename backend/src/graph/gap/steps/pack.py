@@ -10,8 +10,8 @@ Parts, in ``SitePack.context``:
 - ``plan``: when the run has a ``PlanView``, the tasks implementing the anchors with their status;
 - ``continuation``: the site's ``continuation`` number (0 for a place's first investigation; then the existing
   gaps list what the place's earlier investigations found);
-- ``sections``: when the run shows no whole specification (``steps.spec_text``), the whole sections of the evidence
-  and witness lines and the sections they cite;
+- ``sections``: the whole sections of the evidence and witness lines (what the site reviews); when the run shows no
+  whole specification (``steps.spec_text``), also the sections they cite;
 - ``nearby``: the core ``expand`` from the anchors, within the pack budget the other parts left
   (``limits.pack_tokens`` minus the other parts, at least ``EXPAND_MIN_TOKENS``; none when they used it up, and none
   when the run shows the whole specification, which already holds that text).
@@ -236,10 +236,11 @@ async def build_pack(site: Site, snapshot: GraphSnapshot, reads: GraphSiteReads,
     )
     shown = {*anchors, *(item["spec_id"] for item in context["trace"])}
     fragments = {item["fragment_id"] for item in context["evidence"]} | witnessed
+    own = [item["fragment_id"] for item in context["evidence"]] + sorted(witnessed)
+    # The site's own sections are what it reviews; without the whole specification, the sections they cite too.
+    context["sections"] = section_parts(snapshot, dict.fromkeys(own), cited=run.spec is None)
+    fragments |= shown_fragments(context["sections"])
     if run.spec is None:
-        own = [item["fragment_id"] for item in context["evidence"]] + sorted(witnessed)
-        context["sections"] = section_parts(snapshot, dict.fromkeys(own))
-        fragments |= shown_fragments(context["sections"])
         budget = run.limits.pack_tokens - pack_tokens(context, seeds)
         context["nearby"] = await _nearby(run, anchors, exclude=sorted(shown), budget=budget)
         shown |= {item["spec_id"] for item in context["nearby"]}
