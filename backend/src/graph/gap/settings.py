@@ -33,12 +33,16 @@ ENV_AUTO_RUN_AFTER_BUILD: Final = "GAP_AUTO_RUN_AFTER_BUILD"
 ENV_INVESTIGATOR: Final = "GAP_INVESTIGATOR"
 ENV_AI_ANSWERS: Final = "GAP_AI_ANSWERS"
 ENV_RULES_PATH: Final = "GAP_RULES_PATH"
+ENV_KEEP_TRANSCRIPTS: Final = "GAP_KEEP_TRANSCRIPTS"
+ENV_INVESTIGATE_CONCURRENCY: Final = "GAP_INVESTIGATE_CONCURRENCY"
 ENV_NAMES: Final = (
     ENV_ENABLED,
     ENV_AUTO_RUN_AFTER_BUILD,
     ENV_INVESTIGATOR,
     ENV_AI_ANSWERS,
     ENV_RULES_PATH,
+    ENV_KEEP_TRANSCRIPTS,
+    ENV_INVESTIGATE_CONCURRENCY,
 )
 _TRUE: Final = frozenset({"1", "true", "yes", "on"})
 _FALSE: Final = frozenset({"0", "false", "no", "off"})
@@ -87,7 +91,8 @@ class GapSettings(BaseModel):
 
     ``limits`` overrides single limits of the rules file by name; ``ignore_cache`` makes a ``full`` run investigate
     every site again (investigation.md "Verdict cache"); ``reconcile`` holds the thresholds of reconcile
-    (reconcile.md).
+    (reconcile.md). ``investigate_concurrency`` is how many sites are investigated at once (their checks and writes
+    stay in site order); ``keep_transcripts`` keeps each site's conversation on its run artifact, for evaluation.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -99,6 +104,8 @@ class GapSettings(BaseModel):
     ai_answers: bool = True
     limits: Mapping[str, int | float] = Field(default_factory=lambda: MappingProxyType({}))
     ignore_cache: bool = False
+    investigate_concurrency: int = Field(default=8, ge=1, le=32)
+    keep_transcripts: bool = False
     reconcile: ReconcileSettings = Field(default_factory=ReconcileSettings)
 
     @field_validator("limits")
@@ -131,6 +138,7 @@ def gap_settings_from_env(variables: Mapping[str, str]) -> GapSettings:
         (ENV_ENABLED, "enabled"),
         (ENV_AUTO_RUN_AFTER_BUILD, "auto_run_after_build"),
         (ENV_AI_ANSWERS, "ai_answers"),
+        (ENV_KEEP_TRANSCRIPTS, "keep_transcripts"),
     ):
         raw = _raw(variables, name)
         if raw is not None:
@@ -138,6 +146,9 @@ def gap_settings_from_env(variables: Mapping[str, str]) -> GapSettings:
     investigator = _raw(variables, ENV_INVESTIGATOR)
     if investigator is not None:
         values["investigator"] = investigator
+    concurrency = _raw(variables, ENV_INVESTIGATE_CONCURRENCY)
+    if concurrency is not None:
+        values["investigate_concurrency"] = concurrency
     rules_path = _raw(variables, ENV_RULES_PATH)
     if rules_path is not None:
         values["rules_path"] = Path(rules_path)

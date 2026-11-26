@@ -36,6 +36,9 @@ from graph.gap.run import SITE_ARTIFACT, new_run_id, prompt_versions, relevance_
 from graph.gap.run_store import GapRunRecord
 from graph.gap.settings import GapSettings
 
+ONE_AT_A_TIME = GapSettings(investigate_concurrency=1)
+"""Sites investigated one at a time: each after the one before it is recorded."""
+
 
 def no_coverage_rules() -> Any:
     """The shipped rules without MS-COVERAGE (project-wide seeds every small graph would get), and without the
@@ -380,12 +383,79 @@ class ReportWatcher(CountingInvestigator):
         return await super().investigate(pack, reads, budget)
 
 
+class Overlapping(CountingInvestigator):
+    """Yields while it investigates and records how many investigations ran at once."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.running = self.most = 0
+
+    async def investigate(self, pack: SitePack, reads: SiteReads, budget: SiteBudget) -> InvestigationResult:
+        self.running += 1
+        self.most = max(self.most, self.running)
+        await asyncio.sleep(0.01)
+        try:
+            return await super().investigate(pack, reads, budget)
+        finally:
+            self.running -= 1
+
+
+async def test_sites_are_investigated_at_once_and_recorded_in_site_order_with_the_same_outcome() -> None:
+    alone = await mini_world(interfaces(6))
+    alone.investigator = CountingInvestigator()
+    sequential = await run_gap(alone.context(settings=ONE_AT_A_TIME), mode="full")
+    world = await mini_world(interfaces(6))
+    world.investigator = parallel = Overlapping()
+
+    result = await run_gap(world.context(settings=GapSettings(investigate_concurrency=4)), mode="full")
+
+    assert parallel.most > 1
+    assert result.counts["outcomes"] == sequential.counts["outcomes"]
+    assert result.counts["gaps_new"] == sequential.counts["gaps_new"]
+    artifacts = world.store.artifacts
+    order = [item["site_id"] for item in artifacts[(PROJECT, result.run_id, "sites")]["sites"] if item["state"] != "deferred"]
+    stored = [artifacts[(PROJECT, result.run_id, run_module.site_artifact(site_id))] for site_id in order]
+    assert stored and all(payload["state"] == "recorded" and "seconds" in payload["timing"] for payload in stored)
+    instants = [payload["instant"] for payload in stored]
+    assert instants == sorted(instants)
+
+
+async def test_a_site_keeps_its_conversation_only_when_the_host_asks_for_it() -> None:
+    def conversations(world: GapWorld, run_id: str) -> list[Any]:
+        return [
+            payload["investigated"]["result"]["transcript"]
+            for (project, run, step), payload in world.store.artifacts.items()
+            if (project, run) == (PROJECT, run_id) and step.startswith(SITE_ARTIFACT)
+        ]
+
+    plain = await mini_world(interfaces(2))
+    kept = await mini_world(interfaces(2))
+    plain.investigator, kept.investigator = Transcribing(), Transcribing()
+
+    first = await run_gap(plain.context(), mode="full")
+    second = await run_gap(kept.context(settings=GapSettings(keep_transcripts=True)), mode="full")
+
+    assert conversations(plain, first.run_id) == [[], []]
+    assert all(item and item[0]["role"] == "system" for item in conversations(kept, second.run_id))
+
+
+class Transcribing(CountingInvestigator):
+    """A result with a conversation, as the loop investigator returns."""
+
+    async def investigate(self, pack: SitePack, reads: SiteReads, budget: SiteBudget) -> InvestigationResult:
+        found = await super().investigate(pack, reads, budget)
+        talk = ({"role": "system", "content": "prompt"}, {"role": "user", "content": pack.site_id})
+        return found.model_copy(update={"transcript": talk})
+
+
 async def test_a_new_run_with_a_given_id_reports_the_sites_of_investigate() -> None:
     world = await mini_world(interfaces(3))
     seen: list[tuple[str, int, int]] = []
     world.investigator = watcher = ReportWatcher(seen)
 
-    result = await run_gap(world.context(run_id="gaprun-given", on_progress=lambda *report: seen.append(report)))
+    result = await run_gap(
+        world.context(run_id="gaprun-given", on_progress=lambda *report: seen.append(report), settings=ONE_AT_A_TIME)
+    )
 
     sites = result.counts["sites"]["investigated"]
     assert result.run_id == "gaprun-given" and sites == 3
@@ -398,7 +468,7 @@ async def test_a_run_stopped_between_two_sites_resumes_at_the_site_not_recorded(
     world = await mini_world(interfaces(2))
     world.store = StopAtSite(lambda payload: payload["state"] == "recorded")
     with pytest.raises(InfrastructureUnavailableError, match="store_stopped"):
-        await run_gap(world.context(), mode="full")
+        await run_gap(world.context(settings=ONE_AT_A_TIME), mode="full")
     (record,) = world.store.records.values()
     (first,) = world.investigator.sites
     assert record.progress["investigate"] == "failed" and len(world.gap_nodes()) == 1
@@ -684,7 +754,7 @@ async def test_a_site_s_blocker_holds_its_tasks_before_the_next_site_is_investig
     holds = MemoryStoryHolds({"IFC::N00": ("TASK::0",), "IFC::N01": ("TASK::1",)})
     world.investigator = blockers = Blockers(holds)
 
-    result = await run_gap(replace(world.context(), holds=holds), mode="full")
+    result = await run_gap(replace(world.context(settings=ONE_AT_A_TIME), holds=holds), mode="full")
 
     assert blockers.held[0] == [] and len(blockers.held[1]) == 1
     assert result.held_tasks == ("TASK::0", "TASK::1")

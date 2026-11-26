@@ -296,6 +296,8 @@ def test_settings_default_and_map_the_environment(tmp_path: Path) -> None:
             "GAP_INVESTIGATOR": "agents",
             "GAP_AI_ANSWERS": "no",
             "GAP_RULES_PATH": str(tmp_path / "rules.yaml"),
+            "GAP_INVESTIGATE_CONCURRENCY": "3",
+            "GAP_KEEP_TRANSCRIPTS": "yes",
             "GAP_APPLY_QUIET_SECONDS": "30",
             "OTHER": "x",
         }
@@ -307,6 +309,8 @@ def test_settings_default_and_map_the_environment(tmp_path: Path) -> None:
         ai_answers=False,
         investigator="agents",
         rules_path=tmp_path / "rules.yaml",
+        investigate_concurrency=3,
+        keep_transcripts=True,
     )
     assert gap_settings_from_env({"GAP_ENABLED": " ", "GAP_RULES_PATH": ""}) == GapSettings()
     assert gap_settings_from_env({"GAP_APPLY_QUIET_SECONDS": "soon"}) == GapSettings()
@@ -317,6 +321,8 @@ def test_settings_default_and_map_the_environment(tmp_path: Path) -> None:
     [
         ({"GAP_ENABLED": "maybe"}, "GAP_ENABLED"),
         ({"GAP_INVESTIGATOR": "crew"}, "GAP_INVESTIGATOR"),
+        ({"GAP_INVESTIGATE_CONCURRENCY": "0"}, "GAP_INVESTIGATE_CONCURRENCY"),
+        ({"GAP_KEEP_TRANSCRIPTS": "sometimes"}, "GAP_KEEP_TRANSCRIPTS"),
     ],
 )
 def test_invalid_settings_name_the_variable(environ: dict[str, str], variable: str) -> None:

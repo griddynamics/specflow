@@ -383,7 +383,13 @@ class LoopInvestigator:
 
         def done(report: GapReport | None = None, error: str | None = None, rounds: int = 0) -> InvestigationResult:
             return InvestigationResult(
-                report=report, rounds_used=rounds, reads=tuple(records), model_calls=calls, tokens=tokens, error=error
+                report=report,
+                rounds_used=rounds,
+                reads=tuple(records),
+                model_calls=calls,
+                tokens=tokens,
+                error=error,
+                transcript=tuple(talk.messages),
             )
 
         for round_no in range(1, budget.rounds + 1):
@@ -394,6 +400,7 @@ class LoopInvestigator:
             except (LLMError, ValidationError) as error:
                 return done(error=_code(error), rounds=round_no)
             if turn.action == "report":
+                talk.messages.append({"role": "assistant", "content": turn.model_dump_json()})
                 if turn.report is None:
                     return done(error=REPORT_MISSING, rounds=round_no)
                 return done(report_of(turn.report), rounds=round_no)
@@ -414,6 +421,7 @@ class LoopInvestigator:
             final: FinalTurn = await self._call(talk.messages, FinalTurn)
         except (LLMError, ValidationError) as error:
             return done(error=_code(error), rounds=budget.rounds)
+        talk.messages.append({"role": "assistant", "content": final.model_dump_json()})
         return done(report_of(final.report), rounds=budget.rounds)
 
 

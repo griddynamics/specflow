@@ -21,15 +21,19 @@ rules or settings raise ``ConfigurationError``. A ``ConfigurationError`` or ``Co
 finishes the run ``failed`` (so it never blocks later runs) and is raised again; other store errors pass through and
 leave the run resumable.
 
-Investigation (investigation.md): ``investigate`` takes the sites one by one and finishes each before the next starts,
-so its gaps are in the graph (and in the inbox) while the run goes on: it builds the site's context pack and read menu
-and calls ``ctx.investigator`` (the structured loop ``LoopInvestigator`` by default); ``check`` validates the report,
+Investigation (investigation.md): ``investigate`` investigates up to ``GapSettings.investigate_concurrency`` sites at
+once (each builds its context pack and read menu, with the gaps in the graph when it starts, and calls
+``ctx.investigator``, the structured loop ``LoopInvestigator`` by default), then takes the sites one by one in their
+order and finishes each before the next, so its gaps are in the graph (and in the inbox) while the run goes on. With
+a concurrency of 1 each site is investigated only after the one before it is recorded. ``check`` validates the
+report,
 finds duplicates (of the gaps in the graph, the ones this run recorded included) and runs the second check of a
 pointer or an AI answer; ``route`` decides severity and route (the gates, and the valve of AI answers counting over the
 run); ``record`` writes the gap, its options, a pointer clarification or an AI answer (a ``pending`` clarification of
 mode ``ai`` with its amendment rows: staged like a person's answer until "Resolve gaps"); then the run releases the
 tasks of the gaps the site ended, holds the tasks of the blockers it touched and turns the sections of a ``not_spec``
-report ``mixed`` (FR-GREL-07). The site's artifact (``site-<hex>``) is stored once it is routed (``routed``), before its
+report ``mixed`` (FR-GREL-07). The site's artifact (``site-<hex>``) is stored once it is investigated
+(``investigated``: a resumed run checks the stored result), once it is routed (``routed``), before its
 first write (``recording``: the route, the instant of its writes and the gaps its record reads) and once it is recorded
 (``recorded``): a resumed run records a routed site's stored report, writes a ``recording`` site again over its stored
 gaps from its stored instant on (``RecordRun.replay``: a graph write that landed is not repeated, a person's change
@@ -41,12 +45,13 @@ the nodes of ``not_spec`` reports in the run's noise report and holds the tasks 
 
 from __future__ import annotations
 
+import asyncio
 import itertools
 import math
 import secrets
 from collections import Counter
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, Final, Literal, cast, get_args
 
@@ -110,6 +115,8 @@ StepName = Literal["scope", "close", "relevance", "detect", "sites", "investigat
 RUN_STEPS: Final[tuple[StepName, ...]] = get_args(StepName)
 SITE_ARTIFACT: Final = "site-"
 """A site's artifact is ``site-`` and the hex of its site id."""
+INVESTIGATED: Final = "investigated"
+"""A site investigated, not yet checked: its result is kept so a resumed run does not investigate it again."""
 ROUTED: Final = "routed"
 """A site's artifact state once it is investigated, checked and routed: a resumed run records this report."""
 RECORDING: Final = "recording"
@@ -486,10 +493,11 @@ class _Run:
         return {"sites": [site_payload(site) for site in outcome.sites], "counts": dict(outcome.counts)}
 
     async def _investigate(self) -> Payload:
-        """Each site in turn: investigated, checked, routed and recorded before the next site starts (module
-        docstring); a resumed run goes on from each site's stored state (``routed``, ``recording``, ``recorded``)."""
+        """The sites investigated ``GapSettings.investigate_concurrency`` at a time, then each in turn checked, routed
+        and recorded before the next (module docstring); a resumed run goes on from each site's stored state
+        (``investigated``, ``routed``, ``recording``, ``recorded``)."""
 
-        sites, earlier = await self.investigated(), await self.gaps()
+        sites = await self.investigated()
         snapshot = await self.snapshot()
         valve = Valve(self.limits.ai_answers_per_run, self.limits.ai_answers_max_node_share, len(snapshot.nodes))
         found: dict[str, Payload] = {}
@@ -497,16 +505,43 @@ class _Run:
             stored = await self.store.get_artifact(self.project_id, self.run_id, site_artifact(site.site_id))
             if stored is not None:
                 found[site.site_id] = dict(stored)
-                _count_ai(valve, stored)
+                if stored["state"] != INVESTIGATED:
+                    _count_ai(valve, stored)
         done = sum(1 for item in found.values() if item["state"] == RECORDED)
         self.report_items("investigate", done, len(sites))
-        for site in sites:
-            payload = found.get(site.site_id) or await self._decide(site, earlier, valve)
-            if payload["state"] != RECORDED:
-                payload = await self._record_site(site, payload)
-                done += 1
-                self.report_items("investigate", done, len(sites))
-            found[site.site_id] = payload
+        concurrency = self.ctx.settings.investigate_concurrency
+        slots = asyncio.Semaphore(concurrency)
+        started: set[str] = set()
+        pending: dict[str, asyncio.Future[tuple[Investigated, Payload]]] = (
+            {
+                site.site_id: asyncio.ensure_future(self._investigate_site(site, slots, started))
+                for site in sites
+                if site.site_id not in found
+            }
+            if concurrency > 1
+            else {}
+        )
+        try:
+            for site in sites:
+                payload = found.get(site.site_id)
+                if payload is None:
+                    task = pending.pop(site.site_id, None)
+                    investigation = await (task or self._investigate_site(site, slots, started))
+                    payload = await self._decide(site, investigation, valve)
+                elif payload["state"] == INVESTIGATED:
+                    investigation = (Investigated.from_payload(payload["investigated"]), dict(payload["timing"]))
+                    payload = await self._decide(site, investigation, valve)
+                if payload["state"] != RECORDED:
+                    payload = await self._record_site(site, payload)
+                    done += 1
+                    self.report_items("investigate", done, len(sites))
+                found[site.site_id] = payload
+        finally:
+            # Investigations not started are dropped; the started ones finish and keep their result for a resume.
+            for site_id, task in pending.items():
+                if site_id not in started:
+                    task.cancel()
+            await asyncio.gather(*pending.values(), return_exceptions=True)
         results = [Investigated.from_payload(item["investigated"]).result for item in found.values()]
         log_event(
             logger,
@@ -518,27 +553,60 @@ class _Run:
             failed=sum(1 for result in results if result.report is None),
             calls=sum(result.model_calls for result in results),
         )
-        return {"sites": found, "recorded": merged(item["recorded"] for item in found.values())}
+        return {
+            "sites": found,
+            "recorded": merged(item["recorded"] for item in found.values()),
+            "gateway_usage": _gateway_usage(self.ctx.gateway),
+        }
 
-    async def _decide(self, site: Site, earlier: Sequence[StoredGap], valve: Valve) -> Payload:
-        """One site investigated (its pack lists the gaps of ``earlier``, read when the step started), checked against
-        the gaps in the graph now (the ones this run recorded included) and routed; stored as ``routed``."""
+    async def _investigate_site(
+        self, site: Site, slots: asyncio.Semaphore, started_ids: set[str]
+    ) -> tuple[Investigated, Payload]:
+        """One site's investigation, holding one of the run's slots; its pack lists the gaps in the graph when it
+        starts (the ones this run recorded so far included). Stored as ``investigated``; returns the result and its
+        timing."""
 
-        snapshot = await self.snapshot()
-        investigated = await investigate_site(
-            site,
-            self.ctx.investigator,
-            snapshot,
-            InvestigateRun(
-                project_id=self.project_id,
-                run_id=self.run_id,
-                mode=self.mode,
-                limits=self.limits,
-                reader=self.ctx.reader,
-                gaps=earlier,
-                plan=self.ctx.plan,
-            ),
+        async with slots:
+            started_ids.add(site.site_id)
+            started = _now()
+            investigated = await investigate_site(
+                site,
+                self.ctx.investigator,
+                await self.snapshot(),
+                InvestigateRun(
+                    project_id=self.project_id,
+                    run_id=self.run_id,
+                    mode=self.mode,
+                    limits=self.limits,
+                    reader=self.ctx.reader,
+                    gaps=await self.gaps(),
+                    plan=self.ctx.plan,
+                ),
+            )
+            finished = _now()
+        if not self.ctx.settings.keep_transcripts:
+            investigated = replace(
+                investigated, result=investigated.result.model_copy(update={"transcript": ()})
+            )
+        timing = {
+            "started": started.isoformat(),
+            "investigated": finished.isoformat(),
+            "seconds": round((finished - started).total_seconds(), 3),
+        }
+        await self.store.put_artifact(
+            self.project_id,
+            self.run_id,
+            site_artifact(site.site_id),
+            {"state": INVESTIGATED, "investigated": investigated.payload(), "timing": timing},
         )
+        return investigated, timing
+
+    async def _decide(self, site: Site, investigation: tuple[Investigated, Payload], valve: Valve) -> Payload:
+        """One investigated site checked against the gaps in the graph now (the ones this run recorded included) and
+        routed; stored as ``routed``."""
+
+        investigated, timing = investigation
+        snapshot = await self.snapshot()
         gaps = await self.gaps()
         routing = self.ctx.rules.routing
         checker = Checker(
@@ -566,6 +634,7 @@ class _Run:
             "checked": checked.payload(),
             "usage": {"calls": checker.usage.calls, "tokens": checker.usage.tokens},
             "routed": None if routed is None else dict(routed_payload(routed)),
+            "timing": {**timing, "checked": _now().isoformat()},
         }
         await self.store.put_artifact(self.project_id, self.run_id, site_artifact(site.site_id), payload)
         return payload
@@ -843,6 +912,18 @@ def _decision(site: Site, item: Checked, decided: Mapping[str, Any]) -> SiteDeci
         gates=dict(decided.get("gates") or {}),
         confidence=decided.get("confidence"),
     )
+
+
+def _gateway_usage(gateway: Any) -> list[dict[str, Any]]:
+    """The gateway's usage so far (calls, HTTP requests with retries, real tokens and seconds per call class and
+    prompt), or nothing for a gateway that does not count."""
+
+    usage = getattr(gateway, "usage", None)
+    if not callable(usage):
+        return []
+    snapshot = usage()
+    entries = getattr(snapshot, "entries", ())
+    return [entry.model_dump(mode="json") for entry in entries if hasattr(entry, "model_dump")]
 
 
 def _count_ai(valve: Valve, payload: Mapping[str, Any]) -> None:

@@ -443,7 +443,8 @@ class ReadResult(GapModel):
 
 
 class InvestigationResult(GapModel):
-    """What an ``Investigator`` returns: the report or none, the rounds and reads used, the cost, an error code."""
+    """What an ``Investigator`` returns: the report or none, the rounds and reads used, the cost, an error code and
+    the conversation."""
 
     report: GapReport | None = None
     rounds_used: int = 0
@@ -451,6 +452,9 @@ class InvestigationResult(GapModel):
     model_calls: int = 0
     tokens: int = 0
     error: str | None = None
+    transcript: tuple[Mapping[str, Any], ...] = ()
+    """The conversation as sent (system, pack, rounds); kept on the site's artifact only when the host asks for it
+    (``GapSettings.keep_transcripts``), for evaluation."""
 
 
 # Run results

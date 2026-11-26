@@ -85,7 +85,12 @@ next starts; a run interrupted by a shutdown resumes at the first unfinished ste
 | `investigate` | Sites, graph reads, gaps (the ones this run recorded included), fragments, suppressions, rules | Per site, before the next site starts: Gap and Clarification nodes, relations, option rows, notes, events, released and held tasks, relevance rows of `not_spec` sections, the site's artifact | `gap_investigate` (and its repair, once per report), `gap_judge` for pointers and AI candidates, embeddings for similar questions |
 | `finish` | The sites' outcomes, gaps | Noise report, holds of every open blocker gap | No |
 
-The step `investigate` takes the sites one by one and runs four phases on each before it starts the next:
+The step `investigate` runs the first phase on up to `GAP_INVESTIGATE_CONCURRENCY` sites at once (default 8),
+then takes the sites one by one in their order and runs the other three phases on each before it starts the next.
+A site's pack lists the gaps in the graph when its investigation starts. Each site's artifact keeps its timing
+(started, investigated, checked), and the step's artifact keeps the gateway usage of the run (calls, HTTP requests
+with retries, tokens, seconds). With `GAP_KEEP_TRANSCRIPTS` the site's artifact also keeps its conversation. With a
+concurrency of 1 a site is investigated only after the one before it is recorded:
 
 | Phase | Module | What it does |
 |---|---|---|
@@ -95,7 +100,8 @@ The step `investigate` takes the sites one by one and runs four phases on each b
 | record | `steps/record.py` | Writes the gap, its options, its notes and events and caches the verdict; the run then releases the tasks of the gaps the site ended, holds the tasks of the blockers it touched and turns its `not_spec` sections `mixed` |
 
 A site's gaps are therefore in the graph and in the inbox while later sites are still investigated. The site's
-artifact is stored once it is routed, again before its first write (with the gaps its record reads and the instant
+artifact is stored once it is investigated (a resumed run checks the stored result instead of investigating again),
+once it is routed, again before its first write (with the gaps its record reads and the instant
 of its writes) and once it is recorded, so a resumed run records a routed site, writes a site it stopped in the
 middle of again over the same gaps from the same instant on (a graph write that landed is not repeated, a person's
 change since stands, notes and events are appended once), leaves a recorded site alone and goes on with the next
@@ -144,6 +150,8 @@ The plan's `FindingsReads` port is filled by `GapService`.
 | `GAP_INVESTIGATOR` | `loop` | `loop` or `agents` |
 | `GAP_AI_ANSWERS` | `true` | Allows the `ai` route; when off, every gap is asked |
 | `GAP_RULES_PATH` | empty | A project-wide rules file replacing the shipped one |
+| `GAP_INVESTIGATE_CONCURRENCY` | `8` | Sites investigated at once (1–32); check, route and record stay in site order |
+| `GAP_KEEP_TRANSCRIPTS` | `false` | Keeps each site's conversation on its run artifact, for evaluation |
 | Gateway roles `gap_relevance`, `gap_investigate`, `gap_judge`, `gap_edits` | the gateway defaults | Model, token limits and timeouts per role |
 
 The host maps the settings to `GapSettings` ([api.md](api.md) "Models") when the graph build is configured
