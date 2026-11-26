@@ -529,6 +529,49 @@ async def test_a_site_s_gap_is_listed_while_a_later_site_is_investigated() -> No
     assert result.counts["gaps_new"]["total"] == 2 and listed.gap_id in world.gap_nodes()
 
 
+class OnePerVisit:
+    """Each investigation of a place reports the next interface of its seeds as its own gap, then ``not_a_gap``
+    when every interface was reported; keeps every pack."""
+
+    prompt_version = "one-per-visit.1"
+
+    def __init__(self) -> None:
+        self.packs: list[SitePack] = []
+
+    async def investigate(self, pack: SitePack, reads: SiteReads, budget: SiteBudget) -> InvestigationResult:
+        del reads, budget
+        self.packs.append(pack)
+        report = seed_report(pack)
+        visit = int(pack.context.get("continuation", 0))
+        refs = list(report.witness)
+        if visit >= len(refs):
+            return InvestigationResult(report=report.model_copy(update={"verdict": "not_a_gap", "options": ()}))
+        spec_id = f"IFC::N{visit:02d}"
+        question = ("Which service provides the first interface?", "May the second interface be called by apps?")
+        return InvestigationResult(
+            report=report.model_copy(
+                update={"about": (spec_id,), "impacts": (), "witness": (refs[visit],), "question": question[visit]}
+            )
+        )
+
+
+async def test_with_places_a_place_that_gave_a_gap_is_investigated_again_with_that_gap_listed() -> None:
+    world = await mini_world(interfaces(2))
+    world.investigator = visits = OnePerVisit()
+
+    result = await run_gap(world.context(settings=GapSettings(places=True, refute=False)), mode="full")
+
+    first, second, third = visits.packs
+    root = first.site_id
+    assert (second.site_id, third.site_id) == (f"{root}-1", f"{root}-2")  # one place, three visits at most
+    assert [gap["question"] for gap in second.context["gaps"]] == ["Which service provides the first interface?"]
+    assert len(third.context["gaps"]) == 2 and result.counts["gaps_new"]["total"] == 2
+    off = await mini_world(interfaces(2))
+    off.investigator = once = OnePerVisit()
+    await run_gap(off.context(settings=GapSettings(refute=False)), mode="full")
+    assert all(pack.context["continuation"] == 0 for pack in once.packs)  # without places: no second visit
+
+
 class SameQuestion:
     """Every site's seeds as a report (``seed_report``) with one question, ``ABOUT`` the first interface as well (read
     first, so the checks keep it)."""
@@ -653,7 +696,7 @@ def test_the_prompt_versions_name_the_investigator() -> None:
         GapWorld(reader=empty, executor=empty, ontology=load_ontology(), rules=no_coverage_rules()).context(),
         investigator=Bare(),
     )
-    assert prompt_versions(world_ctx)["gap_investigate"] == INVESTIGATE_PROMPT == "gap.investigate.3"
+    assert prompt_versions(world_ctx)["gap_investigate"] == INVESTIGATE_PROMPT == "gap.investigate.4"
     assert prompt_versions(world_ctx)["gap_judge"] == "gap.judge.1+gap.judge.1.ai_answer.1"
     assert SeedInvestigator().prompt_version == SEED_STUB_VERSION
 

@@ -61,6 +61,7 @@ from graph.core.store import as_executor
 from graph.gap.context import GapContext
 from graph.gap.gaps import StoredGap, gap_from_payload, gap_payload, read_gaps
 from graph.gap.holds import aliases_of, hold_blockers, release
+from graph.gap.identity import sha256_hex
 from graph.gap.models import (
     GapEstimate,
     GapReport,
@@ -123,6 +124,10 @@ ROUTED: Final = "routed"
 RECORDING: Final = "recording"
 """A site's artifact state before its first write: a resumed run writes the same again (``RecordRun.replay``)."""
 RECORDED: Final = "recorded"
+PLACE_REPORTS: Final = 3
+"""With ``GapSettings.places``: at most this many investigations of one place, each after a new gap."""
+CONTINUATION_MARK: Final = "-"
+"""A place's next investigation is its site id, this mark and its number (``SITE::ABC123-1``)."""
 """A site's artifact state once its gaps and rows are written: a resumed run leaves the site alone."""
 RUN_MODES: Final[tuple[str, ...]] = get_args(RunMode)
 ESTIMATE_MODES: Final = ("update", "full")
@@ -492,6 +497,7 @@ class _Run:
                 follow_ups=await self.follow_ups(),
                 prompt_versions=self.versions,
                 use_cache=not self.ctx.settings.ignore_cache,
+                places=self.ctx.settings.places,
             ),
         )
         return {"sites": [site_payload(site) for site in outcome.sites], "counts": dict(outcome.counts)}
@@ -526,12 +532,17 @@ class _Run:
             if concurrency > 1
             else {}
         )
+        queue = list(sites)
         try:
-            for site in sites:
+            index = 0
+            while index < len(queue):
+                site = queue[index]
+                index += 1
                 payload = found.get(site.site_id)
                 if payload is None:
                     task = pending.pop(site.site_id, None)
-                    investigation = await (task or self._investigate_site(site, earlier, slots, started))
+                    gaps = earlier if site.continuation == 0 else await self.gaps()
+                    investigation = await (task or self._investigate_site(site, gaps, slots, started))
                     payload = await self._decide(site, investigation, valve)
                 elif payload["state"] == INVESTIGATED:
                     investigation = (Investigated.from_payload(payload["investigated"]), dict(payload["timing"]))
@@ -539,8 +550,16 @@ class _Run:
                 if payload["state"] != RECORDED:
                     payload = await self._record_site(site, payload)
                     done += 1
-                    self.report_items("investigate", done, len(sites))
+                    self.report_items("investigate", done, len(queue))
                 found[site.site_id] = payload
+                follow = self._another(site, payload)
+                if follow is not None and follow.site_id not in found:
+                    # The place gave a new gap: look at it again for another one, with that gap listed.
+                    queue.append(follow)
+                    if concurrency > 1:
+                        pending[follow.site_id] = asyncio.ensure_future(
+                            self._investigate_site(follow, await self.gaps(), slots, started)
+                        )
         finally:
             # Investigations not started are dropped; the started ones finish and keep their result for a resume.
             for site_id, task in pending.items():
@@ -563,6 +582,25 @@ class _Run:
             "recorded": merged(item["recorded"] for item in found.values()),
             "gateway_usage": _gateway_usage(self.ctx.gateway),
         }
+
+    def _another(self, site: Site, payload: Payload) -> Site | None:
+        """With ``GapSettings.places``: the same place again (``Site.continuation`` + 1, at most
+        ``PLACE_REPORTS`` investigations) when this investigation recorded a new gap; else None."""
+
+        if not self.ctx.settings.places or site.continuation + 1 >= PLACE_REPORTS:
+            return None
+        checked = payload.get("checked")
+        if not checked or checked.get("outcome") != "gap" or not checked.get("new", True):
+            return None
+        root = site.site_id.split(CONTINUATION_MARK, 1)[0]
+        number = site.continuation + 1
+        return replace(
+            site,
+            site_id=f"{root}{CONTINUATION_MARK}{number}",
+            input_hash=sha256_hex({"site": site.input_hash, "continuation": number}),
+            gap_id=None,
+            continuation=number,
+        )
 
     async def _investigate_site(
         self, site: Site, earlier: Sequence[StoredGap], slots: asyncio.Semaphore, started_ids: set[str]
@@ -1169,6 +1207,7 @@ async def estimate_gap(ctx: GapContext, *, mode: Literal["update", "full"] = "up
             prompt_versions=prompt_versions(ctx),
             use_cache=not ctx.settings.ignore_cache,
             persist=False,
+            places=ctx.settings.places,
         ),
     )
     uncertain = [

@@ -8,6 +8,8 @@ Parts, in ``SitePack.context``:
 - ``trace``: the core ``trace`` from the site's nodes in both directions, depth 2;
 - ``gaps``: the other open gaps on the anchors or quoting the sections the pack shows (id, kind, status, question; never the gap the site investigates);
 - ``plan``: when the run has a ``PlanView``, the tasks implementing the anchors with their status;
+- ``continuation``: the site's ``continuation`` number (0 for a place's first investigation; then the existing
+  gaps list what the place's earlier investigations found);
 - ``sections``: when the run shows no whole specification (``steps.spec_text``), the whole sections of the evidence
   and witness lines and the sections they cite;
 - ``nearby``: the core ``expand`` from the anchors, within the pack budget the other parts left
@@ -221,6 +223,7 @@ async def build_pack(site: Site, snapshot: GraphSnapshot, reads: GraphSiteReads,
     ]
     anchors = [*about, *context_ids]
     context: dict[str, Any] = {
+        "continuation": site.continuation,
         "anchors": [_anchor(snapshot, spec_id, "about") for spec_id in about]
         + [_anchor(snapshot, spec_id, "context") for spec_id in context_ids],
         "evidence": _evidence(snapshot, anchors),

@@ -252,6 +252,18 @@ entity-wide seeds over rule-level ones); the rest get `outcome` `deferred` and a
 recorded before the next one starts, so its gaps show while the run goes on ([architecture.md](architecture.md)
 "Run steps").
 
+### Places
+
+With `GAP_PLACES=true` a site is a place: seeds group by the section of their witness (their home section; a
+seed with no section keeps its `ABOUT` candidates as keys) instead of by shared nodes and owners, with at most 40
+seeds per site. The seeds are hints: the investigator reviews the section as a builder would, with the whole
+specification in view ([investigation.md](investigation.md) "Specification text"). A place that gives a new gap is
+investigated again, with that gap among the existing gaps and `find_another` in the pack, to report another gap
+there or `not_a_gap`; at most 3 investigations per place (`PLACE_REPORTS`). The next investigation's site id is
+the place's site id with `-1`, `-2`; its input hash is the place's with its number. It runs after the place's
+gap is recorded and lists the gaps in the graph at that moment. A resumed run does not start a place's next
+investigation again.
+
 ## Limits
 
 From `limits` in the rules file; all are starting values for the test corpus.

@@ -262,6 +262,7 @@ def pack_message(pack: SitePack, budget: SiteBudget) -> str:
         )
     context = pack.context
     payload: dict[str, Any] = {
+        **({"find_another": True} if context.get("continuation") else {}),
         "site_id": pack.site_id,
         "budget": {"rounds": budget.rounds, "reads_per_round": budget.reads_per_round},
         "seeds": seeds,

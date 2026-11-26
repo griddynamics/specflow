@@ -15,7 +15,7 @@ PromptName = Literal["relevance", "investigate", "judge", "edits", "reconcile", 
 
 REVISIONS: Final[dict[PromptName, int]] = {
     "relevance": 1,
-    "investigate": 3,
+    "investigate": 4,
     "judge": 1,
     "edits": 1,
     "reconcile": 2,

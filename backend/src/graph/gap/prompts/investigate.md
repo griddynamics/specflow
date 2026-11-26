@@ -17,7 +17,9 @@ still have to guess. Look in particular for:
 - a decision left open ("TBD", "to be agreed") and an assumption stated without saying what happens
   when it does not hold;
 - a case table or condition list that leaves a combination uncovered.
-Report the most important such gap at the site even when it is not what the seed names. Each seed's
+Report the most important such gap at the site even when it is not what the seed names. When the JSON
+has `find_another`, this place was investigated before and the existing gaps list what was found: report
+the most important other gap at the place, or `not_a_gap` when none is left; never repeat a listed gap. Each seed's
 `finding` says what its detector saw; a seed whose `finding` names a reference that resolves to nothing,
 an open question or a placeholder is dismissed only with the line that settles it as `pointer`.
 

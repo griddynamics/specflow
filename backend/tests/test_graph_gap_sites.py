@@ -155,6 +155,25 @@ async def test_fr_gdet_08_seeds_sharing_a_node_or_an_owner_and_section_merge() -
     assert len(vague) == 1 and "REQ::NFR::SIMPLE" in vague[0].about
 
 
+async def test_with_places_the_seeds_of_one_section_form_one_site_and_other_sections_their_own() -> None:
+    graph = MiniGraph()
+    orders = graph.section("Orders", "Can a customer cancel?", "Orders are fast.")
+    payments = graph.section("Payments", "Can a customer pay twice?", document="payments.md")
+    graph.node("QST::CANCEL", "OpenQuestion", "Can a customer cancel?", quote="Can a customer cancel?", fragment=orders)
+    graph.node("REQ::NFR::FAST", "QualityRequirement", "Orders are fast.", quote="Orders are fast.", fragment=orders)
+    graph.node("QST::TWICE", "OpenQuestion", "Pay twice", quote="Can a customer pay twice?", fragment=payments)
+
+    by_nodes = await sites(graph)
+    by_places = await sites(graph, places=True)
+
+    assert len(by_nodes.sites) == 3
+    assert sorted(sorted(site.about) for site in by_places.sites) == [
+        ["QST::CANCEL", "REQ::NFR::FAST"],
+        ["QST::TWICE"],
+    ]
+    assert {site.continuation for site in by_places.sites} == {0}
+
+
 async def test_fr_gdet_08_reach_through_plan_tasks_ranks_a_site_higher() -> None:
     graph = MiniGraph()
     graph.section("Interfaces", "The Orders API.", "The Stock API.")
