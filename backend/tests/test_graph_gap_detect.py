@@ -502,6 +502,76 @@ def test_oq_tbd_fires_on_a_placeholder_no_question_grounds() -> None:
     assert [seed.witness[0].quote for seed in by(outcome, "OQ-TBD")] == ["The refund limit is TBD."]
 
 
+# CT-EXAMPLE, MS-TABLE, IN-STATES
+
+
+EXAMPLE = (
+    "POL-9 The interval is 10,080 / n minutes, lowered to 1,440 if above it.",
+    "",
+    "**Worked example (default settings).** Five feeds are refreshed at 10:00:",
+    "",
+    "| Feed | n | Interval |",
+    "|---|---|---|",
+    "| D | 5 | 2,016 |",
+    "",
+    "POL-10 A worker skips a disabled feed.",
+)
+FILTER = (
+    "| # | Blocklist | Keeplist | Item is |",
+    "|---|---|---|---|",
+    "| 1 | not set | not set | stored |",
+    "| 2 | matches | not set or matches | dropped |",
+    "| 3 | set, does not match | matches | stored |",
+)
+LIMITS = ("| Check | Field |", "|---|---|", "| Quantity ≤ 50 | `quantity` |", "| Quantity > 0 | `quantity` |")
+STATES = ("```mermaid", "stateDiagram-v2", "    unread --> read: marked read", "```")
+FEED_STATES = (
+    "| State | `disabled` | Error count |",
+    "|---|---|---|",
+    "| active | false | c = 0 |",
+    "| failing | false | c ≥ 1 |",
+    "| disabled | true | any |",
+)
+
+
+def test_ct_example_seeds_a_worked_example_with_its_table_and_says_what_to_check() -> None:
+    graph = MiniGraph()
+    graph.section("5 Scheduling", *EXAMPLE)
+    graph.section("6 Errors", "| Status | Code |", "|---|---|", "| 400 | invalid |", "| 409 | duplicate |")
+
+    outcome, _ = run(graph)
+
+    (seed,) = by(outcome, "CT-EXAMPLE")
+    (witness,) = seed.witness
+    assert witness.quote is not None and witness.quote.splitlines() == list(EXAMPLE[2:7])
+    assert (seed.kind, seed.strength) == ("contradiction", "strong") and "recompute every value" in seed.detail
+    assert not by(outcome, "MS-TABLE") and not by(outcome, "IN-STATES")
+
+
+def test_ms_table_seeds_condition_tables_but_not_check_lists() -> None:
+    graph = MiniGraph()
+    graph.section("ENT-4 Filters", "The decision:", "", *FILTER, "", "Every combination matches exactly one row.")
+    graph.section("Limits", *LIMITS)
+
+    outcome, _ = run(graph)
+
+    (seed,) = by(outcome, "MS-TABLE")
+    assert seed.witness[0].quote == "\n".join(FILTER) and "every combination" in seed.detail
+
+
+def test_in_states_seeds_state_diagrams_and_state_tables_and_skips_tracking_text() -> None:
+    graph = MiniGraph()
+    graph.section("Status", "ENT-6 Status follows this machine.", *STATES)
+    graph.section("Feed states", *FEED_STATES)
+    graph.section("Sprint 3", *STATES)
+
+    outcome, _ = run(graph, tracking=["Sprint 3"])
+
+    quotes = sorted(seed.witness[0].quote or "" for seed in by(outcome, "IN-STATES"))
+    assert quotes == sorted(["\n".join(STATES), "\n".join(FEED_STATES)])
+    assert not by(outcome, "MS-TABLE")
+
+
 # The driver
 
 

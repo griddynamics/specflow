@@ -226,6 +226,10 @@ SEED_FINDINGS: Final[Mapping[str, str]] = {
     "OQ-STATED": "The text states an open question.",
     "OQ-TBD": "The text leaves a value or decision to be defined.",
     "AS-FLAG": "The text states an assumption.",
+    "CT-EXAMPLE": "A worked example: check it value by value against the rules (the detail says how).",
+    "MS-TABLE": "A condition table: check that its rows cover every case (the detail says how).",
+    "IN-STATES": "A state machine: check it against the states and transitions other rules use (the detail says "
+    "how).",
 }
 """What each detector's seed means, in one sentence shown with the seed (a detector code with no entry shows none)."""
 

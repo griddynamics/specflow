@@ -242,10 +242,23 @@ def group_seeds(
     return groups
 
 
+FOCUSED_DETECTORS: Final = frozenset({"CT-EXAMPLE", "MS-TABLE", "IN-STATES"})
+"""Detectors whose seed asks for one check of one artifact (a worked example, a condition table, a state machine):
+each such seed is a site of its own (detection.md "Artifacts")."""
+
+
+def focused(seeds: Iterable[Seed]) -> bool:
+    """Whether every seed of a site is an artifact check (``FOCUSED_DETECTORS``)."""
+
+    return all(seed.detector in FOCUSED_DETECTORS for seed in seeds)
+
+
 def _place_keys(snapshot: GraphSnapshot, seed: Seed, by_signature: Mapping[str, str]) -> list[tuple[Any, ...]]:
     """What merges a seed with others in a ``places`` run: its home section, and the existing gap of its
     signature. A seed with no section of its own keeps its ``ABOUT`` candidates as keys."""
 
+    if seed.detector in FOCUSED_DETECTORS:
+        return [("artifact", seed.signature)]
     section = witness_section(snapshot, seed)
     keys: list[tuple[Any, ...]] = [("place", section)] if section is not None else [
         ("about", spec_id) for spec_id in seed.about
@@ -259,6 +272,8 @@ def _keys(snapshot: GraphSnapshot, seed: Seed, by_signature: Mapping[str, str]) 
     """What merges a seed with others: each ``ABOUT`` candidate, the existing gap of its signature, and its owning
     modules with its kind and witness section."""
 
+    if seed.detector in FOCUSED_DETECTORS:
+        return [("artifact", seed.signature)]
     keys: list[tuple[Any, ...]] = [("about", spec_id) for spec_id in seed.about]
     if seed.signature in by_signature:
         keys.append(("gap", by_signature[seed.signature]))

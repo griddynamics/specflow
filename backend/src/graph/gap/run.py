@@ -107,7 +107,16 @@ from graph.gap.steps.relevance import (
 )
 from graph.gap.steps.route import Routed, RouteInputs, Valve, route_report, routed_payload, touched
 from graph.gap.steps.scope import scope
-from graph.gap.steps.sites import RAISED_ORIGINS, SITE_PREFIX, ExistingGap, Site, SiteRun, SitesOutcome, form_sites
+from graph.gap.steps.sites import (
+    RAISED_ORIGINS,
+    SITE_PREFIX,
+    ExistingGap,
+    Site,
+    SiteRun,
+    SitesOutcome,
+    focused,
+    form_sites,
+)
 from graph.gap.steps.snapshot import GraphSnapshot, read_snapshot
 from logger.logger import INFO, WARNING, get_logger, log_event
 
@@ -587,7 +596,7 @@ class _Run:
         """With ``GapSettings.places``: the same place again (``Site.continuation`` + 1, at most
         ``PLACE_REPORTS`` investigations) when this investigation recorded a new gap; else None."""
 
-        if not self.ctx.settings.places or site.continuation + 1 >= PLACE_REPORTS:
+        if not self.ctx.settings.places or site.continuation + 1 >= PLACE_REPORTS or focused(site.seeds):
             return None
         checked = payload.get("checked")
         if not checked or checked.get("outcome") != "gap" or not checked.get("new", True):

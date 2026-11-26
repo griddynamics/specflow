@@ -65,6 +65,9 @@ detectors:                      # detection.md "Detector catalogue"; one entry p
   OQ-STATED:    {kind: open_question, family: text,      strength: strong, types: [open_question], rule: present}
   OQ-TBD:       {kind: open_question, family: text,      strength: strong, types: [open_question], rule: placeholder_markers}
   AS-FLAG:      {kind: assumption,    family: structure, strength: strong, types: [requirement], rule: attribute_value, attribute: is_assumption, value: "yes"}
+  CT-EXAMPLE:   {kind: contradiction, family: text,      strength: strong, rule: worked_examples}
+  MS-TABLE:     {kind: missing,       family: text,      strength: strong, rule: decision_tables}
+  IN-STATES:    {kind: inconsistency, family: text,      strength: strong, rule: state_diagrams}
 
 placeholder_markers: [TBD, TODO, TBC, "to be defined", "to be decided", "to be confirmed", "???"]
 vague_terms: [fast, quick, quickly, promptly, soon, shortly, briefly, short-lived, long-lived, simple, easy, user-friendly, intuitive, secure, robust, scalable, flexible, efficient, modern, seamless, appropriate, adequate, reasonable, reasonably, sufficient, sufficiently, as soon as possible, in a timely manner, etc]

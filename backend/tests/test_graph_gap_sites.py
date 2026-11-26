@@ -23,6 +23,7 @@ from graph.gap.steps.sites import (
     SitesOutcome,
     SystemParts,
     corroboration,
+    focused,
     form_sites,
     group_seeds,
     node_fingerprint,
@@ -172,6 +173,21 @@ async def test_with_places_the_seeds_of_one_section_form_one_site_and_other_sect
         ["QST::TWICE"],
     ]
     assert {site.continuation for site in by_places.sites} == {0}
+
+
+async def test_with_places_a_worked_example_is_a_site_of_its_own_beside_its_section() -> None:
+    graph = MiniGraph()
+    orders = graph.section(
+        "Orders", "Can a customer cancel?", "**Worked example.** An order of 3 leaves 7 in stock.", "Orders are fast."
+    )
+    graph.node("QST::CANCEL", "OpenQuestion", "Can a customer cancel?", quote="Can a customer cancel?", fragment=orders)
+    graph.node("REQ::NFR::FAST", "QualityRequirement", "Orders are fast.", quote="Orders are fast.", fragment=orders)
+
+    outcome = await sites(graph, places=True)
+
+    detectors = sorted(tuple(sorted({seed.detector for seed in site.seeds})) for site in outcome.sites)
+    assert len(detectors) == 2 and ("CT-EXAMPLE",) in detectors and "OQ-STATED" in detectors[0]
+    assert focused(next(site for site in outcome.sites if site.seeds[0].detector == "CT-EXAMPLE").seeds)
 
 
 async def test_fr_gdet_08_reach_through_plan_tasks_ranks_a_site_higher() -> None:

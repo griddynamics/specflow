@@ -147,6 +147,9 @@ measured on the test corpus.
 | OQ-STATED | `open_question` | strong | `present`: every node of `types` (`open_question`) still in the graph | The question line | 1 |
 | OQ-TBD | `open_question` | strong | `placeholder_markers`: a fragment line holding a marker of `placeholder_markers` whose evidence range grounds no node of `types` (`open_question`) | The line | 1 |
 | AS-FLAG | `assumption` | strong | `attribute_value`: a node of `types` whose `attribute` (`is_assumption`) is `value` (`yes`) | The line | 1 |
+| CT-EXAMPLE | `contradiction` | strong | `worked_examples`: a paragraph that starts "Example" or "Worked example", with the table right after it ("Artifacts") | The example's lines | 1 |
+| MS-TABLE | `missing` | strong | `decision_tables`: a table in which at least two columns before the last state conditions (comparisons, "otherwise", "not set", "matches", true or false) in at least half of the rows; a state table is IN-STATES's ("Artifacts") | The table | 1 |
+| IN-STATES | `inconsistency` | strong | `state_diagrams`: a fenced `stateDiagram` block, or a table of at least two rows whose first column is headed State or From ("Artifacts") | The diagram or table | 1 |
 | DV-AGENT | any | strong | Not a detector query: a coding agent's report through MCP becomes a seed of its own site ([lifecycle.md](lifecycle.md) "Development gaps") | The agent's quoted lines and spec ids | 5 |
 | DV-PLAN | any | weak | A plan review issue that names a requirement no task can build | Plan artifact | later |
 | AG-FLOW | `missing` | weak | Agent hypothesis: a flow across modules misses a step; the agent must return a re-checked path and quotes | Path and quotes | later |
@@ -170,6 +173,19 @@ A detector returns, per hit, a **seed**: detector code, kind, strength, the spec
 (fragment id, line range, verbatim text) or a graph fact (a short statement that the same detector proves
 again when it runs). A detector that fails (a query error) is skipped, counted in the run metrics, and never
 fails the run.
+
+## Artifacts
+
+Worked examples, condition tables and state machines restate rules in another form, so a builder checks
+the rules against them, and a defect in one of them (a value the rules do not give, a combination no row
+covers, a state no rule uses) is found only by doing that check. Their graph nodes hold the rules, not the
+computation. CT-EXAMPLE, MS-TABLE and IN-STATES therefore seed each artifact with its lines as witness (at
+most 30) and a `detail` that says which check to do: recompute each value of an example from the rules it
+applies, list each combination of a table's conditions and find the row for it, compare a state machine with
+the states and transitions other rules use. Each such seed is a site of its own (it joins no other seed, also
+with places), and a place made only of them is investigated once (no further investigation after a new gap).
+A seed's question is the check, not a suspicion: most artifacts are right, and `not_a_gap` says what was
+checked.
 
 ## Stated open questions
 

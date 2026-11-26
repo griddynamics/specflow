@@ -526,6 +526,163 @@ def dangling_reference(source: DetectInput, rule: DetectorRule) -> Iterator[Seed
                 yield replace(_seed(rule, _nodes_on(snapshot, line), [line.witness()]), detail=index.finding(missing))
 
 
+# Artifacts: worked examples, condition tables and state machines (detection.md "Artifacts")
+
+ARTIFACT_LINES: Final = 30
+"""At most this many lines of an artifact go into its witness."""
+_EXAMPLE: Final = re.compile(r"^(?:worked\s+)?examples?\b(?:\s*\([^)]*\))?\s*[.:]", re.IGNORECASE)
+_TABLE_ROW: Final = re.compile(r"^\s*\|")
+_TABLE_RULE: Final = re.compile(r"^\s*\|[\s:|-]+\|?\s*$")
+_CONDITION: Final = re.compile(
+    r"[=<>≤≥≠]|\b(?:otherwise|else|not set|set|match(?:es)?|does not match|any|none|true|false|yes|no)\b",
+    re.IGNORECASE,
+)
+_STATE_HEADER: Final = re.compile(r"^(?:state|from)$", re.IGNORECASE)
+_FENCE: Final = re.compile(r"^\s*(```|~~~)")
+_STATE_DIAGRAM: Final = re.compile(r"\bstateDiagram", re.IGNORECASE)
+ARTIFACT_DETAILS: Final[Mapping[str, str]] = {
+    "worked_examples": (
+        "a worked example: recompute every value it shows from the rules it applies (their formulas, defaults, "
+        "minimum and maximum, rounding and order of steps) and compare; a value the rules do not give is a "
+        "contradiction"
+    ),
+    "decision_tables": (
+        "a condition table: list every combination of its condition columns (empty, boundary and equal values "
+        "too) and check that one row, or the first matching row when the text says so, applies to each; a "
+        "combination no row covers, or rows that give it different outcomes, is a gap"
+    ),
+    "state_diagrams": (
+        "a state machine: check each state and transition that other rules use against it; a state named "
+        "elsewhere but not here, or a transition a rule allows that it lacks or forbids, is a gap"
+    ),
+}
+
+
+def _section_lines(source: DetectInput) -> Iterator[list[Line]]:
+    """The lines of each section that is not tracking, in document order."""
+
+    snapshot = source.snapshot
+    for section in snapshot.sections:
+        if source.relevance.of(section) == TRACKING:
+            continue
+        yield [line for fragment_id in section.fragment_ids for line in snapshot.fragment_lines(fragment_id)]
+
+
+def _artifact(source: DetectInput, rule: DetectorRule, lines: Sequence[Line]) -> Seed:
+    """One seed over an artifact's lines: a witness per fragment run, the nodes on those lines as ``ABOUT``."""
+
+    shown = list(lines)[:ARTIFACT_LINES]
+    runs: list[list[Line]] = []
+    for line in shown:
+        if runs and runs[-1][-1].fragment_id == line.fragment_id:
+            runs[-1].append(line)
+        else:
+            runs.append([line])
+    witness = [
+        Witness(
+            fragment_id=run[0].fragment_id,
+            quote="\n".join(line.text for line in run),
+            line_start=run[0].line_start,
+            line_end=run[-1].line_end,
+        )
+        for run in runs
+    ]
+    about = {spec_id for line in shown for spec_id in _nodes_on(source.snapshot, line)}
+    return replace(_seed(rule, about, witness), detail=ARTIFACT_DETAILS[rule.rule])
+
+
+def _tables(lines: Sequence[Line]) -> Iterator[list[Line]]:
+    """The Markdown tables among ``lines`` (consecutive rows starting with ``|``)."""
+
+    run: list[Line] = []
+    for line in [*lines, None]:
+        if line is not None and _TABLE_ROW.match(line.text):
+            run.append(line)
+            continue
+        if run:
+            yield run
+        run = []
+
+
+def _cells(line: Line) -> list[str]:
+    return [cell.strip() for cell in line.text.strip().strip("|").split("|")]
+
+
+def _paragraph_end(lines: Sequence[Line], start: int) -> int:
+    """The index after the paragraph at ``start``; a table right after it belongs to it."""
+
+    end = start + 1
+    while end < len(lines) and lines[end].text.strip() and not _TABLE_ROW.match(lines[end].text):
+        end += 1
+    after = end
+    while after < len(lines) and not lines[after].text.strip():
+        after += 1
+    if after < len(lines) and _TABLE_ROW.match(lines[after].text):
+        end = after
+        while end < len(lines) and _TABLE_ROW.match(lines[end].text):
+            end += 1
+    return end
+
+
+def _state_table(table: Sequence[Line]) -> bool:
+    """A table of at least two rows whose first column is headed State or From."""
+
+    header = _cells(table[0])
+    return len(table) > 3 and bool(header) and _STATE_HEADER.match(header[0].strip("*`_ ")) is not None
+
+
+def worked_examples(source: DetectInput, rule: DetectorRule) -> Iterator[Seed]:
+    """CT-EXAMPLE: a paragraph that starts "Example" or "Worked example", with the table that follows it."""
+
+    for lines in _section_lines(source):
+        for index, line in enumerate(lines):
+            if _EXAMPLE.match(_LINE_LEAD.sub("", line.text)):
+                yield _artifact(source, rule, lines[index : _paragraph_end(lines, index)])
+
+
+def decision_tables(source: DetectInput, rule: DetectorRule) -> Iterator[Seed]:
+    """MS-TABLE: a table of at least two rows in which at least two columns before the last state conditions
+    (comparisons, "otherwise", "not set", "matches", true or false) in at least half of the rows; a state table is
+    IN-STATES's."""
+
+    for lines in _section_lines(source):
+        for table in _tables(lines):
+            if _state_table(table):
+                continue
+            rows = [_cells(line) for line in table[1:] if not _TABLE_RULE.match(line.text)]
+            if len(rows) < 2:
+                continue
+            width = max(len(row) for row in rows)
+            columns = sum(
+                1
+                for column in range(width - 1)
+                if 2 * sum(1 for row in rows if column < len(row) and _CONDITION.search(row[column])) >= len(rows)
+            )
+            if columns >= 2:
+                yield _artifact(source, rule, table)
+
+
+def state_diagrams(source: DetectInput, rule: DetectorRule) -> Iterator[Seed]:
+    """IN-STATES: a fenced ``stateDiagram`` block, or a table whose first column is headed State or From."""
+
+    for lines in _section_lines(source):
+        index = 0
+        while index < len(lines):
+            if _FENCE.match(lines[index].text):
+                end = index + 1
+                while end < len(lines) and not _FENCE.match(lines[end].text):
+                    end += 1
+                block = lines[index : end + 1]
+                if any(_STATE_DIAGRAM.search(line.text) for line in block):
+                    yield _artifact(source, rule, block)
+                index = end + 1
+                continue
+            index += 1
+        for table in _tables(lines):
+            if _state_table(table):
+                yield _artifact(source, rule, table)
+
+
 @dataclass(frozen=True)
 class _ReferenceIndex:
     ids: re.Pattern[str] | None
@@ -667,6 +824,9 @@ RULES: Final[Mapping[str, Detector]] = {
     "cycle": cycle,
     "present": present,
     "placeholder_markers": placeholder_markers,
+    "worked_examples": worked_examples,
+    "decision_tables": decision_tables,
+    "state_diagrams": state_diagrams,
 }
 """The detector function of each catalogue rule that ships (slice 1)."""
 

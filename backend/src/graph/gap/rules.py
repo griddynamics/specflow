@@ -85,6 +85,9 @@ RULE_PARAMETERS: Final[Mapping[str, frozenset[str]]] = MappingProxyType(
         "carries_differ": frozenset({"types", "relation"}),
         "present": frozenset({"types"}),
         "placeholder_markers": frozenset({"types"}),
+        "worked_examples": frozenset(),
+        "decision_tables": frozenset(),
+        "state_diagrams": frozenset(),
     }
 )
 PARAMETER_KEYS: Final = frozenset().union(*RULE_PARAMETERS.values())
@@ -118,6 +121,9 @@ CATALOGUE: Final[Mapping[str, tuple[str, DetectorFamily, SeedStrength, str]]] = 
         "OQ-STATED": ("open_question", "text", "strong", "present"),
         "OQ-TBD": ("open_question", "text", "strong", "placeholder_markers"),
         "AS-FLAG": ("assumption", "structure", "strong", "attribute_value"),
+        "CT-EXAMPLE": ("contradiction", "text", "strong", "worked_examples"),
+        "MS-TABLE": ("missing", "text", "strong", "decision_tables"),
+        "IN-STATES": ("inconsistency", "text", "strong", "state_diagrams"),
     }
 )
 # The kinds AI may answer (answers.md "Routing"); a rules file may only shrink the list.
