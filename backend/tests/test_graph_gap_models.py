@@ -289,7 +289,9 @@ def test_a_run_result_may_be_degraded_and_a_view_carries_no_history_by_default()
 
 
 def test_settings_default_and_map_the_environment(tmp_path: Path) -> None:
-    assert GapSettings() == gap_settings_from_env({})
+    host = GapSettings(places=True)  # a host reviews section by section unless GAP_PLACES=false
+    assert gap_settings_from_env({}) == host and not GapSettings().places
+    assert gap_settings_from_env({"GAP_PLACES": "false", "GAP_REFUTE": "no"}) == GapSettings(refute=False)
     settings = gap_settings_from_env(
         {
             "GAP_ENABLED": "false",
@@ -314,9 +316,10 @@ def test_settings_default_and_map_the_environment(tmp_path: Path) -> None:
         investigate_concurrency=3,
         keep_transcripts=True,
         call_timeout_s=45,
+        places=True,
     )
-    assert gap_settings_from_env({"GAP_ENABLED": " ", "GAP_RULES_PATH": ""}) == GapSettings()
-    assert gap_settings_from_env({"GAP_APPLY_QUIET_SECONDS": "soon"}) == GapSettings()
+    assert gap_settings_from_env({"GAP_ENABLED": " ", "GAP_RULES_PATH": ""}) == host
+    assert gap_settings_from_env({"GAP_APPLY_QUIET_SECONDS": "soon"}) == host
 
 
 def test_a_gap_run_caps_the_attempt_timeout_of_its_chat_calls() -> None:

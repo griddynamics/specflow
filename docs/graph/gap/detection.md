@@ -254,7 +254,7 @@ recorded before the next one starts, so its gaps show while the run goes on ([ar
 
 ### Places
 
-With `GAP_PLACES=true` a site is a place: seeds group by the section of their witness (their home section; a
+A host reviews section by section unless `GAP_PLACES=false` (`GapSettings.places`, off for a caller that builds the settings itself): a site is a place: seeds group by the section of their witness (their home section; a
 seed with no section keeps its `ABOUT` candidates as keys) instead of by shared nodes and owners, with at most 40
 seeds per site. The seeds are hints: the investigator reviews the section as a builder would, with the whole
 specification in view ([investigation.md](investigation.md) "Specification text"). A place that gives a new gap is

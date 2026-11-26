@@ -37,6 +37,8 @@ ENV_RULES_PATH: Final = "GAP_RULES_PATH"
 ENV_KEEP_TRANSCRIPTS: Final = "GAP_KEEP_TRANSCRIPTS"
 ENV_REFUTE: Final = "GAP_REFUTE"
 ENV_PLACES: Final = "GAP_PLACES"
+HOST_PLACES: Final = True
+"""``places`` for a host that reads its settings from the environment when ``GAP_PLACES`` is unset."""
 ENV_INVESTIGATE_CONCURRENCY: Final = "GAP_INVESTIGATE_CONCURRENCY"
 ENV_CALL_TIMEOUT_SECONDS: Final = "GAP_CALL_TIMEOUT_SECONDS"
 ENV_NAMES: Final = (
@@ -149,7 +151,9 @@ def gap_settings_from_env(variables: Mapping[str, str]) -> GapSettings:
     """``GapSettings`` from the ``GAP_*`` variables of ``variables`` (architecture.md "Settings"); an unset or empty
     variable keeps the default. Raises ``ConfigurationError("invalid_gap_settings")`` naming the variable."""
 
-    values: dict[str, object] = {}
+    # A host reviews section by section unless GAP_PLACES=false (detection.md "Places"); the library default stays
+    # off so callers that build GapSettings themselves keep the node-grouped sites.
+    values: dict[str, object] = {"places": HOST_PLACES}
     for name, key in (
         (ENV_ENABLED, "enabled"),
         (ENV_AUTO_RUN_AFTER_BUILD, "auto_run_after_build"),

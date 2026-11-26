@@ -154,7 +154,7 @@ The plan's `FindingsReads` port is filled by `GapService`.
 | `GAP_CALL_TIMEOUT_SECONDS` | `90` | Caps the per-attempt timeout of a gap run's chat calls (`gap_llm_config`); attempts unchanged |
 | `GAP_KEEP_TRANSCRIPTS` | `false` | Keeps each site's conversation on its run artifact, for evaluation |
 | `GAP_REFUTE` | `true` | Asks every new gap's answered-elsewhere check (investigation.md "Checks") |
-| `GAP_PLACES` | `false` | Investigates each section once, again after each new gap (detection.md "Places") |
+| `GAP_PLACES` | `true` | Investigates each section once, again after each new gap (detection.md "Places") |
 | Gateway roles `gap_relevance`, `gap_investigate`, `gap_judge`, `gap_edits` | the gateway defaults | Model, token limits and timeouts per role |
 
 The host maps the settings to `GapSettings` ([api.md](api.md) "Models") when the graph build is configured
