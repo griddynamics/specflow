@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import inspect
 import json
-from typing import Any
+from typing import Any, Final
 
 from agent_runtime.gap_investigator import PROMPT_VERSION, TOOLS, AgentsInvestigator
 from api.gap.runner import GapRunnerDependencies, investigator_for
@@ -245,11 +245,17 @@ DEFECTS: dict[str, tuple[dict[str, Any], set[str]]] = {
 }
 
 
+OPTION_DEFECTS: Final = frozenset({"one option", "five options", "two recommended", "anchor not found"})
+
+
 async def test_fr_ginv_05_check_step_reject_report_whose_quote_found() -> None:
-    """Given one fake report per defect, then each is rejected with its reason and no gap is written."""
+    """Given one fake report per defect, then a quote or id defect is rejected with its reason and no gap is written,
+    and an option defect gives a gap without proposed answers and a warning."""
 
     site_id = await site_about(Planted.STATED_QUESTION, Planted.PLACE_ORDER)
     for name, (changes, reasons) in DEFECTS.items():
+        if name in OPTION_DEFECTS:
+            continue
         defective = cancel_report(**changes)
         world = await corpus_world()
         world.investigator = ReportsBySite({site_id: defective})
@@ -267,6 +273,28 @@ async def test_fr_ginv_05_check_step_reject_report_whose_quote_found() -> None:
         (event,) = [item for item in world.records.event_rows[PROJECT] if item.event == "report_rejected"]
         assert event.gap_id is None and set(event.detail["checks"]) == set(checked["rejected"]), name
         assert result.counts["rejected"] == 1, name
+    await _option_defects_keep_the_gap(site_id)
+
+
+async def _option_defects_keep_the_gap(site_id: str) -> None:
+    """Each option defect whose repair fails too gives a gap without the failing options."""
+
+    for name in sorted(OPTION_DEFECTS):
+        changes, _ = DEFECTS[name]
+        defective = cancel_report(**changes)
+        world = await corpus_world()
+        world.investigator = ReportsBySite({site_id: defective})
+        world.gateway.handle(
+            REPAIR_PROMPT,
+            lambda _request, report=defective: {"action": "report", "report": report.model_dump(mode="json")},
+        )
+
+        result = await run_gap(world.context(), mode="site", site_ids=[site_id])
+
+        checked = (await world.store.get_artifact(PROJECT, result.run_id, "investigate"))["sites"][site_id]["checked"]
+        assert checked["outcome"] == "gap" and checked["rejected"] == [], name
+        assert "options_kept_without_failing" in checked["warnings"], name
+        assert len(world.gap_nodes()) == 1 and result.counts["rejected"] == 0, name
 
 
 async def test_fr_ginv_06_report_signature_existing_gap_similar_question_cosine() -> None:

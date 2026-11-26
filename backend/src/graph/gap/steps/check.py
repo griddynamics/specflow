@@ -13,9 +13,11 @@ Per investigated site:
   limits (cut at a sentence boundary when over by at most 10 %), the options number ``options_min`` to
   ``options_max`` with exactly one recommended and distinct labels, and every edit's anchor resolves
   (``check_edit``). A failed id, quote or edit is dropped with a warning; a report left without an ``ABOUT`` node or
-  a witness, with too few options or with a text it cannot fit is rejected. An options or edit-anchor failure is
-  repairable once: one repair call through ``gap_investigate`` (prompt ``gap.investigate.<rev>.repair``) with the
-  failures and the fragments the report names, then the checks again.
+  a witness or with a text it cannot fit is rejected. An options or edit-anchor failure is repairable once: one
+  repair call through ``gap_investigate`` (prompt ``gap.investigate.<rev>.repair``) with the failures and the
+  fragments the report names, then the checks again; when the options still fail, the gap is kept with the options
+  that pass as a set, or with none (``kept_options``). A quote is found as written, without a copied line number,
+  or by its words (``loose_match``: the fragment's own span is kept).
 - Duplicates: a signature some open or resolved gap has is that gap (the site's record re-checks it); a dismissed
   signature (``GapRecords.suppressed``) is dropped; a question whose embedding has cosine at least
   ``DUPLICATE_COSINE`` with the question of an open gap whose ``ABOUT`` set overlaps becomes ``duplicate`` of that gap
@@ -38,6 +40,7 @@ defers the site. Only what passed is passed on: the record writes nothing the ch
 from __future__ import annotations
 
 import json
+import math
 import re
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -88,10 +91,20 @@ INVESTIGATE_ROLE: Final = "gap_investigate"
 JUDGE_ROLE: Final = "gap_judge"
 OPEN_STATUSES: Final = frozenset({"open", "answered", "applying"})
 REPAIRABLE: Final = frozenset({"options_count", "options_recommended", "options_labels", "option_dropped"})
+OPTIONS_KEPT_MIN: Final = 2
+"""The fewest options a report kept after failed option checks still offers (else it offers none)."""
 _SENTENCE_END: Final = re.compile(r"[.!?](?=\s|$)")
 _LINE_NUMBER: Final = re.compile(r"^[ \t]*(?:\d+|-):[ \t]", re.MULTILINE)
 """The line-number prefix the investigation shows before each fragment line (``investigate`` text blocks)."""
 _WORD: Final = re.compile(r"\w{3,}")
+_LOOSE_SPLIT: Final = re.compile(r"[\s`]+")
+_LOOSE_GAP: Final = r"[\s`]*"
+_TRAILING_JUNK: Final = " \t\n\"'}]),;/\\"
+_LOOSE_MARKS: Final = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"'})
+LOOSE_MIN_SHARE: Final = 0.8
+"""A loose quote match keeps at least this share of the quote's words."""
+LOOSE_MIN_CHARS: Final = 40
+"""A loose quote match is at least this many characters long."""
 _HEADING: Final = re.compile(r"^\s{0,3}#", re.MULTILINE)
 _VERDICT_OUTCOMES: Final[dict[str, SiteOutcome]] = {"not_a_gap": "not_a_gap", "not_spec": "not_spec"}
 
@@ -132,14 +145,37 @@ def unnumbered(text: str) -> str:
 
 def grounded(snapshot: GraphSnapshot, fragment_id: str | None, quote: str | None) -> str | None:
     """The quote as found in the fragment: as given, else without the line-number prefixes a model copied from the
-    input; None when neither snaps."""
+    input, else the fragment's own text that the quote's words match (``loose_match``); None when none snaps."""
 
     if quote is None:
         return None
     if snaps(snapshot, fragment_id, quote):
         return quote.strip()
     bare = unnumbered(quote)
-    return bare.strip() if bare != quote and snaps(snapshot, fragment_id, bare) else None
+    if bare != quote and snaps(snapshot, fragment_id, bare):
+        return bare.strip()
+    fragment = snapshot.fragments.get(fragment_id) if fragment_id is not None else None
+    return None if fragment is None else loose_match(fragment.text, bare)
+
+
+def loose_match(text: str, quote: str) -> str | None:
+    """The span of ``text`` the quote's words match in order, with any whitespace, backticks and quote marks between
+    them (the parser spaces inline code differently from the source); when the whole quote is not found, its longest
+    leading part of at least ``LOOSE_MIN_SHARE`` of its words and ``LOOSE_MIN_CHARS`` characters is (a model appends
+    JSON or its own words). The span is the fragment's own text, so it snaps; None when nothing is found."""
+
+    plain = text.translate(_LOOSE_MARKS)
+    trimmed = quote.translate(_LOOSE_MARKS).rstrip(_TRAILING_JUNK)
+    words = [word for word in _LOOSE_SPLIT.split(trimmed) if word]
+    shortest = max(1, math.ceil(len(words) * LOOSE_MIN_SHARE))
+    for count in range(len(words), shortest - 1, -1):
+        head = words[:count]
+        if sum(len(word) for word in head) + count - 1 < LOOSE_MIN_CHARS:
+            return None
+        found = re.search(_LOOSE_GAP.join(re.escape(word) for word in head), plain)
+        if found is not None:
+            return text[found.start() : found.end()].strip()
+    return None
 
 
 def focused(quote: str, focus: str) -> str:
@@ -236,6 +272,8 @@ class Validation:
     report: GapReport | None
     warnings: list[str] = field(default_factory=list)
     failures: list[str] = field(default_factory=list)
+    fallback: GapReport | None = None
+    """When only the options fail: the report with the options that pass as a set, or with none (``kept_options``)."""
 
     @property
     def repairable(self) -> bool:
@@ -472,7 +510,26 @@ def validate_report(view: SiteView, report: GapReport) -> Validation:
     if report.severity != "info" and (report.options or pointer is None):  # a pointer may come without options
         options = _options(view, checked.model_copy(update={"options": report.options}), warnings, failures)
         checked = checked.model_copy(update={"options": options})
-    return Validation(checked if not failures else None, warnings, failures)
+    if not failures:
+        return Validation(checked, warnings, failures)
+    return Validation(None, warnings, failures, fallback=checked.model_copy(update={"options": kept_options(checked)}))
+
+
+def kept_options(report: GapReport) -> tuple[ReportOption, ...]:
+    """The options of a report whose option checks failed, kept when they still pass as a set (count, exactly one
+    recommended, distinct labels: the last option dropped while one too many), else none: the gap is asked without
+    proposed answers rather than lost."""
+
+    options = list(report.options)
+    while options:
+        recommended = sum(1 for option in options if option.recommended)
+        labels = {option.label.casefold() for option in options}
+        if recommended == 1 and len(labels) == len(options) and len(options) >= OPTIONS_KEPT_MIN:
+            return tuple(options)
+        if len(options) <= OPTIONS_KEPT_MIN:
+            return ()
+        options.pop()
+    return ()
 
 
 # Model calls of a site's check: the repair call and the second check
@@ -682,12 +739,20 @@ class Checker:
         view = SiteView.of(self.run.snapshot, site, investigated, self.run.limits)
         validation = validate_report(view, report)
         if validation.report is None and validation.repairable:
+            fallback = validation.fallback
             try:
                 repaired = await self._repair(view, report, validation)
             except (LLMError, ValidationError) as error:
                 return Checked("deferred", warnings=(*validation.warnings, _code(error)))
             again = validate_report(view, repaired)
-            validation = Validation(again.report, [*validation.warnings, "repaired", *again.warnings], again.failures)
+            validation = Validation(
+                again.report,
+                [*validation.warnings, "repaired", *again.warnings],
+                again.failures,
+                fallback=again.fallback if again.repairable else fallback,
+            )
+        if validation.report is None and validation.fallback is not None:
+            validation = Validation(validation.fallback, [*validation.warnings, "options_kept_without_failing"], [])
         warnings = tuple(dict.fromkeys(validation.warnings))
         if validation.report is None:
             self._log_rejected(site, validation.failures)

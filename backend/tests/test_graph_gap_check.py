@@ -39,6 +39,8 @@ from graph.gap.steps.check import (
     fit,
     focused,
     grounded,
+    kept_options,
+    loose_match,
     judge_messages,
     snaps,
     validate_report,
@@ -381,8 +383,31 @@ async def test_a_repairable_report_gets_one_repair_call() -> None:
     still = RecordedGapGateway(recordings={}).handle(
         REPAIR_PROMPT, lambda _request: {"action": "report", "report": broken.model_dump(mode="json")}
     )
-    rejected = await checker(mini, still).check(site(orders, payments), result(mini, orders, payments, broken))
-    assert rejected.outcome == "not_a_gap" and rejected.rejected == ("options_count",)
+    kept = await checker(mini, still).check(site(orders, payments), result(mini, orders, payments, broken))
+    assert kept.outcome == "gap" and kept.report is not None and kept.report.options == ()
+    assert "options_kept_without_failing" in kept.warnings and kept.rejected == ()
+
+
+def test_options_that_fail_are_kept_when_they_still_pass_as_a_set() -> None:
+    mini, orders, payments = graph()
+    base = report(orders, payments)
+    third = option("C: 750 EUR", orders, LINE)
+
+    assert kept_options(base.model_copy(update={"options": (*base.options, third)})) == (*base.options, third)
+    assert kept_options(base.model_copy(update={"options": base.options[:1]})) == ()
+    two_recommended = (base.options[0], base.options[0].model_copy(update={"label": "B", "recommended": True}))
+    assert kept_options(base.model_copy(update={"options": two_recommended})) == ()
+
+
+def test_a_quote_with_spaced_code_or_trailing_junk_is_found_by_its_words() -> None:
+    text = "Errors are on `slug` ; a `name` longer than 250 characters fails with `INVALID` on the field name."
+
+    assert loose_match(text, "a `name` longer than 250 characters fails with `INVALID` on the field name.") is not None
+    assert loose_match(text, 'a name longer than 250 characters fails with INVALID on the field name."}],') == (
+        "a `name` longer than 250 characters fails with `INVALID` on the field name."
+    )
+    assert loose_match(text, "a name longer than 250 characters is accepted without any error at all") is None
+    assert loose_match(text, "Errors are on slug") is None
 
 
 async def test_a_repair_that_drops_the_kind_keeps_the_investigated_kind() -> None:
