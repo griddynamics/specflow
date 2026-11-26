@@ -41,15 +41,14 @@ ONE_AT_A_TIME = GapSettings(investigate_concurrency=1)
 
 
 def no_coverage_rules() -> Any:
-    """The shipped rules without MS-COVERAGE (project-wide seeds every small graph would get), and without the
-    isolated-nodes tracking signal (every node of a small graph is isolated)."""
+    """The shipped rules without MS-COVERAGE (project-wide seeds every small graph would get), without the
+    isolated-nodes tracking signal (every node of a small graph is isolated) and without MS-PROVIDER's corpus gate
+    (the interfaces of these graphs have no provider at all, and each must stay a site)."""
 
     loaded = load_gap_rules(ontology=load_ontology())
-    return replace(
-        loaded,
-        detectors={code: rule for code, rule in loaded.detectors.items() if code != "MS-COVERAGE"},
-        relevance=replace(loaded.relevance, isolated_share=2.0),
-    )
+    detectors = {code: rule for code, rule in loaded.detectors.items() if code != "MS-COVERAGE"}
+    detectors["MS-PROVIDER"] = replace(detectors["MS-PROVIDER"], min_share=0.0)
+    return replace(loaded, detectors=detectors, relevance=replace(loaded.relevance, isolated_share=2.0))
 
 
 def interfaces(count: int) -> MiniGraph:
@@ -519,7 +518,7 @@ async def test_a_site_s_gap_is_listed_while_a_later_site_is_investigated() -> No
     world.investigator = holding = HoldsTheSecondSite()
     service = GapService(world.executor, world.reader, world.ontology, world.rules, world.records, world.amendments)
 
-    running = asyncio.create_task(run_gap(world.context(), mode="full"))
+    running = asyncio.create_task(run_gap(world.context(settings=ONE_AT_A_TIME), mode="full"))
     await holding.waiting.wait()
     (listed,) = (await service.list_gaps(PROJECT)).gaps
     options = set(world.records.option_rows[PROJECT])

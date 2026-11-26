@@ -2,7 +2,7 @@
   "role": "gap_investigate",
   "calls": [
     {
-      "input_hash": "e607594c2b4eb81af1a03151760edf8b8dc993143c67f00d862fd348599f2795",
+      "input_hash": "bab9a79e40e18e61724796ade5d7781cb6ab660551dda9b27f38b39db5b17c78",
       "note": "site SITE::02D1427EAAC5 round 1 (AM-MEASURE+AM-VAGUE REQ::NFR::ADMIN_PANEL_FAST)",
       "answer": {
         "action": "report",
@@ -72,7 +72,7 @@
       }
     },
     {
-      "input_hash": "dd30078cf9f2b24677eb31586a9601295ae13bb0cc4e9c56dbbab3eec9b52f7d",
+      "input_hash": "0df7bd135738e3ebb9ab6140da71489e49f99fb8a823059a2d74a6ebb19071a5",
       "note": "site SITE::19968E352716 round 1 (MS-CRITERIA REQ::FR::REFUND_TO_ORIGINAL_CARD)",
       "answer": {
         "action": "report",
@@ -97,7 +97,7 @@
       }
     },
     {
-      "input_hash": "44e065c7128293ec5dd967038b3e9aa63f5cf35d52010f50b06c67346ece227c",
+      "input_hash": "aedab11832d65fd99365f04555426266f151fdf7afeab2172080607646b89440",
       "note": "site SITE::1B92214C2E59 round 1 (MS-CRITERIA+MS-OWNER REQ::FR::EXPORT_ORDERS_CSV)",
       "answer": {
         "action": "report",
@@ -172,38 +172,7 @@
       }
     },
     {
-      "input_hash": "8b871b67be9905ef622913a335c3f93fad6ab6a1388fa1d0daecc9d54c82d952",
-      "note": "site SITE::2334561F3F63 round 1 (MS-COVERAGE -)",
-      "answer": {
-        "action": "report",
-        "reads": [],
-        "report": {
-          "verdict": "gap",
-          "duplicate_of": null,
-          "kind": "missing",
-          "severity": "info",
-          "title": "No security requirement in the spec",
-          "question": "Which security requirements apply to the shop?",
-          "why": "No quality requirement covers security.",
-          "about": [],
-          "impacts": [],
-          "witness": [
-            {
-              "fragment_id": null,
-              "quote": null,
-              "fact": 0
-            }
-          ],
-          "options": [],
-          "pointer": null,
-          "ai_answerable": false,
-          "ai_reason": "",
-          "not_spec_reason": null
-        }
-      }
-    },
-    {
-      "input_hash": "17b61bda41cd8ea0dbcddd1adcb5c9f82af7a2860e57ec5a90f8864a8ab43f1a",
+      "input_hash": "471aef23d26a6e81b67d852524af9c86f6ff4bac0bf2f59b60ed08e526366d3c",
       "note": "site SITE::3BD332B843F9 round 1 (MS-CRITERIA REQ::FR::PAY_BY_CARD)",
       "answer": {
         "action": "report",
@@ -228,7 +197,7 @@
       }
     },
     {
-      "input_hash": "f40627e308807a0485b88b9ef5083c66f503f5d99d783e9fbe1453a667ade7b0",
+      "input_hash": "6d0a6db19f4e4597e38275dcab8c9ce2bb97d335efe14497feaa149eb64747ff",
       "note": "site SITE::56DC4050727C round 1 (MS-STORE ENT::REFUND)",
       "answer": {
         "action": "report",
@@ -298,7 +267,7 @@
       }
     },
     {
-      "input_hash": "dc25e44e98206e7747ebe5f74f3063b75cb04baed1fb354eb43707806e67d278",
+      "input_hash": "f541e55b54bfb7b73af7814a0635f275dd5ba4fd42c7ebdcd628c6aeba118d94",
       "note": "site SITE::5ABBD8F67B55 round 1 (MS-PROVIDER IFC::REPORTING_API)",
       "answer": {
         "action": "report",
@@ -373,7 +342,7 @@
       }
     },
     {
-      "input_hash": "c905323e20af474de480aeced9b8b44678d4f6a1ba658996d03d980e62d0d565",
+      "input_hash": "feaf2997a671eaa526bb68c226d70adfac174a38e12358a0ada96de488a07572",
       "note": "site SITE::62C47EA01C6D round 1 (CT-VALUE REQ::BR::HOLD_ORDERS_OVER_500_EUR,REQ::BR::REVIEW_ORDERS_OVER_1000_EUR)",
       "answer": {
         "action": "report",
@@ -467,7 +436,7 @@
       }
     },
     {
-      "input_hash": "646f0e871b1f05be870563a4fbf24413f2a947b57fc7711e84566d6c5194aa30",
+      "input_hash": "66c45bc69377e3c630ffb69b93d3d29e8aed1015b6bf2c842091e929bd3fdac9",
       "note": "site SITE::7C7499AA0780 round 1 (MS-CRITERIA REQ::FR::SEE_PAST_ORDERS)",
       "answer": {
         "action": "report",
@@ -492,7 +461,7 @@
       }
     },
     {
-      "input_hash": "0b84a1641104ea2fd4381459ca5de7ea4a5fe586b3b0b8ddf1373e65f93a021e",
+      "input_hash": "9d6dbdde650a0ddc0b91f54411a47cb269c179c4c9649c3417810664ca5c8004",
       "note": "site SITE::86A61C681374 round 1 (AS-FLAG REQ::CON::CUSTOMER_HAS_EMAIL)",
       "answer": {
         "action": "report",
@@ -562,7 +531,7 @@
       }
     },
     {
-      "input_hash": "e65a3969bd13c6606247eadc1ac5774bcb30298d81875b68b6051dae672f07bc",
+      "input_hash": "03a4ac2fd4968e8faba3a13c59af56758baf75ab0d812e8d8222d1d8a3555e83",
       "note": "site SITE::93D15FAEA9D1 round 1 (MS-CRITERIA+MS-OWNER REQ::FR::R2_REFUNDS_THROUGH_PAYMENTS)",
       "answer": {
         "action": "report",
@@ -587,7 +556,7 @@
       }
     },
     {
-      "input_hash": "deeee876bdaa49315a9eeed53a7315b9e879a6a3a91a0dbe039be888bd0cea4b",
+      "input_hash": "6b528e4e7ca8d2e13f93d3bac9a4e6a24e41ba9f2c9b4f7c6267a31f3f119c59",
       "note": "site SITE::9702D02433B3 round 1 (OQ-STATED QST::CANCEL_PAID_ORDER,REQ::FR::PLACE_ORDER)",
       "answer": {
         "action": "report",
@@ -683,32 +652,7 @@
       }
     },
     {
-      "input_hash": "751ef90aca1213b9dc8cc75d466ffa22f8ab95340940d462910fa75e8a5fa155",
-      "note": "site SITE::A0BE385F3757 round 1 (MS-COVERAGE -)",
-      "answer": {
-        "action": "report",
-        "reads": [],
-        "report": {
-          "verdict": "not_a_gap",
-          "duplicate_of": null,
-          "kind": null,
-          "severity": null,
-          "title": "",
-          "question": "",
-          "why": "The checklist topic is not needed for this shop at this stage.",
-          "about": [],
-          "impacts": [],
-          "witness": [],
-          "options": [],
-          "pointer": null,
-          "ai_answerable": false,
-          "ai_reason": "",
-          "not_spec_reason": null
-        }
-      }
-    },
-    {
-      "input_hash": "418d98dcebaaf68b262a0d761cd1c38f231b6b4177cbffb9e364226cb5c58c37",
+      "input_hash": "db9bfbdd525eeb818107e62f26d4be2e2db06ce01a4d90b63f30f09719c9c6ae",
       "note": "site SITE::C9EFC4F0CD3E round 1 (MS-CRITERIA REQ::FR::CAPTURE_PAYMENT_ON_ORDER)",
       "answer": {
         "action": "report",
@@ -733,32 +677,7 @@
       }
     },
     {
-      "input_hash": "fcbb91417c99bd6f1b2e709a88962513135f7d18fb175949c53faa21add45433",
-      "note": "site SITE::E84299520E90 round 1 (MS-COVERAGE -)",
-      "answer": {
-        "action": "report",
-        "reads": [],
-        "report": {
-          "verdict": "not_a_gap",
-          "duplicate_of": null,
-          "kind": null,
-          "severity": null,
-          "title": "",
-          "question": "",
-          "why": "The checklist topic is not needed for this shop at this stage.",
-          "about": [],
-          "impacts": [],
-          "witness": [],
-          "options": [],
-          "pointer": null,
-          "ai_answerable": false,
-          "ai_reason": "",
-          "not_spec_reason": null
-        }
-      }
-    },
-    {
-      "input_hash": "9a19b4f251785ab166a8eea825bcb072245ad4bbf04acad9d5c2cfe78e843649",
+      "input_hash": "1a79b42204b9b8779f1c6aa26024e374c1e29fc2551ef22d4b0577032d7d7f89",
       "note": "site SITE::ED033ABC5F71 round 1 (MS-CRITERIA REQ::FR::REVIEW_QUEUE_DECISION)",
       "answer": {
         "action": "report",
@@ -820,87 +739,6 @@
               "basis": []
             }
           ],
-          "pointer": null,
-          "ai_answerable": false,
-          "ai_reason": "",
-          "not_spec_reason": null
-        }
-      }
-    },
-    {
-      "input_hash": "f3e0606623b8f754436153eab18913ee9bd8ba47d6913b4916951d5beef99a6f",
-      "note": "site SITE::FAEB63CC3A76 round 1 (MS-COVERAGE -)",
-      "answer": {
-        "action": "report",
-        "reads": [],
-        "report": {
-          "verdict": "not_a_gap",
-          "duplicate_of": null,
-          "kind": null,
-          "severity": null,
-          "title": "",
-          "question": "",
-          "why": "The checklist topic is not needed for this shop at this stage.",
-          "about": [],
-          "impacts": [],
-          "witness": [],
-          "options": [],
-          "pointer": null,
-          "ai_answerable": false,
-          "ai_reason": "",
-          "not_spec_reason": null
-        }
-      }
-    },
-    {
-      "input_hash": "ef5d0dcee394491de85337fd09e01f7b4047d1be180a16829944c2f51efbe783",
-      "note": "site SITE::FB341A19301E round 1 (MS-COVERAGE -)",
-      "answer": {
-        "action": "report",
-        "reads": [],
-        "report": {
-          "verdict": "not_a_gap",
-          "duplicate_of": null,
-          "kind": null,
-          "severity": null,
-          "title": "",
-          "question": "",
-          "why": "The checklist topic is not needed for this shop at this stage.",
-          "about": [],
-          "impacts": [],
-          "witness": [],
-          "options": [],
-          "pointer": null,
-          "ai_answerable": false,
-          "ai_reason": "",
-          "not_spec_reason": null
-        }
-      }
-    },
-    {
-      "input_hash": "621c6c6262089c54e31cde010c20d037b7f1ee0ab04cc91f46167728aadc5be2",
-      "note": "site SITE::FD9DA5468AAD round 1 (MS-COVERAGE -)",
-      "answer": {
-        "action": "report",
-        "reads": [],
-        "report": {
-          "verdict": "gap",
-          "duplicate_of": null,
-          "kind": "missing",
-          "severity": "info",
-          "title": "No data protection requirement in the spec",
-          "question": "Which data protection requirements apply to the shop?",
-          "why": "No quality requirement covers data protection.",
-          "about": [],
-          "impacts": [],
-          "witness": [
-            {
-              "fragment_id": null,
-              "quote": null,
-              "fact": 0
-            }
-          ],
-          "options": [],
           "pointer": null,
           "ai_answerable": false,
           "ai_reason": "",

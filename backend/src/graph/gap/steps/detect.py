@@ -74,6 +74,9 @@ class Seed:
     context: tuple[str, ...] = ()
     relevance: Relevance = "spec"
     rule: str = ""
+    detail: str = ""
+    """What the detector found, in words for the investigator (the vague term, the reference that resolves to
+    nothing); not evidence and not part of the signature."""
 
     @cached_property
     def signature(self) -> str:
@@ -165,14 +168,22 @@ def no_spine_owner(source: DetectInput, rule: DetectorRule) -> Iterator[Seed]:
 
 
 def missing_relation(source: DetectInput, rule: DetectorRule) -> Iterator[Seed]:
-    """MS-PROVIDER, MS-STORE: a node with no ``relation`` edge in ``direction``."""
+    """MS-PROVIDER, MS-STORE: a node with no ``relation`` edge in ``direction``. When fewer than ``min_share`` of the
+    eligible nodes have one, the corpus does not model the relation: one seed about the project (no node), which the
+    driver turns into an info note, instead of one per node."""
 
     snapshot, relation = source.snapshot, rule.relation or ""
-    for node in source.nodes(rule):
-        edges = snapshot.incoming if rule.direction == "in" else snapshot.outgoing
-        if snapshot.out_of_spine(node) or any(edge.relation == relation for edge in edges.get(node.spec_id, ())):
-            continue
-        way = "incoming" if rule.direction == "in" else "outgoing"
+    edges = snapshot.incoming if rule.direction == "in" else snapshot.outgoing
+    eligible = [node for node in source.nodes(rule) if not snapshot.out_of_spine(node)]
+    lacking = [
+        node for node in eligible if not any(edge.relation == relation for edge in edges.get(node.spec_id, ()))
+    ]
+    way = "incoming" if rule.direction == "in" else "outgoing"
+    if lacking and len(eligible) - len(lacking) < rule.min_share * len(eligible):
+        labels = " or ".join(rule.labels)
+        yield _seed(rule, [], [_fact(f"the spec states no {way} {relation} relation for its {labels} nodes")])
+        return
+    for node in lacking:
         yield _seed(rule, [node.spec_id], [_fact(f"{node.spec_id} has no {way} {relation} relation")])
 
 
@@ -414,7 +425,22 @@ def vague_terms(source: DetectInput, rule: DetectorRule) -> Iterator[Seed]:
             )
         ]
         if hits:
-            yield _seed(rule, [node.spec_id], [line.witness() for line in hits])
+            terms = sorted({term for line in hits for term in _vague_hits(pattern, line.text)})
+            seed = _seed(rule, [node.spec_id], [line.witness() for line in hits])
+            yield replace(seed, detail=f"vague term without a number: {', '.join(terms)}") if terms else seed
+
+
+def _vague_hits(pattern: re.Pattern[str] | None, text: str) -> list[str]:
+    """The vague terms ``pattern`` finds in the sentences of ``text`` that hold no number with a unit."""
+
+    if pattern is None:
+        return []
+    return [
+        found.group(0).strip().casefold()
+        for sentence in _SENTENCE.split(text)
+        if not _NUMBER_WITH_UNIT.search(sentence)
+        for found in pattern.finditer(sentence)
+    ]
 
 
 def no_number(source: DetectInput, rule: DetectorRule) -> Iterator[Seed]:
@@ -448,7 +474,21 @@ def refused_merge(source: DetectInput, rule: DetectorRule) -> Iterator[Seed]:
             *_line_or_fact(snapshot, first, f"{first.spec_id} differs from {second.spec_id} ({pair.guard})"),
             *_line_or_fact(snapshot, second, f"{second.spec_id} differs from {first.spec_id} ({pair.guard})"),
         ]
-        yield _seed(rule, [first.spec_id, second.spec_id], _unique(witness))
+        seed = _seed(rule, [first.spec_id, second.spec_id], _unique(witness))
+        yield (
+            replace(seed, detail="the two statements are parts of the same source line")
+            if _same_line(snapshot, first, second)
+            else seed
+        )
+
+
+def _same_line(snapshot: GraphSnapshot, first: GraphNode, second: GraphNode) -> bool:
+    """Whether two nodes are grounded on a common line of the same fragment."""
+
+    def lines(node: GraphNode) -> set[tuple[str, int | None]]:
+        return {(line.fragment_id, line.line_start) for line in snapshot.lines(node) if line.line_start is not None}
+
+    return bool(lines(first) & lines(second))
 
 
 def present(source: DetectInput, rule: DetectorRule) -> Iterator[Seed]:
@@ -483,7 +523,7 @@ def dangling_reference(source: DetectInput, rule: DetectorRule) -> Iterator[Seed
         for line in snapshot.fragment_lines(fragment_id):
             missing = index.missing(line.text)
             if missing:
-                yield _seed(rule, _nodes_on(snapshot, line), [line.witness()])
+                yield replace(_seed(rule, _nodes_on(snapshot, line), [line.witness()]), detail=index.finding(missing))
 
 
 @dataclass(frozen=True)
@@ -541,6 +581,17 @@ class _ReferenceIndex:
             local,
         )
 
+    def finding(self, missing: Sequence[str]) -> str:
+        """What MS-REF found, as a graph fact: the references that resolve to nothing and, for an id of the
+        documents' own family, the defined ids of that family nearest to it."""
+
+        parts = []
+        for reference in missing:
+            local = _LOCAL_ID.fullmatch(reference)
+            near = _nearest(reference, local[1], self.defined) if local is not None else ()
+            parts.append(f"{reference} (nearest defined: {', '.join(near)})" if near else reference)
+        return f"the line cites {'; '.join(parts)}, which nothing in the specification defines"
+
     def missing(self, text: str) -> list[str]:
         """The references of ``text`` that resolve to nothing."""
 
@@ -558,6 +609,14 @@ class _ReferenceIndex:
         found += [match[1] for match in _NUMBERED_SECTION.finditer(text) if match[1] not in self.numbers]
         found += [match[1] for match in _DOCUMENT_NAME.finditer(text) if match[1].casefold() not in self.documents]
         return found
+
+
+def _nearest(reference: str, family: str, defined: Iterable[str], count: int = 2) -> tuple[str, ...]:
+    """The ``count`` defined ids of ``family`` whose numbers are nearest to the reference's."""
+
+    number = int(reference.rsplit("-", 1)[1])
+    same = [item for item in defined if item.startswith(f"{family}-")]
+    return tuple(sorted(same, key=lambda item: (abs(int(item.rsplit("-", 1)[1]) - number), item))[:count])
 
 
 def _prefixes(last: str) -> list[str]:
@@ -714,8 +773,12 @@ def _text_relevance(source: DetectInput, seed: Seed) -> Relevance:
 
 
 def _is_note(source: DetectInput, seed: Seed) -> bool:
-    """A stated question about out-of-scope nodes only can only ever be info (detection.md "Info notes")."""
+    """A finding of a ``note`` detector, a project-level finding of a corpus-gated ``missing_relation``, and a stated
+    question about out-of-scope nodes only can only ever be info (detection.md "Info notes")."""
 
+    rule = source.rules.detectors.get(seed.detector)
+    if rule is not None and (rule.note or (rule.rule == "missing_relation" and not seed.about)):
+        return True
     if seed.rule != "present":
         return False
     snapshot = source.snapshot
@@ -731,9 +794,9 @@ def _labels(source: DetectInput, seed: Seed) -> set[str]:
 
 
 def _note(seed: Seed) -> NoteRow:
-    return NoteRow(
-        detector=seed.detector, spec_ids=seed.about, text="stated question about nodes outside the spine only"
-    )
+    facts = [item.fact for item in seed.witness if item.fact]
+    text = facts[0] if seed.rule != "present" and facts else "stated question about nodes outside the spine only"
+    return NoteRow(detector=seed.detector, spec_ids=seed.about, text=text)
 
 
 # Witnesses

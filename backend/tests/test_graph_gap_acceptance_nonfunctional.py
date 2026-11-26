@@ -166,7 +166,7 @@ async def test_nfr_gcost_01_update_run_after_build_changed_no_document() -> None
 
     second = await run_gap(world.context(changes=[unchanged]))
 
-    assert first.cost["gap_investigate"]["calls"] == 19 and second.mode == "update"
+    assert first.cost["gap_investigate"]["calls"] == 13 and second.mode == "update"
     assert len(world.gateway.calls) == calls
     assert all(value == {"calls": 0, "tokens": 0} for value in second.cost.values())
     assert_all_recorded(world.gateway)

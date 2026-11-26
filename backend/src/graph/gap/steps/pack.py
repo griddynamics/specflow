@@ -56,6 +56,7 @@ def pack_seeds(site: Site) -> tuple[PackSeed, ...]:
             spec_ids=seed.about,
             context_ids=seed.context,
             witness=seed.witness,
+            detail=seed.detail,
         )
         for seed in site.seeds
     )

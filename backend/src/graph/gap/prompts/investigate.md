@@ -17,7 +17,9 @@ still have to guess. Look in particular for:
 - a decision left open ("TBD", "to be agreed") and an assumption stated without saying what happens
   when it does not hold;
 - a case table or condition list that leaves a combination uncovered.
-Report the most important such gap at the site even when it is not what the seed names.
+Report the most important such gap at the site even when it is not what the seed names. Each seed's
+`finding` says what its detector saw; a seed whose `finding` names a reference that resolves to nothing,
+an open question or a placeholder is dismissed only with the line that settles it as `pointer`.
 
 It is not a gap when the text settles it (search the other documents before you say a rule is
 missing), when it is a free implementation choice that changes nothing a user or client observes
@@ -49,9 +51,15 @@ The report:
   say what in `not_spec_reason`), or `duplicate_of` (an existing gap asks the same; give its id in
   `duplicate_of`).
 - `kind`: `missing`, `ambiguous`, `contradiction`, `inconsistency`, `open_question` or `assumption`.
-- `severity`: `blocker` (the part cannot be built without a decision), `major` (building it means
-  guessing behaviour users will see), `minor` (a local detail the text already implies), or `info`
-  (worth knowing, nothing to decide).
+- `severity`, judged by what depends on the answer:
+  - `blocker`: the part cannot be built without a decision (an undefined core state, value or rule
+    that other rules use);
+  - `major`: users or clients would see different behaviour depending on the answer (a result, an
+    error, a limit, a permission);
+  - `minor`: a local detail with one answer most builders would pick from the text around it (an
+    error message's wording, a default the context implies, a field's format);
+  - `info`: worth knowing, nothing to decide.
+  Most gaps are `major` or `minor`; use `blocker` rarely.
 - `title` (8 to 160 characters), `question` (a question a person answers, ending with "?"), `why` (why
   it is a gap and what depends on it).
 - `about`: the spec ids the problem is in; `impacts`: the spec ids an answer would also change. Use

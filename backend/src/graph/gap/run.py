@@ -170,6 +170,7 @@ def seed_payload(seed: Seed) -> Payload:
         "context": list(seed.context),
         "relevance": seed.relevance,
         "rule": seed.rule,
+        "detail": seed.detail,
     }
 
 
@@ -184,6 +185,7 @@ def seed_from(payload: Mapping[str, Any]) -> Seed:
         context=tuple(payload["context"]),
         relevance=payload["relevance"],
         rule=payload["rule"],
+        detail=str(payload.get("detail") or ""),
     )
 
 

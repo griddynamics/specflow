@@ -325,8 +325,8 @@ async def test_still_fires_knows_a_gap_by_its_seed_signatures_or_leaves_it_alone
     world = rig.world
     snapshot = await read_snapshot(world.reader, rig.project_id, world.ontology)
     seeds = detect(snapshot, rules=world.rules, relevance=RelevanceOutcome(sections={})).seeds
-    coverage = next(seed for seed in seeds if seed.detector == "MS-COVERAGE")
-    props = {"detector": "MS-COVERAGE", "origin": "analysis"}
+    coverage = seeds[0]
+    props = {"detector": coverage.detector, "origin": "analysis"}
 
     kept = StoredGap(gap_id="GAP::K", props={**props, "seed_signatures": [coverage.signature]})
     bare = StoredGap(gap_id="GAP::B", props=props)

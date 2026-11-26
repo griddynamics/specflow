@@ -200,6 +200,18 @@ def test_fr_gont_03_every_section_reports_its_problems_in_one_error(tmp_path: Pa
             "slice must be a positive integer",
         ),
         (
+            lambda data: data["detectors"]["MS-STORE"].update(min_share=2),
+            "min_share must be a number from 0 to 1",
+        ),
+        (
+            lambda data: data["detectors"]["MS-OWNER"].update(min_share=0.5),
+            "detectors.MS-OWNER has unknown keys: min_share",
+        ),
+        (
+            lambda data: data["detectors"]["MS-COVERAGE"].update(note="yes"),
+            "note must be true or false",
+        ),
+        (
             lambda data: data["detectors"]["MS-OWNER"].update(family="vibes", strength="medium"),
             "family must be",
         ),

@@ -33,10 +33,14 @@ AT = datetime(2026, 11, 1, tzinfo=UTC)
 
 
 def rules() -> Any:
-    """The shipped rules without MS-COVERAGE, whose project-wide seeds every small graph would get."""
+    """The shipped rules without MS-COVERAGE, whose project-wide seeds every small graph would get, and without the
+    corpus gate of MS-PROVIDER and MS-STORE (no interface or entity of these small graphs has the relation)."""
 
     loaded = load_gap_rules(ontology=load_ontology())
-    return replace(loaded, detectors={code: rule for code, rule in loaded.detectors.items() if code != "MS-COVERAGE"})
+    detectors = {code: rule for code, rule in loaded.detectors.items() if code != "MS-COVERAGE"}
+    for code in ("MS-PROVIDER", "MS-STORE"):
+        detectors[code] = replace(detectors[code], min_share=0.0)
+    return replace(loaded, detectors=detectors)
 
 
 async def sites(graph: MiniGraph, *, records: MemoryGapRecords | None = None, **run: Any) -> SitesOutcome:
@@ -314,7 +318,7 @@ async def test_the_limit_is_shared_in_turns_across_detectors() -> None:
     for name in ("Orders", "Carts", "Users"):
         graph.node(f"ENT::{name.upper()}", "DataEntity", name, quote=f"{name} are stored.")
     graph.node("REQ::NFR::SEARCH", "QualityRequirement", "Search", quote="Search must be fast.", stmt="Search is 2 s.")
-    loaded = load_gap_rules(ontology=load_ontology())
+    loaded = rules()
 
     outcome = await sites(graph, limits=loaded.limits.model_copy(update={"sites_full_run": 2}))
 

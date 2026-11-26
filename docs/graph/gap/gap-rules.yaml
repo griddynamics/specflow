@@ -43,11 +43,11 @@ seeds:                          # detection.md "Seeds and corroboration"
 
 detectors:                      # detection.md "Detector catalogue"; one entry per detector
   MS-OWNER:     {kind: missing,       family: structure, strength: weak,   types: [requirement], rule: no_spine_owner, exclude: {external: ["yes"]}}
-  MS-PROVIDER:  {kind: missing,       family: structure, strength: strong, types: [interface], rule: missing_relation, relation: PROVIDED_BY, direction: out}
-  MS-STORE:     {kind: missing,       family: structure, strength: strong, types: [data_entity], rule: missing_relation, relation: STORED_IN, direction: out}
+  MS-PROVIDER:  {kind: missing,       family: structure, strength: strong, types: [interface], rule: missing_relation, relation: PROVIDED_BY, direction: out, min_share: 0.25}
+  MS-STORE:     {kind: missing,       family: structure, strength: strong, types: [data_entity], rule: missing_relation, relation: STORED_IN, direction: out, min_share: 0.25}
   MS-CONTRACT:  {kind: missing,       family: structure, strength: strong, types: [module], rule: integration_without_interface, relations: [INTEGRATES_WITH, RELATES_TO], members: [requirement], interfaces: [interface], provided_by: PROVIDED_BY, consumed_by: CONSUMED_BY, exclude: {external: ["yes"]}}
   MS-CRITERIA:  {kind: missing,       family: structure, strength: weak,   types: [functional_requirement], rule: empty_attribute, attribute: acceptance_criteria}
-  MS-COVERAGE:  {kind: missing,       family: structure, strength: strong, types: [quality_requirement, constraint], rule: checklist, topics: [security, performance, availability, observability, data_protection, accessibility]}
+  MS-COVERAGE:  {kind: missing,       family: structure, strength: strong, types: [quality_requirement, constraint], rule: checklist, topics: [security, performance, availability, observability, data_protection, accessibility], note: true}
   MS-REF:       {kind: missing,       family: text,      strength: strong, rule: dangling_reference}
   MS-CONSUMER:  {kind: missing,       family: structure, strength: weak,   types: [interface], rule: missing_relation, relation: CONSUMED_BY, direction: out, slice: 2}
   MS-ERROR:     {kind: missing,       family: structure, strength: weak,   types: [interface, integration_requirement], rule: checklist_topic, topic: failure, slice: 2}

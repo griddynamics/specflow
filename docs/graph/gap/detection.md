@@ -125,11 +125,11 @@ measured on the test corpus.
 | Code | Kind | Strength | Rule | Witness | Slice |
 |---|---|---|---|---|---|
 | MS-OWNER | `missing` | weak | `no_spine_owner`: a node of the `types` groups that reaches no internal module along the spine after inference, with `in_scope` not `no` (spine roots matching `exclude`, `external` `yes`, are not internal) | Graph fact and the node's evidence line | 1 |
-| MS-PROVIDER | `missing` | strong | `missing_relation`: a node of `types` with no outgoing `relation` (`PROVIDED_BY`) | Graph fact | 1 |
-| MS-STORE | `missing` | strong | `missing_relation`: a node of `types` with no outgoing `relation` (`STORED_IN`) | Graph fact | 1 |
+| MS-PROVIDER | `missing` | strong | `missing_relation`: a node of `types` with no outgoing `relation` (`PROVIDED_BY`); when fewer than `min_share` (0.25) of the eligible nodes have one, the spec does not model the relation and one info note about the project replaces the seeds | Graph fact | 1 |
+| MS-STORE | `missing` | strong | `missing_relation`: a node of `types` with no outgoing `relation` (`STORED_IN`); corpus gate `min_share` 0.25 as MS-PROVIDER | Graph fact | 1 |
 | MS-CONTRACT | `missing` | strong | `integration_without_interface`: two internal modules (of `types`, not matching `exclude`) joined by one of `relations` (`INTEGRATES_WITH`, or a requirement of `members` owned by one, along spine paths without those relations, that `RELATES_TO` the other) with no node of `interfaces` that `provided_by` one and `consumed_by` the other | Graph fact and the naming line | 1 |
 | MS-CRITERIA | `missing` | weak | `empty_attribute`: a node of `types` whose `attribute` (`acceptance_criteria`) is empty | Graph fact | 1 |
-| MS-COVERAGE | `missing` | strong | `checklist`: a topic of `topics` (security, performance, availability, observability, data protection, accessibility; cues from `checklist`) with no node of `types` outside `tracking` sections whose name or text contains one of its cues; one seed per missing topic, about the project | Absence over the declared checklist | 1 |
+| MS-COVERAGE | `missing` | strong | `checklist`: a topic of `topics` (security, performance, availability, observability, data protection, accessibility; cues from `checklist`) with no node of `types` outside `tracking` sections whose name or text contains one of its cues; one info note per missing topic, about the project (`note: true`: no site) | Absence over the declared checklist | 1 |
 | MS-REF | `missing` | strong | `dangling_reference`: a fragment line citing an explicit spec id, a numbered section, a document name, or an id of the documents' own family (a prefix with at least two ids starting lines of non-tracking sections, such as `ACC-021`) that resolves to no node, heading, document or defining line of the project | The line | 1 |
 | MS-CONSUMER | `missing` | weak | `missing_relation`: a node of `types` with no outgoing `relation` (`CONSUMED_BY`) and no integration requirement `RELATES_TO` it | Graph fact | 2 |
 | MS-ERROR | `missing` | weak | `checklist_topic`: a node of `types` with no related node matching the cues of `topic` (`failure`) | Absence | 2 |
@@ -222,8 +222,12 @@ counted. A dismissal suppresses the dismissed gap's signature and its `seed_sign
 are dropped here when their nodes and witness did not change (FR-GDET-07). A seed whose signature matches an existing gap in the graph is attached to that gap's site, so the
 gap is re-checked, never duplicated.
 
-**Info notes.** A seed whose detector and nodes can only ever be info (for example a stated question about an
-out-of-scope node only) is written to `gap_note` and not investigated.
+**Info notes.** A seed whose detector and nodes can only ever be info is written to `gap_note` and not
+investigated: a stated question about an out-of-scope node only, every finding of a detector with `note: true`
+(MS-COVERAGE), and the project-level finding of a corpus-gated `missing_relation` (`min_share`). These detectors
+test what the extraction modelled, not what a builder reads: per-node sites on a relation the spec never states
+were almost never gaps, and a missing checklist topic is a question about the whole project. A detector entry may
+set `note` (true or false) and, for `missing_relation`, `min_share` (0 to 1, default 0: off).
 
 ## Sites
 

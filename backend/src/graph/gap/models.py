@@ -362,6 +362,8 @@ class PackSeed(GapModel):
     spec_ids: tuple[str, ...]
     context_ids: tuple[str, ...] = ()
     witness: tuple[Witness, ...] = ()
+    detail: str = ""
+    """What the detector found, in words (``Seed.detail``)."""
 
 
 class DevelopmentContext(GapModel):

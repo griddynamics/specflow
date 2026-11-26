@@ -58,14 +58,14 @@ FAMILIES: Final[tuple[DetectorFamily, ...]] = ("structure", "text")
 STRENGTHS: Final[tuple[SeedStrength, ...]] = ("strong", "weak")
 DIRECTIONS: Final = ("in", "out")
 DETECTOR_CODE: Final = re.compile(r"^[A-Z]{2}-[A-Z]{2,16}$")
-DETECTOR_KEYS: Final = frozenset({"kind", "family", "strength", "rule", "slice"})
+DETECTOR_KEYS: Final = frozenset({"kind", "family", "strength", "rule", "slice", "note"})
 SEEDS_KEYS: Final = frozenset({"corroboration", "system_parts"})
 
 # The parameters each detector rule needs (detection.md "Detector catalogue"); a rule takes no other parameter.
 RULE_PARAMETERS: Final[Mapping[str, frozenset[str]]] = MappingProxyType(
     {
         "no_spine_owner": frozenset({"types", "exclude"}),
-        "missing_relation": frozenset({"types", "relation", "direction"}),
+        "missing_relation": frozenset({"types", "relation", "direction", "min_share"}),
         "integration_without_interface": frozenset(
             {"types", "relations", "members", "interfaces", "provided_by", "consumed_by", "exclude"}
         ),
@@ -88,6 +88,8 @@ RULE_PARAMETERS: Final[Mapping[str, frozenset[str]]] = MappingProxyType(
     }
 )
 PARAMETER_KEYS: Final = frozenset().union(*RULE_PARAMETERS.values())
+OPTIONAL_PARAMETERS: Final = frozenset({"min_share"})
+"""Rule parameters a detector entry may leave out (their defaults apply)."""
 
 # The detector catalogue (detection.md "Detector catalogue"): code -> kind, family, strength and rule. These are fixed
 # by the spec; a rules file may drop a detector or tune its parameters and slice, never add one or change these.
@@ -164,6 +166,11 @@ class DetectorRule:
     consumed_by: str | None = None
     exclude: Mapping[str, tuple[str, ...]] = field(default_factory=lambda: MappingProxyType({}))
     """Ends of the rule (spine roots, joined modules) left out when an attribute has one of the listed values."""
+    note: bool = False
+    """Every finding of the detector is an info note about the project (no site, no investigation)."""
+    min_share: float = 0.0
+    """``missing_relation``: when fewer than this share of the eligible nodes have the relation, the corpus does not
+    model it at all and the detector gives one note about the project instead of a seed per node."""
 
 
 @dataclass(frozen=True)
@@ -421,7 +428,7 @@ def _detector(
         return None
     needed = RULE_PARAMETERS[rule]
     _unknown(raw, DETECTOR_KEYS | needed, where, problems)
-    missing = sorted(needed - set(raw))
+    missing = sorted(needed - set(raw) - OPTIONAL_PARAMETERS)
     if missing:
         problems.append(f"{where}: rule '{rule}' needs {', '.join(missing)}")
     types, labels = _types(raw.get("types"), ontology, where, problems, needed="types" in needed)
@@ -443,6 +450,12 @@ def _detector(
     consumed_by = _named_relation(raw.get("consumed_by"), ontology, f"{where}.consumed_by", problems)
     ends = tuple(sorted(ontology.spine.roots)) if rule == "no_spine_owner" else labels
     exclude = _exclude(raw.get("exclude"), ontology, ends, where, problems) if "exclude" in needed else {}
+    note = raw.get("note", False)
+    if not isinstance(note, bool):
+        problems.append(f"{where}.note must be true or false")
+    min_share = raw.get("min_share", 0.0)
+    if not isinstance(min_share, int | float) or isinstance(min_share, bool) or not 0 <= min_share <= 1:
+        problems.append(f"{where}.min_share must be a number from 0 to 1")
     if len(problems) > count:
         return None
     return DetectorRule(
@@ -468,6 +481,8 @@ def _detector(
         provided_by=provided_by,
         consumed_by=consumed_by,
         exclude=MappingProxyType(exclude),
+        note=bool(note),
+        min_share=float(min_share),
     )
 
 
