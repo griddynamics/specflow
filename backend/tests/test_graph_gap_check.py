@@ -333,6 +333,7 @@ def test_a_site_that_lists_lines_keeps_only_a_report_witnessed_by_one_of_them() 
         strength="strong",
         about=("REQ::BR::HOLD",),
         witness=(Witness(fragment_id=payments, quote=OTHER),),
+        detail='each phrase "the review payments" uses a word the specification uses nowhere else',
     )
     lined = Site("SITE::2", (term,), term.about, (), "hash-2", 1.0, 0)
     limits = load_gap_rules(ontology=load_ontology()).limits
@@ -343,7 +344,9 @@ def test_a_site_that_lists_lines_keeps_only_a_report_witnessed_by_one_of_them() 
     on_line = report(orders, payments, witness=(half,))
 
     assert validate_report(view, elsewhere).failures == ["witness_off_seed"]
-    assert "witness_off_seed" not in validate_report(view, on_line).failures
+    assert validate_report(view, on_line).failures == ["term_not_named"]
+    named = on_line.model_copy(update={"title": "Which payments does the review hold?"})
+    assert not {"witness_off_seed", "term_not_named"} & set(validate_report(view, named).failures)
     assert validate_report(view_of(mini, orders, payments), elsewhere).failures == []
 
 

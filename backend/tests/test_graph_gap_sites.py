@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import dataclasses
+
 from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
@@ -24,6 +26,8 @@ from graph.gap.steps.sites import (
     SystemParts,
     corroboration,
     focused,
+    line_bound,
+    listed_terms,
     form_sites,
     group_seeds,
     node_fingerprint,
@@ -188,6 +192,22 @@ async def test_with_places_a_worked_example_is_a_site_of_its_own_beside_its_sect
     detectors = sorted(tuple(sorted({seed.detector for seed in site.seeds})) for site in outcome.sites)
     assert len(detectors) == 2 and ("CT-EXAMPLE",) in detectors and "OQ-STATED" in detectors[0]
     assert focused(next(site for site in outcome.sites if site.seeds[0].detector == "CT-EXAMPLE").seeds)
+
+
+def test_a_term_seed_is_line_bound_and_lists_the_words_it_asks_about() -> None:
+    term = Seed(
+        detector="AM-TERM",
+        kind="ambiguous",
+        family="text",
+        strength="strong",
+        about=(),
+        witness=(),
+        detail='each phrase "the fulfilment centre", "the store kiosk" uses a word found nowhere else',
+    )
+    example = dataclasses.replace(term, detector="CT-EXAMPLE", detail="")
+
+    assert line_bound([term]) and focused([term]) and not line_bound([term, example]) and not line_bound([])
+    assert listed_terms([term]) == {"centre", "kiosk"}
 
 
 async def test_fr_gdet_08_reach_through_plan_tasks_ranks_a_site_higher() -> None:

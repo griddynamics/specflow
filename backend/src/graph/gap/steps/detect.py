@@ -722,7 +722,8 @@ _FUNCTION_WORDS: Final = frozenset(
 _TERM_DETAIL: Final = (
     "each phrase {terms} uses a word the specification uses nowhere else: decide for each whether it names a thing "
     "(a role, place, store, state or document) the specification never defines, or defines under another name; "
-    "such a phrase is a gap (which defined thing it means, or what it is), witnessed by its line. A phrase that is "
+    "such a phrase is a gap (which defined thing it means, or what it is), named in the title and witnessed by its "
+    "line; report one such phrase per answer, and skip a phrase an existing gap already asks about. A phrase that is "
     "plain wording (a verb, an adjective, an ordinary description) is not. Report only about these phrases: any "
     "other problem of the sections shown belongs to another site, and when no phrase is a gap the verdict is "
     "not_a_gap"

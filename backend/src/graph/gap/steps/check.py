@@ -70,7 +70,7 @@ from graph.gap.settings import GapLimits
 from graph.gap.steps.investigate import FinalTurn, Investigated, report_of
 from graph.gap.steps.reads import GraphSiteReads, cut_items
 from graph.gap.steps.route import ai_candidate, recommended
-from graph.gap.steps.sites import Site
+from graph.gap.steps.sites import Site, line_bound, listed_terms
 from graph.gap.steps.snapshot import GraphSnapshot
 from graph.gap.steps.spec_text import SpecText, cited_rule, rule_nodes, section_parts
 from logger.logger import WARNING, get_logger, log_event
@@ -339,16 +339,12 @@ def _ids(view: SiteView, ids: Sequence[str], limit: int, name: str, warnings: li
     return tuple(kept)
 
 
-LINE_BOUND: Final = frozenset({"AM-TERM"})
-"""Detectors whose site lists the lines to check (``detail``): a gap of a site made only of them witnesses one."""
-
-
 def on_seed_lines(site: Site, witness: Sequence[WitnessRef]) -> bool:
-    """Whether a report may stand on ``witness``: always, unless every seed of the site is ``LINE_BOUND``; then a
-    witness quote shares a line with a seed's witness (a site that lists phrases reports one of them, not another
-    problem of the sections it shows)."""
+    """Whether a report may stand on ``witness``: always, unless the site is ``line_bound``; then a witness quote
+    shares a line with a seed's witness (a site that lists phrases reports one of them, not another problem of the
+    sections it shows)."""
 
-    if not site.seeds or any(seed.detector not in LINE_BOUND for seed in site.seeds):
+    if not line_bound(site.seeds):
         return True
     lines = {
         (item.fragment_id, normalise_quote(item.quote))
@@ -363,6 +359,16 @@ def on_seed_lines(site: Site, witness: Sequence[WitnessRef]) -> bool:
         ):
             return True
     return False
+
+
+def names_a_term(site: Site, report: GapReport) -> bool:
+    """Whether a report of a ``line_bound`` site names one of its listed words in its title, question or why (on
+    the line of a phrase is not enough: the line may hold another problem)."""
+
+    if not line_bound(site.seeds):
+        return True
+    text = " ".join((report.title, report.question, report.why)).lower()
+    return any(re.search(rf"\b{re.escape(word)}\b", text) for word in listed_terms(site.seeds))
 
 
 def focus_of(report: GapReport) -> str:
@@ -559,6 +565,8 @@ def validate_report(view: SiteView, report: GapReport) -> Validation:
         return Validation(None, warnings, ["witness_empty"])
     if not note and not on_seed_lines(view.site, witness):
         return Validation(None, warnings, ["witness_off_seed"])
+    if not note and not names_a_term(view.site, report):
+        return Validation(None, warnings, ["term_not_named"])
     texts = {
         "title": fit(report.title, TITLE_CHARS),
         "question": fit(report.question, QUESTION_CHARS),

@@ -115,6 +115,7 @@ from graph.gap.steps.sites import (
     SiteRun,
     SitesOutcome,
     focused,
+    line_bound,
     form_sites,
 )
 from graph.gap.steps.snapshot import GraphSnapshot, read_snapshot
@@ -594,9 +595,12 @@ class _Run:
 
     def _another(self, site: Site, payload: Payload) -> Site | None:
         """With ``GapSettings.places``: the same place again (``Site.continuation`` + 1, at most
-        ``PLACE_REPORTS`` investigations) when this investigation recorded a new gap; else None."""
+        ``PLACE_REPORTS`` investigations) when this investigation recorded a new gap; else None. An artifact site is
+        investigated once; a site that lists phrases (``line_bound``) goes on to the next phrase."""
 
-        if not self.ctx.settings.places or site.continuation + 1 >= PLACE_REPORTS or focused(site.seeds):
+        if not self.ctx.settings.places or site.continuation + 1 >= PLACE_REPORTS:
+            return None
+        if focused(site.seeds) and not line_bound(site.seeds):
             return None
         checked = payload.get("checked")
         if not checked or checked.get("outcome") != "gap" or not checked.get("new", True):

@@ -247,6 +247,25 @@ FOCUSED_DETECTORS: Final = frozenset({"CT-EXAMPLE", "MS-TABLE", "IN-STATES", "AM
 each such seed is a site of its own (detection.md "Artifacts")."""
 
 
+LINE_BOUND: Final = frozenset({"AM-TERM"})
+"""Focused detectors whose seed lists phrases to check, each on its line (``listed_terms``): a site made only of
+them reports one of the phrases and is investigated again after a new gap (the next phrase)."""
+_LISTED: Final = re.compile(r'"the [a-z-]+ ([a-z-]+)"')
+
+
+def line_bound(seeds: Iterable[Seed]) -> bool:
+    """Whether a site is made only of ``LINE_BOUND`` seeds."""
+
+    listed = list(seeds)
+    return bool(listed) and all(seed.detector in LINE_BOUND for seed in listed)
+
+
+def listed_terms(seeds: Iterable[Seed]) -> set[str]:
+    """The words a ``LINE_BOUND`` seed asks about: the last word of each phrase its detail lists."""
+
+    return {word for seed in seeds for word in _LISTED.findall(seed.detail)}
+
+
 def focused(seeds: Iterable[Seed]) -> bool:
     """Whether every seed of a site is an artifact check (``FOCUSED_DETECTORS``)."""
 

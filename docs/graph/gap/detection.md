@@ -199,8 +199,10 @@ which a pattern cannot tell from a name, so AM-TERM makes one seed for the whole
 12 such lines, with a `detail` that lists the phrases and asks the investigator to keep only those that name a
 thing the specification never defines or defines under another name. The seed is about the nodes on those
 lines and, like an artifact, is a site of its own. Its detail says that any other problem of the sections
-shown belongs to another site, and the check rejects a gap from it whose witness is on none of the listed lines
-(`witness_off_seed`, investigation.md).
+shown belongs to another site and asks for one phrase per answer, named in the title. The check rejects a gap
+from it whose witness is on none of the listed lines (`witness_off_seed`) or whose title, question and why name
+none of the listed words (`term_not_named`, investigation.md). Unlike an artifact, the site is investigated again
+after a new gap, with that gap listed, so the next phrase gets its turn (at most three investigations, as a place).
 
 ## Stated open questions
 
