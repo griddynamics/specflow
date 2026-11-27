@@ -18,17 +18,8 @@ different outcomes for one case. It is not answered when parts of the text disag
 sentence limits a rule, another states it without the limit): do not pick a side. It is not answered when
 the text states an assumption or an expected order of events and the question is what happens when it does
 not hold: a catch-all row or default does not settle that unless the text says it applies then. It is not
-answered when a worked example, table or diagram and a rule give different results.
-
-It is not answered when the question is about a defect in the text itself (a reference to a rule or section
-that does not exist, a state, term or value the text never defines): another rule that shows what was
-probably meant does not fix the text, so do not settle it by guessing the intent. It is not answered when a
-rule gives the general effect of an action and the question is a special case the rule does not name (acting
-on oneself, removing the last item of a kind, a limit reached): a rule that does not exclude the case does not
-say whether it is allowed. The lines the witness quotes were read by the reviewer: point to one of them only
-when its words state the answer, not when it is silent on the case.
-
-When unsure, it is not answered: a real gap dropped by mistake costs more than a gap a person dismisses.
+answered when a worked example, table or diagram and a rule give different results. When unsure, it is
+not answered: a real gap dropped by mistake costs more than a gap a person dismisses.
 
 Answer with:
 - `answered`: true or false.

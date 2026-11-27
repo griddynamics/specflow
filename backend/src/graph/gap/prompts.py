@@ -21,7 +21,7 @@ REVISIONS: Final[dict[PromptName, int]] = {
     "reconcile": 2,
     "ai_answer": 1,
     "duplicate": 1,
-    "refute": 2,
+    "refute": 1,
 }
 """The revision of each prompt; raise it whenever the prompt's text or its input format changes."""
 
