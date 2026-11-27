@@ -103,7 +103,7 @@ Built in round 0 with no model call:
 | Seeds | Detector code, kind, strength and witness of every seed of the site |
 | Anchors | Every `ABOUT` and `IMPACTS` candidate: label, spec id, name, attributes, owner |
 | Evidence | `evidence(spec_id, context_lines=2)` of every anchor: source lines with two lines around them; only the fragment id and line range when the specification or the line's section is shown whole |
-| Sections | Without the whole specification: the whole section of each evidence and witness line, then the sections their text cites (a section number such as `§ 3.2`, or a rule id of the documents' own family that starts a line of another section), each at most 1,500 tokens, together at most 4,000 |
+| Sections | Without the whole specification: the whole section of each evidence and witness line, then the sections their text cites (a section number such as `§ 3.2` or `05 §6`, or a rule id of the documents' own family that starts a line of another section), each at most 1,500 tokens, together at most 4,000; then up to four linked sections, together at most 3,000 ("Specification text") |
 | Trace | `trace` from every anchor in both directions to depth 2, as spec ids, labels, names and the impact role of each step |
 | Nearby | `expand` from the anchors, leaving out the anchors and the trace nodes, within the budget the other parts left of `limits.pack_tokens` (none when less than 100 tokens are left, the least `expand` takes); none when the whole specification is shown |
 | Existing gaps | Open gaps and dismissed signatures on the anchors: id or signature, kind, question, status, reason; never the gap the site itself investigates (a raised gap or a follow-up), and a report that names that gap as `duplicate_of` is rejected (`duplicate_unknown`) |
@@ -125,6 +125,23 @@ sides of a conflict between documents. So when every section that is not `tracki
 document order, each fragment starting with its id and each line with its document line number. Every fragment of
 it counts as shown. A larger specification gets the "Sections" part of the pack instead. The investigation's
 `context_tokens` budget does not count the specification, which is never summarised.
+
+A larger specification never goes whole, so the graph and the text's own references choose what a site reads:
+
+- **Conventions.** A convention applies everywhere without being cited, so neither a citation nor a graph edge
+  leads to it (on the 45k-token small-saleor spec, 23% of the investigator's answered findings were answered by
+  one). The sections whose heading or document title names a `relevance.convention_titles` word (convention,
+  glossary, definitions, terminology, error model, common types, out of scope; matched as tracking titles are)
+  go with every site the same way as the whole specification, in document order, within
+  `limits.convention_tokens` (8,000; 0 never), and count as shown. Unlike the whole specification they do not
+  replace the cited sections, linked sections and nearby nodes.
+- **Cited sections.** A section number resolves in the citing document (`§ 3.2`), in the document a leading
+  document number names (`05 §6`: the document whose file name or title starts with 5), or else in the one
+  document that has the number; a number several other documents share is not guessed.
+- **Linked sections.** The nodes within two domain edges of the site's anchors (edges whose ontology `impact` is
+  `contains`, such as `PART_OF`, only place a node in the outline and are not followed) score the sections they
+  are grounded in, one point per node at hop 1 and half at hop 2. The best four sections the pack does not show
+  yet go with it, each at most 1,500 tokens and together at most 3,000.
 
 ## Read menu
 
@@ -233,7 +250,7 @@ repairable.
 | Options | 2 to 4, exactly one `recommended`, labels distinct | Repairable once: one repair call through `gap_investigate` with the failure. When the options still fail, the gap is kept with the options that pass as a set (the last ones dropped while there are too many), or with none, so it is asked without proposed answers |
 | Edit anchors | Every `amend` edit's `anchor_quote` is a line of its target fragment; `replace` and `insert_after` have an anchor; `document` edits have a heading; a heading line the text starts with is removed | The option is dropped (repairable once); the gap is then kept as in "Options" |
 | Duplicates | Same signature as an existing gap; or an open gap whose `ABOUT` set overlaps or that quotes a line the report quotes (the gaps in the graph when the site is checked: a gap an earlier site of the same run recorded counts): with an overlapping `ABOUT` set, a question cosine of at least 0.9 is a duplicate at once; otherwise the candidates with a cosine of at least 0.6 (best first, at most 2) get the same-decision question (role `gap_judge`, prompt `prompts/duplicate.md`), a duplicate when it answers `same` with at least the gates' `min_confidence`. A dismissed gap matches by its signature (a suppression keeps no `ABOUT` set) | Same signature: that gap is re-checked by `record`. Repeated question: outcome `duplicate` with the existing gap's id (a `duplicate` event on it, nothing else written). A dismissed signature: outcome `duplicate`, nothing written. A site already joined to a gap is not compared with that gap; an embedding or judge failure finds no duplicate |
-| Answered elsewhere | For a new gap (not a raised gap, not a re-check of a gap in the graph), after the duplicate check: one call (role `gap_judge`, prompt `prompts/refute.md`) sees the question, the reason, the kind, the witness quotes and the whole specification after its system text (cached as a prefix), or without it the witness's sections and the sections they cite. It answers whether the text already settles the question, with the answering line. The prompt lists what does not settle a question: parts of the text that disagree, an assumption whose failure no line covers, an example or table that disagrees with a rule | `answered` with at least the gates' `min_confidence` and its line found in an active fragment (as "Quotes snap"): outcome `not_a_gap` with that line as `pointer` and warning `answered_elsewhere`. An answering line that is one of the gap's own witness lines keeps the gap (the investigator read that line as raising the question: two readings of one line are not a settled answer). A failed call keeps the gap. Off with `GAP_REFUTE=false` |
+| Answered elsewhere | For a new gap (not a raised gap, not a re-check of a gap in the graph), after the duplicate check: one call (role `gap_judge`, prompt `prompts/refute.md`) sees the question, the reason, the kind, the witness quotes and the whole specification after its system text (cached as a prefix), or without it the conventions (when any) after its system text and the witness's sections, the sections they cite and the sections linked to the gap's nodes. It answers whether the text already settles the question, with the answering line. The prompt lists what does not settle a question: parts of the text that disagree, an assumption whose failure no line covers, an example or table that disagrees with a rule | `answered` with at least the gates' `min_confidence` and its line found in an active fragment (as "Quotes snap"): outcome `not_a_gap` with that line as `pointer` and warning `answered_elsewhere`. An answering line that is one of the gap's own witness lines keeps the gap (the investigator read that line as raising the question: two readings of one line are not a settled answer). A failed call keeps the gap. Off with `GAP_REFUTE=false` |
 | Lengths | Every field within its limits | Truncated at a sentence boundary when over by at most 10 %, else dropped |
 | Kind and detector | The kind is one of the kinds the site's detectors find, or the report explains a different kind in `why` | Accepted; the event log records the change |
 | Severity | `info` reports become a `gap_note`, not a gap | Not an error |

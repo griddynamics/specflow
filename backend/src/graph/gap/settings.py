@@ -70,6 +70,9 @@ class GapLimits(BaseModel):
     pack_tokens: int = Field(gt=0)
     spec_tokens: int = Field(default=0, ge=0)
     """The whole specification goes in front of every site when it fits (steps.spec_text); 0 never."""
+    convention_tokens: int = Field(default=0, ge=0)
+    """Without the whole specification, the convention sections go in front of every site, at most this many tokens
+    (steps.spec_text); 0 never."""
     ai_answers_per_run: int = Field(gt=0)
     ai_answers_max_node_share: float = Field(gt=0, le=1)
     options_min: int = Field(ge=OPTIONS_FLOOR)

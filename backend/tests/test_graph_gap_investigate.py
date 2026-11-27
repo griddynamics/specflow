@@ -33,10 +33,12 @@ from graph.gap.steps.investigate import (
     run_read,
     site_budget,
     summary_message,
+    system_text,
 )
 from graph.gap.steps.pack import PackRun, build_pack, pack_tokens
 from graph.gap.steps.reads import UNKNOWN_ID, GraphSiteReads, cut_items
 from graph.gap.steps.sites import Site
+from graph.gap.steps.spec_text import SpecText
 from graph_support import ScriptedRequest
 
 LINE = "Orders over 1,000 EUR are reviewed."
@@ -185,7 +187,17 @@ async def test_run_read_maps_each_request_and_reports_missing_arguments() -> Non
 
     assert [result.read for result in results] == [request.read for request in requests]
     assert all(result.reason != "missing_argument" for result in results)
-    for bare in ("node", "evidence", "neighbours", "trace", "paths", "similar", "find_nodes", "find_fragments", "section"):
+    for bare in (
+        "node",
+        "evidence",
+        "neighbours",
+        "trace",
+        "paths",
+        "similar",
+        "find_nodes",
+        "find_fragments",
+        "section",
+    ):
         assert (await run_read(reads, WireRead(read=bare))).reason == "missing_argument"
     message = reads_message(1, requests[:2], results[:2])
     assert UNTRUSTED_OPEN in message and json.loads(message.split("\n\n")[1])["round"] == 1
@@ -239,6 +251,28 @@ async def test_a_pack_survives_refused_reads_and_a_site_without_nodes() -> None:
 
     assert refused.context["trace"] == [] and refused.context["nearby"] == []
     assert empty.context["trace"] == [] and [item["role"] for item in empty.context["anchors"]] == ["context"]
+
+
+async def test_a_pack_with_only_the_conventions_in_front_still_brings_cited_and_linked_sections() -> None:
+    graph, fragment = mini()
+    linked = graph.section("Payments", "PAY-001 A payment is charged once.", document="payments.md")
+    graph.node("REQ::BR::CHARGE", "BusinessRule", "Charge once", quote="PAY-001 A payment is charged once.")
+    graph.edge("REQ::BR::REVIEW", "DEPENDS_ON", "REQ::BR::CHARGE")
+    conventions = graph.section("Error model", "Every failure is a 422.", document="api.md")
+    reader = graph.reader()
+    reads = GraphSiteReads(reader, PROJECT)
+    spec = SpecText("conventions text", (conventions,), 10, whole=False)
+
+    pack = await build_pack(site(fragment), graph.snapshot(), reads, run(reader, spec=spec))
+
+    assert pack.spec == "conventions text" and not pack.spec_whole
+    assert [(part["role"], part["fragment_ids"]) for part in pack.context["sections"]] == [
+        ("own", [fragment]),
+        ("linked", [linked]),
+    ]
+    assert {fragment, linked, conventions} <= reads.shown_fragment_ids
+    assert "nearby" in pack.context
+    assert system_text(pack).endswith("conventions text")
 
 
 # The structured loop

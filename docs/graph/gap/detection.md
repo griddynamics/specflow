@@ -89,6 +89,8 @@ Classification, in order, stops at the first answer:
    and isolation alone never decide `tracking`: specs number their own rules like ticket keys (`ACC-021`)
    and often state them without modal verbs, and a section of conventions or table rows is often unlinked
    (the share changes between builds of the same text), so such a section goes to the model.
+   (`convention_titles` in the same block marks the sections every site reads when the specification does not go
+   whole: [investigation.md](investigation.md) "Specification text"; it does not change relevance.)
 4. **Model.** When `classify_with_model` is true, every uncertain section of the run goes into one batched
    structured call (gateway role `gap_relevance`, at most 40 sections per call), each section as an untrusted
    data block with its heading path and at most 1,500 characters. The answer is one relevance per section
@@ -313,6 +315,7 @@ From `limits` in the rules file; all are starting values for the test corpus.
 | `context_tokens` | 24,000 | Context of one investigation call |
 | `pack_tokens` | 3,000 | Nearby nodes in the context pack |
 | `spec_tokens` | 20,000 | The whole specification goes with every site when it fits ([investigation.md](investigation.md) "Specification text"); 0 never |
+| `convention_tokens` | 8,000 | Else the convention sections (`relevance.convention_titles`) go with every site, as many as fit ([investigation.md](investigation.md) "Specification text"); 0 never |
 | `ai_answers_per_run` | 20 | AI answers per run, counted as the run routes its sites one by one |
 | `ai_answers_max_node_share` | 0.05 | Share of spec nodes AI answers of one run may touch |
 | `options_min`, `options_max` | 2, 4 | Options per gap |

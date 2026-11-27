@@ -83,7 +83,6 @@ from graph.gap.steps.check import Checked, Checker, CheckRun
 from graph.gap.steps.close import CloseRun, close_gaps
 from graph.gap.steps.detect import DetectOutcome, Seed, detect
 from graph.gap.steps.investigate import Investigated, InvestigateRun, investigate_site
-from graph.gap.steps.spec_text import SpecText, spec_text
 from graph.gap.steps.record import (
     RecordRun,
     SiteDecision,
@@ -115,10 +114,11 @@ from graph.gap.steps.sites import (
     SiteRun,
     SitesOutcome,
     focused,
-    line_bound,
     form_sites,
+    line_bound,
 )
 from graph.gap.steps.snapshot import GraphSnapshot, read_snapshot
+from graph.gap.steps.spec_text import SpecText, conventions_text, spec_text
 from logger.logger import INFO, WARNING, get_logger, log_event
 
 logger = get_logger(__name__)
@@ -526,6 +526,16 @@ class _Run:
         )
         return {"sites": [site_payload(site) for site in outcome.sites], "counts": dict(outcome.counts)}
 
+    async def _spec_text(self, snapshot: GraphSnapshot) -> SpecText | None:
+        """What goes in front of every site: the whole specification when it fits, else its conventions."""
+
+        relevance = await self.relevance()
+        whole = spec_text(snapshot, relevance, self.limits.spec_tokens)
+        if whole is not None:
+            return whole
+        titles = self.ctx.rules.relevance.convention_titles
+        return conventions_text(snapshot, relevance, titles, self.limits.convention_tokens)
+
     async def _investigate(self) -> Payload:
         """The sites investigated ``GapSettings.investigate_concurrency`` at a time, then each in turn checked, routed
         and recorded before the next (module docstring); a resumed run goes on from each site's stored state
@@ -533,15 +543,9 @@ class _Run:
 
         sites, earlier = await self.investigated(), await self.gaps()
         snapshot = await self.snapshot()
-        self._spec = spec_text(snapshot, await self.relevance(), self.limits.spec_tokens)
+        self._spec = await self._spec_text(snapshot)
         valve = Valve(self.limits.ai_answers_per_run, self.limits.ai_answers_max_node_share, len(snapshot.nodes))
-        found: dict[str, Payload] = {}
-        for site in sites:
-            stored = await self.store.get_artifact(self.project_id, self.run_id, site_artifact(site.site_id))
-            if stored is not None:
-                found[site.site_id] = dict(stored)
-                if stored["state"] != INVESTIGATED:
-                    _count_ai(valve, stored)
+        found = await self._stored_sites(sites, valve)
         done = sum(1 for item in found.values() if item["state"] == RECORDED)
         self.report_items("investigate", done, len(sites))
         concurrency = self.ctx.settings.investigate_concurrency
@@ -562,17 +566,11 @@ class _Run:
             while index < len(queue):
                 site = queue[index]
                 index += 1
-                payload = found.get(site.site_id)
-                if payload is None:
-                    task = pending.pop(site.site_id, None)
-                    gaps = earlier if site.continuation == 0 else await self.gaps()
-                    investigation = await (task or self._investigate_site(site, gaps, slots, started))
-                    payload = await self._decide(site, investigation, valve)
-                elif payload["state"] == INVESTIGATED:
-                    investigation = (Investigated.from_payload(payload["investigated"]), dict(payload["timing"]))
-                    payload = await self._decide(site, investigation, valve)
-                if payload["state"] != RECORDED:
-                    payload = await self._record_site(site, payload)
+                task = pending.pop(site.site_id, None)
+                payload, recorded = await self._advance(
+                    site, found.get(site.site_id), task, earlier=earlier, valve=valve, slots=slots, started=started
+                )
+                if recorded:
                     done += 1
                     self.report_items("investigate", done, len(queue))
                 found[site.site_id] = payload
@@ -606,6 +604,44 @@ class _Run:
             "recorded": merged(item["recorded"] for item in found.values()),
             "gateway_usage": _gateway_usage(self.ctx.gateway),
         }
+
+    async def _stored_sites(self, sites: Sequence[Site], valve: Valve) -> dict[str, Payload]:
+        """The stored state of each site a resumed run has already investigated; the AI answers of the checked ones
+        count on ``valve``."""
+
+        found: dict[str, Payload] = {}
+        for site in sites:
+            stored = await self.store.get_artifact(self.project_id, self.run_id, site_artifact(site.site_id))
+            if stored is not None:
+                found[site.site_id] = dict(stored)
+                if stored["state"] != INVESTIGATED:
+                    _count_ai(valve, stored)
+        return found
+
+    async def _advance(
+        self,
+        site: Site,
+        payload: Payload | None,
+        task: asyncio.Future[tuple[Investigated, Payload]] | None,
+        *,
+        earlier: Sequence[StoredGap],
+        valve: Valve,
+        slots: asyncio.Semaphore,
+        started: set[str],
+    ) -> tuple[Payload, bool]:
+        """One site taken from its stored state (``payload``, None when not investigated yet; ``task`` its running
+        investigation) to ``recorded``; True when it was recorded now."""
+
+        if payload is None:
+            gaps = earlier if site.continuation == 0 else await self.gaps()
+            investigation = await (task or self._investigate_site(site, gaps, slots, started))
+            payload = await self._decide(site, investigation, valve)
+        elif payload["state"] == INVESTIGATED:
+            investigation = (Investigated.from_payload(payload["investigated"]), dict(payload["timing"]))
+            payload = await self._decide(site, investigation, valve)
+        if payload["state"] == RECORDED:
+            return payload, False
+        return await self._record_site(site, payload), True
 
     def _another(self, site: Site, payload: Payload) -> Site | None:
         """With ``GapSettings.places``: the same place again (``Site.continuation`` + 1, at most
@@ -657,9 +693,7 @@ class _Run:
             )
             finished = _now()
         if not self.ctx.settings.keep_transcripts:
-            investigated = replace(
-                investigated, result=investigated.result.model_copy(update={"transcript": ()})
-            )
+            investigated = replace(investigated, result=investigated.result.model_copy(update={"transcript": ()}))
         timing = {
             "started": started.isoformat(),
             "investigated": finished.isoformat(),

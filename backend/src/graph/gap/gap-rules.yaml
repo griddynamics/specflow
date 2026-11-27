@@ -24,6 +24,14 @@ relevance:                      # detection.md "Relevance filter"
     - meeting notes
     - minutes
     - retrospective
+  convention_titles:            # section or document titles of package-wide conventions every site reads (same matching)
+    - convention
+    - glossary
+    - definitions
+    - terminology
+    - error model
+    - common types
+    - out of scope
   tracking_patterns:            # regular expressions over node names and section text
     ticket_key: '\b[A-Z][A-Z0-9]{1,9}-\d{1,6}\b'
     version: '\b[vVrR]?\d+\.\d+(\.\d+)?\b'
@@ -105,6 +113,7 @@ limits:                         # detection.md "Limits"
   context_tokens: 24000
   pack_tokens: 3000
   spec_tokens: 20000            # whole spec in front of every site when it fits; 0 never
+  convention_tokens: 8000       # else the convention sections (relevance.convention_titles) in front of every site; 0 never
   ai_answers_per_run: 20
   ai_answers_max_node_share: 0.05
   options_min: 2

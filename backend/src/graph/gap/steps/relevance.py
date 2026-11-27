@@ -142,7 +142,7 @@ def has_cue(pattern: re.Pattern[str] | None, text: str) -> bool:
     return pattern is not None and pattern.search(text) is not None
 
 
-def _title_pattern(title: str) -> re.Pattern[str]:
+def title_pattern(title: str) -> re.Pattern[str]:
     words = r"\s+".join(re.escape(word) for word in title.split())
     return re.compile(rf"(?<!\w){words}(?:s|es)?(?!\w)", re.IGNORECASE)
 
@@ -229,7 +229,7 @@ async def classify_sections(
         snapshot=snapshot,
         rules=rules,
         cues=cue_pattern(rules.relevance.obligation_cues),
-        titles=tuple((title, _title_pattern(title)) for title in rules.relevance.tracking_titles),
+        titles=tuple((title, title_pattern(title)) for title in rules.relevance.tracking_titles),
         section_nodes=_section_nodes(snapshot),
     )
     decided: dict[tuple[str, tuple[str, ...]], SectionRelevance] = {}

@@ -39,13 +39,13 @@ from graph.gap.steps.check import (
     fit,
     focused,
     grounded,
+    judge_messages,
     kept_options,
     loose_match,
     refute_messages,
-    witness_lines,
-    judge_messages,
     snaps,
     validate_report,
+    witness_lines,
 )
 from graph.gap.steps.detect import Seed
 from graph.gap.steps.investigate import Investigated
@@ -444,7 +444,7 @@ async def test_a_repairable_report_gets_one_repair_call() -> None:
 
 
 def test_options_that_fail_are_kept_when_they_still_pass_as_a_set() -> None:
-    mini, orders, payments = graph()
+    _, orders, payments = graph()
     base = report(orders, payments)
     third = option("C: 750 EUR", orders, LINE)
 
@@ -544,24 +544,26 @@ async def test_a_gap_quoting_the_same_line_is_asked_whether_it_is_the_same_decis
     )
     asked: list[ScriptedRequest] = []
 
-    def answering(same: bool) -> Any:
+    def answering(*, same: bool) -> Any:
         def answer(request: ScriptedRequest) -> Any:
             asked.append(request)
             return {"same": same, "confidence": 0.9, "reason": "One limit decides both."}
 
         return answer
 
-    def gateway(score: float, same: bool) -> Any:
+    def gateway(score: float, *, same: bool) -> Any:
         return (
             RecordedGapGateway(recordings={})
             .relate(open_gap.props["question"], score, texts=[good.question])
-            .handle(DUPLICATE_PROMPT, answering(same))
+            .handle(DUPLICATE_PROMPT, answering(same=same))
         )
 
-    same = await checker(mini, gateway(0.7, True), gaps=[open_gap]).check(at, result(mini, orders, payments, good))
-    other = await checker(mini, gateway(0.7, False), gaps=[open_gap]).check(at, result(mini, orders, payments, good))
+    same = await checker(mini, gateway(0.7, same=True), gaps=[open_gap]).check(at, result(mini, orders, payments, good))
+    other = await checker(mini, gateway(0.7, same=False), gaps=[open_gap]).check(
+        at, result(mini, orders, payments, good)
+    )
     asks_before = len(asked)
-    far = await checker(mini, gateway(0.4, True), gaps=[open_gap]).check(at, result(mini, orders, payments, good))
+    far = await checker(mini, gateway(0.4, same=True), gaps=[open_gap]).check(at, result(mini, orders, payments, good))
 
     assert (same.outcome, same.gap_id) == ("duplicate", "GAP::LINE") and other.outcome == "gap"
     assert far.outcome == "gap" and len(asked) == asks_before == 2
@@ -647,6 +649,9 @@ async def test_a_gap_the_specification_already_answers_becomes_not_a_gap_with_th
     assert whole[0]["content"].endswith("the whole specification") and "section" not in whole[1]["content"]
     sections = refute_messages(missing, mini.snapshot(), None)
     assert OTHER in sections[1]["content"]  # without the specification: the witness's sections
+    conventions = refute_messages(missing, mini.snapshot(), SpecText("the conventions", (payments,), 3, whole=False))
+    assert conventions[0]["content"].endswith("the conventions")  # the conventions in front ...
+    assert OTHER in conventions[1]["content"]  # ... and still the witness's sections
 
 
 # Routing

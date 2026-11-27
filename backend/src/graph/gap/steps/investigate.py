@@ -228,8 +228,7 @@ SEED_FINDINGS: Final[Mapping[str, str]] = {
     "AS-FLAG": "The text states an assumption.",
     "CT-EXAMPLE": "A worked example: check it value by value against the rules (the detail says how).",
     "MS-TABLE": "A condition table: check that its rows cover every case (the detail says how).",
-    "IN-STATES": "A state machine: check it against the states and transitions other rules use (the detail says "
-    "how).",
+    "IN-STATES": "A state machine: check it against the states and transitions other rules use (the detail says how).",
     "AM-TERM": "Phrases that use a word found nowhere else in the specification: check whether each names an undefined "
     "thing (the detail lists them).",
 }
@@ -301,7 +300,7 @@ def pack_message(pack: SitePack, budget: SiteBudget) -> str:
     ]
     evidence = []
     for number, item in enumerate(context.get("evidence", ()), start=1):
-        if pack.spec or item["fragment_id"] in whole:
+        if (pack.spec and pack.spec_whole) or item["fragment_id"] in whole:
             # The text is in the specification or a section shown whole: point at its lines.
             numbers = [line for line, _ in item["lines"] if line is not None]
             where = {"lines": [min(numbers), max(numbers)]} if numbers else {}
@@ -330,8 +329,8 @@ def pack_message(pack: SitePack, budget: SiteBudget) -> str:
 
 
 def system_text(pack: SitePack) -> str:
-    """The system message: the prompt, then the run's whole specification when the pack carries it (the same for
-    every site of a run, so it is cached as a prompt prefix)."""
+    """The system message: the prompt, then the run's whole specification or its conventions when the pack carries
+    them (the same for every site of a run, so it is cached as a prompt prefix)."""
 
     prompt = prompt_text("investigate")
     return f"{prompt}\n\n{pack.spec}" if pack.spec else prompt

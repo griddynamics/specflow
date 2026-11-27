@@ -387,7 +387,9 @@ class SitePack(GapModel):
     context: Mapping[str, Any] = Field(default_factory=_empty)
     development: DevelopmentContext | None = None
     spec: str = ""
-    """The whole specification text of the run (``steps.spec_text``), rendered; empty when it does not fit."""
+    """The whole specification text of the run (``steps.spec_text``), rendered; empty when it does not fit. Without
+    it, the package-wide conventions (``spec_whole`` False), or empty when there are none."""
+    spec_whole: bool = True
 
 
 class WitnessRef(GapModel):

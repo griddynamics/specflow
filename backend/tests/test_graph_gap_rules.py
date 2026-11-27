@@ -84,6 +84,8 @@ def test_the_shipped_rules_load_against_the_merged_ontology(ontology: Ontology) 
     assert set(rules.detectors["MS-OWNER"].labels) == set(ontology.node_groups["requirement"].labels)
     assert rules.relevance.tracking_patterns["ticket_key"].search("see SHOP-142") is not None
     assert rules.relevance.isolated_share == 0.6
+    assert {"convention", "glossary", "error model"} <= set(rules.relevance.convention_titles)
+    assert rules.limits.convention_tokens == 8000
     assert rules.corroboration == (
         "obligation_wording",
         "names_system_part",

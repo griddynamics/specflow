@@ -72,7 +72,7 @@ from graph.gap.steps.reads import GraphSiteReads, cut_items
 from graph.gap.steps.route import ai_candidate, recommended
 from graph.gap.steps.sites import Site, line_bound, listed_terms
 from graph.gap.steps.snapshot import GraphSnapshot
-from graph.gap.steps.spec_text import SpecText, cited_rule, rule_nodes, section_parts
+from graph.gap.steps.spec_text import SpecText, cited_rule, linked_parts, rule_nodes, section_parts, shown_fragments
 from logger.logger import WARNING, get_logger, log_event
 
 logger = get_logger(__name__)
@@ -354,9 +354,7 @@ def on_seed_lines(site: Site, witness: Sequence[WitnessRef]) -> bool:
     }
     for ref in witness:
         quote = normalise_quote(ref.quote or "")
-        if quote and any(
-            fragment == ref.fragment_id and (quote in line or line in quote) for fragment, line in lines
-        ):
+        if quote and any(fragment == ref.fragment_id and (quote in line or line in quote) for fragment, line in lines):
             return True
     return False
 
@@ -367,7 +365,7 @@ def names_a_term(site: Site, report: GapReport) -> bool:
 
     if not line_bound(site.seeds):
         return True
-    text = " ".join((report.title, report.question)).lower()
+    text = f"{report.title} {report.question}".lower()
     return any(re.search(rf"\b{re.escape(word)}\b", text) for word in listed_terms(site.seeds))
 
 
@@ -549,7 +547,6 @@ def validate_report(view: SiteView, report: GapReport) -> Validation:
     """The checks of a ``gap`` report (module docstring); ``failures`` empty means it passed."""
 
     warnings: list[str] = []
-    failures: list[str] = []
     if report.kind is None:
         return Validation(None, warnings, ["kind_missing"])
     about = _ids(view, report.about, ABOUT_MAX, "about", warnings)
@@ -561,12 +558,8 @@ def validate_report(view: SiteView, report: GapReport) -> Validation:
         return Validation(None, warnings, ["about_empty"])
     impacts = tuple(spec_id for spec_id in impacts if spec_id not in about)
     witness = _witness(view, report, warnings)
-    if not witness and not note:
-        return Validation(None, warnings, ["witness_empty"])
-    if not note and not on_seed_lines(view.site, witness):
-        return Validation(None, warnings, ["witness_off_seed"])
-    if not note and not names_a_term(view.site, report):
-        return Validation(None, warnings, ["term_not_named"])
+    if (unwitnessed := _unwitnessed(view, report, witness, note=note)) is not None:
+        return Validation(None, warnings, [unwitnessed])
     texts = {
         "title": fit(report.title, TITLE_CHARS),
         "question": fit(report.question, QUESTION_CHARS),
@@ -579,23 +572,54 @@ def validate_report(view: SiteView, report: GapReport) -> Validation:
         failed.append("question_form")
     if failed:
         return Validation(None, warnings, failed)
-    pointer = report.pointer
-    if pointer is not None:
-        quote = view.quote(pointer.fragment_id, pointer.quote, focus_of(report))
-        if quote is None:
-            warnings.append("pointer_dropped")
-        pointer = None if quote is None else pointer.model_copy(update={"quote": quote})
+    pointer = _pointer(view, report, warnings)
     if report.kind not in {seed.kind for seed in view.site.seeds}:
         warnings.append("kind_changed")
     checked = report.model_copy(
         update={**texts, "about": about, "impacts": impacts, "witness": witness, "pointer": pointer, "options": ()}
     )
-    if report.severity != "info" and (report.options or pointer is None):  # a pointer may come without options
+    return _with_options(view, report, checked, warnings)
+
+
+def _pointer(view: SiteView, report: GapReport, warnings: list[str]) -> Quote | None:
+    """The report's pointer with its quote snapped, None (warning ``pointer_dropped``) when it does not snap."""
+
+    pointer = report.pointer
+    if pointer is None:
+        return None
+    quote = view.quote(pointer.fragment_id, pointer.quote, focus_of(report))
+    if quote is None:
+        warnings.append("pointer_dropped")
+        return None
+    return pointer.model_copy(update={"quote": quote})
+
+
+def _with_options(view: SiteView, report: GapReport, checked: GapReport, warnings: list[str]) -> Validation:
+    """The validation of a checked report with its options checked (none for a run note, nor for a pointer that
+    came without options); a report whose options fail falls back to the options it keeps."""
+
+    failures: list[str] = []
+    if report.severity != "info" and (report.options or checked.pointer is None):
         options = _options(view, checked.model_copy(update={"options": report.options}), warnings, failures)
         checked = checked.model_copy(update={"options": options})
     if not failures:
         return Validation(checked, warnings, failures)
     return Validation(None, warnings, failures, fallback=checked.model_copy(update={"options": kept_options(checked)}))
+
+
+def _unwitnessed(view: SiteView, report: GapReport, witness: Sequence[WitnessRef], *, note: bool) -> str | None:
+    """Why a report other than a run note is not witnessed where its site looks: no witness, a witness off a
+    ``line_bound`` site's lines, or no listed word in its title and question; None when it is."""
+
+    if note:
+        return None
+    if not witness:
+        return "witness_empty"
+    if not on_seed_lines(view.site, witness):
+        return "witness_off_seed"
+    if not names_a_term(view.site, report):
+        return "term_not_named"
+    return None
 
 
 def kept_options(report: GapReport) -> tuple[ReportOption, ...]:
@@ -654,7 +678,12 @@ def duplicate_messages(report: GapReport, gap: StoredGap) -> list[dict[str, str]
 
     blocks = [
         *side("first", report.question, report.why, [ref.quote for ref in report.witness if ref.quote]),
-        *side("second", str(gap.props.get("question") or ""), str(gap.props.get("why") or ""), [c.quote for c in gap.cites]),
+        *side(
+            "second",
+            str(gap.props.get("question") or ""),
+            str(gap.props.get("why") or ""),
+            [c.quote for c in gap.cites],
+        ),
     ]
     return [
         {"role": "system", "content": prompt_text("duplicate")},
@@ -689,8 +718,9 @@ class Refutation(BaseModel):
 
 def refute_messages(report: GapReport, snapshot: GraphSnapshot, spec: SpecText | None) -> list[dict[str, str]]:
     """The answered-elsewhere question: the gap's question, reason, kind and witness quotes; the run's whole
-    specification after the system text (the same for every gap of a run, so it is cached), else the witness's
-    sections and the sections they cite."""
+    specification after the system text (the same for every gap of a run, so it is cached), else its conventions
+    there (when any) and the witness's sections, the sections they cite and the sections the graph links to the
+    gap's nodes."""
 
     blocks = [
         untrusted("question", report.question),
@@ -700,12 +730,12 @@ def refute_messages(report: GapReport, snapshot: GraphSnapshot, spec: SpecText |
     system = prompt_text("refute")
     if spec is not None:
         system = f"{system}\n\n{spec.text}"
-    else:
+    if spec is None or not spec.whole:
         witnessed = [ref.fragment_id for ref in report.witness if ref.fragment_id]
-        blocks += [
-            untrusted(f"section {part['section']}", part["text"])
-            for part in section_parts(snapshot, dict.fromkeys(witnessed))
-        ]
+        parts = section_parts(snapshot, dict.fromkeys(witnessed))
+        skip = shown_fragments(parts) | (set(spec.fragment_ids) if spec is not None else set())
+        parts += linked_parts(snapshot, report.about, skip)
+        blocks += [untrusted(f"section {part['section']}", part["text"]) for part in parts]
     head = json.dumps({"kind": report.kind}, sort_keys=True)
     user = "\n\n".join(["Is this gap answered by the specification? (JSON, then data blocks)", head, *blocks])
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]
@@ -1065,17 +1095,22 @@ class Checker:
             log_event(logger, WARNING, "graph.gap.check.embedding_failed", run_id=self.run.run_id, code=error.code)
             return None
         scored = sorted(
-            ((cosine(vectors[0], vector), gap, overlap) for vector, (gap, overlap) in zip(vectors[1:], candidates, strict=True)),
+            (
+                (cosine(vectors[0], vector), gap, overlap)
+                for vector, (gap, overlap) in zip(vectors[1:], candidates, strict=True)
+            ),
             key=lambda item: -item[0],
         )
         for score, gap, overlap in scored:
             if overlap and score >= DUPLICATE_COSINE:
                 return gap.gap_id
-        for score, gap, _ in [item for item in scored if item[0] >= DUPLICATE_ASK_COSINE][:DUPLICATE_ASKS]:
+        for _, gap, _ in [item for item in scored if item[0] >= DUPLICATE_ASK_COSINE][:DUPLICATE_ASKS]:
             try:
                 answer = await self._same_question(report, gap)
             except (LLMError, ValidationError) as error:
-                log_event(logger, WARNING, "graph.gap.check.duplicate_failed", run_id=self.run.run_id, code=_code(error))
+                log_event(
+                    logger, WARNING, "graph.gap.check.duplicate_failed", run_id=self.run.run_id, code=_code(error)
+                )
                 return None
             if answer.same and answer.confidence >= self.run.min_confidence:
                 return gap.gap_id

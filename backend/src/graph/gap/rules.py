@@ -47,6 +47,7 @@ ROOT_KEYS: Final = frozenset(
 RELEVANCE_KEYS: Final = frozenset(
     {
         "tracking_titles",
+        "convention_titles",
         "tracking_patterns",
         "isolated_share",
         "obligation_cues",
@@ -143,6 +144,10 @@ class RelevanceRules:
     isolated_share: float
     obligation_cues: tuple[str, ...]
     classify_with_model: bool
+    convention_titles: tuple[str, ...] = ()
+    """Section or document titles that mark package-wide conventions (a glossary, an error model, mutation
+    conventions): every site of a run without the whole specification reads them (investigation.md "Specification
+    text")."""
 
 
 @dataclass(frozen=True)
@@ -341,6 +346,11 @@ def _relevance(value: Any, problems: list[str]) -> RelevanceRules | None:
         isolated_share=float(share),
         obligation_cues=_strings(raw.get("obligation_cues"), "relevance.obligation_cues", problems),
         classify_with_model=bool(classify),
+        convention_titles=(
+            _strings(raw.get("convention_titles"), "relevance.convention_titles", problems)
+            if "convention_titles" in raw
+            else ()
+        ),
     )
 
 
@@ -410,6 +420,25 @@ def _detector_header(code: str, raw: Mapping[str, Any], where: str, kinds: Seque
         problems.append(f"{where}.slice must be a positive integer")
 
 
+def _topics(
+    raw: Mapping[str, Any],
+    needed: frozenset[str],
+    checklist: Mapping[str, tuple[str, ...]],
+    where: str,
+    problems: list[str],
+) -> tuple[Any, tuple[str, ...]]:
+    """A detector's ``topic`` and ``topics``, each checked against the checklist when its rule needs it."""
+
+    topic = raw.get("topic")
+    if "topic" in needed and topic not in checklist:
+        problems.append(f"{where}.topic '{topic}' is not a checklist topic")
+    topics = _strings(raw.get("topics"), f"{where}.topics", problems) if "topics" in needed else ()
+    unknown = [name for name in topics if name not in checklist]
+    if unknown:
+        problems.append(f"{where}.topics are not checklist topics: {', '.join(unknown)}")
+    return topic, topics
+
+
 def _detector(
     code: str,
     entry: Any,
@@ -443,13 +472,7 @@ def _detector(
     relation = _relation(raw, ontology, labels, where, problems, both_ends=rule == "cycle")
     relations = _relation_list(raw.get("relations"), ontology, where, problems)
     attribute, value = _attribute(raw, ontology, labels, where, problems)
-    topic = raw.get("topic")
-    if "topic" in needed and topic not in checklist:
-        problems.append(f"{where}.topic '{topic}' is not a checklist topic")
-    topics = _strings(raw.get("topics"), f"{where}.topics", problems) if "topics" in needed else ()
-    unknown_topics = [name for name in topics if name not in checklist]
-    if unknown_topics:
-        problems.append(f"{where}.topics are not checklist topics: {', '.join(unknown_topics)}")
+    topic, topics = _topics(raw, needed, checklist, where, problems)
     members, member_labels = _types(raw.get("members"), ontology, where, problems, needed=True, key="members")
     interfaces, interface_labels = _types(
         raw.get("interfaces"), ontology, where, problems, needed=True, key="interfaces"
