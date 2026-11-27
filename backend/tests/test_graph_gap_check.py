@@ -637,6 +637,7 @@ async def test_a_gap_the_specification_already_answers_becomes_not_a_gap_with_th
     assert "Which amount sends an order to review?" in str(asked[0].messages[1]["content"])
     assert (await run("A line nobody wrote anywhere in the text.")).outcome == "gap"  # the line must be found
     assert (await run("Orders are shipped once paid.", 0.84)).outcome == "gap"  # below min_confidence
+    assert (await run(LINE)).outcome == "gap"  # the gap's own witness line: two readings of one line
     asks = len(asked)
     assert (await run("Orders are shipped once paid.", refute=False)).outcome == "gap" and len(asked) == asks
     failing = RecordedGapGateway(recordings={}).handle(REFUTE_PROMPT, _raise)

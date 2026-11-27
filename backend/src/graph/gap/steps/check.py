@@ -985,7 +985,8 @@ class Checker:
     async def _refuted(self, report: GapReport, warnings: tuple[str, ...]) -> Checked | None:
         """``not_a_gap`` with the answering line as ``pointer`` when the answered-elsewhere check says the
         specification answers the gap with at least the run's ``min_confidence`` and its line is found in an active
-        fragment (``grounded``); None otherwise. A failed call keeps the gap."""
+        fragment (``grounded``) and is not one of the gap's witness lines; None otherwise. A failed call keeps the
+        gap."""
 
         messages = refute_messages(report, self.run.snapshot, self.run.spec)
         self.usage.add(JUDGE_ROLE, messages)
@@ -1000,6 +1001,10 @@ class Checker:
             return None
         quote = grounded(self.run.snapshot, answer.fragment_id, answer.quote)
         if quote is None or answer.fragment_id is None:
+            return None
+        if witness_lines(self.run.snapshot, answer.fragment_id, quote) & self._report_lines(report):
+            # The answer is a line the investigator quoted as raising the gap: two readings of one line, so unsure.
+            log_event(logger, WARNING, "graph.gap.check.refute_on_witness", run_id=self.run.run_id)
             return None
         pointer = Quote(fragment_id=answer.fragment_id, quote=focused(quote, focus_of(report)))
         return Checked(
