@@ -22,7 +22,7 @@ from pydantic import BaseModel, ValidationError
 from graph.core.config import CallClass, LLMConfig
 from graph.core.errors import ConfigurationError, InfrastructureUnavailableError, LLMError, LLMFatalError
 from graph.core.llm.usage import UsageRecorder, UsageSnapshot
-from logger.logger import DEBUG, INFO, WARNING, get_logger, log_event
+from logger.logger import INFO, WARNING, get_logger, log_event
 
 T = TypeVar("T", bound=BaseModel)
 R = TypeVar("R")

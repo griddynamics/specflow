@@ -12,7 +12,7 @@ def test_placeholders_are_escaped_and_code_and_formatting_tags_are_kept() -> Non
         "```\n"
         "<raw> in a fence\n"
         "```\n"
-        "| No such object | \"Couldn't resolve to a node: <id>\" |\n"
+        '| No such object | "Couldn\'t resolve to a node: <id>" |\n'
     )
 
     escaped = escape_placeholders(text)

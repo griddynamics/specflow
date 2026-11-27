@@ -412,7 +412,9 @@ async def test_sites_are_investigated_at_once_and_recorded_in_site_order_with_th
     assert result.counts["outcomes"] == sequential.counts["outcomes"]
     assert result.counts["gaps_new"] == sequential.counts["gaps_new"]
     artifacts = world.store.artifacts
-    order = [item["site_id"] for item in artifacts[(PROJECT, result.run_id, "sites")]["sites"] if item["state"] != "deferred"]
+    order = [
+        item["site_id"] for item in artifacts[(PROJECT, result.run_id, "sites")]["sites"] if item["state"] != "deferred"
+    ]
     stored = [artifacts[(PROJECT, result.run_id, run_module.site_artifact(site_id))] for site_id in order]
     assert stored and all(payload["state"] == "recorded" and "seconds" in payload["timing"] for payload in stored)
     instants = [payload["instant"] for payload in stored]

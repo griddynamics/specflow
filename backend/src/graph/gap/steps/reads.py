@@ -241,9 +241,7 @@ def section_item(fragment: Any) -> dict[str, Any]:
 
     start = fragment.line_start
     lines = fragment.text.splitlines()
-    numbered = "\n".join(
-        f"{start + offset if start is not None else '-'}: {line}" for offset, line in enumerate(lines)
-    )
+    numbered = "\n".join(f"{start + offset if start is not None else '-'}: {line}" for offset, line in enumerate(lines))
     heading = fragment.heading_path
     return {
         "fragment_id": fragment.fragment_id,

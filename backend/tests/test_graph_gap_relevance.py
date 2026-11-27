@@ -39,7 +39,7 @@ from graph.gap.steps.snapshot import GraphSnapshot
 from graph_support import ScriptedRequest
 
 PROJECT = "shop"
-TOKEN_LINE = "ACC-021 The access token has exp = iat + 300 seconds."
+TOKEN_LINE = "ACC-021 The access token has exp = iat + 300 seconds."  # noqa: S105 - a spec line, not a secret
 
 
 def rules(**relevance: Any) -> Any:

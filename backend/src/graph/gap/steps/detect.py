@@ -175,9 +175,7 @@ def missing_relation(source: DetectInput, rule: DetectorRule) -> Iterator[Seed]:
     snapshot, relation = source.snapshot, rule.relation or ""
     edges = snapshot.incoming if rule.direction == "in" else snapshot.outgoing
     eligible = [node for node in source.nodes(rule) if not snapshot.out_of_spine(node)]
-    lacking = [
-        node for node in eligible if not any(edge.relation == relation for edge in edges.get(node.spec_id, ()))
-    ]
+    lacking = [node for node in eligible if not any(edge.relation == relation for edge in edges.get(node.spec_id, ()))]
     way = "incoming" if rule.direction == "in" else "outgoing"
     if lacking and len(eligible) - len(lacking) < rule.min_share * len(eligible):
         labels = " or ".join(rule.labels)
@@ -535,10 +533,29 @@ ARTIFACT_ANCHORS: Final = 6
 _EXAMPLE: Final = re.compile(r"^(?:worked\s+)?examples?\b(?:\s*\([^)]*\))?\s*[.:]", re.IGNORECASE)
 _TABLE_ROW: Final = re.compile(r"^\s*\|")
 _TABLE_RULE: Final = re.compile(r"^\s*\|[\s:|-]+\|?\s*$")
-_CONDITION: Final = re.compile(
-    r"[=<>≤≥≠]|\b(?:otherwise|else|not set|set|match(?:es)?|does not match|any|none|true|false|yes|no)\b",
-    re.IGNORECASE,
+_CONDITION_WORDS: Final = (
+    "otherwise",
+    "else",
+    "not set",
+    "set",
+    "matches",
+    "match",
+    "does not match",
+    "any",
+    "none",
+    "true",
+    "false",
+    "yes",
+    "no",
 )
+"""Cells that state a condition (with a comparison sign) in an MS-TABLE table."""
+_CONDITION: Final = re.compile(
+    r"[=<>≤≥≠]|\b(?:" + "|".join(re.escape(word) for word in _CONDITION_WORDS) + r")\b", re.IGNORECASE
+)
+MIN_TABLE_ROWS: Final = 2
+"""A condition or state table has at least this many rows under its header."""
+MIN_CONDITION_COLUMNS: Final = 2
+"""MS-TABLE: at least this many columns state conditions."""
 _STATE_HEADER: Final = re.compile(r"^(?:state|from)$", re.IGNORECASE)
 _FENCE: Final = re.compile(r"^\s*(```|~~~)")
 _STATE_DIAGRAM: Final = re.compile(r"\bstateDiagram", re.IGNORECASE)
@@ -648,7 +665,7 @@ def _state_table(table: Sequence[Line]) -> bool:
     """A table of at least two rows whose first column is headed State or From."""
 
     header = _cells(table[0])
-    return len(table) > 3 and bool(header) and _STATE_HEADER.match(header[0].strip("*`_ ")) is not None
+    return len(table) > MIN_TABLE_ROWS + 1 and bool(header) and _STATE_HEADER.match(header[0].strip("*`_ ")) is not None
 
 
 def worked_examples(source: DetectInput, rule: DetectorRule) -> Iterator[Seed]:
@@ -670,7 +687,7 @@ def decision_tables(source: DetectInput, rule: DetectorRule) -> Iterator[Seed]:
             if _state_table(table):
                 continue
             rows = [_cells(line) for line in table[1:] if not _TABLE_RULE.match(line.text)]
-            if len(rows) < 2:
+            if len(rows) < MIN_TABLE_ROWS:
                 continue
             width = max(len(row) for row in rows)
             columns = sum(
@@ -678,7 +695,7 @@ def decision_tables(source: DetectInput, rule: DetectorRule) -> Iterator[Seed]:
                 for column in range(width - 1)
                 if 2 * sum(1 for row in rows if column < len(row) and _CONDITION.search(row[column])) >= len(rows)
             )
-            if columns >= 2:
+            if columns >= MIN_CONDITION_COLUMNS:
                 yield _artifact(source, rule, table)
 
 
@@ -710,15 +727,17 @@ TERM_LINES: Final = 12
 _TERM: Final = re.compile(r"\bthe ([a-z][a-z-]{2,}) ([a-z][a-z-]{2,})\b")
 _WORD: Final = re.compile(r"[a-z][a-z-]+")
 _CODE: Final = re.compile(r"`[^`]*`")
-_FUNCTION_WORDS: Final = frozenset(
-    "about above after again against all also although among and any are around as at be because been before "
-    "being below beside between beyond both but by can cannot could did does doing done down during each either "
-    "else even ever every few for from had has have having here how however if in into is it its itself just less "
-    "may might more most much must neither never no nor not now of off on once one only onto or other otherwise "
-    "our out over own per same shall should since so some still such than that the their them then there these "
-    "they this those though through thus till to too under unless until upon very via was were what whatever when "
-    "whenever where whether which while who whom whose why will with within without would yet".split()
+_FUNCTION_WORD_TEXT: Final = (
+    "about above after again against all also although among and any are around as at be because been "
+    "before being below beside between beyond both but by can cannot could did does doing done down "
+    "during each either else even ever every few for from had has have having here how however if in into "
+    "is it its itself just less may might more most much must neither never no nor not now of off on once "
+    "one only onto or other otherwise our out over own per same shall should since so some still such "
+    "than that the their them then there these they this those though through thus till to too under "
+    "unless until upon very via was were what whatever when whenever where whether which while who whom "
+    "whose why will with within without would yet"
 )
+_FUNCTION_WORDS: Final = frozenset(_FUNCTION_WORD_TEXT.split())
 _TERM_DETAIL: Final = (
     "each phrase {terms} uses a word the specification uses nowhere else: decide for each whether it names a thing "
     "(a role, place, store, state or document) the specification never defines, or defines under another name; "

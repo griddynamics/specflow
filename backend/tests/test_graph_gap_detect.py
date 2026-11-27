@@ -689,7 +689,12 @@ def test_am_vague_reads_quickly_and_short_lived_and_splits_sentences_at_semicolo
     line = "The access token is short-lived; the refresh token expires after 30 days."
     graph.section("Tokens", line, "Each attempt must give up quickly on a slow receiver.")
     graph.node("REQ::FR::TOKEN", "FunctionalRequirement", "Token", quote=line)
-    graph.node("REQ::FR::GIVE_UP", "FunctionalRequirement", "Give up", quote="Each attempt must give up quickly on a slow receiver.")
+    graph.node(
+        "REQ::FR::GIVE_UP",
+        "FunctionalRequirement",
+        "Give up",
+        quote="Each attempt must give up quickly on a slow receiver.",
+    )
 
     outcome, _ = run(graph)
 
@@ -703,7 +708,9 @@ def test_am_measure_judges_a_quality_by_its_statement_not_the_numbers_on_its_lin
     line = "Each attempt gives up quickly. A response 200-299 is a success; up to 5 retries."
     graph.section("Webhooks", line)
     graph.node("REQ::NFR::GIVE_UP", "QualityRequirement", "Give up", quote=line, stmt="Each attempt gives up quickly.")
-    graph.node("REQ::NFR::RETRY", "QualityRequirement", "Retry", quote=line, stmt="A delivery is retried up to 5 times.")
+    graph.node(
+        "REQ::NFR::RETRY", "QualityRequirement", "Retry", quote=line, stmt="A delivery is retried up to 5 times."
+    )
 
     outcome, _ = run(graph)
 

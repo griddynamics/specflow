@@ -279,9 +279,9 @@ def _place_keys(snapshot: GraphSnapshot, seed: Seed, by_signature: Mapping[str, 
     if seed.detector in FOCUSED_DETECTORS:
         return [("artifact", seed.signature)]
     section = witness_section(snapshot, seed)
-    keys: list[tuple[Any, ...]] = [("place", section)] if section is not None else [
-        ("about", spec_id) for spec_id in seed.about
-    ]
+    keys: list[tuple[Any, ...]] = (
+        [("place", section)] if section is not None else [("about", spec_id) for spec_id in seed.about]
+    )
     if seed.signature in by_signature:
         keys.append(("gap", by_signature[seed.signature]))
     return keys

@@ -25,11 +25,11 @@ do (lazy queue registration), and their images do not carry the ``parse`` extra.
 from __future__ import annotations
 
 import itertools
-from io import BytesIO
 import re
 import threading
 from collections.abc import Iterator
 from importlib import metadata
+from io import BytesIO
 from pathlib import Path
 
 from docling.datamodel.accelerator_options import AcceleratorOptions

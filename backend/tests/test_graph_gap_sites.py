@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import dataclasses
-
 from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
@@ -18,7 +17,6 @@ from graph.gap.settings import GapLimits
 from graph.gap.steps.detect import Seed, detect
 from graph.gap.steps.relevance import RelevanceOutcome
 from graph.gap.steps.sites import (
-    lead_detector,
     MAX_SEEDS,
     ExistingGap,
     SiteRun,
@@ -26,10 +24,11 @@ from graph.gap.steps.sites import (
     SystemParts,
     corroboration,
     focused,
-    line_bound,
-    listed_terms,
     form_sites,
     group_seeds,
+    lead_detector,
+    line_bound,
+    listed_terms,
     node_fingerprint,
     site_id,
 )
