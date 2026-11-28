@@ -44,16 +44,16 @@ test.describe("Local files: accepted types, on the V2 Upload form", { tag: "@pro
       expect(sent).toHaveLength(1);
       expect(sent[0].contentType).toBe(canonical);
       expect(sent[0].head?.startsWith(head)).toBe(true);
-      if (extension === ".pdf") {
-        // K5: the browser sends the raw file and never drives the parse (the server does that on its own).
-        expect(
-          requests.filter((r) => r.method === "POST" && r.path.startsWith(`/api/backend/projects/${pid}/documents`)),
-          "not the legacy upload",
-        ).toEqual([]);
-        expect(
-          (await stubLog()).filter((e) => e.method === "POST" && e.path.includes(`/api/v1/projects/${pid}/documents/`) && /\/(?:parse|summarize)$/.test(e.path)),
-        ).toEqual([]);
-      }
+      // K5: the browser sends the raw file and never drives the parse (the server does that on its own).
+      expect(
+        requests.filter((r) => r.method === "POST" && r.path.startsWith(`/api/backend/projects/${pid}/documents`)),
+        "not the legacy upload",
+      ).toEqual([]);
+      expect(
+        (await stubLog()).filter(
+          (e) => e.method === "POST" && e.path.includes(`/api/v1/projects/${pid}/documents/`) && /\/(?:parse|summarize)$/.test(e.path),
+        ),
+      ).toEqual([]);
     });
   }
 
@@ -84,7 +84,9 @@ test.describe("Local files: accepted types, on the V2 Upload form", { tag: "@pro
     const pid = await canvas(page, unique("Legacy"));
     const form = await openUpload(page);
     const before = (await stubLog()).length;
-    await form.getByLabel("Choose files").setInputFiles({ name: "old.doc", mimeType: "application/msword", buffer: syntheticDocument(".docx") });
+    await form
+      .getByLabel("Choose files")
+      .setInputFiles({ name: "old.doc", mimeType: "application/msword", buffer: syntheticDocument(".docx") });
     await expect(form).toBeHidden();
     const toast = page.getByTestId("toasts").getByTestId("toast");
     await expect(toast).toContainText("old.doc was not added.");

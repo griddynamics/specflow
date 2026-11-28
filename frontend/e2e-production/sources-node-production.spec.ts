@@ -27,7 +27,9 @@ test.describe("Sources on the V2 canvas node dialog", { tag: "@production" }, ()
     const d = dialog(page, "Mixed folder");
     await expect(d.getByRole("list", { name: "Files in this source" })).toBeVisible();
     expect(
-      requests.some((r) => r.method === "GET" && r.path === `/api/backend/projects/${pid}/sources/${sid}/files` && r.search === "?limit=200"),
+      requests.some(
+        (r) => r.method === "GET" && r.path === `/api/backend/projects/${pid}/sources/${sid}/files` && r.search === "?limit=200",
+      ),
     ).toBe(true);
     await d.getByRole("button", { name: "Remove" }).click();
     const sure = page.getByRole("alertdialog", { name: "Remove this source?" });
@@ -43,7 +45,9 @@ test.describe("Sources on the V2 canvas node dialog", { tag: "@production" }, ()
     expect(del[0].headers["x-requested-with"]).toBe("specflow");
   });
 
-  test("an old API's plain not_found is not a removal: the dialog stays open with the failure text and the node stays", async ({ page }) => {
+  test("an old API's plain not_found is not a removal: the dialog stays open with the failure text and the node stays", async ({
+    page,
+  }) => {
     allowConsoleErrors(page, /Failed to load resource: the server responded with a status of 404/);
     const pid = await canvas(page, unique("Old API"));
     const sid = await seedSource(pid, { kind: "gdrive", name: "Kept folder", files: MIXED });

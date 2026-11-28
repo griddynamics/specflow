@@ -79,9 +79,9 @@ test.describe("GitHub on the V2 Integrations page and canvas", { tag: "@producti
     await expect(set.getByRole("checkbox", { name: /acme\/payments-api/ })).toBeChecked();
     const adds = requests.filter((r) => r.method === "POST" && r.path === `/api/backend/projects/${pid}/repositories`);
     expect(adds.map(bodyOf)).toEqual([{ github_repo_id: 101 }]);
-    const row = set.locator("label").filter({ hasText: "acme/payments-api" });
-    await expect(row).toContainText("Waiting"); // the dialog polls the list while the check runs
-    await expect(row).toContainText("Cloned", { timeout: 15_000 });
+    const list = set.getByRole("group", { name: "Repositories" });
+    await expect(list.getByText("Waiting")).toBeVisible(); // the dialog polls the list while the check runs
+    await expect(list.getByText("Cloned")).toBeVisible({ timeout: 15_000 });
     await set.getByRole("button", { name: "Done" }).click();
 
     await page.goto(`/projects/${pid}`);
@@ -111,9 +111,9 @@ test.describe("GitHub on the V2 Integrations page and canvas", { tag: "@producti
     await page.getByRole("alertdialog", { name: "Remove this repository?" }).getByRole("button", { name: "Remove" }).click();
     await expect(detail).toBeHidden();
     await expect(nodes(page).filter({ hasText: "web-app" })).toHaveCount(0);
-    expect(
-      requests.filter((r) => r.method === "DELETE" && r.path.startsWith(`/api/backend/projects/${pid}/repositories/`)),
-    ).toHaveLength(1);
+    expect(requests.filter((r) => r.method === "DELETE" && r.path.startsWith(`/api/backend/projects/${pid}/repositories/`))).toHaveLength(
+      1,
+    );
   });
 
   test("a repository whose clone failed is a stopped node that says its reason in the dialog", async ({ page }) => {

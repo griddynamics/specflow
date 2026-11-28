@@ -102,7 +102,8 @@ test("FE-BP-08.AC1: the batch upload sends each file's raw body with its type an
   const n = env.sent.length;
   const report = await http.sources.upload(p.id, [file]);
   assert.deepEqual([report.added, report.alreadyInProject, report.duplicates, report.notAdded], [1, 0, 0, 0]);
-  assert.match(report.sourceId ?? "", /^[0-9a-f-]{36}$/);
+  const sourceId = defined(report.sourceId);
+  assert.match(sourceId, /^[0-9a-f-]{36}$/);
 
   const sent = env.sent.slice(n);
   const starts = sent.filter((s) => s.method === "POST" && s.path === `/api/backend/projects/${p.id}/sources/uploads`);
@@ -110,16 +111,18 @@ test("FE-BP-08.AC1: the batch upload sends each file's raw body with its type an
   assert.equal(starts[0].body, JSON.stringify({ expected_files: 1 }));
   const ups = sent.filter((s) => s.method === "POST" && s.path.includes("/files?"));
   assert.equal(ups.length, 1, "one file per request");
-  assert.equal(ups[0].path, `/api/backend/projects/${p.id}/sources/${report.sourceId}/files?filename=spec%20one.pdf`);
+  assert.equal(ups[0].path, `/api/backend/projects/${p.id}/sources/${sourceId}/files?filename=spec%20one.pdf`);
   assert.equal(ups[0].headers["content-type"], "application/pdf");
   assert.equal(ups[0].headers["x-requested-with"], "specflow");
   assert.equal(ups[0].bytes, file.size);
   assert.equal(
-    sent.filter((s) => s.method === "POST" && s.path === `/api/backend/projects/${p.id}/sources/${report.sourceId}/end`).length,
+    sent.filter((s) => s.method === "POST" && s.path === `/api/backend/projects/${p.id}/sources/${sourceId}/end`).length,
     1,
     "the batch always ends",
   );
-  const stubUps = env.api.log.filter((e) => e.method === "POST" && e.path.startsWith(`/api/v1/projects/${p.id}/sources/`) && e.path.includes("/files?"));
+  const stubUps = env.api.log.filter(
+    (e) => e.method === "POST" && e.path.startsWith(`/api/v1/projects/${p.id}/sources/`) && e.path.includes("/files?"),
+  );
   const stubUp = defined(stubUps.at(-1));
   assert.equal(stubUp.contentType, "application/pdf", "the BFF forwards the raw body as application/pdf");
   assert.equal(stubUp.bytes, file.size, "the raw body arrives whole (no multipart)");

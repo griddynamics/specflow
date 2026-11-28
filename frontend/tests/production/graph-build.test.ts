@@ -9,14 +9,7 @@ import { createHttpAdapter, type HttpPorts } from "@/lib/data/http";
 import { NO_GRAPH, deriveStatus, toGraphBuild, toStatus, type GraphBuildWire } from "@/lib/data/http/knowledge";
 import { isDataError, type DataError } from "@/lib/domain/errors";
 import type { BuildFailure, ProjectSourcesStatus, ReasoningLevel } from "@/lib/domain/sources";
-import {
-  REASONING_LEVELS,
-  buildButtonView,
-  buildErrorReport,
-  clock,
-  estimateText,
-  when,
-} from "@/components/shared/sources/kb-logic";
+import { REASONING_LEVELS, buildButtonView, buildErrorReport, clock, estimateText, when } from "@/components/shared/sources/kb-logic";
 import { defined } from "../support/defined";
 import { GRAPH_DEFAULTS, EXISTING_ENDPOINTS, jsonResponse, pdfFile, startEnv, waitFor, withHook, type Env } from "./p16-support";
 

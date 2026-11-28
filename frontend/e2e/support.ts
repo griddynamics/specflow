@@ -5,15 +5,7 @@ import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import {
-  request,
-  test as base,
-  expect,
-  type BrowserContext,
-  type Locator,
-  type Page,
-  type Request,
-} from "@playwright/test";
+import { request, test as base, expect, type BrowserContext, type Locator, type Page, type Request } from "@playwright/test";
 
 export { expect };
 

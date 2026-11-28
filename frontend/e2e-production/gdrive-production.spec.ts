@@ -1,7 +1,7 @@
 // FR-GDUI-0002..0021 on the PRODUCTION routes (GDRIVE plan 07), against the stub API through the real BFF (scripts/serve-production.mjs;
 // no Google, no model call). The V2 `?add=gdrive` deep link opens the same Drive form the plus dialog does: the file checklist of a tested
 // folder (the skipped categories are not listed), the files left out go to the save as `exclude`, and the saved folder is the canvas node
-// that keeps the Graph hub waiting. A reason in the test envelope shows its message, never the server text (INT-GDUI-0002).
+// that keeps the Graph hub waiting. A reason in the envelope shows its message, never the server text (INT-GDUI-0002).
 import { bodiesOf, canvas, dialog, FOLDER, hub, nodes, STATE, unique } from "./canvas-support";
 import { expect, test } from "./support";
 
