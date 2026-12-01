@@ -986,6 +986,22 @@ continuing node changed its label, so a `rebuild` over the 1.3 graph happened to
 graph (plus the old corpus's retired fragments and removed documents); that holds for no corpus in
 general.
 
+## Graph quality
+
+`ConsolidatedMetrics.graph_quality` (`graph.build.quality`) measures, from the plan and the conformed graph with no
+model call, how much of the corpus the graph holds and links; each is a share in 0..1, null without a base:
+
+| Metric | Share of |
+|---|---|
+| `evidence_coverage` | Content lines (not blank, a heading, a table rule or a code fence) that some node's evidence covers; evidence that is a whole fragment of more than 3 lines covers none |
+| `rule_lines_with_node` | Lines declaring a rule (an id of the documents' own families or the ontology's at the start of the line or of a sentence, followed by text or the next table cell) that node evidence covers |
+| `rule_mentions_resolved` | Other ids of those families the text names whose rule some line declares (the rest are dangling references) |
+| `criteria_coverage` | Content lines of sections headed acceptance criteria, acceptance tests or test cases that node evidence covers |
+| `requirements_linked_to:<label>` | Requirements (the owned spine sources) with a direct edge to a node of that hub label, one metric per hub label |
+
+Measured on the benchmark builds before the id, citation and acceptance-criteria changes: small-saleor 0.68, 0.83,
+0.92, 0.00 and 0.15 (to `DataEntity`); micro-saleor 0.74, 0.92, 0.98, none and 0.18.
+
 ## Cost estimate
 
 `estimate_build` runs the Plan step and the reuse lookups without any model call or write, and returns:

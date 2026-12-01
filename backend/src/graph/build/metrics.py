@@ -31,6 +31,7 @@ from graph.build.models import (
     RuleReport,
     TargetGraph,
 )
+from graph.build.quality import graph_quality
 from graph.build.resolve import hub_surface, hub_words, surface_values
 from graph.build.spine import SpineEdge, SpineGraph, SpineNode, condition_attributes
 from graph.build.terms import NameIndex, fragment_words
@@ -286,6 +287,8 @@ class ConsolidatedMetrics(MetricFields):
     """``settled``, ``documents``, ``follow_up_builds``, ``inference_backlog`` and ``reasons`` (reason to 1)."""
     change_report_nodes: dict[str, int] | None = None
     change_report_edges: dict[str, int] | None = None
+    graph_quality: dict[str, float | None] | None = None
+    """How much of the corpus the graph holds and links (``quality.graph_quality``); None without the plan."""
 
 
 # Shared metric functions (Verify calls them on the persisted graph)
@@ -1550,4 +1553,5 @@ def consolidated_metrics(
         **inference_metrics(steps.inference, result),
         **shape,
         **six,
+        graph_quality=graph_quality(target, plan, ontology) if plan is not None else None,
     )

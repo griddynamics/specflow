@@ -37,6 +37,7 @@ ENV_RULES_PATH: Final = "GAP_RULES_PATH"
 ENV_KEEP_TRANSCRIPTS: Final = "GAP_KEEP_TRANSCRIPTS"
 ENV_REFUTE: Final = "GAP_REFUTE"
 ENV_PLACES: Final = "GAP_PLACES"
+ENV_BATCH: Final = "GAP_BATCH"
 HOST_PLACES: Final = True
 """``places`` for a host that reads its settings from the environment when ``GAP_PLACES`` is unset."""
 ENV_INVESTIGATE_CONCURRENCY: Final = "GAP_INVESTIGATE_CONCURRENCY"
@@ -50,6 +51,7 @@ ENV_NAMES: Final = (
     ENV_KEEP_TRANSCRIPTS,
     ENV_REFUTE,
     ENV_PLACES,
+    ENV_BATCH,
     ENV_INVESTIGATE_CONCURRENCY,
     ENV_CALL_TIMEOUT_SECONDS,
 )
@@ -109,7 +111,9 @@ class GapSettings(BaseModel):
     stay in site order); ``keep_transcripts`` keeps each site's conversation on its run artifact, for evaluation;
     ``refute`` asks every new gap's separate answered-elsewhere check (investigation.md "Checks"; off: the
     investigator's own ``pointer`` stands for it); ``places`` investigates each section once with its seeds as hints,
-    its answer's other gaps (``more``) recorded as the next investigations (detection.md "Places");
+    its answer's other gaps (``more``) recorded as the next investigations (detection.md "Places"); ``batch``
+    investigates related sites in one call per partition, with a batched verification (investigation.md "Batched
+    investigation");
     ``call_timeout_s`` caps the timeout of one HTTP attempt of a gap run's chat calls (``gap_llm_config``): a hung
     attempt is retried sooner instead of waiting out the build's longer budget.
     """
@@ -127,6 +131,7 @@ class GapSettings(BaseModel):
     keep_transcripts: bool = False
     refute: bool = False
     places: bool = False
+    batch: bool = False
     call_timeout_s: float = Field(default=90.0, gt=0, le=600)
     reconcile: ReconcileSettings = Field(default_factory=ReconcileSettings)
 
@@ -165,6 +170,7 @@ def gap_settings_from_env(variables: Mapping[str, str]) -> GapSettings:
         (ENV_KEEP_TRANSCRIPTS, "keep_transcripts"),
         (ENV_REFUTE, "refute"),
         (ENV_PLACES, "places"),
+        (ENV_BATCH, "batch"),
     ):
         raw = _raw(variables, name)
         if raw is not None:

@@ -79,6 +79,7 @@ from graph.gap.names import GATEWAY_ROLES, RunMode
 from graph.gap.prompts import AI_ANSWER_PROMPT, INVESTIGATE_PROMPT, JUDGE_PROMPT, RELEVANCE_PROMPT
 from graph.gap.run_store import GapRunRecord, GapRunStore
 from graph.gap.settings import GapLimits
+from graph.gap.steps.batch import BatchInvestigator, BatchRun
 from graph.gap.steps.check import Checked, Checker, CheckRun
 from graph.gap.steps.close import CloseRun, close_gaps
 from graph.gap.steps.detect import DetectOutcome, Seed, detect
@@ -550,6 +551,8 @@ class _Run:
         done = sum(1 for item in found.values() if item["state"] == RECORDED)
         self.report_items("investigate", done, len(sites))
         concurrency = self.ctx.settings.investigate_concurrency
+        if self.ctx.settings.batch:
+            found.update(await self._batched([site for site in sites if site.site_id not in found], earlier))
         slots = asyncio.Semaphore(concurrency)
         started: set[str] = set()
         pending: dict[str, asyncio.Future[tuple[Investigated, Payload]]] = (
@@ -605,6 +608,43 @@ class _Run:
             "recorded": merged(item["recorded"] for item in found.values()),
             "gateway_usage": _gateway_usage(self.ctx.gateway),
         }
+
+    async def _batched(self, sites: Sequence[Site], earlier: Sequence[StoredGap]) -> dict[str, Payload]:
+        """With ``GapSettings.batch``: the sites investigated partition by partition (``steps.batch``), each stored as
+        ``investigated``; a site the batch left out is not in the result and goes through the per-site loop."""
+
+        if not sites:
+            return {}
+        instant = _now().isoformat()
+        outcome = await BatchInvestigator(
+            BatchRun(
+                gateway=self.ctx.gateway,
+                run=InvestigateRun(
+                    project_id=self.project_id,
+                    run_id=self.run_id,
+                    mode=self.mode,
+                    limits=self.limits,
+                    reader=self.ctx.reader,
+                    gaps=earlier,
+                    plan=self.ctx.plan,
+                    spec=self._spec,
+                ),
+                min_confidence=self.ctx.rules.routing.gates.min_confidence,
+                concurrency=self.ctx.settings.investigate_concurrency,
+            ),
+            await self.snapshot(),
+        ).investigate(sites)
+        finished = _now().isoformat()
+        found: dict[str, Payload] = {}
+        for site_id, investigated in outcome.investigated.items():
+            payload: Payload = {
+                "state": INVESTIGATED,
+                "investigated": investigated.payload(),
+                "timing": {"started": instant, "investigated": finished, "seconds": 0.0},
+            }
+            await self.store.put_artifact(self.project_id, self.run_id, site_artifact(site_id), payload)
+            found[site_id] = payload
+        return found
 
     async def _stored_sites(self, sites: Sequence[Site], valve: Valve) -> dict[str, Payload]:
         """The stored state of each site a resumed run has already investigated; the AI answers of the checked ones

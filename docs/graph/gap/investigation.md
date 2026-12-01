@@ -145,6 +145,22 @@ A larger specification never goes whole, so the graph and the text's own referen
   are grounded in, one point per node at hop 1 and half at hop 2. The best four sections the pack does not show
   yet go with it, each at most 1,500 tokens and together at most 3,000.
 
+### Batched investigation
+
+With `GAP_BATCH=true` (`GapSettings.batch`, off by default) the run investigates related sites together instead of
+one conversation per site (`steps.batch`). On small-saleor the per-site design re-sent each section about 16 times
+per run behind a site-specific header, so that text was never a cached prefix; fresh input was half of a run's cost.
+
+| Part | Rule |
+|---|---|
+| Packs | Every site's pack is built as above, with no model call; its sections (own, cited, linked) are the site's text |
+| Partitions | Sites in document order (by their first own section). A partition takes, while it holds fewer than 5 sites (`PARTITION_SITES`; at 12, the answers outran the 90 s call timeout), the remaining site that shares the most section text with it among those whose new sections keep its distinct section text within 25,000 tokens (`PARTITION_TOKENS`); with none left that fits, the next partition starts. A site larger than the budget alone is a partition |
+| Messages | System: `prompts/batch.md`, then the run's whole specification or its conventions (as for a site). Then the partition's distinct sections as untrusted blocks (only their labels when the system holds the whole specification). Then the task. The first two messages are the same for the partition's investigation and its verification, and the system message for every partition, so they are read from the prompt cache |
+| Investigation | One call (role `gap_investigate`, prompt `gap.investigate.<rev>.batch.<rev>`): the sites as JSON (key `S1`, `S2`, ..., seeds with their quotes and facts as blocks, anchors, own section labels, existing gaps), answered with one report per site and up to two more each (`more`, as "Places"). No reads: the graph already put the text in the prefix |
+| Verification | One call (role `gap_judge`, prompt `gap.judge.<rev>.verify.<rev>`) over the same prefix: each reported gap (and each `more`) with its question, why and witness quotes; for each, whether the sections settle it, with the answering line. Answered with at least the gates' `min_confidence`, by a line found in an active fragment (as "Quotes snap") that is none of the gap's witness lines: the report becomes `not_a_gap` with that line as `pointer` (a `more` report is dropped). A failed verification keeps every gap |
+| Result | Each site gets its report as its own investigation result (stored `investigated`), checked, routed and recorded like a per-site report; the partition's calls and tokens count on its first site. Every site of a partition counts every id and fragment its partition's packs show as shown |
+| Fallback | A partition whose investigation fails, and a site its answer leaves out, are investigated one by one in the per-site loop |
+
 ## Read menu
 
 | Read | Arguments | Core read | Returns |
@@ -337,8 +353,10 @@ every site again.
 ## Prompts
 
 Prompts live in `graph/gap/prompts/<name>.md` (`relevance`, `investigate`, `judge`, `edits`, `reconcile`,
-`ai_answer`, `duplicate`, `refute`), each with a revision in `graph/gap/prompts.py`; the gateway records a call under
-`gap.<name>.<revision>` (the repair call under `gap.investigate.<revision>.repair`; the second check of an AI answer,
+`ai_answer`, `duplicate`, `refute`, `batch`), each with a revision in `graph/gap/prompts.py`; the gateway records a call under
+`gap.<name>.<revision>` (the repair call under `gap.investigate.<revision>.repair`; the batched investigation under
+`gap.investigate.<revision>.batch.<revision>` and its verification, role `gap_judge`, under
+`gap.judge.<revision>.verify.<revision>`, both with the system text `batch.md`; the second check of an AI answer,
 role `gap_judge`, under `gap.judge.<revision>.ai_answer.<revision>`; reconcile's same-meaning call, role `gap_judge`,
 under `gap.judge.<revision>.reconcile.<revision>`, which is not a run's call, so not part of the run's prompt
 versions; the check's same-decision question, role `gap_judge`, under `gap.judge.<revision>.duplicate.<revision>`,

@@ -205,7 +205,7 @@ def report_of(wire: WireReport) -> GapReport:
 
 
 @dataclass
-class _Blocks:
+class Blocks:
     blocks: list[str] = field(default_factory=list)
 
     def add(self, label: str, text: str) -> str:
@@ -249,7 +249,7 @@ SEED_FINDINGS: Final[Mapping[str, str]] = {
 """What each detector's seed means, in one sentence shown with the seed (a detector code with no entry shows none)."""
 
 
-def _seed_entries(pack: SitePack, blocks: _Blocks) -> list[dict[str, Any]]:
+def seed_entries(pack: SitePack, blocks: Blocks) -> list[dict[str, Any]]:
     """The pack's seeds as JSON entries, their facts, quotes and details as blocks; a line several seeds quote is one
     block, which the later seeds name."""
 
@@ -291,8 +291,8 @@ def _seed_entries(pack: SitePack, blocks: _Blocks) -> list[dict[str, Any]]:
 def pack_message(pack: SitePack, budget: SiteBudget) -> str:
     """The user message of round 1: the pack as JSON (ids, codes, numbers) and the text parts as untrusted blocks."""
 
-    blocks = _Blocks()
-    seeds = _seed_entries(pack, blocks)
+    blocks = Blocks()
+    seeds = seed_entries(pack, blocks)
     context = pack.context
     payload: dict[str, Any] = {
         **({"find_another": True} if context.get("continuation") else {}),
@@ -440,7 +440,7 @@ async def run_read(reads: SiteReads, request: WireRead, labels: Mapping[str, str
 
 
 def reads_message(round_no: int, requests: Sequence[WireRead], results: Sequence[ReadResult]) -> str:
-    blocks = _Blocks()
+    blocks = Blocks()
     listing = []
     for number, (request, result) in enumerate(zip(requests, results, strict=True), start=1):
         entry: dict[str, Any] = {"read": request.read, "items": len(result.items)}
