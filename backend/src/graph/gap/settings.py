@@ -107,8 +107,9 @@ class GapSettings(BaseModel):
     every site again (investigation.md "Verdict cache"); ``reconcile`` holds the thresholds of reconcile
     (reconcile.md). ``investigate_concurrency`` is how many sites are investigated at once (their checks and writes
     stay in site order); ``keep_transcripts`` keeps each site's conversation on its run artifact, for evaluation;
-    ``refute`` asks every new gap's answered-elsewhere check (investigation.md "Checks"); ``places`` investigates
-    each section once with its seeds as hints, again after each new gap (detection.md "Places");
+    ``refute`` asks every new gap's separate answered-elsewhere check (investigation.md "Checks"; off: the
+    investigator's own ``pointer`` stands for it); ``places`` investigates each section once with its seeds as hints,
+    its answer's other gaps (``more``) recorded as the next investigations (detection.md "Places");
     ``call_timeout_s`` caps the timeout of one HTTP attempt of a gap run's chat calls (``gap_llm_config``): a hung
     attempt is retried sooner instead of waiting out the build's longer budget.
     """
@@ -124,7 +125,7 @@ class GapSettings(BaseModel):
     ignore_cache: bool = False
     investigate_concurrency: int = Field(default=8, ge=1, le=32)
     keep_transcripts: bool = False
-    refute: bool = True
+    refute: bool = False
     places: bool = False
     call_timeout_s: float = Field(default=90.0, gt=0, le=600)
     reconcile: ReconcileSettings = Field(default_factory=ReconcileSettings)

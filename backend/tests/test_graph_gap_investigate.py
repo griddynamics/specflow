@@ -30,6 +30,7 @@ from graph.gap.steps.investigate import (
     pack_message,
     primary_seed,
     reads_message,
+    resolved,
     run_read,
     site_budget,
     summary_message,
@@ -333,7 +334,9 @@ async def test_the_context_is_compacted_and_the_last_call_reports_only() -> None
 
     final = gateway.calls_of("gap_investigate")[-1]
     assert final.output_type is FinalTurn and result.rounds_used == 3
-    assert sum("summarised to save space" in str(message["content"]) for message in final.messages) == 3
+    # The last round's results are what the final call reads: never summarised before the model saw them.
+    assert sum("summarised to save space" in str(message["content"]) for message in final.messages) == 2
+    assert "Read results of round 3 (summarised" not in str(final.messages)
     assert [call.output_type for call in gateway.calls_of("gap_investigate")] == [LoopTurn] * 3 + [FinalTurn]
 
     def broken(request: ScriptedRequest) -> Any:
@@ -373,3 +376,29 @@ async def test_investigate_site_turns_a_raised_error_into_a_deferred_result() ->
 
 def test_the_tracing_reader_stays_the_offline_reader() -> None:
     assert isinstance(MiniGraph().reader(), TracingReader)
+
+
+async def test_a_report_may_name_up_to_two_more_gaps_of_the_place() -> None:
+    gap = {**REPORT, "verdict": "gap", "question": "Which limit applies?"}
+    others = [{**gap, "question": f"Question {number}?"} for number in range(3)]
+    answers = [
+        {"action": "report", "report": gap, "more": [*others, {**REPORT}]},
+        {"action": "report", "report": REPORT, "more": others},
+    ]
+    for answer, expected in zip(answers, (2, 0), strict=True):
+        gateway = RecordedGapGateway(recordings={}).handle(INVESTIGATE_PROMPT, lambda _request, given=answer: given)
+        result = await LoopInvestigator(gateway).investigate(
+            pack_of(), NO_READS, SiteBudget(rounds=2, reads_per_round=1, context_tokens=100)
+        )
+        assert len(result.more) == expected  # at most two; none beside a report that is no gap
+
+
+def test_a_pack_block_label_stands_for_its_id_in_a_read() -> None:
+    labels = {"S3": "doc.md#orders#ab12cd34", "E1": "REQ::FR::REFUND"}
+    section = resolved(WireRead(read="section", spec_id="S3"), labels)
+    node = resolved(WireRead(read="node", spec_id="E1 evidence of x"), labels)
+    assert section is not None and section.spec_id == "doc.md#orders#ab12cd34"
+    assert node is not None and node.spec_id == "REQ::FR::REFUND"
+    assert resolved(WireRead(read="node", spec_id="S3"), labels) is None  # a section is no spec id
+    plain = WireRead(read="node", spec_id="REQ::FR::X")
+    assert resolved(plain, labels) is plain

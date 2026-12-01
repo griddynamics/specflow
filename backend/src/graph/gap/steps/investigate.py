@@ -20,6 +20,7 @@ FR-GRUN-04). The report is the model's proposal only; the site's check validates
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Final, Literal, Protocol
@@ -54,6 +55,8 @@ CALL_CLASS: Final = "extraction"
 """The gateway call class of an investigation round (the strongest model of the host's configuration)."""
 INVESTIGATOR_FAILED: Final = "investigator_failed"
 REPORT_MISSING: Final = "llm_report_missing"
+MORE_REPORTS: Final = 2
+"""Other gaps of a place one answer may add (``more``): with the report, a place's ``PLACE_REPORTS``."""
 KIND_ORDER: Final[tuple[GapKind, ...]] = (
     "contradiction",
     "open_question",
@@ -170,18 +173,26 @@ class WireRead(_Wire):
 
 
 class LoopTurn(_Wire):
-    """One round's answer: ``read`` with reads, or ``report`` with the report."""
+    """One round's answer: ``read`` with reads, or ``report`` with the report and up to ``MORE_REPORTS`` more."""
 
     action: Literal["read", "report"]
     reads: list[WireRead] = []
     report: WireReport | None = None
+    more: list[WireReport] = []
 
 
 class FinalTurn(_Wire):
-    """The forced last call: the report alone."""
+    """The forced last call: the report alone, with up to ``MORE_REPORTS`` more."""
 
     action: Literal["report"]
     report: WireReport
+    more: list[WireReport] = []
+
+
+def more_of(wires: Sequence[WireReport]) -> tuple[GapReport, ...]:
+    """The first ``MORE_REPORTS`` other gaps of an answer; only ``gap`` verdicts count."""
+
+    return tuple(report_of(wire) for wire in wires if wire.verdict == "gap")[:MORE_REPORTS]
 
 
 def report_of(wire: WireReport) -> GapReport:
@@ -231,16 +242,20 @@ SEED_FINDINGS: Final[Mapping[str, str]] = {
     "IN-STATES": "A state machine: check it against the states and transitions other rules use (the detail says how).",
     "AM-TERM": "Phrases that use a word found nowhere else in the specification: check whether each names an undefined "
     "thing (the detail lists them).",
+    "MS-CODE": "Error codes the specification lists but no rule returns: check whether each case lacks a rule (the "
+    "detail lists them).",
+    "CT-CRITERIA": "Acceptance criteria: check each expected result against the rule it tests (the detail says how).",
 }
 """What each detector's seed means, in one sentence shown with the seed (a detector code with no entry shows none)."""
 
 
-def pack_message(pack: SitePack, budget: SiteBudget) -> str:
-    """The user message of round 1: the pack as JSON (ids, codes, numbers) and the text parts as untrusted blocks."""
+def _seed_entries(pack: SitePack, blocks: _Blocks) -> list[dict[str, Any]]:
+    """The pack's seeds as JSON entries, their facts, quotes and details as blocks; a line several seeds quote is one
+    block, which the later seeds name."""
 
-    blocks = _Blocks()
     seeds: list[dict[str, Any]] = []
     quotes = facts = 0
+    shown: dict[tuple[str | None, int | None, int | None, str], str] = {}
     for index, seed in enumerate(pack.seeds):
         witness: list[dict[str, Any]] = []
         for item in seed.witness:
@@ -249,8 +264,13 @@ def pack_message(pack: SitePack, budget: SiteBudget) -> str:
                 witness.append({"fact_block": blocks.add(f"F{facts} fact of seed {index}", item.fact)})
             elif item.quote is not None:
                 quotes += 1
-                label = _quote_label(quotes, item.fragment_id, item.line_start, item.line_end)
-                witness.append({"fragment_id": item.fragment_id, "quote_block": blocks.add(label, item.quote)})
+                key = (item.fragment_id, item.line_start, item.line_end, item.quote)
+                if key not in shown:
+                    # A line several seeds quote is one block; the later seeds name that block.
+                    shown[key] = blocks.add(
+                        _quote_label(quotes, item.fragment_id, item.line_start, item.line_end), item.quote
+                    )
+                witness.append({"fragment_id": item.fragment_id, "quote_block": shown[key]})
         detail = {"detail_block": blocks.add(f"D{index} detail of seed {index}", seed.detail)} if seed.detail else {}
         seeds.append(
             {
@@ -265,6 +285,14 @@ def pack_message(pack: SitePack, budget: SiteBudget) -> str:
                 "witness": witness,
             }
         )
+    return seeds
+
+
+def pack_message(pack: SitePack, budget: SiteBudget) -> str:
+    """The user message of round 1: the pack as JSON (ids, codes, numbers) and the text parts as untrusted blocks."""
+
+    blocks = _Blocks()
+    seeds = _seed_entries(pack, blocks)
     context = pack.context
     payload: dict[str, Any] = {
         **({"find_another": True} if context.get("continuation") else {}),
@@ -359,10 +387,55 @@ def _read_call(reads: SiteReads, request: WireRead) -> Awaitable[ReadResult] | N
     return call() if ready else None
 
 
-async def run_read(reads: SiteReads, request: WireRead) -> ReadResult:
-    """Run one requested read on the site's read menu; missing arguments give an empty result with the reason."""
+_PACK_LABEL: Final = re.compile(r"^\s*([SEQ])(\d+)\b")
+PACK_LABEL: Final = "pack_label_not_an_id"
+"""The reason a read gets for a block label of the pack (``S3``) in place of a spec id: the block is shown already."""
 
-    call = _read_call(reads, request)
+
+def pack_labels(pack: SitePack) -> dict[str, str]:
+    """The ids the pack's block labels stand for, numbered as ``pack_message`` numbers them: ``S<n>`` the first
+    fragment of section n, ``E<n>`` the spec id of evidence n, ``Q<n>`` the fragment of seed quote n."""
+
+    labels: dict[str, str] = {}
+    quotes = 0
+    for seed in pack.seeds:
+        for item in seed.witness:
+            if item.fact is None and item.quote is not None:
+                quotes += 1
+                if item.fragment_id:
+                    labels[f"Q{quotes}"] = item.fragment_id
+    for number, part in enumerate(pack.context.get("sections", ()), start=1):
+        if part["fragment_ids"]:
+            labels[f"S{number}"] = part["fragment_ids"][0]
+    for number, item in enumerate(pack.context.get("evidence", ()), start=1):
+        labels[f"E{number}"] = item["spec_id"]
+    return labels
+
+
+def resolved(request: WireRead, labels: Mapping[str, str]) -> WireRead | None:
+    """``request`` with a pack block label in ``spec_id`` or ``target`` replaced by the id it stands for; None when a
+    section or quote label (a fragment) is given to a read that takes a spec id."""
+
+    update: dict[str, str] = {}
+    for name in ("spec_id", "target"):
+        value = getattr(request, name)
+        found = _PACK_LABEL.match(value) if value else None
+        key = f"{found[1]}{found[2]}" if found else ""
+        if key in labels:
+            if found is not None and found[1] != "E" and request.read != "section":
+                return None
+            update[name] = labels[key]
+    return request.model_copy(update=update) if update else request
+
+
+async def run_read(reads: SiteReads, request: WireRead, labels: Mapping[str, str] | None = None) -> ReadResult:
+    """Run one requested read on the site's read menu; missing arguments give an empty result with the reason. A
+    pack block label stands for its id (``resolved``)."""
+
+    found = resolved(request, labels or {})
+    if found is None:
+        return ReadResult(read=request.read, reason=PACK_LABEL)
+    call = _read_call(reads, found)
     return ReadResult(read=request.read, reason="missing_argument") if call is None else await call
 
 
@@ -413,7 +486,8 @@ class _Conversation:
     def compact(self, limit: int) -> None:
         """Replace the oldest read results by their summaries while the conversation exceeds ``limit`` tokens."""
 
-        for round_no, index, requests, results in self.rounds:
+        # The last round's results are what the model reads next: they are never summarised before it saw them.
+        for round_no, index, requests, results in self.rounds[:-1]:
             if _tokens(self.messages) <= limit:
                 return
             if index not in self.summarised:
@@ -444,10 +518,17 @@ class LoopInvestigator:
         budget = budget.model_copy(update={"context_tokens": budget.context_tokens + estimate_tokens(pack.spec)})
         records: list[ReadRecord] = []
         calls = tokens = 0
+        labels = pack_labels(pack)
 
-        def done(report: GapReport | None = None, error: str | None = None, rounds: int = 0) -> InvestigationResult:
+        def done(
+            report: GapReport | None = None,
+            error: str | None = None,
+            rounds: int = 0,
+            more: tuple[GapReport, ...] = (),
+        ) -> InvestigationResult:
             return InvestigationResult(
                 report=report,
+                more=more if report is not None and report.verdict == "gap" else (),
                 rounds_used=rounds,
                 reads=tuple(records),
                 model_calls=calls,
@@ -467,9 +548,9 @@ class LoopInvestigator:
                 talk.messages.append({"role": "assistant", "content": turn.model_dump_json()})
                 if turn.report is None:
                     return done(error=REPORT_MISSING, rounds=round_no)
-                return done(report_of(turn.report), rounds=round_no)
+                return done(report_of(turn.report), rounds=round_no, more=more_of(turn.more))
             requests = list(turn.reads[: budget.reads_per_round])
-            results = [await run_read(reads, request) for request in requests]
+            results = [await run_read(reads, request, labels) for request in requests]
             records += [
                 ReadRecord(
                     read=request.read, arguments=_arguments(request), empty=not result.items, reason=result.reason
@@ -486,7 +567,7 @@ class LoopInvestigator:
         except (LLMError, ValidationError) as error:
             return done(error=_code(error), rounds=budget.rounds)
         talk.messages.append({"role": "assistant", "content": final.model_dump_json()})
-        return done(report_of(final.report), rounds=budget.rounds)
+        return done(report_of(final.report), rounds=budget.rounds, more=more_of(final.more))
 
 
 def _code(error: Exception) -> str:

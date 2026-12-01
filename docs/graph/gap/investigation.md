@@ -61,7 +61,9 @@ verdicts are cached per site.
    alone) is made: at most `rounds + 1` calls per site. A `report` action without a report is a failure
    (`llm_report_missing`).
 5. When the context would exceed `context_tokens`, the oldest read results are replaced by their one-line
-   summaries (read names, arguments and item counts, no document text) before the next call.
+   summaries (read names, arguments and item counts, no document text) before the next call; the last round's
+   results are never summarised, since the model has not read them yet (small-saleor: 11-15% of sites had every
+   read round summarised before the model saw it).
 
 The first user message is the context pack: a JSON object with the site id, the budget (rounds, reads per
 round), the seeds (detector, kind, strength, spec ids, context ids; each witness quote and graph fact as a named
@@ -160,7 +162,10 @@ A larger specification never goes whole, so the graph and the text's own referen
 
 Every read result is truncated to 2,000 tokens (whole items, in order; a first item alone over the budget is kept with its longest text cut). A read naming an id that does not resolve
 returns an empty result with the reason (`unknown_id`), a read the store refuses returns an empty result with the
-error code, never an error to the model. `similar` with a text that names no node searches it as words
+error code, never an error to the model. A block label of the pack stands for its id (`S3` the first fragment of
+section 3, `Q2` the fragment of seed quote 2, `E1` the spec id of evidence 1): an `E` label works in any read, an `S`
+or `Q` label only in `section`; in another read it gets the reason `pack_label_not_an_id` (on small-saleor, 15% of
+reads were `unknown_id`, mostly such labels). `similar` with a text that names no node searches it as words
 (`find_nodes`). Reads never write. The menu (`GraphSiteReads`) is built per site, bound to the run's project.
 
 ## Report
@@ -181,6 +186,7 @@ The report is the investigator's whole output; its JSON schema is strict (no ext
 | `witness` | 1 to 6 entries: `fragment_id`, `quote` (at most 400 characters), or `fact` (a detector graph fact by its seed index) | The evidence |
 | `options` | 2 to 4 entries ("Options and edits"); none when `severity` is `info` or `verdict` is not `gap`; may be empty when `pointer` is set | The offered answers |
 | `pointer` | optional: `fragment_id`, `quote` | The line that already answers the gap ("Pointer answers") |
+| `more` | 0 to 2 reports of the same shape, each with verdict `gap` (others are ignored), beside the report in the `report` action | Other gaps of the place, each recorded as its next investigation without a model call ([detection.md](detection.md) "Places") |
 | `ai_answerable` | boolean | The model's view whether AI may answer; routing decides ([answers.md](answers.md) "Routing") |
 | `ai_reason` | text, at most 500 characters | Why |
 | `not_spec_reason` | text, at most 300 characters, when `verdict` is `not_spec` | What the site is instead (release item, ticket, meeting note) |
@@ -250,7 +256,7 @@ repairable.
 | Options | 2 to 4, exactly one `recommended`, labels distinct | Repairable once: one repair call through `gap_investigate` with the failure. When the options still fail, the gap is kept with the options that pass as a set (the last ones dropped while there are too many), or with none, so it is asked without proposed answers |
 | Edit anchors | Every `amend` edit's `anchor_quote` is a line of its target fragment; `replace` and `insert_after` have an anchor; `document` edits have a heading; a heading line the text starts with is removed | The option is dropped (repairable once); the gap is then kept as in "Options" |
 | Duplicates | Same signature as an existing gap; or an open gap whose `ABOUT` set overlaps or that quotes a line the report quotes (the gaps in the graph when the site is checked: a gap an earlier site of the same run recorded counts): with an overlapping `ABOUT` set, a question cosine of at least 0.9 is a duplicate at once; otherwise the candidates with a cosine of at least 0.6 (best first, at most 2) get the same-decision question (role `gap_judge`, prompt `prompts/duplicate.md`), a duplicate when it answers `same` with at least the gates' `min_confidence`. A dismissed gap matches by its signature (a suppression keeps no `ABOUT` set) | Same signature: that gap is re-checked by `record`. Repeated question: outcome `duplicate` with the existing gap's id (a `duplicate` event on it, nothing else written). A dismissed signature: outcome `duplicate`, nothing written. A site already joined to a gap is not compared with that gap; an embedding or judge failure finds no duplicate |
-| Answered elsewhere | For a new gap (not a raised gap, not a re-check of a gap in the graph), after the duplicate check: one call (role `gap_judge`, prompt `prompts/refute.md`) sees the question, the reason, the kind, the witness quotes and the whole specification after its system text (cached as a prefix), or without it the conventions (when any) after its system text and the witness's sections, the sections they cite and the sections linked to the gap's nodes. It answers whether the text already settles the question, with the answering line. The prompt lists what does not settle a question: parts of the text that disagree, an assumption whose failure no line covers, an example or table that disagrees with a rule | `answered` with at least the gates' `min_confidence` and its line found in an active fragment (as "Quotes snap"): outcome `not_a_gap` with that line as `pointer` and warning `answered_elsewhere`. An answering line that is one of the gap's own witness lines keeps the gap (the investigator read that line as raising the question: two readings of one line are not a settled answer). A failed call keeps the gap. Off with `GAP_REFUTE=false` |
+| Answered elsewhere | For a new gap (not a raised gap, not a re-check of a gap in the graph), after the duplicate check: one call (role `gap_judge`, prompt `prompts/refute.md`) sees the question, the reason, the kind, the witness quotes and the whole specification after its system text (cached as a prefix), or without it the conventions (when any) after its system text and the witness's sections, the sections they cite and the sections linked to the gap's nodes. It answers whether the text already settles the question, with the answering line. The prompt lists what does not settle a question: parts of the text that disagree, an assumption whose failure no line covers, an example or table that disagrees with a rule | `answered` with at least the gates' `min_confidence` and its line found in an active fragment (as "Quotes snap"): outcome `not_a_gap` with that line as `pointer` and warning `answered_elsewhere`. An answering line that is one of the gap's own witness lines keeps the gap (the investigator read that line as raising the question: two readings of one line are not a settled answer). A failed call keeps the gap. Off by default; on with `GAP_REFUTE=true` (the investigator's own `pointer` covers it: on the benchmark this check dropped 2-3% of gaps for about 12% of a run's cost) |
 | Lengths | Every field within its limits | Truncated at a sentence boundary when over by at most 10 %, else dropped |
 | Kind and detector | The kind is one of the kinds the site's detectors find, or the report explains a different kind in `why` | Accepted; the event log records the change |
 | Severity | `info` reports become a `gap_note`, not a gap | Not an error |

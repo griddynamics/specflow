@@ -242,7 +242,7 @@ def group_seeds(
     return groups
 
 
-FOCUSED_DETECTORS: Final = frozenset({"CT-EXAMPLE", "MS-TABLE", "IN-STATES", "AM-TERM"})
+FOCUSED_DETECTORS: Final = frozenset({"CT-EXAMPLE", "MS-TABLE", "IN-STATES", "AM-TERM", "MS-CODE", "CT-CRITERIA"})
 """Detectors whose seed asks for one check of one artifact (a worked example, a condition table, a state machine):
 each such seed is a site of its own (detection.md "Artifacts")."""
 

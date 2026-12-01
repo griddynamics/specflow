@@ -110,13 +110,10 @@ def surface_values(keys: Iterable[str]) -> list[str]:
 
 
 class IdFinder:
-    """Finds explicit ids of the ontology's id families in text."""
+    """Finds explicit ids in text: of the ontology's id families and of the documents' own (``local_id_families``)."""
 
     def __init__(self, ontology: Ontology) -> None:
-        families = sorted(
-            {family for node_type in ontology.node_types.values() for family in node_type.id_families},
-            key=lambda family: (-len(family), family),
-        )
+        families = sorted(set(ontology.explicit_id_families), key=lambda family: (-len(family), family))
         self._pattern: re.Pattern[str] | None = None
         if families:
             alternatives = "|".join(re.escape(family) for family in families)

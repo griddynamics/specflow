@@ -54,7 +54,7 @@ def test_the_shipped_rules_load_against_the_merged_ontology(ontology: Ontology) 
 
     assert isinstance(rules, GapRules)
     assert (rules.name, rules.version) == ("gap-rules", "1.0")
-    assert len(rules.detectors) == 27
+    assert len(rules.detectors) == 29
     assert {rule.code for rule in rules.detectors_of_slice(1)} == {
         "MS-OWNER",
         "MS-PROVIDER",
@@ -73,6 +73,8 @@ def test_the_shipped_rules_load_against_the_merged_ontology(ontology: Ontology) 
         "OQ-TBD",
         "AS-FLAG",
         "CT-EXAMPLE",
+        "MS-CODE",
+        "CT-CRITERIA",
         "MS-TABLE",
         "IN-STATES",
     }

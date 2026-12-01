@@ -82,6 +82,7 @@ from graph.build.ports import BuildRecord, CorpusRevision
 from graph.build.vectors import VectorCache, text_hash
 from graph.core.db import Executor
 from graph.core.errors import ConfigurationError, ConformanceError, CorpusError, GraphError
+from graph.core.identity import local_id_families
 from graph.core.llm.judge import JudgeRunner
 from graph.core.llm.usage import UsageCounts, UsageSnapshot
 from graph.core.logfields import count_fields
@@ -315,6 +316,10 @@ async def _plan_artifact(
             masked[revision.lineage_id] = segmentation.masked_lines
     old = await persisted_fragments(_executor(ctx), ctx.project_id) if mode != "first" else []
     fragments, retired = match_fragments(segmented, old, ctx.retry_lineages)
+    families = local_id_families(
+        (line for fragment in fragments for line in fragment.text.split("\n")), known=ctx.ontology.explicit_id_families
+    )
+    ctx = replace(ctx, ontology=ctx.ontology.with_local_id_families(families))
     dirty = dirty_ids(fragments, everything=mode in FULL_MODES, stale=await _stale(ctx, mode, options, fragments))
     dirty_set = set(dirty)
     tokens = {fragment.fragment_id: fragment.tokens for fragment in fragments}
@@ -335,7 +340,20 @@ async def _plan_artifact(
         dirty_ids=dirty,
         units=tuple(units),
         masked_lines=masked,
+        local_id_families=families,
     )
+
+
+async def with_plan_ids(ctx: BuildContext) -> BuildContext:
+    """``ctx`` with its ontology reading the documents' own id families its build's plan found; unchanged before the
+    plan is stored."""
+
+    if ctx.build_id is None:
+        return ctx
+    artifact = await _optional_artifact(ctx, "plan", PlanArtifact)
+    if artifact is None:
+        return ctx
+    return replace(ctx, ontology=ctx.ontology.with_local_id_families(artifact.local_id_families))
 
 
 def _validate_snapshot(revisions: list[CorpusRevision]) -> None:
@@ -410,6 +428,7 @@ async def estimate_build(ctx: BuildContext) -> BuildEstimate:
         raise ConfigurationError("estimate_build_id_set", build_id=ctx.build_id)
     mode = await select_mode(ctx)
     plan_artifact = await _plan_artifact(ctx, mode, ctx.options, dry_run=True)
+    ctx = replace(ctx, ontology=ctx.ontology.with_local_id_families(plan_artifact.local_id_families))
     hubs = await terms.persisted_hubs(_executor(ctx), ctx.project_id, ctx.ontology) if mode != "first" else []
     # The persisted nodes stand in for what the dirty fragments will give (a rebuild reuses none of
     # them); nodes, evidence and fragments only, no edge is read.
@@ -474,6 +493,7 @@ async def extract_nodes(ctx: BuildContext) -> None:
     with a dirty fragment.
     """
 
+    ctx = await with_plan_ids(ctx)
     async with step_progress(ctx, "extract_nodes") as record:
         plan_artifact = await load_artifact(ctx, "plan", PlanArtifact)
         options = record.options
@@ -512,6 +532,7 @@ def decision_memory(ctx: BuildContext) -> DecisionMemory:
 async def resolve(ctx: BuildContext) -> None:
     """Resolve step."""
 
+    ctx = await with_plan_ids(ctx)
     async with step_progress(ctx, "resolve") as record:
         plan_artifact = await load_artifact(ctx, "plan", PlanArtifact)
         nodes = await load_artifact(ctx, "extract_nodes", NodesArtifact)
@@ -569,6 +590,7 @@ async def _persisted_hub_aliases(
 async def extract_edges(ctx: BuildContext) -> None:
     """Extract edges step, with the attributes pass."""
 
+    ctx = await with_plan_ids(ctx)
     async with step_progress(ctx, "extract_edges") as record:
         plan_artifact = await load_artifact(ctx, "plan", PlanArtifact)
         resolved = await load_artifact(ctx, "resolve", ResolveArtifact)
@@ -592,6 +614,7 @@ async def extract_edges(ctx: BuildContext) -> None:
 async def conform(ctx: BuildContext) -> None:
     """Conform step; statements are stamped with the build's start time."""
 
+    ctx = await with_plan_ids(ctx)
     async with step_progress(ctx, "conform") as record:
         plan_artifact = await load_artifact(ctx, "plan", PlanArtifact)
         resolved = await load_artifact(ctx, "resolve", ResolveArtifact)
@@ -658,6 +681,7 @@ def _stamp(record: BuildRecord) -> str:
 async def diff(ctx: BuildContext) -> None:
     """Diff step against the current graph (``diff.load_current_graph``; a ``first`` build has none)."""
 
+    ctx = await with_plan_ids(ctx)
     async with step_progress(ctx, "diff") as record:
         await _reopen_after_diff(ctx, record)
         current = (
@@ -702,6 +726,7 @@ async def _reopen_after_diff(ctx: BuildContext, record: BuildRecord) -> None:
 async def persist(ctx: BuildContext, *, on_batch: Callable[[int], None] | None = None) -> None:
     """Persist step: apply the diff batch by batch from the stored cursor."""
 
+    ctx = await with_plan_ids(ctx)
     async with step_progress(ctx, "persist") as record:
         artifact = await load_artifact(ctx, "diff", DiffArtifact)
         cursor = await _optional_artifact(ctx, "persist", PersistCursor) or PersistCursor()
@@ -757,6 +782,7 @@ async def infer(ctx: BuildContext) -> None:
     off when ``BuildSettings.inference`` is false.
     """
 
+    ctx = await with_plan_ids(ctx)
     async with step_progress(ctx, "infer") as record:
         if not ctx.settings.inference:
             await store_artifact(ctx, "infer", InferenceReport(enabled=False))
@@ -792,6 +818,7 @@ async def verify(ctx: BuildContext) -> None:
     applies), restoring evidence from this build's diff and conform artifacts, and stores the ``VerificationReport``.
     """
 
+    ctx = await with_plan_ids(ctx)
     async with step_progress(ctx, "verify") as record:
         target = await _optional_artifact(ctx, "conform", TargetGraph)
         report = await verification.verify_build(

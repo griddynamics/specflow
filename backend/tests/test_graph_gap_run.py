@@ -531,11 +531,11 @@ async def test_a_site_s_gap_is_listed_while_a_later_site_is_investigated() -> No
     assert result.counts["gaps_new"]["total"] == 2 and listed.gap_id in world.gap_nodes()
 
 
-class OnePerVisit:
-    """Each investigation of a place reports the next interface of its seeds as its own gap, then ``not_a_gap``
-    when every interface was reported; keeps every pack."""
+class BothAtOnce:
+    """Each place's one answer reports the first interface of its seeds and names the second in ``more``; keeps every
+    pack."""
 
-    prompt_version = "one-per-visit.1"
+    prompt_version = "both-at-once.1"
 
     def __init__(self) -> None:
         self.packs: list[SitePack] = []
@@ -544,34 +544,35 @@ class OnePerVisit:
         del reads, budget
         self.packs.append(pack)
         report = seed_report(pack)
-        visit = int(pack.context.get("continuation", 0))
         refs = list(report.witness)
-        if visit >= len(refs):
-            return InvestigationResult(report=report.model_copy(update={"verdict": "not_a_gap", "options": ()}))
-        spec_id = f"IFC::N{visit:02d}"
+        if len(refs) < 2:  # a site of one interface: its one gap
+            return InvestigationResult(report=report)
         question = ("Which service provides the first interface?", "May the second interface be called by apps?")
-        return InvestigationResult(
-            report=report.model_copy(
-                update={"about": (spec_id,), "impacts": (), "witness": (refs[visit],), "question": question[visit]}
+        first, second = (
+            report.model_copy(
+                update={"about": (f"IFC::N{visit:02d}",), "impacts": (), "witness": (refs[visit],), "question": text}
             )
+            for visit, text in enumerate(question)
         )
+        return InvestigationResult(report=first, more=(second,))
 
 
-async def test_with_places_a_place_that_gave_a_gap_is_investigated_again_with_that_gap_listed() -> None:
+async def test_with_places_the_other_gaps_of_one_answer_are_recorded_without_another_call() -> None:
     world = await mini_world(interfaces(2))
-    world.investigator = visits = OnePerVisit()
+    world.investigator = visits = BothAtOnce()
 
     result = await run_gap(world.context(settings=GapSettings(places=True, refute=False)), mode="full")
 
-    first, second, third = visits.packs
-    root = first.site_id
-    assert (second.site_id, third.site_id) == (f"{root}-1", f"{root}-2")  # one place, three visits at most
-    assert [gap["question"] for gap in second.context["gaps"]] == ["Which service provides the first interface?"]
-    assert len(third.context["gaps"]) == 2 and result.counts["gaps_new"]["total"] == 2
+    (only,) = visits.packs  # one place, one model call
+    assert only.context["continuation"] == 0
+    assert result.counts["gaps_new"]["total"] == 2
+    questions = sorted(str(gap["question"]) for gap in world.gap_nodes().values())
+    assert questions == ["May the second interface be called by apps?", "Which service provides the first interface?"]
     off = await mini_world(interfaces(2))
-    off.investigator = once = OnePerVisit()
-    await run_gap(off.context(settings=GapSettings(refute=False)), mode="full")
-    assert all(pack.context["continuation"] == 0 for pack in once.packs)  # without places: no second visit
+    off.investigator = once = BothAtOnce()
+    unplaced = await run_gap(off.context(settings=GapSettings(refute=False)), mode="full")
+    assert all(pack.context["continuation"] == 0 for pack in once.packs)
+    assert unplaced.counts["gaps_new"]["total"] == len(once.packs)  # without places: the answer's first gap only
 
 
 class SameQuestion:

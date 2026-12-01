@@ -6,7 +6,8 @@ import hashlib
 import json
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from functools import lru_cache
 from types import MappingProxyType
 from typing import Any, Final, Literal, NamedTuple, get_args
 
@@ -371,6 +372,11 @@ def _clean(text: str) -> str:
     return text.strip()
 
 
+@lru_cache(maxsize=16)
+def _with_local_families(ontology: Ontology, families: tuple[str, ...]) -> Ontology:
+    return replace(ontology, local_id_families=families)
+
+
 def _family_of(explicit_id: str) -> str | None:
     match = _ID_FAMILY.match(normalise_id(explicit_id))
     return match.group(0) if match else None
@@ -418,6 +424,9 @@ class Ontology:
     """The ``conform`` section; None when the file has none."""
     declared_relations: tuple[str, ...] = ()
     """Relation names in the order the ontology files declare them ("first declared" default pair)."""
+    local_id_families: tuple[str, ...] = ()
+    """The documents' own id families of one corpus (``with_local_id_families``): their ids key and link the nodes of
+    an id-keyed type like the families the types declare, but fix no label."""
 
     _by_label: Mapping[str, NodeType] = field(init=False, repr=False)
     _family_labels: Mapping[str, str] = field(init=False, repr=False)
@@ -520,6 +529,28 @@ class Ontology:
 
         family = _family_of(explicit_id)
         return self._family_labels.get(family) if family else None
+
+    @property
+    def explicit_id_families(self) -> tuple[str, ...]:
+        """Every explicit-id family: the types' own, then the documents' own (``local_id_families``), each once."""
+
+        declared = [family for node_type in self.node_types.values() for family in node_type.id_families]
+        return tuple(dict.fromkeys([*declared, *self.local_id_families]))
+
+    def is_local_id(self, explicit_id: str) -> bool:
+        """Whether ``explicit_id`` is of one of the documents' own id families (its letters before the first ``-``)."""
+
+        return normalise_id(explicit_id).split("-", 1)[0] in self.local_id_families
+
+    def with_local_id_families(self, families: Sequence[str]) -> Ontology:
+        """This ontology with the documents' own id families of one corpus; a family a type declares is left out. The
+        same families give the same object back, so caches keyed by the ontology keep their entries."""
+
+        declared = set(self._family_labels)
+        wanted = tuple(sorted({family for family in families if family not in declared}))
+        if wanted == self.local_id_families:
+            return self
+        return _with_local_families(self, wanted)
 
     def id_prefix(self, label: str) -> str:
         prefix = self.node_type(label).id_prefix

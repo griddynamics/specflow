@@ -15,7 +15,7 @@ from graph.build.models import CanonicalNode, FragmentRec, Unit
 from graph.build.prompts import reference_relations, requirement_labels
 from graph.build.resolve import hub_surface, hub_value_words, hub_words
 from graph.build.terms import NameIndex
-from graph.core.identity import STOP_WORDS, explicit_id_pattern, normalise_id
+from graph.core.identity import LINE_LEAD, STOP_WORDS, explicit_id_pattern, normalise_id
 from graph.core.ontology import Ontology
 
 __all__ = [
@@ -81,6 +81,11 @@ DOCUMENT_BEFORE: Final = re.compile(
     rf"(?:(?P<file_name>{_FILE})|(?<![\w-])(?P<words>(?:[A-Z][\w-]*\s+){{1,5}}){_DOCUMENT_NOUN})[`'\"*]*\s*,?\s*$"
 )
 """A document named right before a section number: "Checkout specification, section 4.3"."""
+DOCUMENT_NUMBER_BEFORE: Final = re.compile(r"(?<![\w.,§])(?P<number>\d{1,3})\s*$")
+"""A document number right before a ``§`` reference: "06 §3" cites section 3 of the document whose file name starts
+with 06."""
+FILE_NUMBER: Final = re.compile(r"^(?P<number>\d{1,3})(?=[-_. ])")
+"""A file name's leading document number (``06-orders.md``)."""
 DEFINITION_WORDS: Final = frozenset({"glossary", "definition", "terminology", "abbreviation", "acronym"})
 """Heading words (hub form) of a definition section, whose references rank last."""
 ILLUSTRATION_WORDS: Final = frozenset({"example"})
@@ -249,6 +254,7 @@ class ReferenceFinder:
         self._files: dict[str, set[str]] = {}
         for document_id in titles:
             self._files.setdefault(PurePosixPath(document_id).name.casefold(), set()).add(document_id)
+        self._numbered_files = _numbered_files(titles)
         self._by_number: dict[str, _Sections] = {}
         self._by_title: dict[tuple[str, ...], _Sections] = {}
         self._by_chapter: dict[str, _Sections] = {}
@@ -277,9 +283,28 @@ class ReferenceFinder:
                     grounded.setdefault(fragment_id, []).append(node.cid)
             for explicit in node.explicit_ids:
                 self._by_id.setdefault(normalise_id(explicit), []).append(node.cid)
-        self._ids = explicit_id_pattern(sorted(id_families)) if self._by_id else None
+        pattern = explicit_id_pattern(sorted(id_families))
+        self._index_leading_ids(ordered, labels, pattern)
+        self._ids = pattern if self._by_id else None
         counts = Counter(word for words in self._words.values() for word in words)
         self._weight = {word: math.log((1 + len(self._words)) / (1 + count)) for word, count in counts.items()}
+
+    def _index_leading_ids(
+        self, nodes: Sequence[CanonicalNode], labels: Collection[str], pattern: re.Pattern[str] | None
+    ) -> None:
+        """An id leading a requirement's name or a quote names it too: a rule id of the documents' own family keys
+        no node (build.md Plan 6)."""
+
+        if pattern is None:
+            return
+        for node in nodes:
+            if node.label not in labels:
+                continue
+            for text in (node.name, *(quote.quote for quote in node.quotes)):
+                lead = pattern.match(LINE_LEAD.sub("", text))
+                named = self._by_id.setdefault(normalise_id(lead[0]), []) if lead else None
+                if named is not None and node.cid not in named:
+                    named.append(node.cid)
 
     def _index_headings(self, fragment: FragmentRec) -> None:
         path = fragment.heading_path
@@ -456,7 +481,9 @@ class ReferenceFinder:
         matches += [(match, _numbers(match["numbers"])) for match in plural.finditer(masked)]
         found: list[tuple[int, Reference]] = []
         for match, numbers in matches:
-            named = self._named_document(sentence[: match.start()], sentence[match.end() :])
+            named = self._numbered_document(sentence[: match.start()], match[0])
+            if named is None:
+                named = self._named_document(sentence[: match.start()], sentence[match.end() :])
             if named is not None and not named:
                 continue
             where = scope | (named or set())
@@ -465,6 +492,15 @@ class ReferenceFinder:
                 if hits:
                     found.append((match.start(), Reference(rule, match[0].strip(), fragment_ids=hits)))
         return found
+
+    def _numbered_document(self, before: str, reference: str) -> set[str] | None:
+        """The documents a number right before a ``§`` reference names by their file names' leading number ("06 §3");
+        None without such a number or when no document's file name has it."""
+
+        if not (self._numbered_files and reference.lstrip().startswith("§")):
+            return None
+        found = DOCUMENT_NUMBER_BEFORE.search(before)
+        return set(self._numbered_files.get(int(found["number"]), ())) or None if found else None
 
     def _named_document(self, before: str, after: str) -> set[str] | None:
         """The documents a name right before or after a number names (module docstring): None without a
@@ -491,8 +527,8 @@ class ReferenceFinder:
         same_document: bool,
     ) -> tuple[str, ...]:
         """The fragments of the one matching section outside ``unit_id`` in the first tier with any:
-        the scoped documents, the other documents, the same document (when ``same_document``); () when
-        that tier holds two or more sections, or none has any."""
+        the scoped documents, the same document (when ``same_document``: a bare section number is the citing
+        document's own first), the other documents; () when that tier holds two or more sections, or none has any."""
 
         outside = {
             section: [fid for fid in fragment_ids if self._unit_of.get(fid) not in (None, unit_id)]
@@ -504,7 +540,7 @@ class ReferenceFinder:
             return ()
 
         def tier(section: _Section) -> int:
-            return 0 if section[0] in scope else 2 if section[0] == document_id else 1
+            return 0 if section[0] in scope else 1 if section[0] == document_id else 2
 
         first = min(tier(section) for section in outside)
         matches = [section for section in outside if tier(section) == first]
@@ -528,6 +564,17 @@ class ReferenceFinder:
             if cids:
                 found.append((match.start(), Reference("explicit_id", match[0], cids=cids)))
         return found
+
+
+def _numbered_files(documents: Iterable[str]) -> dict[int, set[str]]:
+    """The documents by the leading number of their file name (``06-orders.md``: 6)."""
+
+    found: dict[int, set[str]] = {}
+    for document_id in documents:
+        numbered = FILE_NUMBER.match(PurePosixPath(document_id).name)
+        if numbered:
+            found.setdefault(int(numbered["number"]), set()).add(document_id)
+    return found
 
 
 def _content_words(text: str) -> frozenset[str]:

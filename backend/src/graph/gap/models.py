@@ -453,6 +453,9 @@ class InvestigationResult(GapModel):
     the conversation."""
 
     report: GapReport | None = None
+    more: tuple[GapReport, ...] = ()
+    """Other gaps of the same place in the same answer, most important first (at most two): the run checks and
+    records each as the place's next investigation, with no model call (detection.md "Places")."""
     rounds_used: int = 0
     reads: tuple[ReadRecord, ...] = ()
     model_calls: int = 0

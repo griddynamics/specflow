@@ -77,9 +77,11 @@ detectors:                      # detection.md "Detector catalogue"; one entry p
   MS-TABLE:     {kind: missing,       family: text,      strength: strong, rule: decision_tables}
   IN-STATES:    {kind: inconsistency, family: text,      strength: strong, rule: state_diagrams}
   AM-TERM:      {kind: ambiguous,     family: text,      strength: strong, rule: undefined_terms, slice: 2}
+  MS-CODE:      {kind: missing,       family: text,      strength: strong, rule: unused_codes}
+  CT-CRITERIA:  {kind: contradiction, family: text,      strength: strong, rule: criteria_lists}
 
 placeholder_markers: [TBD, TODO, TBC, "to be defined", "to be decided", "to be confirmed", "???"]
-vague_terms: [fast, quick, quickly, promptly, soon, shortly, briefly, short-lived, long-lived, simple, easy, user-friendly, intuitive, secure, robust, scalable, flexible, efficient, modern, seamless, appropriate, adequate, reasonable, reasonably, sufficient, sufficiently, as soon as possible, in a timely manner, etc]
+vague_terms: [fast, quick, quickly, promptly, soon, shortly, briefly, short-lived, long-lived, oversized, too large, too long, too many, excessive, simple, easy, user-friendly, intuitive, secure, robust, scalable, flexible, efficient, modern, seamless, appropriate, adequate, reasonable, reasonably, sufficient, sufficiently, as soon as possible, in a timely manner, etc]
 
 checklist:                      # MS-COVERAGE, MS-ERROR, MS-LIFECYCLE: each topic is covered when a node matches a cue
   security: [authentication, authorisation, authorization, access control, encryption, secret]
@@ -108,7 +110,7 @@ routing:                        # answers.md "Routing"
 limits:                         # detection.md "Limits"
   sites_update_run: 30
   sites_full_run: 120
-  rounds_per_site: 4
+  rounds_per_site: 2
   reads_per_round: 4
   context_tokens: 24000
   pack_tokens: 3000

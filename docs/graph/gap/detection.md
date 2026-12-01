@@ -153,6 +153,8 @@ measured on the test corpus.
 | MS-TABLE | `missing` | strong | `decision_tables`: a table in which at least two columns before the last state conditions (comparisons, "otherwise", "not set", "matches", true or false) in at least half of the rows; a state table is IN-STATES's ("Artifacts") | The table | 1 |
 | IN-STATES | `inconsistency` | strong | `state_diagrams`: a fenced `stateDiagram` block, or a table of at least two rows whose first column is headed State or From ("Artifacts") | The diagram or table | 1 |
 | AM-TERM | `ambiguous` | strong | `undefined_terms`: "the A B" whose last word occurs once in the specification and whose first word occurs elsewhere ("Undefined terms") | Up to 12 lines, one seed | 2 |
+| MS-CODE | `missing` | strong | `unused_codes`: a code an error-code list declares (a paragraph naming an error-code type, such as `ChannelErrorCode`, or the words "error codes", with at least three upper-case codes in backticks) of words joined by `_` that no line outside such lists names ("Unused codes") | The list lines holding the codes, one seed per list | 1 |
+| CT-CRITERIA | `contradiction` | strong | `criteria_lists`: the lines of a section headed acceptance criteria, acceptance tests or test cases, in runs of at most 30 ("Artifacts") | The criteria lines | 1 |
 | DV-AGENT | any | strong | Not a detector query: a coding agent's report through MCP becomes a seed of its own site ([lifecycle.md](lifecycle.md) "Development gaps") | The agent's quoted lines and spec ids | 5 |
 | DV-PLAN | any | weak | A plan review issue that names a requirement no task can build | Plan artifact | later |
 | AG-FLOW | `missing` | weak | Agent hypothesis: a flow across modules misses a step; the agent must return a re-checked path and quotes | Path and quotes | later |
@@ -191,6 +193,12 @@ with places), and a place made only of them is investigated once (no further inv
 A seed's question is the check, not a suspicion: most artifacts are right, and `not_a_gap` says what was
 checked.
 
+Acceptance criteria (CT-CRITERIA) are an artifact too: each criterion states an input and the result the system
+must give, so it is a second statement of the rule it tests, often in another section, and the two can disagree
+(small-saleor seeded A-05: the retry formula gives 10, 30, 90 s while `WHK-AC-04` expects 10, 20, 40 s; A-06:
+`APP-AC-01` expects a 30-character token the platform reads as a user token). The detail asks to compare each
+expected result with the rule it tests, value by value.
+
 ## Undefined terms
 
 Slice 2: on the benchmark specs the site reached the seeded term in every run, and the investigator judged it
@@ -208,6 +216,19 @@ shown belongs to another site and asks for one phrase per answer, named in the t
 from it whose witness is on none of the listed lines (`witness_off_seed`) or whose title and question name
 none of the listed words (`term_not_named`, investigation.md). Unlike an artifact, the site is investigated again
 after a new gap, a duplicate or a gap the check dropped as not about a phrase, with that gap listed, so the next phrase gets its turn (at most three investigations, as a place).
+
+## Unused codes
+
+An error code that a list declares but no rule returns is a case the specification names and never specifies: the
+reader cannot tell which operation fails with it or when (small-saleor seeded A-02: `CHANNELS_CURRENCY_MUST_BE_THE_SAME`
+listed, no channel rule raising it). MS-CODE reads the paragraphs of each non-tracking section; a paragraph that
+names an error-code type (a word ending in `ErrorCode`) or says "error code(s)" and holds at least three backticked
+upper-case codes is a list, and every other paragraph names codes, backticked or bare. A listed code of words joined
+by `_` that no other paragraph names is unused (a one-word code such as `INVALID` is too generic to seed); each code counts once, at its first list. One seed per list, over the lines holding its
+unused codes and about the nodes on them, with a `detail` that names the codes and asks, for each, whether the case it
+stands for lacks a rule. Like an artifact, the seed is a site of its own. On the benchmark corpora the rule flags
+exactly the seeded code in small-saleor and nothing in its clean copy or the micro corpora (which hold no
+error-code list).
 
 ## Stated open questions
 
@@ -295,12 +316,16 @@ recorded before the next one starts, so its gaps show while the run goes on ([ar
 A host reviews section by section unless `GAP_PLACES=false` (`GapSettings.places`, off for a caller that builds the settings itself): a site is a place: seeds group by the section of their witness (their home section; a
 seed with no section keeps its `ABOUT` candidates as keys) instead of by shared nodes and owners, with at most 40
 seeds per site. The seeds are hints: the investigator reviews the section as a builder would, with the whole
-specification in view ([investigation.md](investigation.md) "Specification text"). A place that gives a new gap is
-investigated again, with that gap among the existing gaps and `find_another` in the pack, to report another gap
-there or `not_a_gap`; at most 3 investigations per place (`PLACE_REPORTS`). The next investigation's site id is
-the place's site id with `-1`, `-2`; its input hash is the place's with its number. It runs after the place's
-gap is recorded and lists the gaps in the graph at that moment. A resumed run does not start a place's next
-investigation again.
+specification in view ([investigation.md](investigation.md) "Specification text"). The answer names the place's
+most important gap and up to two more (`more`, each a whole report with verdict `gap`); each other gap becomes the
+place's next investigation, taken from that answer without a model call and checked and recorded like any report
+(duplicates and the check drop a repeat); at most 3 investigations per place (`PLACE_REPORTS`). Before, each next
+investigation was a model call with the whole pack again: on small-saleor those took 57% of investigation tokens
+for one more gap each. Only a site that lists phrases (AM-TERM) is still investigated again after a new gap, with
+that gap among the existing gaps and `find_another` in the pack. The next investigation's site id is the place's
+site id with `-1`, `-2`; its input hash is the place's with its number. It runs after the place's gap is recorded
+and is checked against the gaps in the graph at that moment. A resumed run takes it from the stored answer again
+and does not start it twice.
 
 ## Limits
 
@@ -310,7 +335,7 @@ From `limits` in the rules file; all are starting values for the test corpus.
 |---|---|---|
 | `sites_update_run` | 30 | Sites investigated in an `update` run |
 | `sites_full_run` | 120 | Sites investigated in a `full` run |
-| `rounds_per_site` | 4 | Read rounds of one investigation |
+| `rounds_per_site` | 2 | Read rounds of one investigation (at most three model calls with the forced report call; small-saleor: a site with four or more calls cost five times a one-call site and mostly ended answered or not a gap) |
 | `reads_per_round` | 4 | Reads one round may request |
 | `context_tokens` | 24,000 | Context of one investigation call |
 | `pack_tokens` | 3,000 | Nearby nodes in the context pack |

@@ -7,7 +7,7 @@ import re
 import string
 import unicodedata
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Final, Literal, Protocol
@@ -92,6 +92,27 @@ def _explicit_id_pattern(families: tuple[str, ...]) -> re.Pattern[str] | None:
         return None
     alternatives = "|".join(re.escape(family) for family in families)
     return re.compile(rf"(?<![\w-])(?:{alternatives})(?:[-_](?:[A-Z]{{1,10}}[-_])*| )\d+(?:[-_.]\d+)*(?!\w|-\w)")
+
+
+LOCAL_ID: Final = re.compile(r"(?<![\w-])([A-Z][A-Z0-9]{1,5})-\d{1,5}(?![\w-])")
+"""An id of the documents' own family as it starts a line: the family (group 1), a hyphen, digits (``PAY-040``)."""
+LINE_LEAD: Final = re.compile(r"^[\s|>*#`+-]*")
+"""List, table, quote, heading and emphasis markup before a line's first word."""
+LOCAL_FAMILY_MIN: Final = 2
+"""A prefix counts as the documents' own id family when at least this many of its ids start a line."""
+
+
+def local_id_families(lines: Iterable[str], known: Collection[str] = ()) -> tuple[str, ...]:
+    """The documents' own id families: each prefix of which at least ``LOCAL_FAMILY_MIN`` distinct ids start a line
+    of ``lines`` (after list, table, heading and emphasis markup), sorted; ``known`` families are left out.
+    """
+
+    ids: dict[str, set[str]] = {}
+    for line in lines:
+        found = LOCAL_ID.match(LINE_LEAD.sub("", line))
+        if found is not None and found[1] not in known:
+            ids.setdefault(found[1], set()).add(found[0])
+    return tuple(sorted(family for family, members in ids.items() if len(members) >= LOCAL_FAMILY_MIN))
 
 
 def normalise_surface(text: str) -> str:

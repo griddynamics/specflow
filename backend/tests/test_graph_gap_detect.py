@@ -608,6 +608,51 @@ def test_am_term_seeds_one_site_with_every_phrase_whose_word_occurs_once() -> No
     assert (seed.kind, seed.strength) == ("ambiguous", "strong")
 
 
+def test_ct_criteria_seeds_each_acceptance_criteria_section_as_one_artifact() -> None:
+    graph = MiniGraph()
+    graph.section("Webhooks", "WHK-020 A failed delivery is retried after 10, 30 and 90 s.")
+    graph.section(
+        "Acceptance criteria",
+        "| Id | Given | Then |",
+        "|---|---|---|",
+        "| WHK-AC-04 | A delivery fails three times. | Retries after 10, 20 and 40 s. |",
+    )
+
+    outcome, _ = run(graph)
+
+    (seed,) = by(outcome, "CT-CRITERIA")
+    quotes = "\n".join(witness.quote or "" for witness in seed.witness)
+    assert "WHK-AC-04" in quotes and "|---|" not in quotes and "WHK-020" not in quotes
+    assert "acceptance criteria" in seed.detail and (seed.kind, seed.strength) == ("contradiction", "strong")
+
+
+def test_ms_code_seeds_the_listed_error_codes_no_other_line_names() -> None:
+    graph = MiniGraph()
+    graph.section(
+        "Channels",
+        "CHN-050 A channel with orders and no target fails with `CHANNEL_WITH_ORDERS`.",
+        "",
+        "`ChannelErrorCode`: `INVALID`, `NOT_FOUND`, `CHANNEL_WITH_ORDERS`,",
+        "`CHANNELS_CURRENCY_MUST_BE_THE_SAME`, `DUPLICATED_INPUT_ITEM`.",
+        "",
+        "A repeated id fails with DUPLICATED_INPUT_ITEM; an unknown one with `NOT_FOUND` and a bad one `INVALID`.",
+    )
+    graph.section("Shop", "`ShopErrorCode`: `GRAPHQL_ERROR`, `INVALID`, `REQUIRED`.")
+    graph.section("Sprint 3", "Ticket fixes `GRAPHQL_ERROR` and `REQUIRED`.")
+
+    outcome, _ = run(graph, tracking=["Sprint 3"])
+
+    seeds = by(outcome, "MS-CODE")
+    assert len(seeds) == 2
+    first, second = seeds
+    assert [witness.quote for witness in first.witness] == [
+        "`CHANNELS_CURRENCY_MUST_BE_THE_SAME`, `DUPLICATED_INPUT_ITEM`."
+    ]
+    assert "`CHANNELS_CURRENCY_MUST_BE_THE_SAME`" in first.detail and "DUPLICATED_INPUT_ITEM" not in first.detail
+    assert "`GRAPHQL_ERROR`" in second.detail and "REQUIRED" not in second.detail  # tracking names no code; one word
+    assert (first.kind, first.strength) == ("missing", "strong")
+
+
 # The driver
 
 

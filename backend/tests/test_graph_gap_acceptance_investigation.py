@@ -38,7 +38,7 @@ from graph.core.llm.gateway import UNTRUSTED_CLOSE, UNTRUSTED_OPEN, estimate_tok
 from graph.gap import run_gap
 from graph.gap.models import Edit, EditTarget, GapReport, Quote, ReportOption, TaskRef, WitnessRef
 from graph.gap.ports import SiteReads
-from graph.gap.prompts import INVESTIGATE_PROMPT, JUDGE_PROMPT, REFUTE_PROMPT, REPAIR_PROMPT
+from graph.gap.prompts import INVESTIGATE_PROMPT, JUDGE_PROMPT, REPAIR_PROMPT
 from graph.gap.rules import load_gap_rules
 from graph.gap.settings import GapSettings
 from graph.gap.steps.investigate import FinalTurn, LoopInvestigator, LoopTurn, pack_message, site_budget
@@ -113,8 +113,8 @@ async def test_fr_ginv_01_investigation_go_through_investigator_port_default_ada
 
 
 async def test_fr_ginv_02_structured_loop_stop_after_configured_rounds_reads() -> None:
-    """Given a fake that always asks for reads, then the site ends after 4 rounds with at most 4 reads each and a
-    forced report call.
+    """Given a fake that always asks for reads, then the site ends after the configured rounds (2) with at most 4
+    reads each and a forced report call.
     """
 
     site_id = await site_about(Planted.STATED_QUESTION, Planted.PLACE_ORDER)
@@ -132,8 +132,9 @@ async def test_fr_ginv_02_structured_loop_stop_after_configured_rounds_reads() -
     result = await LoopInvestigator(gateway).investigate(pack, reads, site_budget(limits))
 
     calls = gateway.calls_of("gap_investigate")
-    assert [call.output_type for call in calls] == [LoopTurn] * 4 + [FinalTurn]
-    assert result.rounds_used == 4 and result.model_calls == 5 and len(result.reads) == 16
+    assert (limits.rounds_per_site, limits.reads_per_round) == (2, 4)
+    assert [call.output_type for call in calls] == [LoopTurn] * 2 + [FinalTurn]
+    assert result.rounds_used == 2 and result.model_calls == 3 and len(result.reads) == 8
     assert result.report is not None and result.report.verdict == "not_a_gap"
 
 
@@ -364,9 +365,9 @@ async def test_fr_ginv_07_report_kind_witness_text_spec_already_answers() -> Non
     assert world.executor.edge_keys("GROUNDED_IN") == {f"{clarification['clr_id']}|GROUNDED_IN|{REFUNDS}"}
     assert world.executor.edge_keys("ANSWERS") == {f"{clarification['clr_id']}|ANSWERS|{gap_id}"}
     assert world.amendments.rows == {} and world.records.option_rows.get(PROJECT, {}) == {}
-    # One answered-elsewhere check (not recorded: not answered), then the pointer's second check.
-    assert result.counts["pointers"] == 1 and result.cost["gap_judge"]["calls"] == 2
-    assert [call.prompt for call in world.gateway.calls_of("gap_judge")] == [REFUTE_PROMPT, JUDGE_PROMPT]
+    # The answered-elsewhere check is off by default (GAP_REFUTE): only the pointer's second check.
+    assert result.counts["pointers"] == 1 and result.cost["gap_judge"]["calls"] == 1
+    assert [call.prompt for call in world.gateway.calls_of("gap_judge")] == [JUDGE_PROMPT]
 
 
 async def test_fr_ginv_08_investigation_failure_leave_no_partial_gap() -> None:

@@ -113,7 +113,6 @@ from graph.gap.steps.sites import (
     Site,
     SiteRun,
     SitesOutcome,
-    focused,
     form_sites,
     line_bound,
 )
@@ -330,6 +329,8 @@ class _Run:
         self.artifacts: dict[str, Mapping[str, Any]] = {}
         self.snapshot_read: GraphSnapshot | None = None
         self._spec: SpecText | None = None
+        self._stashed: dict[str, Investigated] = {}
+        """The next investigations of places, taken from an earlier answer's ``more`` (no model call), by site id."""
         self.versions = prompt_versions(self.ctx)
         self.steps: dict[StepName, Callable[[], Awaitable[Payload]]] = {
             "scope": self._scope,
@@ -645,26 +646,31 @@ class _Run:
 
     def _another(self, site: Site, payload: Payload) -> Site | None:
         """With ``GapSettings.places``: the same place again (``Site.continuation`` + 1, at most
-        ``PLACE_REPORTS`` investigations) when this investigation recorded a new gap; else None. An artifact site is
-        investigated once; a site that lists phrases (``line_bound``) goes on to the next phrase."""
+        ``PLACE_REPORTS`` investigations); else None. When the answer named other gaps of the place (``more``), the
+        next investigation is the first of them, checked and recorded with no model call (``_stashed``). Otherwise
+        only a site that lists phrases (``line_bound``) is investigated again, for the next phrase, after a new gap."""
 
         if not self.ctx.settings.places or site.continuation + 1 >= PLACE_REPORTS:
             return None
-        if focused(site.seeds) and not line_bound(site.seeds):
-            return None
+        found = payload.get("investigated")
+        investigated = Investigated.from_payload(found) if found else None
+        more = investigated.result.more if investigated is not None else ()
         checked = payload.get("checked")
-        bound = line_bound(site.seeds)
-        if not checked or not _goes_on(checked, bound=bound):
+        if not more and not (line_bound(site.seeds) and checked and _goes_on(checked, bound=True)):
             return None
         root = site.site_id.split(CONTINUATION_MARK, 1)[0]
         number = site.continuation + 1
-        return replace(
+        follow = replace(
             site,
             site_id=f"{root}{CONTINUATION_MARK}{number}",
             input_hash=sha256_hex({"site": site.input_hash, "continuation": number}),
             gap_id=None,
             continuation=number,
         )
+        if more and investigated is not None:
+            result = InvestigationResult(report=more[0], more=more[1:])
+            self._stashed[follow.site_id] = replace(investigated, result=result)
+        return follow
 
     async def _investigate_site(
         self, site: Site, earlier: Sequence[StoredGap], slots: asyncio.Semaphore, started_ids: set[str]
@@ -673,6 +679,18 @@ class _Run:
         when the step started, so the pack does not depend on which sites finished first). Stored as
         ``investigated``; returns the result and its timing."""
 
+        stashed = self._stashed.pop(site.site_id, None)
+        if stashed is not None:
+            started_ids.add(site.site_id)
+            instant = _now().isoformat()
+            timing = {"started": instant, "investigated": instant, "seconds": 0.0}
+            await self.store.put_artifact(
+                self.project_id,
+                self.run_id,
+                site_artifact(site.site_id),
+                {"state": INVESTIGATED, "investigated": stashed.payload(), "timing": timing},
+            )
+            return stashed, timing
         async with slots:
             started_ids.add(site.site_id)
             started = _now()

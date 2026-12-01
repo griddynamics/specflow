@@ -728,3 +728,12 @@ def test_the_attributes_system_message_is_the_one_a_call_sends(ontology: Ontolog
     assert messages[0]["content"] == prompts.attribute_system_message(ontology, reversed(labels))
     every = prompts.attribute_system_message(ontology, ontology.extracted_labels)
     assert all(f"\n\n{label}:\n" in every for label in ontology.extracted_labels)
+
+
+def test_the_naming_rule_lists_the_documents_own_id_families() -> None:
+    base = shipped_ontology()
+    families = node_fixed_text(base.with_local_id_families(["PAY"]), node_list="statements").split(
+        "identifier families: ", 1
+    )[1]
+    assert "PAY" in families.split(")", 1)[0]
+    assert "PAY" not in node_fixed_text(base, node_list="statements").split("identifier families: ", 1)[1].split(")")[0]

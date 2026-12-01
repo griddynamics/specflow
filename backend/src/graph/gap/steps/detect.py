@@ -24,7 +24,7 @@ from typing import Final, cast
 
 from graph.core import normalise_id, slug
 from graph.core.errors import GraphError
-from graph.core.identity import explicit_id_pattern
+from graph.core.identity import LINE_LEAD, LOCAL_FAMILY_MIN, LOCAL_ID, explicit_id_pattern
 from graph.core.ontology.compiled import BUILD_OWNER, USED_BY, USES
 from graph.core.reader import GraphEdge, GraphNode
 from graph.gap.identity import gap_signature, normalise_question, normalise_quote, witness_entry
@@ -51,11 +51,9 @@ _DOCUMENT_NAME: Final = re.compile(
     r"(?<![\w./-])([\w-]+\.(?:md|markdown|docx?|pdf|txt|html?|rst|adoc))(?!\w)", re.IGNORECASE
 )
 _NOT_WORD: Final = re.compile(r"[^\w]+")
-_LOCAL_ID: Final = re.compile(r"(?<![\w-])([A-Z][A-Z0-9]{1,5})-\d{1,5}(?![\w-])")
+_LOCAL_ID: Final = LOCAL_ID
 """The document's own rule ids (``ACC-021``): MS-REF resolves them against the ids the documents define."""
-_LINE_LEAD: Final = re.compile(r"^[\s|>*#`+-]*")
-LOCAL_FAMILY_MIN: Final = 2
-"""A prefix counts as the documents' own id family when at least this many of its ids start a line."""
+_LINE_LEAD: Final = LINE_LEAD
 DETECTOR_ERRORS: Final = (GraphError, ArithmeticError, AttributeError, LookupError, RuntimeError, TypeError, ValueError)
 """What a failing detector raises; it is skipped and counted, never fails the run (FR-GDET-10)."""
 
@@ -574,7 +572,14 @@ ARTIFACT_DETAILS: Final[Mapping[str, str]] = {
         "a state machine: check each state and transition that other rules use against it; a state named "
         "elsewhere but not here, or a transition a rule allows that it lacks or forbids, is a gap"
     ),
+    "criteria_lists": (
+        "acceptance criteria: for each criterion, find the rule it tests and compare the expected result value by "
+        "value (numbers, schedules, lengths, codes, messages, states); an expected result the rule does not give is "
+        "a contradiction, and a criterion no rule covers is missing"
+    ),
 }
+_CRITERIA_HEADING: Final = re.compile(r"\b(?:acceptance\s+(?:criteria|tests?)|test\s+cases)\b", re.IGNORECASE)
+"""A heading of a list or table of acceptance criteria (CT-CRITERIA)."""
 
 
 def _section_lines(source: DetectInput) -> Iterator[list[Line]]:
@@ -677,6 +682,26 @@ def worked_examples(source: DetectInput, rule: DetectorRule) -> Iterator[Seed]:
                 yield _artifact(source, rule, lines[index : _paragraph_end(lines, index)])
 
 
+def criteria_lists(source: DetectInput, rule: DetectorRule) -> Iterator[Seed]:
+    """CT-CRITERIA: the lines of a section headed acceptance criteria, acceptance tests or test cases, in runs of at
+    most ``ARTIFACT_LINES`` (heading lines left out): each run's criteria are checked against the rules they test."""
+
+    snapshot = source.snapshot
+    for section in snapshot.sections:
+        if source.relevance.of(section) == TRACKING or not section.heading_path:
+            continue
+        if _CRITERIA_HEADING.search(section.heading_path[-1]) is None:
+            continue
+        lines = [
+            line
+            for fragment_id in section.fragment_ids
+            for line in snapshot.fragment_lines(fragment_id)
+            if line.text.strip() and not line.text.lstrip().startswith("#") and not _TABLE_RULE.match(line.text)
+        ]
+        for start in range(0, len(lines), ARTIFACT_LINES):
+            yield _artifact(source, rule, lines[start : start + ARTIFACT_LINES])
+
+
 def decision_tables(source: DetectInput, rule: DetectorRule) -> Iterator[Seed]:
     """MS-TABLE: a table of at least two rows in which at least two columns before the last state conditions
     (comparisons, "otherwise", "not set", "matches", true or false) in at least half of the rows; a state table is
@@ -774,6 +799,72 @@ def undefined_terms(source: DetectInput, rule: DetectorRule) -> Iterator[Seed]:
     about = {spec_id for line in shown for spec_id in _nodes_on(source.snapshot, line)}
     terms = ", ".join(f'"{term}"' for line in shown for term in hits[line])
     yield replace(_seed(rule, about, [line.witness() for line in shown]), detail=_TERM_DETAIL.format(terms=terms))
+
+
+# Unused codes (detection.md "Unused codes")
+
+_LISTED_CODE: Final = re.compile(r"`([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)`")
+"""A code as an error-code list writes it: upper case words joined by ``_``, in backticks (``CHANNEL_WITH_ORDERS``)."""
+_LIST_ITEM: Final = re.compile(r"`[A-Z][A-Z0-9_]+`")
+"""Any upper-case code in backticks, also a one-word one (``INVALID``): what a list of codes is counted by."""
+_ANY_CODE: Final = re.compile(r"(?<![\w])([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)(?![\w])")
+_CODE_LIST: Final = re.compile(r"ErrorCode\b|\berror codes?\b", re.IGNORECASE)
+"""What makes a paragraph an error-code list: a name ending in ``ErrorCode`` or the words "error code(s)"."""
+CODE_LIST_MIN: Final = 3
+"""A paragraph lists codes when it holds at least this many of them."""
+_CODE_DETAIL: Final = (
+    "each code {codes} is listed as an error code, yet no other line of the specification returns or names it: decide "
+    "for each whether the case it stands for is left without a rule (which operation returns it, and when), or "
+    "whether another line covers it under other words; a code without a rule is a gap (missing), named in the title "
+    "and witnessed by its list line. Report only about these codes; when every code is covered the verdict is "
+    "not_a_gap"
+)
+
+
+def _paragraphs(lines: Sequence[Line]) -> Iterator[list[Line]]:
+    paragraph: list[Line] = []
+    for line in lines:
+        if line.text.strip():
+            paragraph.append(line)
+        elif paragraph:
+            yield paragraph
+            paragraph = []
+    if paragraph:
+        yield paragraph
+
+
+def unused_codes(source: DetectInput, rule: DetectorRule) -> Iterator[Seed]:
+    """MS-CODE: a code of words joined by ``_`` that an error-code list declares (a paragraph naming an error-code type
+    or "error codes" with at least ``CODE_LIST_MIN`` backticked upper-case codes) and no line outside such lists names;
+    one seed per list, over the lines holding its unused codes. A one-word code (``INVALID``) is too generic to seed."""
+
+    lists: list[list[Line]] = []
+    used: set[str] = set()
+    for lines in _section_lines(source):
+        for paragraph in _paragraphs(lines):
+            text = "\n".join(line.text for line in paragraph)
+            if _CODE_LIST.search(text) and len(_LIST_ITEM.findall(text)) >= CODE_LIST_MIN:
+                lists.append(paragraph)
+            else:
+                used.update(_ANY_CODE.findall(text))
+    reported: set[str] = set()
+    for paragraph in lists:
+        unused = {
+            line: codes
+            for line in paragraph
+            if (
+                codes := [
+                    code for code in dict.fromkeys(_LISTED_CODE.findall(line.text)) if code not in used | reported
+                ]
+            )
+        }
+        if not unused:
+            continue
+        reported.update(code for codes in unused.values() for code in codes)
+        about = {spec_id for line in unused for spec_id in _nodes_on(source.snapshot, line)}
+        named = ", ".join(f"`{code}`" for found in unused.values() for code in found)
+        witness = [line.witness() for line in unused]
+        yield replace(_seed(rule, about, witness), detail=_CODE_DETAIL.format(codes=named))
 
 
 @dataclass(frozen=True)
@@ -918,9 +1009,11 @@ RULES: Final[Mapping[str, Detector]] = {
     "present": present,
     "placeholder_markers": placeholder_markers,
     "worked_examples": worked_examples,
+    "criteria_lists": criteria_lists,
     "decision_tables": decision_tables,
     "state_diagrams": state_diagrams,
     "undefined_terms": undefined_terms,
+    "unused_codes": unused_codes,
 }
 """The detector function of each catalogue rule that ships (slice 1)."""
 
