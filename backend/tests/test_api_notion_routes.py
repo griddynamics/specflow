@@ -33,6 +33,7 @@ from test_notion_connections import (
 
 ALICE, BEN = "alice@example.com", "ben@example.com"
 BASE = "integrations/notion"
+FORGET = "me/connections/notion"
 
 
 @pytest_asyncio.fixture
@@ -129,13 +130,15 @@ async def test_a_callback_body_without_code_and_state_is_a_validation_failure(ri
     assert error_of(await call(rig, "POST", f"{BASE}/callback", body=body)) == (422, "validation_failed")
 
 
-async def test_disconnect_deletes_the_connection_and_revokes_the_grant_and_repeats_as_204(rig) -> None:
+async def test_the_shared_removal_deletes_the_connection_and_revokes_the_grant_and_repeats_as_204(rig) -> None:
     await connect(rig)
 
-    assert (await call(rig, "DELETE", BASE)).status_code == 204
+    assert (await call(rig, "GET", "me/connections")).json() == {"connections": [{"app": "notion", "health": "active"}]}
+    assert (await call(rig, "DELETE", FORGET)).status_code == 204
     assert rig.notion.revoked == ["access-1"] and rig.store.rows == {}
     assert (await call(rig, "GET", BASE)).json()["connected"] is False
-    assert (await call(rig, "DELETE", BASE)).status_code == 204
+    assert (await call(rig, "DELETE", FORGET)).status_code == 204
+    assert (await call(rig, "DELETE", BASE)).status_code == 405  # the shared route is the one way
 
 
 async def test_an_expired_connection_shows_as_expired_and_can_be_connected_again(rig) -> None:
@@ -163,7 +166,7 @@ async def test_with_the_integration_off_the_routes_answer_503_and_the_connection
     for method, path, body in (
         ("POST", f"{BASE}/authorize", {"return_to": RETURN}),
         ("POST", f"{BASE}/callback", {"code": "c", "state": "s"}),
-        ("DELETE", BASE, None),
+        ("DELETE", FORGET, None),
     ):
         assert error_of(await call(rig, method, path, body=body)) == (503, "notion_unavailable"), path
 
@@ -173,7 +176,7 @@ async def test_the_routes_need_a_signed_in_user(rig) -> None:
         ("GET", BASE, None),
         ("POST", f"{BASE}/authorize", {"return_to": RETURN}),
         ("POST", f"{BASE}/callback", {"code": "c", "state": "s"}),
-        ("DELETE", BASE, None),
+        ("DELETE", FORGET, None),
     ):
         answer = await rig.http.request(method, f"/api/v1/{path}", json=body)
         assert answer.status_code == 401, path

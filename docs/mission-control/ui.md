@@ -21,15 +21,15 @@ copy as it is in the code (`frontend/components/v2/`), and where it differs from
 | `/projects/<id>/integrations` | Integrations; `?setup=<app>&next=<path>` opens the app's set-up and returns to `next` (AC8, AC38) |
 
 A project the person is not a member of, or one that does not exist, shows "This project does not exist, or you are not a member of it."
-inside the shell. The V1 screens (`/projects/<id>/mission-control|gaps|plan|specbot|settings`, `/connections`, `/guides`) still work until the
-clean-up PR deletes them (AC1, D16).
+inside the shell. The V1 screens are gone (AC1, D16): their URLs (`/projects/<id>/mission-control|gaps|plan|specbot|settings`, `/connections`,
+`/guides`) answer 404, and the backend emitters now point a card's `web_url` at the canvas (`/projects/<id>`).
 
 ## Header and first run
 
 Brand, the project menu (**Projects**, with "+ Create new project" under the list), **Mission Control**, **Members** (a dialog), **Integrations**,
 the theme switch and the avatar menu (**Sign out**) (AC36). With no project only the brand, the theme switch and the avatar show.
 The first-run window ("Welcome to Graphico", "Create your first project") cannot be dismissed; the same dialog opened from the menu can.
-Members is the Settings General tab in a dialog: the owner renames the project, adds people by email (known people are added, other emails
+Members (a dialog) manages the project's people and name: the owner renames the project, adds people by email (known people are added, other emails
 become invites), removes members and cancels invites; a collaborator sees the list read-only and can leave.
 
 ## Integrations
@@ -44,7 +44,7 @@ on the server is a disabled "Not on this server" card. **Set up** opens one dial
 Every step a person does outside Graphico has a **Show me how** control: a closed disclosure that opens the steps inline (Slack, Atlassian, GitHub,
 Google Drive, from `docs/slack`, `docs/github`, `docs/jira-sync`, `docs/sources`), or, on the canvas MCP dialog, a link to the MCP dialog here.
 A code box (`CopyRow`) has a copy icon inside it on the right; a check shows for about 2 s after a copy.
-**Manage** disconnects (the member who connected it, or the owner, AC6); what uses it stops (D2). Notion: **Forget your Notion account?** always says "Your Notion account is removed from Graphico. Every project that uses this account stops reading and writing Notion until someone reconnects."; a project whose own connection expired shows **Reconnect Notion** ("Notion access ended. Reconnect Notion first."); **Add pages in Notion** shows for a member who may manage the integration and has a Notion connection.
+**Manage** disconnects (the member who connected it, or the owner, AC6); what uses it stops (D2). Every OAuth app (not Slack) offers **Forget my *app* account** once the caller has a stored connection of their own (`GET /me/connections`); **Forget your *app* account?** says "Graphico deletes your stored *app* sign-in and revokes it at *app*. Projects that act through this account stop working with *app* until someone connects again." and **Forget** calls `DELETE /me/connections/{app}`, toasts and reads the page again. Notion: a project whose own connection expired shows **Reconnect Notion** ("Notion access ended. Reconnect Notion first."); **Add pages in Notion** shows for a member who may manage the integration and has a Notion connection.
 
 ## The canvas
 
@@ -103,7 +103,7 @@ Stopped nodes: a lost Atlassian or GitHub connection (reconnect), or the closed 
 | Linear, Telegram, Obsidian | Not in V2 | D20: each comes as its own pull request |
 | Integration state in localStorage | Project bindings from the API | D1, AC4 |
 | Slack `/graphico connect` | `/specflow connect <project id>` | Main wins (AC14) |
-| A Jira plus asks for space and epic keys only | Also Check access as the bound member | Same rules as the Jira tab on main |
+| A Jira plus asks for space and epic keys only | Also Check access as the bound member | Same rules as the V1 Jira tab had |
 | Decision buttons on a seam or a dock | On the hub (alternative A) | AC41 |
 | Gaps answered in the prototype's list | Read-only counts by category | D10 |
 | Slack added after a posted test only | A channel whose test failed is already a node; the form closes and says what to fix | The binding exists once the command ran (AC49) |

@@ -6,7 +6,7 @@
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button, Dialog, Notice, Page } from "@graphico/ui";
-import { useToast } from "@/components/ui/Toast";
+import { useToast } from "@/components/shared/ui/Toast";
 import { canDisconnect, type BindableApp, type IntegrationApp, type IntegrationCardId } from "@/lib/domain/integrations";
 import { parseIntegrationsQuery } from "@/lib/routes";
 import type { McpAddress } from "../connector-types";
@@ -53,7 +53,7 @@ export function IntegrationsPage({ projectId, mcp }: Readonly<{ projectId: strin
   const goHome = useCallback(() => {
     router.replace(routes.home());
   }, [router, routes]);
-  const { data, load, connect, disconnect } = useIntegrations(projectId, goHome);
+  const { data, load, connect, disconnect, forget } = useIntegrations(projectId, goHome);
   const next = query.next;
 
   // Back from an app's sign-in or install page: bind the account to the project, say what failed, then leave the code out of the URL.
@@ -110,6 +110,7 @@ export function IntegrationsPage({ projectId, mcp }: Readonly<{ projectId: strin
   const close = () => {
     setOpen(null);
   };
+  const own = current !== undefined && data.mine.some((c) => c.app === current.app);
   return (
     <Page>
       <IntegrationCards rows={data.rows} onOpen={setOpen} />
@@ -117,12 +118,15 @@ export function IntegrationsPage({ projectId, mcp }: Readonly<{ projectId: strin
         {open === "mcp" ? <McpSetup projectId={projectId} mcp={mcp} onDone={done} /> : null}
         {current === undefined || currentRow === undefined ? null : (
           <current.Setup
+            key={`${current.app}:${String(own)}`} // forgetting the caller's account starts the dialog again: it re-reads that account
             projectId={projectId}
             integration={currentRow}
             canDisconnect={canDisconnect(currentRow, data.meId, data.isOwner)}
             returnTo={routes.integrations(projectId, { setup: current.app, next: next ?? undefined })}
             onConnect={bind(current.app)}
             onDisconnect={() => disconnect(current.app)}
+            ownConnection={own}
+            onForget={() => (isBindable(current.app) ? forget(current.app) : Promise.resolve(false))}
             onRefresh={() => {
               void load();
             }}

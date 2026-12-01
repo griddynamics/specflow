@@ -1,7 +1,7 @@
 ---
 type: API
 title: "Project integrations API"
-description: "The project integration routes (who each app is connected by, connect, remove), member roles on integrations, the importer seam, plan destinations, the Jira answer channel, the GitHub Projects destination and the Notion routes: shapes, codes and rules"
+description: "The project integration routes (who each app is connected by, connect, remove), the member's own connections (list, forget), member roles on integrations, the importer seam, plan destinations, the Jira answer channel, the GitHub Projects destination and the Notion routes: shapes, codes and rules"
 status: draft
 tags: [mission-control, integrations, api]
 ---
@@ -24,7 +24,7 @@ The screens that call these routes: [ui.md](ui.md). The connector docs: [../sour
 | `PUT /projects/{pid}/integrations/{app}` (`app` is `atlassian`, `github`, `box`, `dropbox` or `notion`; no body) | member | 200 `ProjectIntegrationOut` | 404 `project_not_found`; 409 `atlassian_not_connected` / `github_not_connected` / `box_not_connected` / `dropbox_not_connected` / `notion_not_connected`; 409 `box_reconnect_required` / `dropbox_reconnect_required`; 409 `integration_workspace_mismatch`; 503 `atlassian_oauth_unavailable` / `github_unavailable` / `box_unavailable` / `dropbox_unavailable` / `notion_unavailable`; 422 `validation_failed` (`app` is `slack`, or unknown) |
 | `DELETE /projects/{pid}/integrations/{app}` (`app` is `atlassian`, `github`, `box`, `dropbox`, `notion` or `slack`) | the member who connected it, or the owner | 204 | 404 `project_not_found`; 404 `integration_not_found`; 403 `integration_forbidden`; 502 `slack_unreachable` (Slack channel could not be unbound); 422 `validation_failed` (unknown `app`) |
 
-**Slack in the UI:** `DELETE /projects/{pid}/slack` (the route of the Settings tab) and `/specflow disconnect` follow the same rule as
+**Slack in the UI:** `DELETE /projects/{pid}/slack` (the route of the Integrations page's Slack card) and `/specflow disconnect` follow the same rule as
 `DELETE /projects/{pid}/integrations/slack`: the member who connected the channel, or the owner (`403 integration_forbidden` for any
 other member). A channel bound before the integration row existed has no connector, so any member may remove it. `PUT` of an app
 another member still holds with an active connection is `409 integration_already_connected` (it is taken over only after that member
@@ -33,7 +33,8 @@ left, lost the connection or removed the integration).
 Slack is bound by its own command in the channel (`/specflow connect <project id>`, [../slack/gap-answering.md](../slack/gap-answering.md)),
 which records the caller as the project's Slack member; there is no `PUT` for it. The caller connects Atlassian,
 GitHub, Box, Dropbox or Notion to their own account first, with the per-user routes (`/integrations/atlassian/*`,
-`/integrations/github/*`, `/integrations/box/*`, [../box/oauth.md](../box/oauth.md#routes), `/integrations/dropbox/*`, [../dropbox/oauth.md](../dropbox/oauth.md#routes), `/integrations/notion/*`); `PUT` then binds that connection to the project.
+`/integrations/github/*`, `/integrations/box/*`, [../box/oauth.md](../box/oauth.md#routes), `/integrations/dropbox/*`, [../dropbox/oauth.md](../dropbox/oauth.md#routes), `/integrations/notion/*`); `PUT` then binds that connection to the project. The member removes their own
+connection with `DELETE /me/connections/{app}` ([Your own connections](#your-own-connections)).
 
 ### Shapes
 
@@ -73,6 +74,31 @@ of the configured site; the GitHub one is the account login; the Slack one the w
 - No transaction is open across a call to an app; events `api.integrations.connected`, `.removed`, `.refused` carry
   ids and the app name only.
 
+## Your own connections
+
+A member's own OAuth connection of an app (Atlassian, GitHub, Linear, Box, Dropbox, Notion) is kept once per member, whatever
+project binds it. These two routes are the one way to see and remove it; the per-app routes only read and connect
+(`GET /integrations/<app>`, `.../authorize`, `.../callback`). The registry of the apps is `CONNECTION_APPS` in
+`backend/src/api/user_connections.py`: a new per-user OAuth app joins with one entry (its service on the runtime and its 503).
+
+| Method, path | Who | Success | Errors |
+|---|---|---|---|
+| `GET /me/connections` | any signed-in user | 200 `{connections: [{app, health}]}`: the apps where the caller has a stored connection, in the order `atlassian`, `github`, `linear`, `box`, `dropbox`, `notion` | |
+| `DELETE /me/connections/{app}` (`app` is `atlassian`, `github`, `linear`, `box`, `dropbox` or `notion`) | the caller, for their own connection only | 204, also when nothing is stored (a repeat is 204) | 422 `validation_failed` (`slack`, or an unknown `app`); 503 `atlassian_oauth_unavailable` / `github_unavailable` / `linear_unavailable` / `box_unavailable` / `dropbox_unavailable` / `notion_unavailable` |
+
+- `health` is `active`, or `reconnect_required` when the connection expired (Linear: or was revoked). No token, account,
+  login or workspace name is answered.
+- `DELETE` runs the app's own `disconnect`: the row is deleted and the grant revoked at the app, best effort (Atlassian has
+  no revoke endpoint for its 3LO grant: the token Graphico holds is dropped and the grant can be removed at
+  id.atlassian.com/manage-profile/apps). Every project whose integration of that app acts as the caller then reads
+  `reconnect_required` or `none` and stops using the app until a member connects it again; the project rows themselves stay.
+- An app the server does not run (Atlassian in `token` mode included) is left out of `GET`, and its `DELETE` is the app's own 503,
+  the same code its other routes answer.
+- One event, `api.connections.removed`, with `user_id`, `app` and `outcome` (`removed`, `none` or `unavailable`) only; each app's
+  service logs its own `<app>.disconnected` event too.
+- The web app offers it in every OAuth app's set-up dialog as **Forget my *app* account**, once the caller has a stored
+  connection; it asks first and then reads the page again.
+
 ## Slack test message
 
 `POST /projects/{pid}/slack/test` (no body; member, D6) posts `Welcome to the workspace of project <project name>.` in
@@ -97,7 +123,7 @@ member's, owner or collaborator:
 | Route | Before | Now |
 |---|---|---|
 | `PUT /projects/{pid}/jira`, `POST /projects/{pid}/jira/access-check` | owner | member |
-| `POST /projects/{pid}/repositories`, `DELETE .../{rid}`, `POST .../{rid}/clone` | owner | member |
+| `POST /projects/{pid}/repositories`, `DELETE .../{rid}` | owner | member |
 | `DELETE /projects/{pid}/slack`; `/specflow connect`, `/specflow disconnect` in Slack | owner | member (disconnect: connector or owner) |
 | `editable` of `GET /projects/{pid}/jira` and of `GET /projects/{pid}/slack`; `can_manage` of `GET /projects/{pid}/repositories` | owner only | true for every member |
 | `PUT` / `DELETE /projects/{pid}/integrations/{app}` | new | member (`DELETE`: connector or owner) |
@@ -389,7 +415,7 @@ connection has no login, so its workspace name is the Notion workspace.
 | `GET /integrations/notion` | | 200 the caller's connection (`enabled`, `connected`, `status`, `workspace_name`, `connected_at`, `last_used_at`) | |
 | `POST /integrations/notion/authorize` | `{return_to}` | 200 `{url}` (Notion's consent page) | 422 `validation_failed`; 503 `notion_unavailable` |
 | `POST /integrations/notion/callback` | `{code, state}` | 200 `{connection, return_to}` | 400 `notion_state_invalid`, `notion_code_invalid`; 502 `notion_unreachable`, `notion_auth_failed`; 503 `notion_unavailable` |
-| `DELETE /integrations/notion` | | 204 | 503 `notion_unavailable` |
+| `DELETE /me/connections/notion` ([Your own connections](#your-own-connections)) | | 204 | 503 `notion_unavailable` |
 | `GET /projects/{pid}/sources/notion/shared` | | 200 `{items: [{kind, title, link, parent_title}], capped}` (what the bound member shared, for the pickers) | 404 `project_not_found`; 409 `notion_not_connected`, `notion_reconnect_required`; 502; 503 |
 | `POST /projects/{pid}/sources/notion/check` | `{link}` | 200 `{kind, title, pages, capped}` | 404 `project_not_found`; 409 `notion_not_connected`, `notion_reconnect_required`, `notion_not_shared`; 422 `notion_link_invalid`; 502; 503 |
 | `POST /projects/{pid}/sources/notion` | `{links}` (1 to 100) | 201 the source card (one source for all of them) | as the check; nothing is added when one is refused |

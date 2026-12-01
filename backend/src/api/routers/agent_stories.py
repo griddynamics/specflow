@@ -1,6 +1,10 @@
 """The people tools and the first write routes: ``list_areas``, ``list_stories``, ``preview_story`` (``GET``) and
-``claim_story``, ``release_story`` (``POST``, JSON body) (tools.md, architecture.md "Story and spec routes", "Write
-routes").
+``claim_story``, ``release_story``, ``force_release_story`` (``POST``, JSON body) (tools.md, architecture.md "Story and
+spec routes", "Write routes").
+
+``force_release_story`` frees a forgotten story claim whoever holds it: any member may, there is no role
+(access-control.md AC12). It is ``PlanService.release_story(force=True)``: the claimed tasks go back to ``pending`` and
+the claim's holder, label and time are cleared; the holder's own token then answers ``claim_mismatch``.
 
 Same ``AgentRoute``, auth and membership-first dependency chain as ``api.routers.agent``. The caller's user id comes
 from the token (``AgentUserDep``), never from an argument. A write route checks the argument formats before the
@@ -20,6 +24,7 @@ from agent_contracts import (
     AreaList,
     ClaimStoryBody,
     ErrorDetails,
+    ForceReleaseStoryBody,
     ListStoriesQuery,
     PreviewStoryArgs,
     ReleaseStoryBody,
@@ -191,6 +196,27 @@ async def release_story(
         return views.release_view(graph_id, body.story_id, released), released.repeat
 
     return await written("story-release", graph_id, user, {"story_id": body.story_id}, release)
+
+
+@router.post("/story-force-release", response_model=StoryRelease)
+async def force_release_story(
+    project: AgentProjectDep, runtime: RuntimeDep, user: AgentUserDep, body: ForceReleaseStoryBody
+) -> StoryRelease:
+    """Free the story claim that holds ``story_id`` (its whole unit), whoever holds it; a story nobody holds answers
+    ``released: []``. An unknown story is ``story_not_found``, a project without a plan ``no_plan``."""
+
+    graph_id = str(project.id)
+    reads = await agent_reads(runtime)
+
+    async def release() -> tuple[StoryRelease, bool]:
+        await plan_read(lambda: reads.plan.story_preview(graph_id, body.story_id))  # an unknown story is refused
+        try:
+            released = await reads.plan.release_story(graph_id, body.story_id, force=True)
+        except TaskStateError as error:
+            raise await write_refusal(reads, graph_id, body.story_id, error) from None
+        return views.release_view(graph_id, body.story_id, released), released.repeat
+
+    return await written("story-force-release", graph_id, user, {"story_id": body.story_id}, release)
 
 
 async def _claim_refusal(

@@ -14,11 +14,6 @@ const RETURN_TOAST: Record<string, string> = {
 
 export const NOTION_WORDS = {
   addPages: "Add pages in Notion",
-  forget: "Forget my Notion account",
-  forgetTitle: "Forget your Notion account?",
-  forgetBody:
-    "Your Notion account is removed from Graphico. Every project that uses this account stops reading and writing Notion until someone reconnects.",
-  forgotten: "Notion account removed. Projects that used it need reconnecting.",
   tryAgain: "Try again",
   unavailable: "Notion is not available on this server.",
   loadFailed: "Your Notion connection could not be read.",
@@ -44,8 +39,6 @@ export interface NotionSetupView {
   retry: boolean;
   /** The project is bound but stopped: the notice above Reconnect. */
   stoppedNotice: boolean;
-  /** "Forget my Notion account": the caller has a connection of their own. */
-  forget: boolean;
   /** The button only binds the caller's active connection to the project (no trip to Notion). */
   bindsOnly: boolean;
 }
@@ -56,7 +49,6 @@ const NOTHING = {
   retry: false,
   stoppedNotice: false,
   addPages: false,
-  forget: false,
   bindsOnly: false,
 } as const;
 
@@ -85,7 +77,6 @@ export function notionSetupViewOf(
     retry: mine === "failed",
     stoppedNotice: bound && !working,
     addPages: working && canDisconnect && read?.connected === true,
-    forget: read?.connected === true,
     bindsOnly: !working && read?.status === "active",
   };
 }

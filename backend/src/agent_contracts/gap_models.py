@@ -20,7 +20,7 @@ from agent_contracts.models import DEFAULT_LIMIT, Holder, Limit, ProjectArgument
 from agent_contracts.spec_models import MAX_ID_CHARS, MAX_TRACE_SPEC_IDS
 
 GapStatusFilter = Literal["open", "answered", "applying", "resolved"]
-# what people see (browse_gaps, open_gap): staged = answered or applying ("Resolve gaps" applies the staged answers)
+# what people see (browse_gaps, open_gap): staged = answered (waits to be applied) or applying (its update build runs)
 GapStage = Literal["open", "staged", "resolved"]
 GAP_STAGES: Final[dict[GapStage, tuple[str, ...]]] = {
     "open": ("open",),
@@ -88,8 +88,8 @@ class BrowseGapsQuery(BaseModel):
     status: Annotated[list[GapStage], Field(min_length=1, max_length=3)] | None = Field(
         default=None,
         description=(
-            "Only gaps in these states: open (waits for an answer), staged (answered, waits for Resolve gaps on the "
-            "web) or resolved; leave out for open and staged."
+            "Only gaps in these states: open (waits for an answer), staged (answered, waits to be applied, or being "
+            "applied) or resolved; leave out for open and staged."
         ),
     )
     kind: Annotated[list[GapKindFilter], Field(min_length=1, max_length=6)] | None = Field(
@@ -309,15 +309,18 @@ class AnswerGapBody(BaseModel):
 
 
 class GapAnswerRecord(BaseModel):
-    """What ``POST /agent/gap-answer`` recorded: the clarification and where its text goes. The answer is staged until
-    someone presses "Resolve gaps" on the web (``apply_at`` null), or applied at once (``immediate``, with
-    ``apply_at``) for a development gap that blocks its story."""
+    """What ``POST /agent/gap-answer`` recorded: the clarification and where its text goes. A development gap that
+    blocks its story is applied at once (``immediate``, with ``apply_at``); any other answer is applied right after it
+    is recorded, with every other staged answer of the project, in one update build (``applied``). ``applied`` is
+    false when nothing waited any more (someone applied it first) or the build could not be requested: the answer
+    stays staged and goes with the next answer that is applied."""
 
     gap_id: str
     clr_id: str
     placement: Literal["amend", "document", "none"]
     apply_at: AwareDatetime | None = None
     immediate: bool
+    applied: bool = False
 
 
 DialogAction = Literal["accept", "decline", "cancel", "no_dialog"]
@@ -339,3 +342,20 @@ class GapAnswerOutcome(BaseModel):
     apply_at: AwareDatetime | None = None
     note: str
     web_url: str | None = None
+
+
+class StartGapRunArgs(ProjectArguments):
+    """``start_gap_run`` takes the project and nothing else."""
+
+
+class GapRunStarted(BaseModel):
+    """What ``POST /agent/gap-run`` answers: the project's gap run after the request. ``status`` is ``queued`` while
+    the full run waits behind another run, ``running`` while a run runs; ``mode`` is the running or latest run's mode
+    (``full`` for the one asked for once it starts), ``queued`` counts the runs waiting. Ids and counts only."""
+
+    project_id: str
+    status: Literal["idle", "queued", "running", "completed", "degraded", "failed"]
+    run_id: str | None = None
+    mode: str | None = None
+    build_id: str | None = None
+    queued: int = 0

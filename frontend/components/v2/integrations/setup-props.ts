@@ -11,6 +11,10 @@ export interface SetupProps {
   /** Binds the caller's own connection to the project (Atlassian, GitHub). */
   onConnect: () => Promise<boolean>;
   onDisconnect: () => Promise<boolean>;
+  /** The caller has a stored connection of their own for this app (never Slack): the dialog offers to forget it. */
+  ownConnection: boolean;
+  /** Deletes the caller's own connection of the app and revokes it at the app (`DELETE /me/connections/{app}`). */
+  onForget: () => Promise<boolean>;
   /** The page reads the integrations again (the Slack dialog asks while it waits for the channel). */
   onRefresh: () => void;
   /** A failed call: the page says it in a toast, or goes home when the project is gone. */

@@ -3,14 +3,8 @@
 // reasons and its cutoffs). The folder is read once, when it is added (D7).
 import { useId } from "react";
 import { Button, CopyRow, Field, Notice, StepList, TextInput } from "@graphico/ui";
-import {
-  driveReasonMessage,
-  emailLabel,
-  GUIDE_STEPS,
-  NOTHING_TO_IMPORT,
-  SAVE_TOO_LONG,
-} from "@/components/mission-control/sources/drive-logic";
-import { useDriveFlow, type DrivePhase } from "@/components/mission-control/sources/use-drive-flow";
+import { driveReasonMessage, emailLabel, GUIDE_STEPS, NOTHING_TO_IMPORT, SAVE_TOO_LONG } from "@/components/shared/sources/drive-logic";
+import { useDriveFlow, type DrivePhase } from "@/components/shared/sources/use-drive-flow";
 import type { CheckLabels, FormProps } from "../connector-types";
 import { HowTo } from "../HowTo";
 import { useV2Ports } from "../use-v2-data";

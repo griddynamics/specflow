@@ -33,6 +33,8 @@ ErrorCode = Literal[
     "jira_not_configured",
     "linear_unavailable",
     "linear_not_configured",
+    "no_graph_build",
+    "gap_unavailable",
 ]
 
 PROJECT_NOT_FOUND: Final = "project_not_found"
@@ -63,3 +65,5 @@ JIRA_UNAVAILABLE: Final = "jira_unavailable"
 JIRA_NOT_CONFIGURED: Final = "jira_not_configured"
 LINEAR_UNAVAILABLE: Final = "linear_unavailable"
 LINEAR_NOT_CONFIGURED: Final = "linear_not_configured"
+NO_GRAPH_BUILD: Final = "no_graph_build"
+GAP_UNAVAILABLE: Final = "gap_unavailable"

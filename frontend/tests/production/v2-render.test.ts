@@ -4,9 +4,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createElement, type ReactElement } from "react";
+import "../support/css-stub-first.mjs"; // the components under test pull Graphico styles (.css)
 import { renderToStaticMarkup } from "react-dom/server";
 import { AtlassianSetup } from "@/components/v2/integrations/AtlassianSetup";
 import { GitHubSetup } from "@/components/v2/integrations/GitHubSetup";
+import { LinearSetup } from "@/components/v2/integrations/LinearSetup";
 import { IntegrationCards } from "@/components/v2/integrations/IntegrationCards";
 import { SlackSetup } from "@/components/v2/integrations/SlackSetup";
 import type { SetupProps } from "@/components/v2/integrations/setup-props";
@@ -224,6 +226,8 @@ const setup = (integration: Integration, over: Partial<SetupProps> = {}): SetupP
   returnTo: "/projects/0b6f-7/integrations",
   onConnect: () => Promise.resolve(true),
   onDisconnect: () => Promise.resolve(true),
+  ownConnection: false,
+  onForget: () => Promise.resolve(true),
   onRefresh: noop,
   onError: noop,
   onClose: noop,
@@ -250,6 +254,17 @@ test("set-up: Disconnect only when the caller may; Done always", () => {
   assert.doesNotMatch(no, />Disconnect</);
   assert.match(no, />Done<\/button>/);
   assert.match(no, /Uses the account of the member who connected it\./);
+});
+
+test("set-up: Forget my <app> account only when the caller has a stored connection of their own, whoever connected the project", () => {
+  const { html: own } = shown(createElement(LinearSetup, setup(base("linear"), { ownConnection: true })));
+  assert.match(own, /type="button" class="gx-btn gx-btn--ghost gx-btn--sm">Forget my Linear account<\/button>/);
+  assert.doesNotMatch(own, /Forget your Linear account\?/, "it asks only once pressed");
+  assert.doesNotMatch(shown(createElement(LinearSetup, setup(active("linear")))).html, /Forget my/);
+  assert.match(
+    shown(createElement(AtlassianSetup, setup(active("atlassian"), { ownConnection: true }))).html,
+    />Forget my Atlassian account</,
+  );
 });
 
 test("GitHub set-up: connect first; a working binding shows its repositories (loading until read)", () => {

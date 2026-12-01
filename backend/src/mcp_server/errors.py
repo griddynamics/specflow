@@ -40,7 +40,14 @@ from agent_contracts import (
     ErrorCode,
     ErrorDetails,
 )
-from agent_contracts.errors import JIRA_NOT_CONFIGURED, JIRA_UNAVAILABLE, LINEAR_NOT_CONFIGURED, LINEAR_UNAVAILABLE
+from agent_contracts.errors import (
+    GAP_UNAVAILABLE,
+    JIRA_NOT_CONFIGURED,
+    JIRA_UNAVAILABLE,
+    LINEAR_NOT_CONFIGURED,
+    LINEAR_UNAVAILABLE,
+    NO_GRAPH_BUILD,
+)
 from mcp_server.api_client import API_PROTOCOL_ERROR, ApiResult
 
 MESSAGES: Final[Mapping[ErrorCode, str]] = {
@@ -81,6 +88,8 @@ MESSAGES: Final[Mapping[ErrorCode, str]] = {
         "This project does not sync to Linear. A member sets the Linear target on the project canvas, "
         "in the Linear plan node."
     ),
+    NO_GRAPH_BUILD: "The project has no finished specification graph yet. Try again when its build has finished.",
+    GAP_UNAVAILABLE: "Gap runs are not set up on this Specflow server. Ask an administrator to enable them.",
 }
 
 

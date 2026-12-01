@@ -264,8 +264,9 @@ and 7 hold as written.
 **Recovery.** `stale_claims(project_id, *, older_than)` lists `in_progress` tasks claimed longer ago than
 the host's timeout. The host completes each one whose integrated commit exists (with the claim token,
 or after a forced release and a new claim) and releases the rest with `force=True`. Forced releases are
-a host operation, not an agent tool. The tasks of a forgotten story claim show there too; a person
-frees the story with `release_story(force=True)` from the web app's claims board.
+a host operation. The tasks of a forgotten story claim show there too; a member frees the story through the
+MCP tool `force_release_story` (`release_story(force=True)`, [../../mcp-server/tools.md](../../mcp-server/tools.md)
+"force_release_story"), which an agent calls only when the user asks; removing a member frees their claims too.
 
 ## Plan checks
 

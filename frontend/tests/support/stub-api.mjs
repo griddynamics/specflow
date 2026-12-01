@@ -1375,11 +1375,6 @@ export async function startStubApi({ port, verify, parseMs = 1500, summarizeMs =
   async function notionRoute({ req, res, action }) {
     const m = req.method;
     if (!action && m === "GET") return json(res, 200, notion.connection());
-    if (!action && m === "DELETE") {
-      notion.disconnect();
-      res.writeHead(204);
-      return res.end();
-    }
     if (action === "authorize" && m === "POST") return json(res, 200, notion.authorize(await readJson(req)));
     if (action === "callback" && m === "POST") return json(res, 200, notion.callback(await readJson(req)));
     await drainBody(req);
@@ -1403,11 +1398,6 @@ export async function startStubApi({ port, verify, parseMs = 1500, summarizeMs =
   async function atlassianRoute({ req, res, action }) {
     const m = req.method;
     if (!action && m === "GET") return json(res, 200, jira.connection());
-    if (!action && m === "DELETE") {
-      jira.disconnect();
-      res.writeHead(204);
-      return res.end();
-    }
     if (action === "authorize" && m === "POST") return json(res, 200, jira.authorize(await readJson(req)));
     if (action === "callback" && m === "POST") return json(res, 200, jira.callback(await readJson(req)));
     await drainBody(req);
@@ -1418,10 +1408,6 @@ export async function startStubApi({ port, verify, parseMs = 1500, summarizeMs =
   async function dropboxRoute({ req, res, action }) {
     const m = req.method;
     if (!action && m === "GET") return json(res, 200, dropbox.connection());
-    if (!action && m === "DELETE") {
-      dropbox.disconnect();
-      return noContent(res);
-    }
     if (action === "authorize" && m === "POST") return json(res, 200, dropbox.authorize(await readJson(req)));
     if (action === "callback" && m === "POST") return json(res, 200, dropbox.callback(await readJson(req)));
     await drainBody(req);
@@ -1432,13 +1418,44 @@ export async function startStubApi({ port, verify, parseMs = 1500, summarizeMs =
   async function boxRoute({ req, res, action }) {
     const m = req.method;
     if (!action && m === "GET") return json(res, 200, box.connection());
-    if (!action && m === "DELETE") {
-      box.disconnect();
-      return noContent(res);
-    }
     if (action === "authorize" && m === "POST") return json(res, 200, box.authorize(await readJson(req)));
     if (action === "callback" && m === "POST") return json(res, 200, box.callback(await readJson(req)));
     await drainBody(req);
+    return err(res, 404, "not_found");
+  }
+
+  /**
+   * The caller's own OAuth connections (integrations-api.md "Your own connections"), in the API's order: each app's stored status, or null
+   * for none (an app that is off has none), and its removal (the app's own 503 when it is off).
+   */
+  const ownConnections = {
+    atlassian: { status: () => (jira.state.available ? jira.connection().status : null), forget: () => jira.disconnect() },
+    github: { status: () => github.connection().status, forget: () => github.disconnect() },
+    linear: {
+      status: () => (linear.connection().status === "none" ? null : linear.connection().status),
+      forget: () => linear.disconnect(),
+    },
+    box: { status: () => box.connection().status, forget: () => box.disconnect() },
+    dropbox: { status: () => dropbox.connection().status, forget: () => dropbox.disconnect() },
+    notion: { status: () => notion.connection().status, forget: () => notion.disconnect() },
+  };
+
+  /** `GET /me/connections`, `DELETE /me/connections/{app}` (204 also when nothing is stored; another app is 422). */
+  async function myConnectionsRoute({ req, res, app, rest }) {
+    const m = req.method;
+    await drainBody(req);
+    if (!app && m === "GET") {
+      const connections = Object.entries(ownConnections)
+        .map(([name, own]) => ({ app: name, status: own.status() }))
+        .filter((c) => c.status !== null)
+        .map((c) => ({ app: c.app, health: c.status === "active" ? "active" : "reconnect_required" }));
+      return json(res, 200, { connections });
+    }
+    if (app && !rest && m === "DELETE") {
+      if (!Object.hasOwn(ownConnections, app)) return err(res, 422, "validation_failed");
+      ownConnections[app].forget();
+      return noContent(res);
+    }
     return err(res, 404, "not_found");
   }
 
@@ -1477,10 +1494,6 @@ export async function startStubApi({ port, verify, parseMs = 1500, summarizeMs =
   async function githubRoute({ req, res, action }) {
     const m = req.method;
     if (!action && m === "GET") return json(res, 200, github.connection());
-    if (!action && m === "DELETE") {
-      github.disconnect();
-      return noContent(res);
-    }
     if (action === "repositories" && m === "GET") return json(res, 200, github.available());
     if (action === "authorize" && m === "POST") return json(res, 200, github.authorize(await readJson(req)));
     if (action === "install" && m === "POST") return json(res, 200, github.install(await readJson(req)));
@@ -1494,10 +1507,6 @@ export async function startStubApi({ port, verify, parseMs = 1500, summarizeMs =
   async function linearRoute({ req, res, action }) {
     const m = req.method;
     if (!action && m === "GET") return json(res, 200, linear.connection());
-    if (!action && m === "DELETE") {
-      linear.disconnect();
-      return noContent(res);
-    }
     if (action === "authorize" && m === "POST") return json(res, 200, linear.authorize(await readJson(req)));
     if (action === "callback" && m === "POST") return json(res, 200, linear.callback(await readJson(req)));
     await drainBody(req);
@@ -1575,7 +1584,7 @@ export async function startStubApi({ port, verify, parseMs = 1500, summarizeMs =
       if (drive.identityReason) return err(res, REASON_HTTP[drive.identityReason], drive.identityReason);
       return json(res, 200, { email: drive.email });
     }
-    if (a === "me") return json(res, 200, { id: "u1", actor_id: "human:dev", email: "dev@example.test", display_name: "dev" });
+    if (a === "me" && !pid) return json(res, 200, { id: "u1", actor_id: "human:dev", email: "dev@example.test", display_name: "dev" });
 
     return route({ req, res, url, a, pid, b, did, action, entry });
   });
@@ -1598,6 +1607,7 @@ export async function startStubApi({ port, verify, parseMs = 1500, summarizeMs =
       }
       return json(res, 200, people.suggest(await readJson(req)));
     }
+    if (a === "me" && pid === "connections") return myConnectionsRoute({ req, res, app: b, rest: did });
     if (a === "integrations" && pid === "atlassian") return atlassianRoute({ req, res, action: b });
     if (a === "integrations" && pid === "github") return githubRoute({ req, res, action: b });
     if (a === "integrations" && pid === "linear") return linearRoute({ req, res, action: b });

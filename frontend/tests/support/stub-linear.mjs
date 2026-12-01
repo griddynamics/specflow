@@ -1,4 +1,4 @@
-// Stub of the caller's Linear connection of plans/LINEAR (stream S1: GET/DELETE /integrations/linear, POST .../authorize and .../callback), in
+// Stub of the caller's Linear connection of plans/LINEAR (stream S1: GET /integrations/linear, POST .../authorize and .../callback), in
 // memory. A test double next to stub-api.mjs, close enough to drive the http adapter, the BFF and the Integrations page; the real API lives in
 // backend/src/api. It never calls Linear. `state.available` false = Linear is not configured (503 `linear_unavailable`). The authorize URL
 // carries a `state` with `return_to` like the API's (`nonce.payload.signature`); `callback` accepts such a state unless `state.callbackError`

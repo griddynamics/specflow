@@ -123,7 +123,9 @@ They carry the user id and codes only: never a token, a code, `state`, a workspa
 ## Routes
 
 `GET /integrations/notion` (the caller's connection: `enabled`, `connected`, `status`, `workspace_name`, `connected_at`,
-`last_used_at`), `POST /integrations/notion/authorize`, `POST /integrations/notion/callback`, `DELETE /integrations/notion`.
+`last_used_at`), `POST /integrations/notion/authorize`, `POST /integrations/notion/callback`. The caller removes their own
+connection (the row is deleted and the grant revoked at Notion) with the shared `DELETE /me/connections/notion`
+([integrations-api.md](../mission-control/integrations-api.md#your-own-connections)).
 The project binding is `PUT` and `DELETE /projects/{pid}/integrations/notion` ([integrations-api.md](../mission-control/integrations-api.md)):
 the workspace of the project is the caller's `workspace_id`, one workspace per project.
 

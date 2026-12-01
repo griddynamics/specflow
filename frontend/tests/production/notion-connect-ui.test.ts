@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createElement, type ReactElement } from "react";
+import "../support/css-stub-first.mjs"; // the components under test pull Graphico styles (.css)
 import { renderToStaticMarkup } from "react-dom/server";
 import { NotionSetup } from "@/components/v2/integrations/NotionSetup";
 import { integrationFailure, isLinked, notionToast, returnToast } from "@/components/v2/integrations/integration-logic";
@@ -47,16 +48,14 @@ test("nobody connected and the caller has no connection: Connect Notion, with th
     retry: false,
     stoppedNotice: false,
     addPages: false,
-    forget: false,
     bindsOnly: false,
   });
 });
 
-test("the caller is connected but the project is not bound: the button only binds, and Forget is offered", () => {
+test("the caller is connected but the project is not bound: the button only binds", () => {
   const v = notionSetupViewOf(NONE, false, mine({ status: "active", workspace_name: "Sample Workspace" }));
   assert.equal(v.primary, "connect");
   assert.equal(v.bindsOnly, true);
-  assert.equal(v.forget, true);
   assert.equal(v.addPages, false);
 });
 
@@ -64,7 +63,6 @@ test("an expired connection of the caller is Reconnect and goes to Notion, not a
   const v = notionSetupViewOf(NONE, false, mine({ status: "expired" }));
   assert.equal(v.primary, "reconnect");
   assert.equal(v.bindsOnly, false);
-  assert.equal(v.forget, true);
 });
 
 test("a stopped binding is Reconnect; when the caller's own connection works the button binds it again", () => {
@@ -84,7 +82,6 @@ test("a working binding has no primary button and no how-to; Add pages only for 
     retry: false,
     stoppedNotice: false,
     addPages: true,
-    forget: true,
     bindsOnly: false,
   });
   assert.equal(notionSetupViewOf(WORKING, false, active).addPages, false);
@@ -97,7 +94,6 @@ test("a working binding with the caller's own expired connection: Reconnect for 
   assert.equal(v.bindsOnly, false);
   assert.equal(v.howTo, false);
   assert.equal(v.addPages, true);
-  assert.equal(v.forget, true);
 });
 
 test("Notion off on the server is a note and no button; before the read it is loading with the button waiting", () => {
@@ -119,9 +115,7 @@ test("a failed read of the caller's connection is not a stuck loading: Retry is 
   assert.equal(notionSetupViewOf(NONE, false, mine(null)).retry, false);
 });
 
-test("Forget always asks first, and the words say every project that uses the account stops", () => {
-  assert.match(NOTION_WORDS.forgetBody, /Every project that uses this account stops reading and writing Notion until someone reconnects\./);
-  assert.match(NOTION_WORDS.forgotten, /Projects that used it need reconnecting/);
+test("the reconnect word of a stopped Notion", () => {
   assert.equal(NOTION_WORDS.reconnectFirst, "Notion access ended. Reconnect Notion first.");
 });
 
@@ -181,6 +175,8 @@ const props = (integration: Integration, over: Partial<SetupProps> = {}): SetupP
   returnTo: "/projects/p1/integrations?setup=notion",
   onConnect: () => Promise.resolve(true),
   onDisconnect: () => Promise.resolve(true),
+  ownConnection: false,
+  onForget: () => Promise.resolve(true),
   onRefresh: noop,
   onError: noop,
   onClose: noop,

@@ -1,5 +1,5 @@
-// The words of the V2 shell, the Members dialog and the Integrations page. Texts the Settings screen already has (members, GitHub and Atlassian
-// toasts) stay in `lib/copy.ts` and `components/settings/settings-copy.ts`; this file adds the rest, once.
+// The words of the V2 shell, the Members dialog and the Integrations page. Texts inherited from the V1 Settings copy (members, GitHub and Atlassian
+// toasts) stay in `lib/copy.ts` and `components/shared/settings/settings-copy.ts`; this file adds the rest, once.
 export const V2_COPY = {
   brandName: "Graphico",
   navLabel: "App",
@@ -72,6 +72,12 @@ export const V2_COPY = {
   disconnect: "Disconnect",
   keep: "Keep",
   disconnectBody: "What uses it on the canvas stops.",
+  forgetAccount: "Forget my {app} account",
+  forgetTitle: "Forget your {app} account?",
+  forget: "Forget",
+  forgetBody:
+    "Graphico deletes your stored {app} sign-in and revokes it at {app}. Projects that act through this account stop working with {app} until someone connects again.",
+  forgottenToast: "{app} account forgotten",
   stoppedBody: "The account that connected it has no access now. Another member connects it again.",
   actsAs: "Uses the account of the member who connected it. If its access ends, what uses it stops.",
   loadFailed: "The integrations could not be loaded.",

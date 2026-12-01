@@ -28,6 +28,12 @@ export interface Integration {
   health: IntegrationHealth;
 }
 
+/** The caller's own stored connection of a per-user OAuth app (`GET /me/connections`); every app but Slack has one. */
+export interface MyConnection {
+  app: BindableApp;
+  health: Exclude<IntegrationHealth, "none">;
+}
+
 export interface IntegrationsPort {
   /** Always the five apps, in order. */
   list(projectId: string): Promise<Integration[]>;
@@ -35,6 +41,10 @@ export interface IntegrationsPort {
   connect(projectId: string, app: BindableApp): Promise<Integration>;
   /** The member who connected it or the owner. */
   disconnect(projectId: string, app: IntegrationApp): Promise<void>;
+  /** The apps where the caller has a stored connection of their own (an app the server does not run is left out). */
+  mine(): Promise<MyConnection[]>;
+  /** Deletes the caller's own connection of `app` and revokes it at the app; none stored is no error. */
+  forget(app: BindableApp): Promise<void>;
 }
 
 /**

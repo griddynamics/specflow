@@ -1,6 +1,6 @@
-// docs/notion/oauth.md "Routes": the production `NotionConnectionPort` over `/integrations/notion`. Every body is shape-checked: any other shape
-// is `invalid_response`. Failures are `DataError`s whose `detail.apiCode` is the API code.
-import { authorizeNotion, disconnectNotion, getNotionConnection } from "@/lib/api";
+// docs/notion/oauth.md "Routes": the production `NotionConnectionPort` over `/integrations/notion` (removing it is `IntegrationsPort.forget`).
+// Every body is shape-checked: any other shape is `invalid_response`. Failures are `DataError`s whose `detail.apiCode` is the API code.
+import { authorizeNotion, getNotionConnection } from "@/lib/api";
 import type { NotionConnection, NotionConnectionPort } from "@/lib/domain/notion-connection";
 import { checked, expectShape, guard, isRecord, isString } from "./errors";
 
@@ -45,9 +45,6 @@ export function createHttpNotionConnection(): NotionConnectionPort {
     authorize: async (returnTo) => {
       const body = await guard(() => authorizeNotion(returnTo));
       return checked(() => toNotionAuthorize(body));
-    },
-    disconnect: async () => {
-      await guard(() => disconnectNotion());
     },
   };
 }
