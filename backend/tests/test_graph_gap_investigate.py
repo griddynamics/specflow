@@ -378,19 +378,19 @@ def test_the_tracing_reader_stays_the_offline_reader() -> None:
     assert isinstance(MiniGraph().reader(), TracingReader)
 
 
-async def test_a_report_may_name_up_to_two_more_gaps_of_the_place() -> None:
+async def test_a_report_may_name_up_to_four_more_gaps_of_the_place() -> None:
     gap = {**REPORT, "verdict": "gap", "question": "Which limit applies?"}
-    others = [{**gap, "question": f"Question {number}?"} for number in range(3)]
+    others = [{**gap, "question": f"Question {number}?"} for number in range(5)]
     answers = [
         {"action": "report", "report": gap, "more": [*others, {**REPORT}]},
         {"action": "report", "report": REPORT, "more": others},
     ]
-    for answer, expected in zip(answers, (2, 0), strict=True):
+    for answer, expected in zip(answers, (4, 0), strict=True):
         gateway = RecordedGapGateway(recordings={}).handle(INVESTIGATE_PROMPT, lambda _request, given=answer: given)
         result = await LoopInvestigator(gateway).investigate(
             pack_of(), NO_READS, SiteBudget(rounds=2, reads_per_round=1, context_tokens=100)
         )
-        assert len(result.more) == expected  # at most two; none beside a report that is no gap
+        assert len(result.more) == expected  # at most four; none beside a report that is no gap
 
 
 def test_a_pack_block_label_stands_for_its_id_in_a_read() -> None:

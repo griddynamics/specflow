@@ -23,7 +23,7 @@ from typing import Final
 
 from graph.build.models import FragmentRec, PlanArtifact, TargetGraph
 from graph.build.prompts import requirement_labels
-from graph.core.identity import LINE_LEAD, explicit_id_pattern, normalise_id
+from graph.core.identity import LINE_LEAD, declares, explicit_id_pattern, normalise_id
 from graph.core.ontology import Ontology
 
 WHOLE_FRAGMENT_LINES: Final = 3
@@ -76,7 +76,7 @@ def graph_quality(target: TargetGraph, plan: PlanArtifact, ontology: Ontology) -
         lead = LINE_LEAD.sub("", text)
         for found in ids.finditer(lead) if ids is not None else ():
             rule = normalise_id(found[0])
-            if _declares(lead, found.start(), found.end()):
+            if declares(lead, found.start(), found.end()):
                 rules.append(((fragment.fragment_id, line), rule))
             else:
                 mentions.append(rule)
@@ -92,20 +92,6 @@ def graph_quality(target: TargetGraph, plan: PlanArtifact, ontology: Ontology) -
         "rule_mentions_resolved": _share(sum(1 for rule in mentions if rule in declared), len(mentions)),
         "criteria_coverage": _share(sum(1 for line in criteria if line in covered), len(criteria)),
     } | _linked_to_hubs(target, ontology)
-
-
-_SENTENCE_END: Final = re.compile(r"[.;:!?]\**\s+\**$")
-_TEXT_AFTER: Final = re.compile(r"^\**\s*(?:\|\s*)?[*`(]*[A-Za-z]")
-"""Text right after a declaring id: words, or the next cell of its table row (not a comma or "and" list)."""
-
-
-def _declares(text: str, start: int, end: int) -> bool:
-    """Whether the id at ``start:end`` of ``text`` (markup stripped from its start) declares a rule: it starts the line
-    or a sentence, and text follows it."""
-
-    before = text[:start]
-    opens = not before.strip("* ") or _SENTENCE_END.search(before) is not None
-    return opens and _TEXT_AFTER.match(text[end:]) is not None
 
 
 def _lines(content: Iterable[tuple[FragmentRec, int, str]]) -> Iterable[Line]:

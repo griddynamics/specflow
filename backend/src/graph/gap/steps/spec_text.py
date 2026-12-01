@@ -30,6 +30,7 @@ from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
 
+from graph.core.identity import declared_ids
 from graph.core.llm.gateway import estimate_tokens, untrusted
 from graph.gap.steps.relevance import TRACKING, RelevanceOutcome, title_pattern
 from graph.gap.steps.snapshot import GraphSnapshot, Section
@@ -172,9 +173,8 @@ class _Index:
                 by_number.setdefault((section.lineage, found[1]), section)
             for fragment_id in section.fragment_ids:
                 for line in snapshot.fragment_lines(fragment_id):
-                    found = _LOCAL_ID.match(_LINE_LEAD.sub("", line.text))
-                    if found is not None:
-                        by_rule.setdefault(found[1], section)
+                    for rule in declared_ids(line.text):
+                        by_rule.setdefault(rule, section)
         return cls(by_number, by_rule, lineage_of_document)
 
     def cited(self, text: str, lineage: str) -> list[Section]:

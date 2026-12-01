@@ -56,7 +56,7 @@ logger = get_logger(__name__)
 PARTITION_TOKENS: Final = 25_000
 """The most distinct section text of one partition (estimated tokens)."""
 PARTITION_SITES: Final = 5
-"""The most sites of one partition: one answer holds a report (and up to two more) per site, so a larger partition
+"""The most sites of one partition: one answer holds a report (and up to four more) per site, so a larger partition
 outruns a call's timeout (micro-saleor: 12-site calls timed out at 90 s)."""
 _SECTIONS_HEADER: Final = (
     "The sections of this part of the specification, one data block each, with fragment ids and line numbers."

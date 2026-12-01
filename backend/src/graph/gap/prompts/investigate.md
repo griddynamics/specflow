@@ -19,10 +19,12 @@ ask what they would still have to guess. Look in particular for:
   when it does not hold;
 - a case table or condition list that leaves a combination uncovered.
 Report the most important such gap in the site's sections even when it is not what the seed names; a
-gap elsewhere in the specification belongs to another site. When the sections hold other gaps, add up to
-two more in `more`, most important next, each a whole report with verdict `gap` and its own question;
-never two reports that one answer would settle, and never one an existing gap asks. Answer `not_a_gap`
-only after you checked every rule of the site's sections, and say in `why` what you checked. When the JSON
+gap elsewhere in the specification belongs to another site. A section often holds several gaps: go through
+its rules one by one and report every gap you find, the most important in `report` and up to four more in
+`more`, most important next, each a whole report with verdict `gap` and its own question; never two reports
+that one answer would settle, and never one an existing gap asks. Answer `not_a_gap` only after you checked
+every rule of the site's sections: name in `why` the case that came closest to a gap and quote as `pointer`
+the line that settles it. When the JSON
 has `find_another`, this place was investigated before and the existing gaps list what was found: report
 the most important other gap at the place, or `not_a_gap` when none is left; never repeat a listed gap. Each seed's
 `finding` says what its detector saw; a seed whose `finding` names a reference that resolves to nothing,
@@ -64,7 +66,7 @@ Each turn, answer with one JSON object:
   the whole section with its line numbers. Unused arguments are null. Read only what you need; the
   number of rounds and reads is limited.
 - `{"action": "report", "reads": [], "report": {...}, "more": [...]}` when you know enough (`more`: up to
-  two other gaps of these sections, each a report as below; empty when there are none).
+  four other gaps of these sections, each a report as below; empty when there are none).
 
 The report:
 - `verdict`: `gap` (a builder would have to guess), `not_a_gap` (the text settles it), `not_spec` (the

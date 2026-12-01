@@ -55,7 +55,7 @@ CALL_CLASS: Final = "extraction"
 """The gateway call class of an investigation round (the strongest model of the host's configuration)."""
 INVESTIGATOR_FAILED: Final = "investigator_failed"
 REPORT_MISSING: Final = "llm_report_missing"
-MORE_REPORTS: Final = 2
+MORE_REPORTS: Final = 4
 """Other gaps of a place one answer may add (``more``): with the report, a place's ``PLACE_REPORTS``."""
 KIND_ORDER: Final[tuple[GapKind, ...]] = (
     "contradiction",

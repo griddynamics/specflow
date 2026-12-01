@@ -24,7 +24,7 @@ from typing import Final, cast
 
 from graph.core import normalise_id, slug
 from graph.core.errors import GraphError
-from graph.core.identity import LINE_LEAD, LOCAL_FAMILY_MIN, LOCAL_ID, explicit_id_pattern
+from graph.core.identity import LINE_LEAD, LOCAL_FAMILY_MIN, LOCAL_ID, declared_ids, explicit_id_pattern
 from graph.core.ontology.compiled import BUILD_OWNER, USED_BY, USES
 from graph.core.reader import GraphEdge, GraphNode
 from graph.gap.identity import gap_signature, normalise_question, normalise_quote, witness_entry
@@ -904,12 +904,13 @@ class _ReferenceIndex:
             if name
         }
         # Only spec text defines the documents' own ids: ticket keys starting the lines of a sprint list are not rules.
+        # A rule is declared where its id starts a line or a sentence (wrapped paragraphs declare rules mid-line).
         defined = {
-            found[0]
+            found
             for fragment_id in snapshot.fragments
             if (section := snapshot.section_of_fragment.get(fragment_id)) is None or relevance.of(section) != TRACKING
             for line in snapshot.fragment_lines(fragment_id)
-            if (found := _LOCAL_ID.match(_LINE_LEAD.sub("", line.text))) is not None
+            for found in declared_ids(line.text)
         }
         prefixes = Counter(item.split("-", 1)[0] for item in defined)
         local = frozenset(prefix for prefix, count in prefixes.items() if count >= LOCAL_FAMILY_MIN)

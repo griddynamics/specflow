@@ -17,14 +17,14 @@ PromptName = Literal[
 
 REVISIONS: Final[dict[PromptName, int]] = {
     "relevance": 1,
-    "investigate": 6,
+    "investigate": 7,
     "judge": 1,
     "edits": 1,
     "reconcile": 2,
     "ai_answer": 1,
     "duplicate": 1,
     "refute": 1,
-    "batch": 1,
+    "batch": 2,
 }
 """The revision of each prompt; raise it whenever the prompt's text or its input format changes."""
 

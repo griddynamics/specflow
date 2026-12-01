@@ -994,7 +994,7 @@ model call, how much of the corpus the graph holds and links; each is a share in
 | Metric | Share of |
 |---|---|
 | `evidence_coverage` | Content lines (not blank, a heading, a table rule or a code fence) that some node's evidence covers; evidence that is a whole fragment of more than 3 lines covers none |
-| `rule_lines_with_node` | Lines declaring a rule (an id of the documents' own families or the ontology's at the start of the line or of a sentence, followed by text or the next table cell) that node evidence covers |
+| `rule_lines_with_node` | Lines declaring a rule (an id of the documents' own families or the ontology's at the start of the line, a sentence or a table cell, followed by text, the next cell or the line's end: `identity.declares`) that node evidence covers |
 | `rule_mentions_resolved` | Other ids of those families the text names whose rule some line declares (the rest are dangling references) |
 | `criteria_coverage` | Content lines of sections headed acceptance criteria, acceptance tests or test cases that node evidence covers |
 | `requirements_linked_to:<label>` | Requirements (the owned spine sources) with a direct edge to a node of that hub label, one metric per hub label |

@@ -115,6 +115,37 @@ def local_id_families(lines: Iterable[str], known: Collection[str] = ()) -> tupl
     return tuple(sorted(family for family, members in ids.items() if len(members) >= LOCAL_FAMILY_MIN))
 
 
+_SUB_NUMBER: Final = re.compile(r"(?:\.\d+)*")
+_SENTENCE_END: Final = re.compile(r"(?:[.;:!?]\**\s+|\|\s*)\**$")
+"""Before a declaring id inside a line: the end of a sentence, or the start of a table cell."""
+_TEXT_AFTER: Final = re.compile(r"^\**(?:\s*(?:\|\s*)?[*`(]*[A-Za-z]|\s*$)")
+"""Text right after a declaring id: words, the next cell of its table row, or the end of the line (its text wraps
+to the next one); never a comma or "and" list."""
+
+
+def declares(text: str, start: int, end: int) -> bool:
+    """Whether the id at ``start:end`` of ``text`` (list, table and heading markup stripped from its start, as
+    ``LINE_LEAD`` strips it) declares a rule: it starts the line, a sentence (``... checkout. CHK-041 Rules``) or a
+    table cell, and text, the next table cell or the end of the line follows it."""
+
+    before = text[:start]
+    opens = not before.strip("* ") or _SENTENCE_END.search(before) is not None
+    return opens and _TEXT_AFTER.match(text[end:]) is not None
+
+
+def declared_ids(text: str) -> list[str]:
+    """The ids of the documents' own form (``LOCAL_ID``) that a line declares (``declares``), in order."""
+
+    lead = LINE_LEAD.sub("", text)
+    found_ids: list[str] = []
+    for found in LOCAL_ID.finditer(lead):
+        # A numbered sub-rule (``FR-1.4``) declares its rule id like the rule itself.
+        end = found.end() + len(_SUB_NUMBER.match(lead, found.end())[0])
+        if declares(lead, found.start(), end):
+            found_ids.append(found[0])
+    return found_ids
+
+
 def normalise_surface(text: str) -> str:
     """Normalise a name or line: NFKC, case-folded, single spaces, no punctuation at either end."""
 

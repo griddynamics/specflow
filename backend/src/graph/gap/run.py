@@ -134,7 +134,7 @@ ROUTED: Final = "routed"
 RECORDING: Final = "recording"
 """A site's artifact state before its first write: a resumed run writes the same again (``RecordRun.replay``)."""
 RECORDED: Final = "recorded"
-PLACE_REPORTS: Final = 3
+PLACE_REPORTS: Final = 5
 """With ``GapSettings.places``: at most this many investigations of one place, each after a new gap."""
 CONTINUATION_MARK: Final = "-"
 """A place's next investigation is its site id, this mark and its number (``SITE::ABC123-1``)."""

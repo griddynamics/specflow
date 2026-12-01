@@ -12,7 +12,7 @@ Task `investigate`. The JSON lists the sites, each with a `site` key, its seeds 
 the lines they quote), its anchors (the spec nodes of the site) and the existing gaps on them. A site's own
 sections are those holding its seeds' lines and anchors' evidence. Answer with one report per site, in the
 order given: `{"reports": [{"site": "<key>", "report": {...}, "more": [...]}]}`. Every site gets a report;
-`more` holds up to two other gaps of the same site, each a whole report with verdict `gap`, never one that a
+`more` holds up to four other gaps of the same site, each a whole report with verdict `gap`, never one that a
 report of another site already raises. Quote only lines of the sections shown, and name only ids shown in the
 JSON or the sections.
 
@@ -35,8 +35,9 @@ ask what they would still have to guess. Look in particular for:
 Report the most important such gap in the site's sections even when it is not what the seed names; a
 gap elsewhere in the specification belongs to another site. When the sections hold other gaps, add up to
 two more in `more`, most important next, each a whole report with verdict `gap` and its own question;
-never two reports that one answer would settle, and never one an existing gap asks. Answer `not_a_gap`
-only after you checked every rule of the site's sections, and say in `why` what you checked. Each seed's
+never two reports that one answer would settle, and never one an existing gap asks. A section often holds several gaps: go through its rules one by one and report every gap you find. Answer
+`not_a_gap` only after you checked every rule of the site's sections: name in `why` the case that came
+closest to a gap and quote as `pointer` the line that settles it. Each seed's
 `finding` says what its detector saw; a seed whose `finding` names a reference that resolves to nothing,
 an open question or a placeholder is dismissed only with the line that settles it as `pointer`.
 

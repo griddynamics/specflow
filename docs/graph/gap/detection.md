@@ -132,7 +132,7 @@ measured on the test corpus.
 | MS-CONTRACT | `missing` | strong | `integration_without_interface`: two internal modules (of `types`, not matching `exclude`) joined by one of `relations` (`INTEGRATES_WITH`, or a requirement of `members` owned by one, along spine paths without those relations, that `RELATES_TO` the other) with no node of `interfaces` that `provided_by` one and `consumed_by` the other | Graph fact and the naming line | 1 |
 | MS-CRITERIA | `missing` | weak | `empty_attribute`: a node of `types` whose `attribute` (`acceptance_criteria`) is empty | Graph fact | 1 |
 | MS-COVERAGE | `missing` | strong | `checklist`: a topic of `topics` (security, performance, availability, observability, data protection, accessibility; cues from `checklist`) with no node of `types` outside `tracking` sections whose name or text contains one of its cues; one info note per missing topic, about the project (`note: true`: no site) | Absence over the declared checklist | 1 |
-| MS-REF | `missing` | strong | `dangling_reference`: a fragment line citing an explicit spec id, a numbered section, a document name, or an id of the documents' own family (a prefix with at least two ids starting lines of non-tracking sections, such as `ACC-021`) that resolves to no node, heading, document or defining line of the project | The line | 1 |
+| MS-REF | `missing` | strong | `dangling_reference`: a fragment line citing an explicit spec id, a numbered section, a document name, or an id of the documents' own family (a prefix with at least two ids starting lines of non-tracking sections, such as `ACC-021`) that resolves to no node, heading, document or defining line of the project (an id defines its rule where it starts a line, a sentence or a table cell and text, the next cell or the line's end follows it: wrapped paragraphs declare rules mid-line; small-saleor: 49 false MS-REF seeds per run when only line starts counted) | The line | 1 |
 | MS-CONSUMER | `missing` | weak | `missing_relation`: a node of `types` with no outgoing `relation` (`CONSUMED_BY`) and no integration requirement `RELATES_TO` it | Graph fact | 2 |
 | MS-ERROR | `missing` | weak | `checklist_topic`: a node of `types` with no related node matching the cues of `topic` (`failure`) | Absence | 2 |
 | MS-LIFECYCLE | `missing` | weak | `checklist_topic`: a node of `types` with no related node matching the cues of `topic` (`lifecycle`) | Absence | 2 |
@@ -317,9 +317,9 @@ A host reviews section by section unless `GAP_PLACES=false` (`GapSettings.places
 seed with no section keeps its `ABOUT` candidates as keys) instead of by shared nodes and owners, with at most 40
 seeds per site. The seeds are hints: the investigator reviews the section as a builder would, with the whole
 specification in view ([investigation.md](investigation.md) "Specification text"). The answer names the place's
-most important gap and up to two more (`more`, each a whole report with verdict `gap`); each other gap becomes the
+most important gap and up to four more (`more`, each a whole report with verdict `gap`); each other gap becomes the
 place's next investigation, taken from that answer without a model call and checked and recorded like any report
-(duplicates and the check drop a repeat); at most 3 investigations per place (`PLACE_REPORTS`). Before, each next
+(duplicates and the check drop a repeat); at most 5 investigations per place (`PLACE_REPORTS`; the prompt asks for every gap of the section: on micro-saleor, the gaps a run missed were mostly at a site that reported another gap on the same lines or none of them). Before, each next
 investigation was a model call with the whole pack again: on small-saleor those took 57% of investigation tokens
 for one more gap each. Only a site that lists phrases (AM-TERM) is still investigated again after a new gap, with
 that gap among the existing gaps and `find_another` in the pack. The next investigation's site id is the place's
