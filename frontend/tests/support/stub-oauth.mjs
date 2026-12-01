@@ -57,7 +57,7 @@ export function oauthRoutes({ app, authorizeUrl, params, state, connect, connect
 }
 
 /**
- * The caller's own connection of an app (`GET`, `DELETE /integrations/<app>`, authorize, callback) and its test seam (`POST /seed-<app>`): `reset`, `enabled`,
+ * The caller's own connection of an app (`GET /integrations/<app>`, authorize, callback, the removal of `DELETE /me/connections/<app>`) and its test seam (`POST /seed-<app>`): `reset`, `enabled`,
  * `connection` (null or {status, name?, <workspaceKey>?}), `callbackError`. `workspaceKey` is the app's workspace field (`enterprise_name`, `team_name`).
  * @param {{app: string, authorizeUrl: string, params: Record<string, string>, workspaceKey: string, workspaceName: string}} spec
  */

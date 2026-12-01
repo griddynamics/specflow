@@ -21,6 +21,7 @@ TOOLS_DOC = BACKEND.parent / "docs" / "mcp-server" / "tools.md"
 ANNOTATIONS = {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}
 WRITE_ANNOTATIONS = {**ANNOTATIONS, "readOnlyHint": False}
 OPEN_WORLD_WRITE_ANNOTATIONS = {**WRITE_ANNOTATIONS, "openWorldHint": True}  # D27: it writes to Jira or Linear
+FORCE_ANNOTATIONS = {**WRITE_ANNOTATIONS, "destructiveHint": True}  # it ends another member's claim
 WRITE_TOOLS = {
     "claim_story",
     "release_story",
@@ -28,6 +29,7 @@ WRITE_TOOLS = {
     "report_task",
     "complete_story",
     "answer_gap",
+    "start_gap_run",
     "sync_to_jira",
     "sync_to_linear",
 }
@@ -94,6 +96,7 @@ def test_fr_mcp_acc_06_the_declarations_name_a_project_id_exactly_when_they_are_
         "preview_story",
         "claim_story",
         "release_story",
+        "force_release_story",
         "get_story_brief",
         "trace",
         "get_node",
@@ -106,6 +109,7 @@ def test_fr_mcp_acc_06_the_declarations_name_a_project_id_exactly_when_they_are_
         "browse_gaps",
         "open_gap",
         "answer_gap",
+        "start_gap_run",
         "add_finding",
         "report_task",
         "complete_story",
@@ -116,7 +120,7 @@ def test_fr_mcp_acc_06_the_declarations_name_a_project_id_exactly_when_they_are_
     ]
     for tool in TOOLS:
         assert ("project_id" in tool.arguments.model_fields) == tool.project_scoped, tool.name
-    assert [t.project_scoped for t in TOOLS] == [False, *([True] * 29)]
+    assert [t.project_scoped for t in TOOLS] == [False, *([True] * 31)]
 
 
 async def test_fr_mcp_acc_06_every_scoped_tool_sends_its_project_id_to_the_api_which_owns_the_membership(valid_env):
@@ -152,6 +156,7 @@ async def test_fr_mcp_acc_06_every_scoped_tool_sends_its_project_id_to_the_api_w
         "preview_story": {"story_id": "STORY::X"},
         "claim_story": {"story_id": "STORY::X"},
         "release_story": {"story_id": "STORY::X", "claim_token": "t"},
+        "force_release_story": {"story_id": "STORY::X"},
         "add_finding": {"kind": "gap", "text": "x", "about": ["FEAT::X"]},
         "report_task": {"task_id": "TASK::X", "claim_token": "t", "progress": "done"},
         "complete_story": {"story_id": "STORY::X", "claim_token": "t", "merge_commit": "a" * 40},
@@ -215,6 +220,7 @@ async def test_fr_mcp_tool_09_tools_list_shows_every_tool_with_four_annotations_
         "claim_story",
         "complete_story",
         "expand_brief",
+        "force_release_story",
         "get_evidence",
         "get_node",
         "get_story_brief",
@@ -236,6 +242,7 @@ async def test_fr_mcp_tool_09_tools_list_shows_every_tool_with_four_annotations_
         "report_task",
         "search_spec",
         "similar",
+        "start_gap_run",
         "sync_to_jira",
         "sync_to_linear",
         "trace",
@@ -245,6 +252,8 @@ async def test_fr_mcp_tool_09_tools_list_shows_every_tool_with_four_annotations_
         wanted = WRITE_ANNOTATIONS if tool.name in WRITE_TOOLS else ANNOTATIONS
         if tool.name in ("sync_to_jira", "sync_to_linear"):
             wanted = OPEN_WORLD_WRITE_ANNOTATIONS
+        if tool.name == "force_release_story":
+            wanted = FORCE_ANNOTATIONS
         assert tool.annotations.model_dump(mode="json", by_alias=True, exclude_none=True) == wanted, tool.name
         assert tool.output_schema is not None, tool.name
     by_name = {t.name: t for t in listed}
@@ -273,6 +282,8 @@ async def test_fr_mcp_tool_09_tools_list_shows_every_tool_with_four_annotations_
         ("preview_story", descriptions.PREVIEW_DESCRIPTION),
         ("claim_story", descriptions.CLAIM_DESCRIPTION),
         ("release_story", descriptions.RELEASE_DESCRIPTION),
+        ("force_release_story", descriptions.FORCE_RELEASE_DESCRIPTION),
+        ("start_gap_run", descriptions.START_GAP_RUN_DESCRIPTION),
         ("add_finding", descriptions.ADD_FINDING_DESCRIPTION),
         ("report_task", descriptions.REPORT_TASK_DESCRIPTION),
         ("complete_story", descriptions.COMPLETE_STORY_DESCRIPTION),
@@ -309,10 +320,12 @@ async def test_fr_mcp_tool_09_the_input_schemas_bound_the_limit_and_leave_the_id
         "preview_story",
         "claim_story",
         "release_story",
+        "force_release_story",
         "add_finding",
         "report_task",
         "complete_story",
         "answer_gap",
+        "start_gap_run",
         "open_gap",
         "sync_to_jira",
         "sync_to_linear",

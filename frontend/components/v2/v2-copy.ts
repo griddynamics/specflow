@@ -72,6 +72,12 @@ export const V2_COPY = {
   disconnect: "Disconnect",
   keep: "Keep",
   disconnectBody: "What uses it on the canvas stops.",
+  forgetAccount: "Forget my {app} account",
+  forgetTitle: "Forget your {app} account?",
+  forget: "Forget",
+  forgetBody:
+    "Graphico deletes your stored {app} sign-in and revokes it at {app}. Projects that act through this account stop working with {app} until someone connects again.",
+  forgottenToast: "{app} account forgotten",
   stoppedBody: "The account that connected it has no access now. Another member connects it again.",
   actsAs: "Uses the account of the member who connected it. If its access ends, what uses it stops.",
   loadFailed: "The integrations could not be loaded.",

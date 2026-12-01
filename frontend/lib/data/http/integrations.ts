@@ -1,7 +1,15 @@
-// docs/mission-control/integrations-api.md: the production `IntegrationsPort` over `/projects/{pid}/integrations`. Every body is
-// shape-checked (like the Jira port): any other shape is `invalid_response`. Failures are `DataError`s whose `detail.apiCode` is the API code.
-import { deleteProjectIntegration, listProjectIntegrations, putProjectIntegration } from "@/lib/api";
-import { INTEGRATION_APPS, type Integration, type IntegrationHealth, type IntegrationsPort } from "@/lib/domain/integrations";
+// docs/mission-control/integrations-api.md: the production `IntegrationsPort` over `/projects/{pid}/integrations` and the caller's own
+// connections (`/me/connections`). Every body is shape-checked (like the Jira port): any other shape is `invalid_response`. Failures are
+// `DataError`s whose `detail.apiCode` is the API code.
+import { deleteMyConnection, deleteProjectIntegration, listMyConnections, listProjectIntegrations, putProjectIntegration } from "@/lib/api";
+import {
+  INTEGRATION_APPS,
+  type BindableApp,
+  type Integration,
+  type IntegrationHealth,
+  type IntegrationsPort,
+  type MyConnection,
+} from "@/lib/domain/integrations";
 import { checked, expectShape, guard, isRecord, isString } from "./errors";
 
 const HEALTH: readonly IntegrationHealth[] = ["active", "reconnect_required", "none"];
@@ -43,6 +51,23 @@ export function toIntegrations(v: unknown): Integration[] {
   return list;
 }
 
+const OWN_APPS: readonly BindableApp[] = INTEGRATION_APPS.filter((a): a is BindableApp => a !== "slack");
+const OWN_HEALTH: readonly MyConnection["health"][] = ["active", "reconnect_required"];
+
+/** `{connections: [{app, health}]}`: an app at most once, never Slack; nothing else of the connection is in the contract. */
+export function toMyConnections(v: unknown): MyConnection[] {
+  expectShape(isRecord(v) && Array.isArray(v.connections));
+  const list = v.connections.map((c: unknown): MyConnection => {
+    expectShape(isRecord(c));
+    const app = OWN_APPS.find((a) => a === c.app);
+    const health = OWN_HEALTH.find((h) => h === c.health);
+    expectShape(app !== undefined && health !== undefined);
+    return { app, health };
+  });
+  expectShape(new Set(list.map((c) => c.app)).size === list.length);
+  return list;
+}
+
 export function createHttpIntegrations(): IntegrationsPort {
   return {
     list: async (projectId) => {
@@ -55,6 +80,13 @@ export function createHttpIntegrations(): IntegrationsPort {
     },
     disconnect: async (projectId, app) => {
       await guard(() => deleteProjectIntegration(projectId, app));
+    },
+    mine: async () => {
+      const body = await guard(() => listMyConnections());
+      return checked(() => toMyConnections(body));
+    },
+    forget: async (app) => {
+      await guard(() => deleteMyConnection(app));
     },
   };
 }

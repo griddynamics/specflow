@@ -94,7 +94,7 @@ test.describe("Local files: accepted types, on the V2 Upload form", { tag: "@pro
       "PDF, Word, PowerPoint, Excel, HTML, Markdown, CSV, Diagram, Diagram SVG or Diagram PNG files (.pdf, .docx, .pptx, .xlsx, .html, .md, .csv, .drawio, .drawio.svg, .drawio.png)",
     );
     await expect(page.getByTestId("toasts")).toHaveAttribute("aria-live", "polite");
-    expect((await stubLog()).slice(before).filter((e) => e.path.includes(`/projects/${pid}/sources`))).toEqual([]);
+    expect((await stubLog()).slice(before).filter((e) => e.method === "POST" && e.path.includes(`/projects/${pid}/sources`))).toEqual([]);
     await expect(nodes(page)).toHaveCount(0); // no batch was made
   });
 

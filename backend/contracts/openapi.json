@@ -3106,9 +3106,31 @@
         "title": "FollowUp",
         "type": "object"
       },
-      "GapAnswerRecord": {
-        "description": "What ``POST /agent/gap-answer`` recorded: the clarification and where its text goes. The answer is staged until\nsomeone presses \"Resolve gaps\" on the web (``apply_at`` null), or applied at once (``immediate``, with\n``apply_at``) for a development gap that blocks its story.",
+      "ForceReleaseStoryBody": {
+        "description": "The JSON body of ``POST /story-force-release``: the story whose claim to free, whoever holds it.",
         "properties": {
+          "story_id": {
+            "description": "The story whose claim to free.",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Story Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "story_id"
+        ],
+        "title": "ForceReleaseStoryBody",
+        "type": "object"
+      },
+      "GapAnswerRecord": {
+        "description": "What ``POST /agent/gap-answer`` recorded: the clarification and where its text goes. A development gap that\nblocks its story is applied at once (``immediate``, with ``apply_at``); any other answer is applied right after it\nis recorded, with every other staged answer of the project, in one update build (``applied``). ``applied`` is\nfalse when nothing waited any more (someone applied it first) or the build could not be requested: the answer\nstays staged and goes with the next answer that is applied.",
+        "properties": {
+          "applied": {
+            "default": false,
+            "title": "Applied",
+            "type": "boolean"
+          },
           "apply_at": {
             "anyOf": [
               {
@@ -4025,6 +4047,71 @@
           "status"
         ],
         "title": "GapRunResult",
+        "type": "object"
+      },
+      "GapRunStarted": {
+        "description": "What ``POST /agent/gap-run`` answers: the project's gap run after the request. ``status`` is ``queued`` while\nthe full run waits behind another run, ``running`` while a run runs; ``mode`` is the running or latest run's mode\n(``full`` for the one asked for once it starts), ``queued`` counts the runs waiting. Ids and counts only.",
+        "properties": {
+          "build_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Build Id"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mode"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "queued": {
+            "default": 0,
+            "title": "Queued",
+            "type": "integer"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
+          "status": {
+            "enum": [
+              "idle",
+              "queued",
+              "running",
+              "completed",
+              "degraded",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project_id",
+          "status"
+        ],
+        "title": "GapRunStarted",
         "type": "object"
       },
       "GapRunStatus": {
@@ -7825,6 +7912,53 @@
           "invites"
         ],
         "title": "MembersOut",
+        "type": "object"
+      },
+      "MyConnectionOut": {
+        "description": "``health``: ``active`` when the connection works, ``reconnect_required`` when it expired or was revoked.",
+        "properties": {
+          "app": {
+            "enum": [
+              "atlassian",
+              "github",
+              "linear",
+              "box",
+              "dropbox",
+              "notion"
+            ],
+            "title": "App",
+            "type": "string"
+          },
+          "health": {
+            "enum": [
+              "active",
+              "reconnect_required"
+            ],
+            "title": "Health",
+            "type": "string"
+          }
+        },
+        "required": [
+          "app",
+          "health"
+        ],
+        "title": "MyConnectionOut",
+        "type": "object"
+      },
+      "MyConnectionsOut": {
+        "properties": {
+          "connections": {
+            "items": {
+              "$ref": "#/components/schemas/MyConnectionOut"
+            },
+            "title": "Connections",
+            "type": "array"
+          }
+        },
+        "required": [
+          "connections"
+        ],
+        "title": "MyConnectionsOut",
         "type": "object"
       },
       "NodeBody": {
@@ -13855,7 +13989,7 @@
         "operationId": "browse_gaps_api_v1_agent_gap_inbox_get",
         "parameters": [
           {
-            "description": "Only gaps in these states: open (waits for an answer), staged (answered, waits for Resolve gaps on the web) or resolved; leave out for open and staged.",
+            "description": "Only gaps in these states: open (waits for an answer), staged (answered, waits to be applied, or being applied) or resolved; leave out for open and staged.",
             "in": "query",
             "name": "status",
             "required": false,
@@ -13878,7 +14012,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Only gaps in these states: open (waits for an answer), staged (answered, waits for Resolve gaps on the web) or resolved; leave out for open and staged.",
+              "description": "Only gaps in these states: open (waits for an answer), staged (answered, waits to be applied, or being applied) or resolved; leave out for open and staged.",
               "title": "Status"
             }
           },
@@ -14064,6 +14198,49 @@
           }
         },
         "summary": "Browse Gaps",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/api/v1/agent/gap-run": {
+      "post": {
+        "description": "Queue a full gap run on the latest finished build; a full run already queued or running is joined.",
+        "operationId": "start_gap_run_api_v1_agent_gap_run_post",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GapRunStarted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Start Gap Run",
         "tags": [
           "agent"
         ]
@@ -15195,6 +15372,59 @@
           }
         },
         "summary": "Complete Story",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/api/v1/agent/story-force-release": {
+      "post": {
+        "description": "Free the story claim that holds ``story_id`` (its whole unit), whoever holds it; a story nobody holds answers\n``released: []``. An unknown story is ``story_not_found``, a project without a plan ``no_plan``.",
+        "operationId": "force_release_story_api_v1_agent_story_force_release_post",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ForceReleaseStoryBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoryRelease"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Force Release Story",
         "tags": [
           "agent"
         ]
@@ -16494,19 +16724,6 @@
       }
     },
     "/api/v1/integrations/notion": {
-      "delete": {
-        "description": "Delete the caller's connection and revoke the grant on Notion (best effort).",
-        "operationId": "disconnect_notion_api_v1_integrations_notion_delete",
-        "responses": {
-          "204": {
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Disconnect Notion",
-        "tags": [
-          "notion"
-        ]
-      },
       "get": {
         "operationId": "get_notion_connection_api_v1_integrations_notion_get",
         "responses": {
@@ -16671,6 +16888,72 @@
         "summary": "Me",
         "tags": [
           "me"
+        ]
+      }
+    },
+    "/api/v1/me/connections": {
+      "get": {
+        "description": "The apps where the caller has a stored connection, in the order of the registry.",
+        "operationId": "list_my_connections_api_v1_me_connections_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyConnectionsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List My Connections",
+        "tags": [
+          "connections"
+        ]
+      }
+    },
+    "/api/v1/me/connections/{app}": {
+      "delete": {
+        "description": "Delete the caller's connection to ``app`` and revoke it at the app (best effort); none stored is 204 too.",
+        "operationId": "delete_my_connection_api_v1_me_connections__app__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "app",
+            "required": true,
+            "schema": {
+              "enum": [
+                "atlassian",
+                "github",
+                "linear",
+                "box",
+                "dropbox",
+                "notion"
+              ],
+              "title": "App",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete My Connection",
+        "tags": [
+          "connections"
         ]
       }
     },

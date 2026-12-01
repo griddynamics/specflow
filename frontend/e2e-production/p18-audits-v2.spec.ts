@@ -18,6 +18,14 @@ interface Screen {
   setup: (page: Page) => Promise<void>;
 }
 
+/** FE-DS-07: the theme on <html>, the colour scheme the root and the first `.gx` resolve to. */
+const rootTheme = (page: Page) =>
+  page.evaluate(() => ({
+    theme: document.documentElement.getAttribute("data-theme"),
+    scheme: getComputedStyle(document.documentElement).colorScheme,
+    gx: getComputedStyle(document.querySelector(".gx") ?? document.documentElement).colorScheme,
+  }));
+
 /** A canvas with a source, an upload and a Slack channel, so the nodes are on it. */
 async function withNodes(page: Page): Promise<string> {
   const pid = await canvas(page, unique("Audit V2"));
@@ -135,10 +143,16 @@ test.describe("P18 audits on the V2 routes", { tag: "@production" }, () => {
       expect(m.sw).toBeLessThanOrEqual(m.cw);
     });
 
-    test(`[${sc.id}]: the theme cookie sets <html data-theme>, and it is light by default`, async ({ page }) => {
+    test(`[${sc.id}]: the theme cookie sets <html data-theme> and the root colour scheme`, async ({ page }) => {
       await setTheme(page, "dark");
       await sc.setup(page);
-      expect(await page.evaluate(() => document.documentElement.getAttribute("data-theme"))).toBe("dark");
+      expect(await rootTheme(page)).toEqual({ theme: "dark", scheme: "dark", gx: "dark" });
+    });
+
+    test(`[${sc.id}]: with no theme cookie it is light, even when the OS prefers dark (FE-DS-07.AC1)`, async ({ page }) => {
+      await page.emulateMedia({ colorScheme: "dark" });
+      await sc.setup(page);
+      expect(await rootTheme(page)).toEqual({ theme: "light", scheme: "light", gx: "light" });
     });
   }
 });

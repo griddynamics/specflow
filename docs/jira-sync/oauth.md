@@ -160,8 +160,9 @@ Under `/api/v1`, for the signed-in web user; every route acts on the caller's ow
 | `POST /integrations/atlassian/authorize` | `{return_to}` | 200 `{url}` | 422 `validation_failed`; 503 `atlassian_oauth_unavailable` (not `oauth` mode) |
 | `POST /integrations/atlassian/callback` | `{code, state}` | 200 `{connection: AtlassianConnectionOut, return_to}` | 400 `atlassian_state_invalid`; 400 `atlassian_code_invalid`; 403 `atlassian_site_not_granted`; 502 `atlassian_unreachable`; 422 `validation_failed`; 503 `atlassian_oauth_unavailable` |
 
-Bodies forbid extra fields; `code` and `state` are 1 to 4096 characters. The per-user `DELETE /integrations/atlassian`
-went with the V1 screens; removing the app from a project is `DELETE /projects/{pid}/integrations/atlassian`
+Bodies forbid extra fields; `code` and `state` are 1 to 4096 characters. The caller removes their own connection with the
+shared `DELETE /me/connections/atlassian` ([integrations-api.md](../mission-control/integrations-api.md#your-own-connections));
+removing the app from a project is `DELETE /projects/{pid}/integrations/atlassian`
 ([integrations-api.md](../mission-control/integrations-api.md)).
 
 `AtlassianConnectionOut`: `mode` (`oauth`, `token`, or null when Jira is off), `connected` (bool), `status` (`active`,

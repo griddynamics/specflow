@@ -163,6 +163,12 @@ export const deleteSlack = (pid: string) => httpDelete(`/projects/${encodeURICom
 /** 200 `{posted, channel}` (docs/mission-control/integrations-api.md "Slack test message"): the body stays `unknown`. */
 export const testSlackConnection = (pid: string) => httpPost(`/projects/${encodeURIComponent(pid)}/slack/test`).then((r) => r.body);
 
+// The caller's own OAuth connections (docs/mission-control/integrations-api.md "Your own connections"). Bodies stay `unknown`; the
+// integrations port (lib/data/http/integrations.ts) checks them.
+export const listMyConnections = () => httpGet("/me/connections").then((r) => r.body);
+/** 204: resolves with the HTTP status. */
+export const deleteMyConnection = (app: string) => httpDelete(`/me/connections/${encodeURIComponent(app)}`).then((r) => r.status);
+
 // The project's integrations (docs/mission-control/integrations-api.md): who each app is connected by. Bodies stay `unknown`; the
 // integrations port (lib/data/http/integrations.ts) checks them.
 export const listProjectIntegrations = (pid: string) => httpGet(`/projects/${encodeURIComponent(pid)}/integrations`).then((r) => r.body);
@@ -285,13 +291,11 @@ export const getDropboxConnection = () => httpGet("/integrations/dropbox").then(
 export const authorizeDropbox = (returnTo: string) =>
   httpPost("/integrations/dropbox/authorize", json({ return_to: returnTo })).then((r) => r.body);
 
-// The caller's Notion connection (docs/notion/oauth.md "Routes"). The consent callback is not here: the route handler
-// app/api/integrations/notion/callback calls the API on the server.
+// The caller's Notion connection (docs/notion/oauth.md "Routes"); removing it is `deleteMyConnection("notion")`. The consent callback is not
+// here: the route handler app/api/integrations/notion/callback calls the API on the server.
 export const getNotionConnection = () => httpGet("/integrations/notion").then((r) => r.body);
 export const authorizeNotion = (returnTo: string) =>
   httpPost("/integrations/notion/authorize", json({ return_to: returnTo })).then((r) => r.body);
-/** 204: resolves with the HTTP status. */
-export const disconnectNotion = () => httpDelete("/integrations/notion").then((r) => r.status);
 
 // Sources (GDRIVE plan 04, architecture-notes B4). Bodies are returned as `unknown`: the http adapter (lib/data/http/sources.ts)
 // checks their shape. POSTs go through `call`, so they carry the CSRF header.

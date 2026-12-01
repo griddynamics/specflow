@@ -257,3 +257,58 @@ async def test_a_release_repeated_by_another_member_with_the_last_token_is_claim
         response = await people.post(RELEASE, release_body(token), project_id=ALPHA)
         assert not any(s.startswith("plan_set") for s in people.memory.statements[statements:])
     assert (response.status_code, response.json()["error"]["code"]) == (409, "claim_mismatch")
+
+
+# --- force_release_story: any member frees a forgotten story claim (access-control.md AC12) ------------------------
+
+FORCE = AGENT_ROUTES["force_release_story"]
+
+
+async def test_any_member_frees_a_forgotten_story_claim_and_the_holders_token_stops_working(monkeypatch, env, caplog):
+    caplog.set_level("INFO")
+    async with serve_people(monkeypatch, env) as people:
+        token = await people.hold(API, people.ben)
+        freed = await people.post(FORCE, {"story_id": API}, project_id=ALPHA)  # alice frees ben's claim
+        tasks, story = people.memory.tasks, people.memory.stories[API]
+        stale = await people.plan.release_story(ALPHA, API, claimed_by=str(people.ben), claim_token=token)
+        repeat = await people.post(FORCE, {"story_id": API}, project_id=ALPHA)
+    assert freed.status_code == 200 and freed.headers[USER_HEADER] == str(people.alice)
+    assert freed.json() == {
+        "project_id": ALPHA,
+        "story_id": API,
+        "released": ["TASK::A::API_CONTRACT", "TASK::A::API_LOGIC"],
+    }
+    assert [tasks[t]["status"] for t in freed.json()["released"]] == ["pending", "pending"]
+    assert story["claimed_by"] is None
+    assert stale.released == ()  # the holder's own release now frees nothing
+    assert (repeat.status_code, repeat.json()["released"]) == (200, [])
+    written = events(caplog, "api.agent.written")
+    assert [(e.route, e.outcome, e.story_id) for e in written] == [
+        ("story-force-release", "ok", API),
+        ("story-force-release", "ok", API),
+    ]
+
+
+async def test_a_forced_release_of_a_story_nobody_holds_frees_nothing(monkeypatch, env):
+    async with serve_people(monkeypatch, env) as people:
+        before = {key: dict(row) for key, row in people.memory.tasks.items()}
+        response = await people.post(FORCE, {"story_id": UI}, project_id=ALPHA)
+        assert before == people.memory.tasks
+    assert (response.status_code, response.json()["released"]) == (200, [])
+
+
+async def test_a_forced_release_of_an_unknown_story_is_story_not_found_and_without_a_plan_no_plan(monkeypatch, env):
+    async with serve_people(monkeypatch, env) as people:
+        unknown = await people.post(FORCE, {"story_id": "STORY::NOPE"}, project_id=ALPHA)
+        people.memory.plan = None
+        no_plan = await people.post(FORCE, {"story_id": API}, project_id=ALPHA)
+    assert (unknown.status_code, unknown.json()["error"]["code"]) == (404, "story_not_found")
+    assert (no_plan.status_code, no_plan.json()["error"]["code"]) == (404, "no_plan")
+
+
+async def test_a_forced_release_of_a_foreign_project_is_project_not_found_and_frees_nothing(monkeypatch, env):
+    async with serve_people(monkeypatch, env) as people:
+        await people.hold(API, people.ben)
+        response = await people.post(FORCE, {"story_id": API}, project_id=FOREIGN)
+        assert people.memory.stories[API]["claimed_by"] == str(people.ben)
+    assert (response.status_code, response.json()["error"]["code"]) == (404, "project_not_found")

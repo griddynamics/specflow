@@ -25,6 +25,7 @@ from api.routers import (
     agent_writes,
     atlassian,
     box,
+    connections,
     dropbox,
     gaps,
     github,
@@ -202,6 +203,7 @@ def create_app(settings: RoleSettings, *, runtime_factory: RuntimeFactory = buil
     app.include_router(health.router)
     for router in (
         me.router,
+        connections.router,
         agent.router,
         agent_spec.router,
         agent_stories.router,

@@ -16,6 +16,4 @@ export interface NotionConnectionPort {
   connection(): Promise<NotionConnection>;
   /** Notion's consent page; the browser returns to `returnTo` (a path of this site) with `?notion=<code>`. */
   authorize(returnTo: string): Promise<{ url: string }>;
-  /** Forgets the caller's Notion connection and revokes the grant (best effort). */
-  disconnect(): Promise<void>;
 }

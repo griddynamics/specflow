@@ -1,10 +1,10 @@
 "use client";
 // Notion: connect with the caller's own account (per-user OAuth) and bind it to the project. Notion's consent page has the page picker, so
 // pages are shared there; "Add pages in Notion" goes through it again. If the caller is connected already, the button only binds. Everything
-// the app is used for (a page or database link, the plan's database) is added on the canvas.
+// the app is used for (a page or database link, the plan's database) is added on the canvas. Forgetting the caller's account is the shared
+// frame's action.
 import { useCallback, useEffect, useState } from "react";
-import { Button, ConfirmPanel, Notice, Row } from "@graphico/ui";
-import { useToast } from "@/components/shared/ui/Toast";
+import { Button, Notice, Row } from "@graphico/ui";
 import { usePorts } from "@/lib/data/provider";
 import type { NotionConnection } from "@/lib/domain/notion-connection";
 import { HowTo } from "../HowTo";
@@ -21,10 +21,8 @@ const connectLabel = (busy: boolean, primary: "connect" | "reconnect" | null): s
 
 export function NotionSetup(props: Readonly<SetupProps>) {
   const { notionConnection } = usePorts();
-  const toast = useToast();
   const [mine, setMine] = useState<NotionConnection | "failed" | null>(null);
   const [busy, setBusy] = useState(false);
-  const [asking, setAsking] = useState(false);
   const view = notionSetupViewOf(props.integration, props.canDisconnect, mine);
 
   const load = useCallback(() => {
@@ -63,16 +61,6 @@ export function NotionSetup(props: Readonly<SetupProps>) {
         setBusy(false);
       });
   };
-  const forget = () => {
-    setBusy(true);
-    notionConnection.disconnect().then(() => {
-      setBusy(false);
-      setAsking(false);
-      toast({ title: NOTION_WORDS.forgotten, tone: "success" });
-      load();
-      props.onRefresh();
-    }, fail);
-  };
 
   return (
     <SetupFrame props={props}>
@@ -103,39 +91,12 @@ export function NotionSetup(props: Readonly<SetupProps>) {
           </Button>
         </Row>
       )}
-      {view.addPages || view.forget ? (
+      {view.addPages ? (
         <Row>
-          {view.addPages ? (
-            <Button variant="ghost" size="sm" onClick={authorize} disabled={busy}>
-              {NOTION_WORDS.addPages}
-            </Button>
-          ) : null}
-          {view.forget ? (
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => {
-                setAsking(true);
-              }}
-              disabled={busy}
-            >
-              {NOTION_WORDS.forget}
-            </Button>
-          ) : null}
+          <Button variant="ghost" size="sm" onClick={authorize} disabled={busy}>
+            {NOTION_WORDS.addPages}
+          </Button>
         </Row>
-      ) : null}
-      {asking ? (
-        <ConfirmPanel
-          title={NOTION_WORDS.forgetTitle}
-          body={NOTION_WORDS.forgetBody}
-          confirmLabel={NOTION_WORDS.forget}
-          keepLabel={V2_COPY.keep}
-          busy={busy}
-          onKeep={() => {
-            setAsking(false);
-          }}
-          onConfirm={forget}
-        />
       ) : null}
     </SetupFrame>
   );

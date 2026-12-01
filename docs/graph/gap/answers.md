@@ -303,14 +303,17 @@ the build's answered-elsewhere check then drops the question node, because anoth
 An answer is staged first: it is stored, and nothing reaches the spec until it is applied — every staged answer of
 the project, everyone's, in one update build. On the chat channels an answer applies as it is recorded: a Slack
 thread reply, a Jira comment reply and a Linear comment all record and apply in one step (`record_and_apply`), and
-the Slack form applies when its "Apply now" box is ticked. An answer through MCP is staged (unless the gap blocks a
-task); a later channel apply takes it too. People see three statuses: Open (`open`), Staged (`answered`, and
-`applying` while the rebuild runs) and Resolved (`resolved`).
+the Slack form applies when its "Apply now" box is ticked. An answer through MCP (`answer_gap`) applies as it is
+recorded too: the agent route records it, then calls `apply_now` ([../../mcp-server/tools.md](../../mcp-server/tools.md)
+"answer_gap"); an apply that fails there leaves it staged for the next apply. AI answers a gap run records stay staged
+until a person's answer applies them with everything else. People see three statuses: Open (`open`), Staged
+(`answered`, and `applying` while the rebuild runs) and Resolved (`resolved`).
 
 ```
 answer recorded (gap answered = staged, clarification pending)
   -> applied at once: a chat answer (record_and_apply, GapService.apply_now; the Slack form's "Apply now"),
-     or a development gap that blocks a task (a coding agent waits on it)
+     an MCP answer_gap answer (apply_now after the record), or a development gap that blocks a task (a coding
+     agent waits on it)
   -> amendments active, clarifications document rebuilt
   -> BuildRequests.request_update_build(project_id, reason="gap_answers", immediate=...)
   -> every answered gap in the batch moves to applying

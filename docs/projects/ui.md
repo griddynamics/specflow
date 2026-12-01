@@ -43,7 +43,7 @@ Behavior:
 - Add (button or Enter) sends the typed or picked email; success adds the row and clears the field.
 - x opens a confirmation (a `ConfirmPanel`) naming the person or email; Confirm removes or cancels. Leave project also asks.
 - After leaving: the dialog closes and the app opens `/` (the newest remaining project, or the first-run window).
-- Removal with `claims_release_failed`: a toast says some story claims could not be freed and points to Plan > Work.
+- Removal with `claims_release_failed`: a toast says some story claims could not be freed and that a coding agent frees them with `force_release_story`.
 
 ## Errors shown
 

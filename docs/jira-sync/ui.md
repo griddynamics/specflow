@@ -54,7 +54,7 @@ what the API reports (D2): an Atlassian connection that expired or went, with a 
 | Cause | Where | Text (copy in `lib/copy.ts`) |
 |---|---|---|
 | `jira_auth_failed` (`token` mode) | alert line | "Jira refused the Specflow account. An administrator checks the Atlassian token." |
-| `jira_auth_failed` (`oauth` mode, access check) | alert line | "Atlassian refused the connection. Reconnect Atlassian in Settings → Jira." |
+| `jira_auth_failed` (`oauth` mode, access check) | alert line | "Atlassian refused the connection. Reconnect Atlassian on the Integrations page." |
 | `jira_auth_failed` (`oauth` mode, status `error_code`) | node meta | "Atlassian refused the connection this target syncs as. Its owner reconnects Atlassian." |
 | `jira_not_found` on `jira_project` | under the space field | "No Jira space with this key, or the account cannot see it." |
 | `jira_issue_types_missing` | under the space field | "This Jira space has no Epic, Story or Sub-task issue type." |

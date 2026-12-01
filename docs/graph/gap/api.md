@@ -193,7 +193,7 @@ follow the graph write (the log is append-only), and a dismissal deletes the opt
 project run one at a time in the process (a per-project lock in `GapService`; the API runs one process), so two
 answers on one gap never both commit. An apply marks each clarification it applies (`apply_requested_at`), so a
 re-answer of a resolved gap, which stays `pending` until the close check, is not applied again. A blocking development
-answer whose immediate apply fails is kept staged for "Resolve gaps" (`AnswerResult.immediate` false). A failed
+answer whose immediate apply fails is kept staged for the next apply (`AnswerResult.immediate` false). A failed
 dismissal keeps a suppression of the signature that existed before it. Where a step logs a follow-up gap (event
 `created` with `follows_up`: the close step and a revert), `graph.gap.assignment.follow_assignments` gives it the
 assignee of the gap it follows up; a dismissed or obsolete gap loses its assignment there too.
@@ -342,9 +342,9 @@ another run of the same project.
 | Trigger | Run |
 |---|---|
 | A build returns (and `auto_run_after_build`) | `update`, with the change reports of the builds since the last gap run; then the plan run |
-| `POST .../gap/runs` | `full` |
+| MCP `start_gap_run` (`POST /agent/gap-run`, `GapRunner.start_full`; a full run queued or running is joined) | `full` |
 | `raise_gap`, `add_finding` | `site` for that gap, at the head of the queue, on the build of the latest finished gap run (read when the run starts) |
-| "Resolve gaps" (`apply_now`), or a blocking development answer | No run: amendments are activated and an update build is requested (`GraphBuildRunner.request_update_build`: `started`, or `queued` behind the running build, which starts one more build when it ends); the run after that build closes the gaps |
+| `apply_now` (a person's answer on a chat channel or through MCP `answer_gap`), or a blocking development answer | No run: amendments are activated and an update build is requested (`GraphBuildRunner.request_update_build`: `started`, or `queued` behind the running build, which starts one more build when it ends); the run after that build closes the gaps |
 
 Status is polled like the plan's: step, progress, counts, the last result.
 

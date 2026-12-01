@@ -23,8 +23,9 @@ from mcp.types import CallToolResult, ElicitResult
 from starlette.applications import Starlette
 
 from gap_agent_support import ALPHA, QUESTION
+from gap_port_fakes import MemoryBuildRequests
 from mcp_gap_support import WEB, Served, serve_mcp_gaps
-from mcp_server.registry import CONTRADICTION_OWN, NOT_SHOWN, STAGED
+from mcp_server.registry import APPLIED, CONTRADICTION_OWN, NOT_SHOWN, STAGED
 from mcp_support import ALICE, MCP_HOST, MCP_URL, call, sdk_session
 from specflow_api_agent_support import FOREIGN
 
@@ -115,6 +116,7 @@ async def test_the_dialog_holds_the_question_and_a_box_per_option_and_records_th
     ]
     outcome = result.structured_content
     assert not result.is_error and outcome is not None
+    # the rig has no build port: applying cannot start, so the answer stays staged and the note says so
     assert (outcome["answered"], outcome["action"], outcome["note"]) == (True, "accept", STAGED)
     assert outcome["choice"] == f"A) {options[0].label}" and outcome["web_url"] == f"{WEB}/projects/{ALPHA}"
     gap = await served.gaps.gaps.get_gap(ALPHA, gap_id)
@@ -122,6 +124,20 @@ async def test_the_dialog_holds_the_question_and_a_box_per_option_and_records_th
     assert (gap.clarification.clr_id, gap.clarification.option_label) == (outcome["clr_id"], options[0].label)
     assert gap.history is not None
     assert [event.detail["via"] for event in gap.history.events if event.event == "answered"] == ["elicitation"]
+
+
+async def test_with_a_build_port_the_answer_is_applied_at_once_and_the_note_says_so(monkeypatch, valid_env) -> None:
+    builds = MemoryBuildRequests()
+    async with serve_mcp_gaps(monkeypatch, valid_env, builds=builds) as served:
+        gap_id = served.gaps.question_gap()
+        async with modern(served.app) as session:
+            asked = await ask(session, gap_id)
+            result = await reply(session, gap_id, asked, accept(option_a=True))
+        gap = await served.gaps.gaps.get_gap(ALPHA, gap_id)
+
+    outcome = result.structured_content
+    assert outcome is not None and (outcome["answered"], outcome["note"]) == (True, APPLIED)
+    assert gap.status == "applying" and len(builds.requests) == 1
 
 
 async def test_other_with_an_own_answer_is_recorded_as_written(served) -> None:

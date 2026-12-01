@@ -65,6 +65,30 @@ test.describe("GitHub on the V2 Integrations page and canvas", { tag: "@producti
     await expect(dialog(page, "GitHub")).toBeVisible(); // `?setup=github` opens the dialog again
   });
 
+  test("Forget my GitHub account asks first, then deletes the caller's own connection through /me/connections and says so", async ({
+    page,
+    requests,
+  }) => {
+    const pid = await canvas(page, unique("GitHub forget"));
+    await seedGitHub({ connection: ACTIVE });
+    await page.goto(INTEGRATIONS(pid));
+    await card(page, "GitHub").getByRole("button", { name: "Set up" }).click();
+    const set = dialog(page, "GitHub");
+    await set.getByRole("button", { name: "Forget my GitHub account" }).click();
+    const confirm = page.getByRole("alertdialog", { name: "Forget your GitHub account?" });
+    await expect(confirm).toContainText("Graphico deletes your stored GitHub sign-in and revokes it at GitHub.");
+    await expect(confirm).toContainText("Projects that act through this account stop working with GitHub until someone connects again.");
+    await confirm.getByRole("button", { name: "Keep" }).click();
+    expect(requests.filter((r) => r.method === "DELETE")).toHaveLength(0);
+    await set.getByRole("button", { name: "Forget my GitHub account" }).click();
+    await page.getByRole("alertdialog", { name: "Forget your GitHub account?" }).getByRole("button", { name: "Forget" }).click();
+
+    await expect(page.getByTestId("toast").filter({ hasText: "GitHub account forgotten" })).toHaveCount(1);
+    expect(requests.filter((r) => r.method === "DELETE").map((r) => r.path)).toEqual(["/api/backend/me/connections/github"]);
+    await expect(set.getByRole("button", { name: "Forget my GitHub account" })).toHaveCount(0);
+    await expect(set.getByRole("button", { name: "Connect GitHub" })).toBeEnabled(); // the dialog read the caller's connection again
+  });
+
   test("a repository picked in the Integrations dialog clones: Waiting on its row, Cloned on the canvas node, its facts in the node dialog", async ({
     page,
     requests,
@@ -79,9 +103,9 @@ test.describe("GitHub on the V2 Integrations page and canvas", { tag: "@producti
     await expect(set.getByRole("checkbox", { name: /acme\/payments-api/ })).toBeChecked();
     const adds = requests.filter((r) => r.method === "POST" && r.path === `/api/backend/projects/${pid}/repositories`);
     expect(adds.map(bodyOf)).toEqual([{ github_repo_id: 101 }]);
-    const list = set.getByRole("group", { name: "Repositories" });
-    await expect(list.getByText("Waiting")).toBeVisible(); // the dialog polls the list while the check runs
-    await expect(list.getByText("Cloned")).toBeVisible({ timeout: 15_000 });
+    const row = set.getByRole("checkbox", { name: /acme\/payments-api/ }); // the row's note is part of its checkbox's name
+    await expect(row).toHaveAccessibleName(/Waiting/); // the dialog polls the list while the check runs
+    await expect(row).toHaveAccessibleName(/Cloned/, { timeout: 15_000 });
     await set.getByRole("button", { name: "Done" }).click();
 
     await page.goto(`/projects/${pid}`);

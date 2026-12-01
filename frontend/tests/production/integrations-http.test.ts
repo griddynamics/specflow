@@ -1,9 +1,9 @@
-// docs/mission-control/integrations-api.md: the production IntegrationsPort and the Slack test message against the stub API
+// docs/mission-control/integrations-api.md: the production IntegrationsPort (the caller's own connections too) and the Slack test message against the stub API
 // (tests/support/stub-integrations.mjs). The real `lib/api.ts` and the adapters run; only `fetch` is replaced (tests/support/stub-fetch.ts).
 // Layer U: the wire parsers. Layer P: each route's request, answer and error rows. Port 3290 (stub API).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createHttpIntegrations, toIntegration, toIntegrations } from "@/lib/data/http/integrations";
+import { createHttpIntegrations, toIntegration, toIntegrations, toMyConnections } from "@/lib/data/http/integrations";
 import { createHttpProjects } from "@/lib/data/http/projects";
 import { createHttpSlack, toSlackTestResult } from "@/lib/data/http/slack";
 import { isDataError } from "@/lib/domain/errors";
@@ -88,6 +88,35 @@ test("the Slack test answer needs posted true and a channel", () => {
   });
   invalid(() => toSlackTestResult({ posted: false, channel: { id: "C1", name: "gaps", private: false } }));
   invalid(() => toSlackTestResult({ posted: true }));
+});
+
+test("the caller's own connections are an app and a health word each; Slack, another app or word, or an app twice is invalid_response", () => {
+  assert.deepEqual(
+    toMyConnections({
+      connections: [
+        { app: "github", health: "active" },
+        { app: "notion", health: "reconnect_required" },
+      ],
+    }),
+    [
+      { app: "github", health: "active" },
+      { app: "notion", health: "reconnect_required" },
+    ],
+  );
+  assert.deepEqual(toMyConnections({ connections: [] }), []);
+  invalid(() => toMyConnections(null));
+  invalid(() => toMyConnections({}));
+  invalid(() => toMyConnections({ connections: [{ app: "slack", health: "active" }] }));
+  invalid(() => toMyConnections({ connections: [{ app: "trello", health: "active" }] }));
+  invalid(() => toMyConnections({ connections: [{ app: "github", health: "none" }] }));
+  invalid(() =>
+    toMyConnections({
+      connections: [
+        { app: "box", health: "active" },
+        { app: "box", health: "active" },
+      ],
+    }),
+  );
 });
 
 // ---- Layer P ----
@@ -268,4 +297,33 @@ test("Slack test failures carry the API code", async () => {
   ctx.api.integrations.seed({ slackAvailable: false });
   await rejects(slack.test(id), "unavailable", "slack_unavailable");
   assert.equal((await integrations.list(id))[2].available, false);
+});
+
+test("GET /me/connections lists the apps where the caller has a stored connection, in the API's order", async () => {
+  assert.deepEqual(await integrations.mine(), []);
+  assert.deepEqual(last(), { method: "GET", path: "/api/backend/me/connections", body: null });
+  ctx.api.notion.state.connection = { status: "expired" };
+  ctx.api.github.state.connection = GITHUB;
+  ctx.api.jira.state.connection = { status: "active", account_name: "Dev" };
+  assert.deepEqual(await integrations.mine(), [
+    { app: "atlassian", health: "active" },
+    { app: "github", health: "active" },
+    { app: "notion", health: "reconnect_required" },
+  ]);
+  ctx.api.notion.state.enabled = false; // an app the server does not run is left out
+  assert.deepEqual(
+    (await integrations.mine()).map((c) => c.app),
+    ["atlassian", "github"],
+  );
+});
+
+test("DELETE /me/connections/{app} forgets that app's connection only, repeats as 204, and an app that is off is its own 503", async () => {
+  ctx.api.github.state.connection = GITHUB;
+  ctx.api.box.seed({ connection: { status: "active" } });
+  await integrations.forget("github");
+  assert.deepEqual(last(), { method: "DELETE", path: "/api/backend/me/connections/github", body: null });
+  assert.deepEqual(await integrations.mine(), [{ app: "box", health: "active" }]);
+  await integrations.forget("github");
+  ctx.api.box.seed({ enabled: false });
+  await rejects(integrations.forget("box"), "unavailable", "box_unavailable");
 });

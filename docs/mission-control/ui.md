@@ -44,7 +44,7 @@ on the server is a disabled "Not on this server" card. **Set up** opens one dial
 Every step a person does outside Graphico has a **Show me how** control: a closed disclosure that opens the steps inline (Slack, Atlassian, GitHub,
 Google Drive, from `docs/slack`, `docs/github`, `docs/jira-sync`, `docs/sources`), or, on the canvas MCP dialog, a link to the MCP dialog here.
 A code box (`CopyRow`) has a copy icon inside it on the right; a check shows for about 2 s after a copy.
-**Manage** disconnects (the member who connected it, or the owner, AC6); what uses it stops (D2). Notion: **Forget your Notion account?** always says "Your Notion account is removed from Graphico. Every project that uses this account stops reading and writing Notion until someone reconnects."; a project whose own connection expired shows **Reconnect Notion** ("Notion access ended. Reconnect Notion first."); **Add pages in Notion** shows for a member who may manage the integration and has a Notion connection.
+**Manage** disconnects (the member who connected it, or the owner, AC6); what uses it stops (D2). Every OAuth app (not Slack) offers **Forget my *app* account** once the caller has a stored connection of their own (`GET /me/connections`); **Forget your *app* account?** says "Graphico deletes your stored *app* sign-in and revokes it at *app*. Projects that act through this account stop working with *app* until someone connects again." and **Forget** calls `DELETE /me/connections/{app}`, toasts and reads the page again. Notion: a project whose own connection expired shows **Reconnect Notion** ("Notion access ended. Reconnect Notion first."); **Add pages in Notion** shows for a member who may manage the integration and has a Notion connection.
 
 ## The canvas
 

@@ -10,7 +10,7 @@ tags: [mcp]
 | Feature | What it adds |
 |---|---|
 | Develop tab flow | The web app's Plan › Develop tab built on the story tools; the story and spec tools ([tools.md](tools.md#story-and-spec-tools)) closed the earlier rows `get_feature` (now `get_node`), Search (`search_spec`, embedded by the API), Impact (`trace`), Other node types (`get_node`, `search_spec`), the next-task tool (`claim_story`) and Write tools |
-| Claim leases | A claim lasts until it is completed or released. Leases, heartbeats and expiry come only if forgotten claims become a burden; today a lead frees them in the web app (stale claims, forced release) |
+| Claim leases | A claim lasts until it is completed or released. Leases, heartbeats and expiry come only if forgotten claims become a burden; today a member frees them with `force_release_story` on the user's request, and removing a member frees theirs |
 | Merge from CI | A CI step reports the merge of a story's pull request instead of the agent's `complete_story` |
 | Story size | Measure story size against pull request size on a real plan before the planner changes how it cuts stories |
 | Change feed | Tell an agent when the spec or the plan changes under its claim, instead of `spec_changed` at completion |

@@ -7,3 +7,11 @@
 body {
   margin: 0;
 }
+/* FE-DS-07: the theme root is <html data-theme> (root layout). Graphico sets `color-scheme` only on `.gx`, so the root
+   sets it too: the page canvas, scrollbars and overscroll follow the chosen theme, never the OS. */
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}

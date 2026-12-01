@@ -29,6 +29,7 @@ from agent_contracts import (
     ClaimStoryArgs,
     CompleteStoryArgs,
     ExpandBriefArgs,
+    ForceReleaseStoryArgs,
     GetEvidenceArgs,
     GetNodeArgs,
     GetStoryBriefArgs,
@@ -52,6 +53,7 @@ from agent_contracts import (
     ReportTaskArgs,
     SearchSpecArgs,
     SimilarArgs,
+    StartGapRunArgs,
     TraceArgs,
 )
 from api.deps import agent_principal, agent_project, current_agent_user, current_user
@@ -65,6 +67,7 @@ from api.routers import (
     agent_writes,
     atlassian,
     box,
+    connections,
     dropbox,
     gaps,
     github,
@@ -121,11 +124,13 @@ TOOL_ARGUMENTS: dict[str, Any] = {
     "browse_gaps": BrowseGapsArgs,
     "open_gap": OpenGapArgs,
     "answer_gap": AnswerGapArgs,
+    "start_gap_run": StartGapRunArgs,
     "list_areas": ListAreasArgs,
     "list_stories": ListStoriesArgs,
     "preview_story": PreviewStoryArgs,
     "claim_story": ClaimStoryArgs,
     "release_story": ReleaseStoryArgs,
+    "force_release_story": ForceReleaseStoryArgs,
     "add_finding": AddFindingArgs,
     "report_task": ReportTaskArgs,
     "complete_story": CompleteStoryArgs,
@@ -137,10 +142,12 @@ TOOL_ARGUMENTS: dict[str, Any] = {
 WRITE_TOOLS = (  # POST
     "claim_story",
     "release_story",
+    "force_release_story",
     "add_finding",
     "report_task",
     "complete_story",
     "answer_gap",
+    "start_gap_run",
     "sync_to_jira",
     "sync_to_linear",
 )
@@ -160,6 +167,8 @@ WRITE_PATHS = {AGENT_ROUTES[tool] for tool in WRITE_TOOLS}
 WRITE_BODIES = {
     AGENT_ROUTES["claim_story"]: {"story_id": "STORY::A::API", "agent_label": "Claude Code", "branch": "fix/x"},
     AGENT_ROUTES["release_story"]: {"story_id": "STORY::A::API", "claim_token": "t", "note": "n"},
+    AGENT_ROUTES["force_release_story"]: {"story_id": "STORY::A::API"},
+    AGENT_ROUTES["start_gap_run"]: {},
     AGENT_ROUTES["add_finding"]: {"kind": "gap", "text": "x", "about": ["FEAT::API"]},
     AGENT_ROUTES["report_task"]: {"task_id": "TASK::A::API_LOGIC", "claim_token": "t", "progress": "done"},
     AGENT_ROUTES["complete_story"]: {"story_id": "STORY::A::API", "claim_token": "t", "merge_commit": "a" * 40},
@@ -175,6 +184,7 @@ def scoped(tool: str) -> bool:
 
 ROUTER_MODULES = (
     me,
+    connections,
     agent,
     agent_spec,
     agent_stories,

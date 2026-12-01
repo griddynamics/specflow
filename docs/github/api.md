@@ -22,7 +22,8 @@ below answers 503 `github_unavailable`, except `GET /integrations/github` (`enab
 | `POST /integrations/github/setup` | `{state}` | 200 `{return_to}` | 400 `github_state_invalid` |
 | `GET /integrations/github/repositories` | - | 200 `{repositories: GitHubRepositoryOut[], truncated}` (at most 1000) | 409 `github_not_connected`; 409 `github_reconnect_required`; 502 `github_unreachable`; 502 `github_auth_failed` |
 
-The per-user `DELETE /integrations/github` went with the V1 screens; removing the app from a project is
+The caller removes their own connection with the shared `DELETE /me/connections/github`, which also removes the grant on GitHub
+(best effort; [integrations-api.md](../mission-control/integrations-api.md#your-own-connections)); removing the app from a project is
 `DELETE /projects/{pid}/integrations/github` ([integrations-api.md](../mission-control/integrations-api.md)).
 
 `GitHubConnectionOut`: `enabled`, `connected`, `status` (`active`, `expired` or null), `login`, `connected_at`,

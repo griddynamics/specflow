@@ -15,8 +15,10 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from temporalio.common import WorkflowIDConflictPolicy, WorkflowIDReusePolicy
 
 from api import errors, schemas
+from db import repositories as repo
 from db.batches import LockTimeoutError
 from logger_harness import events, fields
 from specflow_api_support import PDF, bearer
@@ -264,6 +266,84 @@ async def test_a_parse_start_that_fails_marks_the_file_failed_and_stays_201(harn
     [doc] = harness.repo.documents.values()
     assert (doc.status, doc.error) == ("failed", "workflow_start_failed")
     assert doc.original_key in harness.store.objects
+
+
+async def test_the_parse_starts_on_the_parse_queue_with_the_reuse_and_timeout_options(harness):
+    """K5: the parse workflow options (moved here from the removed explicit parse route)."""
+
+    pid = await project(harness)
+    sid = (await start(harness, pid)).json()["source"]["id"]
+    await add(harness, pid, sid)
+    [doc] = harness.repo.documents.values()
+    [call] = parse_calls(harness)
+    assert call["task_queue"] == "specflow-parse"
+    assert call["id_conflict_policy"] == WorkflowIDConflictPolicy.USE_EXISTING
+    assert call["id_reuse_policy"] == WorkflowIDReusePolicy.ALLOW_DUPLICATE
+    assert call["execution_timeout"] == timedelta(minutes=250)
+    assert (str(call["arg"].project_id), call["arg"].document_id) == (pid, doc.id)
+
+
+async def test_a_failing_mark_failed_is_logged_and_the_add_stays_201(harness, monkeypatch, caplog):
+    async def boom(*args, **kwargs):
+        raise RuntimeError("db secret")
+
+    pid = await project(harness)
+    sid = (await start(harness, pid)).json()["source"]["id"]
+    harness.temporal.fail = RuntimeError("temporal down")
+    monkeypatch.setattr(repo, "mark_failed", boom)
+    with caplog.at_level("DEBUG"):
+        response = await add(harness, pid, sid)
+    assert response.status_code == 201
+    [doc] = harness.repo.documents.values()
+    [record] = events(caplog, "api.document.mark_failed_failed")
+    assert fields(record)["document_id"] == str(doc.id)
+    assert "db secret" not in caplog.text
+
+
+async def add_named(harness, pid, sid, filename):
+    return await harness.client.post(
+        url(pid, f"/{sid}/files"), params={"filename": filename}, content=PDF, headers={**bearer(), **PDF_HEADERS}
+    )
+
+
+@pytest.mark.parametrize(
+    "filename",
+    [
+        "a\u202etxt.pdf",  # right-to-left override (Cf)
+        "a\u200bb.pdf",  # zero-width space (Cf)
+        "a\u2066b.pdf",  # bidi isolate (Cf)
+        "a\u0085b.pdf",  # next line (Cc)
+        "a\u2028b.pdf",  # line separator (Zl)
+        "a\u2029b.pdf",  # paragraph separator (Zp)
+        "a\tb.pdf",
+        "..",
+        ".",
+        "x/..",
+    ],
+)
+async def test_unsafe_filenames_are_422_and_leave_nothing(harness, filename):
+    pid = await project(harness)
+    sid = (await start(harness, pid)).json()["source"]["id"]
+    response = await add_named(harness, pid, sid, filename)
+    assert (response.status_code, code(response)) == (422, "validation_failed")
+    assert not harness.store.objects and not harness.repo.documents
+
+
+@pytest.mark.parametrize("filename", ["zażółć gęślą jaźń.pdf", "報告書 2026.pdf", "Ünïcode-ñame.pdf", "a b.pdf"])
+async def test_international_filenames_are_accepted(harness, filename):
+    pid = await project(harness)
+    sid = (await start(harness, pid)).json()["source"]["id"]
+    response = await add_named(harness, pid, sid, filename)
+    assert response.status_code == 201
+    assert response.json()["file"]["name"] == filename
+
+
+async def test_the_filename_is_reduced_to_its_base_name(harness):
+    pid = await project(harness)
+    sid = (await start(harness, pid)).json()["source"]["id"]
+    response = await add_named(harness, pid, sid, "../../etc/report v1.pdf")
+    assert response.status_code == 201
+    assert response.json()["file"]["name"] == "report v1.pdf"
 
 
 async def test_adding_to_an_ended_batch_is_409_batch_ended_and_leaves_nothing(harness):

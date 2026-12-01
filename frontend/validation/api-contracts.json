@@ -14,6 +14,16 @@
       "path": "/me"
     },
     {
+      "id": "list_my_connections_api_v1_me_connections_get",
+      "method": "GET",
+      "path": "/me/connections"
+    },
+    {
+      "id": "delete_my_connection_api_v1_me_connections__app__delete",
+      "method": "DELETE",
+      "path": "/me/connections/{app}"
+    },
+    {
       "id": "list_projects_api_v1_projects_get",
       "method": "GET",
       "path": "/projects"
@@ -261,11 +271,6 @@
     {
       "id": "get_notion_connection_api_v1_integrations_notion_get",
       "method": "GET",
-      "path": "/integrations/notion"
-    },
-    {
-      "id": "disconnect_notion_api_v1_integrations_notion_delete",
-      "method": "DELETE",
       "path": "/integrations/notion"
     },
     {

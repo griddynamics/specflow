@@ -1,4 +1,5 @@
-"""The caller's Notion connection (docs/notion/oauth.md "Routes"). Stream C1 owns this file.
+"""The caller's Notion connection (docs/notion/oauth.md "Routes"). Stream C1 owns this file. Removing it is the shared
+``DELETE /me/connections/notion`` (api.routers.connections).
 
 The web app's route handler forwards Notion's ``code`` and ``state`` (callback) here; ``state`` binds it to the user who
 asked for the URL. Events carry the user id and a code only.
@@ -6,7 +7,7 @@ asked for the URL. Events carry the user id and a code only.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Response
+from fastapi import APIRouter
 
 from api.deps import RuntimeDep, UserDep
 from api.notion import notion_connections, notion_error
@@ -59,11 +60,3 @@ async def notion_callback(body: NotionCallbackIn, runtime: RuntimeDep, user: Use
     except NotionError as error:
         raise notion_error(_refused(user.id, error, "callback")) from None
     return NotionCallbackOut(connection=_out(runtime, view), return_to=return_to)
-
-
-@router.delete("", status_code=204)
-async def disconnect_notion(runtime: RuntimeDep, user: UserDep) -> Response:
-    """Delete the caller's connection and revoke the grant on Notion (best effort)."""
-
-    await notion_connections(runtime).disconnect(user.id)
-    return Response(status_code=204)

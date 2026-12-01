@@ -1,16 +1,18 @@
 "use client";
-// The data of the Integrations page: the three integrations of the project, who the caller is and whether they own the project (the
-// owner may disconnect what another member connected, AC6). `connect` and `disconnect` run the port call, say the result in a toast and
-// read the list again. Ports only.
+// The data of the Integrations page: the integrations of the project, the caller's own stored connections, who the caller is and whether
+// they own the project (the owner may disconnect what another member connected, AC6). `connect`, `disconnect` and `forget` run the port
+// call, say the result in a toast and read the list again. Ports only.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useToast } from "@/components/shared/ui/Toast";
 import { usePorts } from "@/lib/data/provider";
-import type { BindableApp, Integration, IntegrationApp } from "@/lib/domain/integrations";
+import type { BindableApp, Integration, IntegrationApp, MyConnection } from "@/lib/domain/integrations";
 import { V2_COPY } from "../v2-copy";
 import { disconnectsThroughSlackRoute, integrationFailure } from "./integration-logic";
 
 export interface IntegrationsData {
   rows: Integration[];
+  /** The apps where the caller has a stored connection of their own; a failed read is none (nothing to forget is offered). */
+  mine: MyConnection[];
   meId: string | null;
   isOwner: boolean;
 }
@@ -29,8 +31,9 @@ export function useIntegrations(projectId: string, onGone: () => void) {
 
   const load = useCallback(async (): Promise<void> => {
     try {
-      const [rows, me, owner] = await Promise.all([
+      const [rows, mine, me, owner] = await Promise.all([
         integrations.list(projectId),
+        integrations.mine().catch((): MyConnection[] => []),
         people.me().then(
           (p) => p.id,
           () => null,
@@ -40,7 +43,7 @@ export function useIntegrations(projectId: string, onGone: () => void) {
           () => false,
         ),
       ]);
-      if (live.current) setData({ rows, meId: me, isOwner: owner });
+      if (live.current) setData({ rows, mine, meId: me, isOwner: owner });
     } catch (e: unknown) {
       if (!live.current) return;
       if (integrationFailure(e).kind === "gone") onGone();
@@ -80,5 +83,9 @@ export function useIntegrations(projectId: string, onGone: () => void) {
       ),
     [run, integrations, slack, projectId],
   );
-  return { data, load, connect, disconnect };
+  const forget = useCallback(
+    (app: BindableApp) => run(() => integrations.forget(app), V2_COPY.forgottenToast.replaceAll("{app}", V2_COPY.appNames[app])),
+    [run, integrations],
+  );
+  return { data, load, connect, disconnect, forget };
 }

@@ -15,6 +15,7 @@ import pytest
 
 from api.gap.plan_view import PlanReaderView
 from api.gap.runner import RunnerClosedError
+from api.plan.state import NoGraphBuildError
 from gap_host_support import (
     NOISE,
     OTHER,
@@ -391,7 +392,31 @@ async def finished_run(runs: MemoryGapRunStore, run_id: str, build_id: str, *, s
     await runs.finish_run(PROJECT, GapRunResult(run_id=run_id, mode="update", build_id=build_id, status=status))
 
 
-# Noise reports, closing ---------------------------------------------------------------------------------
+# Full runs, noise reports, closing ---------------------------------------------------------------------------------
+
+
+async def test_a_full_run_needs_a_finished_build(tmp_path):
+    runner = make_gap_runner(tmp_path)
+
+    with pytest.raises(NoGraphBuildError):
+        await runner.start_full(PROJECT)
+
+
+async def test_a_full_run_runs_on_the_latest_build_and_a_second_start_joins_it(tmp_path):
+    await store_build(tmp_path, "build-1", minutes=0)
+    await store_build(tmp_path, "build-2", minutes=5)
+    run = StubGapRun(block=True)
+    runner = make_gap_runner(tmp_path, run)
+
+    first = await runner.start_full(PROJECT)
+    await asyncio.wait_for(run.started.wait(), 5)
+    second = await runner.start_full(PROJECT)
+    run.release.set()
+    await drained(runner)
+
+    assert first.status in {"queued", "running"} and second.status == "running"
+    assert run.modes == ["full"]
+    assert run.contexts[0].build.build_id == "build-2"
 
 
 async def test_the_noise_report_of_a_finished_run(tmp_path):
@@ -420,6 +445,8 @@ async def test_closing_cancels_the_running_run_and_refuses_new_ones(tmp_path):
 
     with pytest.raises(RunnerClosedError):
         await runner.start_site(PROJECT, "GAP::1")
+    with pytest.raises(RunnerClosedError):
+        await runner.start_full(PROJECT)
     assert len(run.contexts) == 1
     assert (await runner.status(PROJECT)).error_code == "interrupted"
 

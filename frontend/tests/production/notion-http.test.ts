@@ -2,7 +2,7 @@
 // (tests/support/stub-notion.mjs), through the real `lib/api.ts` and the http adapters; only `fetch` is replaced. Port 3300 (stub API).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { authorizeNotion, disconnectNotion, getNotionConnection } from "@/lib/api";
+import { authorizeNotion, getNotionConnection } from "@/lib/api";
 import { createHttpNotionConnection, toNotionAuthorize, toNotionConnection } from "@/lib/data/http/notion-connection";
 import { createHttpNotionPlan, toNotionPlan, toNotionPlanAccess } from "@/lib/data/http/notion-plan";
 import { createHttpProjects } from "@/lib/data/http/projects";
@@ -107,17 +107,15 @@ test("an expired Notion connection: the source and the save are 409 notion_recon
   assert.deepEqual(await plan.checkAccess(pid, PAGE), { result: "failed", reason: "notion_reconnect_required" });
 });
 
-test("the connection port reads the caller's connection, asks Notion's page and forgets the connection", async () => {
+test("the connection port reads the caller's connection and asks Notion's page", async () => {
   const port = createHttpNotionConnection();
   ctx.api.notion.state.connection = { status: "active", workspace_name: "Sample Workspace" };
 
   const mine = await port.connection();
   const asked = await port.authorize("/projects/p1/integrations");
-  await port.disconnect();
 
   assert.deepEqual([mine.enabled, mine.connected, mine.status, mine.workspaceName], [true, true, "active", "Sample Workspace"]);
   assert.match(asked.url, /^https:\/\/api\.notion\.com\/v1\/oauth\/authorize\?state=/);
-  assert.equal((await port.connection()).connected, false);
   for (const bad of [null, { enabled: true, connected: true, status: null }, { enabled: true, connected: false, status: "gone" }]) {
     assert.throws(
       () => toNotionConnection(bad),
@@ -155,14 +153,12 @@ test("the plan wire parsers reject any other shape", () => {
   bad(() => toNotionPlanAccess({ result: "ok" }));
 });
 
-test("the connection routes: authorize returns Notion's page, disconnect clears it, an app that is off is 503", async () => {
+test("the connection routes: authorize returns Notion's page, an app that is off is 503", async () => {
   const before = await getNotionConnection();
   const url = (await authorizeNotion("/projects/p1/integrations")) as { url: string };
-  const status = await disconnectNotion();
   ctx.api.notion.state.enabled = false;
 
   assert.equal((before as { connected: boolean }).connected, false);
   assert.match(url.url, /^https:\/\/api\.notion\.com\/v1\/oauth\/authorize\?state=/);
-  assert.equal(status, 204);
   await assert.rejects(authorizeNotion("/x"));
 });

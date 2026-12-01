@@ -139,7 +139,8 @@ Known limits:
 
 ## Disconnect
 
-The per-user `DELETE /integrations/linear` went with the V1 screens; the disconnect remains the service call
+The caller's own removal is the shared `DELETE /me/connections/linear`
+([integrations-api.md](../mission-control/integrations-api.md#your-own-connections)); it runs the service call
 `LinearConnections.disconnect` (AC-S1-4): it locks the row, deletes it, drops the cached token, then revokes the refresh
 token and the access token at Linear (best effort). A token that no longer decrypts, or that Linear refuses or
 cannot be reached for, is skipped, and a member without a connection is a no-op. Project bindings
