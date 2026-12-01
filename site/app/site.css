@@ -142,6 +142,12 @@ ul {
 .section-head .lede {
   max-width: none;
 }
+/* A line break in a section title is for wide screens; on a phone the title wraps on its own. */
+@media (max-width: 560px) {
+  .section-head br {
+    display: none;
+  }
+}
 @media (max-width: 900px) {
   .section {
     padding-block: 60px;

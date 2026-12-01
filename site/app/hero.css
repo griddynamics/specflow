@@ -47,15 +47,3 @@
 .team .section-head {
   margin-bottom: 0;
 }
-.ways {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-.ways span {
-  border: 1px solid var(--gx-inv-mute);
-  border-radius: 999px;
-  padding: 6px 14px;
-  font-size: 15px;
-  font-weight: 600;
-}

@@ -63,6 +63,12 @@
 :root[data-theme="dark"] .theme-btn .i-moon {
   display: none;
 }
+:root[data-theme="dark"] .theme-btn .i-sun {
+  display: block;
+}
+:root[data-theme="dark"] .theme-btn {
+  color: var(--gx-ink);
+}
 .gh-mark {
   width: 18px;
   height: 18px;

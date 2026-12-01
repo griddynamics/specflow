@@ -7,8 +7,8 @@ import "./site.css";
 import "./header.css";
 import "./hero.css";
 import "./figures.css";
-import "./how.css";
-import "./haystack.css";
+import "./scale.css";
+import "./why.css";
 import "./footer.css";
 
 export const metadata: Metadata = {

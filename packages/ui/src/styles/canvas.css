@@ -457,6 +457,11 @@ button.gx-hub__tile {
   pointer-events: none;
 }
 
+/* The ring is wider than its tile: the base `.gx svg { max-width: 100% }` would squeeze it off-centre. */
+.gx-hub__tile > .gx-hub__ring {
+  max-width: none;
+}
+
 .gx-hub__ring[data-spin="true"] {
   animation: gx-ring 1.6s linear infinite;
 }
