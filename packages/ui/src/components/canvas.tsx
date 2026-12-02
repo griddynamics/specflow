@@ -123,7 +123,7 @@ function CanvasBackdrop({ view }: Readonly<{ view: BackdropView }>): JSX.Element
           <line
             className="gx-backdrop__line"
             data-lit={l.lit}
-            key={`${String(l.x1)}:${String(l.y1)}`}
+            key={`${String(l.x1)}:${String(l.y1)}:${String(l.x2)}:${String(l.y2)}`}
             x1={l.x1}
             y1={l.y1}
             x2={l.x2}

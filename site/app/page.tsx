@@ -1,13 +1,14 @@
 import type { JSX } from "react";
 import { ButtonLink } from "@graphico/ui";
-import { Haystack } from "../components/haystack";
-import { HowItWorks } from "../components/how-it-works";
+import { Pipeline } from "../components/pipeline";
+import { Scale } from "../components/scale";
+import { SectionHead } from "../components/section-head";
 import { SiteFooter } from "../components/site-footer";
 import { SiteHeader } from "../components/site-header";
 import { Untangle } from "../components/untangle";
+import { Why } from "../components/why";
 import { DEMO_MAILTO } from "../lib/links";
 
-const WAYS = ["Web app", "MCP", "Jira", "Slack"];
 const HERO_PROOF = ["Your organization knowledge", "Your coding agents", "Your cloud"];
 const BENCH_POINTS = [
   "how many of the facts the task needs reach the agent,",
@@ -45,15 +46,6 @@ function Hero(): JSX.Element {
   );
 }
 
-function SectionHead({ label, children }: Readonly<{ label: string; children: JSX.Element }>): JSX.Element {
-  return (
-    <div className="section-head">
-      <p className="label">{label}</p>
-      <div className="intro">{children}</div>
-    </div>
-  );
-}
-
 export default function Home(): JSX.Element {
   return (
     <>
@@ -65,33 +57,40 @@ export default function Home(): JSX.Element {
           <div className="wrap">
             <SectionHead label="How it works">
               <>
-                <h2 className="h2">Everything your project knows, turned into structure agents can follow.</h2>
+                <h2 className="h2">Graphico connects the tools your teams already use.</h2>
                 <p className="lede">
-                  Graph links your documents into one graph. Gap finds what is wrong with them. Plan gives agents the work that is ready.
+                  Whether you start a new product or add a feature to a system that already runs, what your team needs to know is spread across
+                  tools and people. Graphico gathers it into one graph your team can review, so you see what the project already knows and
+                  what is still open. Open questions go to the people who can answer them, in the channels they already use. Your agents read
+                  the plan over MCP, and your team follows it in the task tracker it already uses.
                 </p>
               </>
             </SectionHead>
-            <HowItWorks />
+            <Pipeline />
           </div>
         </section>
+
+        <Why />
 
         <section className="section" id="grounding">
           <div className="wrap">
             <SectionHead label="Designed to scale">
               <>
-                <h2 className="h2">Agents find what looks similar. Graphico finds what is connected.</h2>
+                <h2 className="h2">
+                  The bigger the project,{" "}
+                  <br />
+                  the fewer details an agent&apos;s search can reach.
+                </h2>
                 <p className="lede">
-                  In a large product, the facts a coding agent needs for one task are spread over many documents, and most of them do not
-                  look like the task at all. Search returns the passages that read most like it. Graphico starts the agent at the task and
-                  lets it follow the links in the graph, hop by hop, to the facts the task depends on, each with the line it came from.
+                  On a small project, an agent&apos;s search finds almost everything a task needs. Once the project grows to hundreds of
+                  documents, what matters is how facts depend on each other: a rule that relies on an integration, a decision that changes a
+                  limit somewhere else. Search does not see those links. Graphico maps them, so the agent follows them from the task instead of
+                  searching.
                 </p>
               </>
             </SectionHead>
-            <Haystack />
-            <p className="tiny muted mt-24">
-              Illustration of how each method works. Not a measurement. Dots are passages from the product&apos;s documents; closer to the
-              task means the text looks more similar.
-            </p>
+            <Scale />
+            <p className="tiny muted mt-24">Illustration, not a measurement. Dots are the project&apos;s documents.</p>
           </div>
         </section>
 
@@ -107,11 +106,6 @@ export default function Home(): JSX.Element {
                 </p>
               </>
             </SectionHead>
-            <div className="ways" aria-label="Where the team works">
-              {WAYS.map((way) => (
-                <span key={way}>{way}</span>
-              ))}
-            </div>
           </div>
         </section>
 
