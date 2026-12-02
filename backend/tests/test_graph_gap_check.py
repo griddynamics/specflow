@@ -13,7 +13,7 @@ from gap_detection_support import PROJECT, MiniGraph
 from gap_port_fakes import MemoryGapRecords
 from graph.core import load_ontology
 from graph.core.errors import GraphError, LLMError
-from graph.gap.gaps import StoredGap, StoredLink
+from graph.gap.gaps import StoredCite, StoredGap, StoredLink
 from graph.gap.models import (
     Edit,
     EditTarget,
@@ -26,7 +26,7 @@ from graph.gap.models import (
     Witness,
     WitnessRef,
 )
-from graph.gap.prompts import JUDGE_PROMPT, REPAIR_PROMPT
+from graph.gap.prompts import DUPLICATE_PROMPT, JUDGE_PROMPT, REFUTE_PROMPT, REPAIR_PROMPT
 from graph.gap.rules import load_gap_rules
 from graph.gap.steps.check import (
     Checked,
@@ -37,15 +37,22 @@ from graph.gap.steps.check import (
     check_edit,
     cosine,
     fit,
+    focused,
+    grounded,
     judge_messages,
+    kept_options,
+    loose_match,
+    refute_messages,
     snaps,
     validate_report,
+    witness_lines,
 )
 from graph.gap.steps.detect import Seed
 from graph.gap.steps.investigate import Investigated
 from graph.gap.steps.record import report_signature
 from graph.gap.steps.route import route_report, routed_payload
 from graph.gap.steps.sites import Site
+from graph.gap.steps.spec_text import SpecText
 from graph_support import ScriptedRequest
 
 LINE = "Orders over 1,000 EUR are reviewed."
@@ -162,6 +169,57 @@ def test_quotes_snap_and_anchors_name_one_line() -> None:
     assert anchor_line(snapshot, orders, "Orders") is None and anchor_line(snapshot, orders, "  ") is None
 
 
+LONG = (
+    "Amounts are recomputed after every change and the order is locked while that happens. "
+    "Each status is derived from the totals and stored with the order for the dashboard. "
+    "Refund events are kept in the history but never change any of the stored amounts. "
+    "Every recalculation is logged with the user who caused it and the time it ran. "
+    "We assume the payment app reports the authorization before any charge arrives."
+)
+
+
+def test_a_copied_line_number_is_ignored_and_a_long_quote_keeps_its_focused_sentences() -> None:
+    mini = MiniGraph()
+    long = mini.section("Payments", LONG)
+    snapshot = mini.snapshot()
+
+    assert grounded(snapshot, long, f"12: {LONG}") == LONG and grounded(snapshot, long, LONG) == LONG
+    assert grounded(snapshot, long, "12: Not in the text.") is None and grounded(snapshot, long, None) is None
+    assert anchor_line(snapshot, long, f"12: {LONG}") == LONG
+    assert len(LONG) > 400
+    kept = focused(LONG, "What happens when a charge arrives before the authorization?")
+    assert kept.endswith("before any charge arrives.") and len(kept) <= 400 and kept in LONG
+    assert focused(LINE, "anything") == LINE
+    assert focused("x" * 500, "") == "x" * 400 and focused("word " * 100, "") == ("word " * 80).strip()
+
+
+def test_a_report_quoting_numbered_or_long_lines_keeps_its_witness_without_the_numbers() -> None:
+    mini, orders, payments = graph()
+    long = mini.section("Charges", LONG)
+    limits = load_gap_rules(ontology=load_ontology()).limits
+    investigated = Investigated(InvestigationResult(), shown_fragment_ids=(orders, payments, long))
+    view = SiteView.of(mini.snapshot(), site(orders, payments), investigated, limits)
+    gap = report(
+        orders,
+        payments,
+        question="What happens when a charge arrives before the authorization?",
+        witness=(WitnessRef(fragment_id=orders, quote=f"3: {LINE}"), WitnessRef(fragment_id=long, quote=LONG)),
+        options=(
+            option("A: 500 EUR", orders, f"3: {LINE}", recommended=True),
+            option("B: 1,000 EUR", payments, OTHER),
+        ),
+    )
+
+    checked = validate_report(view, gap)
+
+    assert checked.failures == [] and checked.report is not None
+    first, second = checked.report.witness
+    assert first.quote == LINE and second.quote is not None and second.quote.endswith("before any charge arrives.")
+    assert len(second.quote) <= 400 and second.quote in LONG
+    assert checked.report.options[0].edits[0].target.anchor_quote == LINE
+    assert "witness_dropped" not in checked.warnings
+
+
 def test_edits_are_checked_against_their_target() -> None:
     mini, orders, payments = graph()
     view = view_of(mini, orders, payments)
@@ -177,7 +235,16 @@ def test_edits_are_checked_against_their_target() -> None:
         return check_edit(view, Edit.model_validate({**base, **fields}), gap)[1]
 
     assert failed() is None
-    assert failed(text="") == "edit_text_length" and failed(text="# Heading") == "edit_text_heading"
+    assert failed(text="") == "edit_text_length" and failed(text="# Heading") == "edit_text_length"
+    assert failed(text="## Limits\n\nOrders over 500 EUR are reviewed.") is None
+    assert failed(text="Orders over 500 EUR are reviewed.\n## Limits") == "edit_text_heading"
+    copied = Edit(
+        placement="document",
+        operation="append_section",
+        target=EditTarget(heading="Limits"),
+        text="## Limits\nOrders over 500 EUR are reviewed.",
+    )
+    assert check_edit(view, copied, gap)[0].text == "Orders over 500 EUR are reviewed."
     assert failed(placement="document", operation="append_section", target=EditTarget(heading="Limits")) is None
     assert failed(placement="document", operation="append_section", target=EditTarget()) == "edit_document_target"
     assert failed(operation="append_section") == "edit_operation"
@@ -229,6 +296,58 @@ def test_a_valid_report_keeps_what_holds_and_drops_the_rest() -> None:
     assert {"about_unresolved", "about_not_shown", "witness_dropped", "pointer_dropped", "kind_changed"} <= set(
         checked.warnings
     )
+
+
+def test_a_document_rule_id_and_a_node_grounded_in_shown_text_resolve_and_a_broken_long_quote_keeps_a_line() -> None:
+    mini, orders, payments = graph()
+    stock = mini.section(
+        "Stock", "CAT-032 A cancellation releases the allocation.", "Quantity stays.", document="stock.md"
+    )
+    mini.node("REQ::BR::RELEASE", "BusinessRule", "Release", quote="Quantity stays.", fragment=stock)
+    limits = load_gap_rules(ontology=load_ontology()).limits
+    investigated = Investigated(InvestigationResult(), shown_fragment_ids=(orders, payments, stock))
+    view = SiteView.of(mini.snapshot(), site(orders, payments), investigated, limits)
+    broken = "Stock rules:\nCAT-032 A cancellation releases the allocation.\nThe quantity is never changed by it."
+    loose = report(
+        orders,
+        payments,
+        about=("stock.md CAT-032",),
+        impacts=("REQ::BR::HOLD",),
+        witness=(WitnessRef(fragment_id=stock, quote=broken),),
+    )
+
+    checked = validate_report(view, loose)
+
+    kept = checked.report or checked.fallback  # the options amend nodes this report is no longer about
+    assert kept is not None and not {"about_empty", "witness_empty"} & set(checked.failures)
+    assert kept.about == ("REQ::BR::RELEASE",) and "about_by_rule" in checked.warnings
+    assert [ref.quote for ref in kept.witness] == ["CAT-032 A cancellation releases the allocation."]
+
+
+def test_a_site_that_lists_lines_keeps_only_a_report_witnessed_by_one_of_them() -> None:
+    mini, orders, payments = graph()
+    term = Seed(
+        detector="AM-TERM",
+        kind="ambiguous",
+        family="text",
+        strength="strong",
+        about=("REQ::BR::HOLD",),
+        witness=(Witness(fragment_id=payments, quote=OTHER),),
+        detail='each phrase "the review payments" uses a word the specification uses nowhere else',
+    )
+    lined = Site("SITE::2", (term,), term.about, (), "hash-2", 1.0, 0)
+    limits = load_gap_rules(ontology=load_ontology()).limits
+    investigated = Investigated(InvestigationResult(), shown_fragment_ids=(orders, payments))
+    view = SiteView.of(mini.snapshot(), lined, investigated, limits)
+    elsewhere = report(orders, payments, witness=(WitnessRef(fragment_id=orders, quote=LINE),))
+    half = WitnessRef(fragment_id=payments, quote=OTHER[: len(OTHER) // 2])
+    on_line = report(orders, payments, witness=(half,))
+
+    assert validate_report(view, elsewhere).failures == ["witness_off_seed"]
+    assert validate_report(view, on_line).failures == ["term_not_named"]
+    named = on_line.model_copy(update={"title": "Which payments does the review hold?"})
+    assert not {"witness_off_seed", "term_not_named"} & set(validate_report(view, named).failures)
+    assert validate_report(view_of(mini, orders, payments), elsewhere).failures == []
 
 
 def test_each_defect_fails_its_check() -> None:
@@ -304,7 +423,7 @@ async def test_a_repairable_report_gets_one_repair_call() -> None:
     gateway = RecordedGapGateway(recordings={}).handle(
         REPAIR_PROMPT, lambda _request: {"action": "report", "report": good.model_dump(mode="json")}
     )
-    check = checker(mini, gateway)
+    check = checker(mini, gateway, refute=False)
 
     repaired = await check.check(site(orders, payments), result(mini, orders, payments, broken))
 
@@ -319,8 +438,46 @@ async def test_a_repairable_report_gets_one_repair_call() -> None:
     still = RecordedGapGateway(recordings={}).handle(
         REPAIR_PROMPT, lambda _request: {"action": "report", "report": broken.model_dump(mode="json")}
     )
-    rejected = await checker(mini, still).check(site(orders, payments), result(mini, orders, payments, broken))
-    assert rejected.outcome == "not_a_gap" and rejected.rejected == ("options_count",)
+    kept = await checker(mini, still).check(site(orders, payments), result(mini, orders, payments, broken))
+    assert kept.outcome == "gap" and kept.report is not None and kept.report.options == ()
+    assert "options_kept_without_failing" in kept.warnings and kept.rejected == ()
+
+
+def test_options_that_fail_are_kept_when_they_still_pass_as_a_set() -> None:
+    _, orders, payments = graph()
+    base = report(orders, payments)
+    third = option("C: 750 EUR", orders, LINE)
+
+    assert kept_options(base.model_copy(update={"options": (*base.options, third)})) == (*base.options, third)
+    assert kept_options(base.model_copy(update={"options": base.options[:1]})) == ()
+    two_recommended = (base.options[0], base.options[0].model_copy(update={"label": "B", "recommended": True}))
+    assert kept_options(base.model_copy(update={"options": two_recommended})) == ()
+
+
+def test_a_quote_with_spaced_code_or_trailing_junk_is_found_by_its_words() -> None:
+    text = "Errors are on `slug` ; a `name` longer than 250 characters fails with `INVALID` on the field name."
+
+    assert loose_match(text, "a `name` longer than 250 characters fails with `INVALID` on the field name.") is not None
+    assert loose_match(text, 'a name longer than 250 characters fails with INVALID on the field name."}],') == (
+        "a `name` longer than 250 characters fails with `INVALID` on the field name."
+    )
+    assert loose_match(text, "a name longer than 250 characters is accepted without any error at all") is None
+    assert loose_match(text, "Errors are on slug") is None
+
+
+async def test_a_repair_that_drops_the_kind_keeps_the_investigated_kind() -> None:
+    mini, orders, payments = graph()
+    good, broken = report(orders, payments), report(orders, payments)
+    broken = broken.model_copy(update={"options": broken.options[:1]})
+    unclassified = good.model_copy(update={"kind": None, "severity": None}).model_dump(mode="json")
+    gateway = RecordedGapGateway(recordings={}).handle(
+        REPAIR_PROMPT, lambda _request: {"action": "report", "report": unclassified}
+    )
+
+    repaired = await checker(mini, gateway).check(site(orders, payments), result(mini, orders, payments, broken))
+
+    assert repaired.outcome == "gap" and repaired.report is not None
+    assert (repaired.report.kind, repaired.report.severity) == (good.kind, good.severity)
 
 
 def _raise(request: ScriptedRequest) -> Any:
@@ -373,6 +530,48 @@ async def test_duplicates_by_suppression_and_by_a_similar_question() -> None:
     assert joined.outcome == "gap"
 
 
+async def test_a_gap_quoting_the_same_line_is_asked_whether_it_is_the_same_decision() -> None:
+    mini, orders, payments = graph()
+    good = report(orders, payments)
+    at = site(orders, payments)
+    elsewhere = StoredLink("ABOUT", "REQ::FR::HIDDEN", "u", "FunctionalRequirement", "Hidden", "k")
+    cite = StoredCite(fragment_id=orders, document_id=None, quote=LINE, edge_key="c")
+    open_gap = StoredGap(
+        gap_id="GAP::LINE",
+        props={"status": "open", "question": "Which amount triggers a review?", "why": "Two limits."},
+        about=(elsewhere,),
+        cites=(cite,),
+    )
+    asked: list[ScriptedRequest] = []
+
+    def answering(*, same: bool) -> Any:
+        def answer(request: ScriptedRequest) -> Any:
+            asked.append(request)
+            return {"same": same, "confidence": 0.9, "reason": "One limit decides both."}
+
+        return answer
+
+    def gateway(score: float, *, same: bool) -> Any:
+        return (
+            RecordedGapGateway(recordings={})
+            .relate(open_gap.props["question"], score, texts=[good.question])
+            .handle(DUPLICATE_PROMPT, answering(same=same))
+        )
+
+    same = await checker(mini, gateway(0.7, same=True), gaps=[open_gap]).check(at, result(mini, orders, payments, good))
+    other = await checker(mini, gateway(0.7, same=False), gaps=[open_gap]).check(
+        at, result(mini, orders, payments, good)
+    )
+    asks_before = len(asked)
+    far = await checker(mini, gateway(0.4, same=True), gaps=[open_gap]).check(at, result(mini, orders, payments, good))
+
+    assert (same.outcome, same.gap_id) == ("duplicate", "GAP::LINE") and other.outcome == "gap"
+    assert far.outcome == "gap" and len(asked) == asks_before == 2
+    assert "Which amount triggers a review?" in str(asked[0].messages[1]["content"])
+    assert witness_lines(mini.snapshot(), orders, LINE) == witness_lines(mini.snapshot(), orders, "1,000 EUR")
+    assert witness_lines(mini.snapshot(), orders, "Not in the text.") == set()
+
+
 async def test_a_pointer_goes_to_the_second_check() -> None:
     mini, orders, payments = graph()
     pointer = Quote(fragment_id=orders, quote=LINE)
@@ -388,7 +587,7 @@ async def test_a_pointer_goes_to_the_second_check() -> None:
         return {"entailed": True, "consistent": True, "confidence": 0.9, "reason": "Stated.", "find_words": None}
 
     gateway = RecordedGapGateway(recordings={}).handle(JUDGE_PROMPT, judge)
-    check = checker(mini, gateway)
+    check = checker(mini, gateway, refute=False)
 
     confirmed = await check.check(at, result(mini, orders, payments, missing))
 
@@ -408,9 +607,51 @@ async def test_a_pointer_goes_to_the_second_check() -> None:
     assert not (await checker(mini, no_judge).check(at, result(mini, orders, payments, contradiction))).pointer
     relabelled = await checker(mini, no_judge).check(contradicted, result(mini, orders, payments, missing))
     assert not relabelled.pointer  # a contradiction seed gets no pointer, whatever kind the report names
-    assert no_judge.calls_of("gap_judge") == []
+    assert [call.prompt for call in no_judge.calls_of("gap_judge")] == [REFUTE_PROMPT, REFUTE_PROMPT]
     found = ReadResult(read="find_fragments", items=({"text": LINE},))
     assert "retrieved lines" in str(judge_messages(missing, found)[1]["content"])
+
+
+async def test_a_gap_the_specification_already_answers_becomes_not_a_gap_with_the_answering_line() -> None:
+    mini, orders, payments = graph()
+    missing = report(orders, payments, kind="missing")
+    at = site(orders, payments)
+    asked: list[ScriptedRequest] = []
+
+    def answering(quote: str | None, confidence: float = 0.9) -> Any:
+        def answer(request: ScriptedRequest) -> Any:
+            asked.append(request)
+            fragment = orders if quote else None
+            return {"answered": True, "fragment_id": fragment, "quote": quote, "confidence": confidence, "reason": "x"}
+
+        return answer
+
+    def run(quote: str | None, confidence: float = 0.9, **fields: Any) -> Any:
+        gateway = RecordedGapGateway(recordings={}).handle(REFUTE_PROMPT, answering(quote, confidence))
+        return checker(mini, gateway, **fields).check(at, result(mini, orders, payments, missing))
+
+    answered = await run("Orders are shipped once paid.")
+
+    assert answered.outcome == "not_a_gap" and "answered_elsewhere" in answered.warnings
+    assert answered.report is not None and answered.report.pointer == Quote(
+        fragment_id=orders, quote="Orders are shipped once paid."
+    )
+    assert "Which amount sends an order to review?" in str(asked[0].messages[1]["content"])
+    assert (await run("A line nobody wrote anywhere in the text.")).outcome == "gap"  # the line must be found
+    assert (await run("Orders are shipped once paid.", 0.84)).outcome == "gap"  # below min_confidence
+    assert (await run(LINE)).outcome == "gap"  # the gap's own witness line: two readings of one line
+    asks = len(asked)
+    assert (await run("Orders are shipped once paid.", refute=False)).outcome == "gap" and len(asked) == asks
+    failing = RecordedGapGateway(recordings={}).handle(REFUTE_PROMPT, _raise)
+    assert (await checker(mini, failing).check(at, result(mini, orders, payments, missing))).outcome == "gap"
+    spec = SpecText("the whole specification", (orders, payments), 5)
+    whole = refute_messages(missing, mini.snapshot(), spec)
+    assert whole[0]["content"].endswith("the whole specification") and "section" not in whole[1]["content"]
+    sections = refute_messages(missing, mini.snapshot(), None)
+    assert OTHER in sections[1]["content"]  # without the specification: the witness's sections
+    conventions = refute_messages(missing, mini.snapshot(), SpecText("the conventions", (payments,), 3, whole=False))
+    assert conventions[0]["content"].endswith("the conventions")  # the conventions in front ...
+    assert OTHER in conventions[1]["content"]  # ... and still the witness's sections
 
 
 # Routing

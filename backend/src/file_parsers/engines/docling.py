@@ -29,11 +29,12 @@ import re
 import threading
 from collections.abc import Iterator
 from importlib import metadata
+from io import BytesIO
 from pathlib import Path
 
 from docling.datamodel.accelerator_options import AcceleratorOptions
 from docling.datamodel.backend_options import CsvBackendOptions, HTMLBackendOptions, MarkdownBackendOptions
-from docling.datamodel.base_models import ConversionStatus, InputFormat
+from docling.datamodel.base_models import ConversionStatus, DocumentStream, InputFormat
 from docling.datamodel.pipeline_options import (
     HeadingHierarchyOptions,
     PdfPipelineOptions,
@@ -56,6 +57,7 @@ from file_parsers.engines.cpu import available_cpus
 from file_parsers.engines.docling_office import to_office_content
 from file_parsers.engines.port import PageRange, ProgressCallback, UnsupportedFormatError
 from file_parsers.formats import FORMATS, PDF_MEDIA_TYPE, DocumentFormat, format_for_media_type
+from file_parsers.markdown_text import escape_placeholders
 from file_parsers.office.model import OfficeContent
 from file_parsers.pdf.pdfium_typed import open_document
 from file_parsers.pdf.schema import PDFDocument, PDFFigure, PDFPageContent, PDFTableBox
@@ -220,8 +222,13 @@ class DoclingEngine:
         if spec is None or spec.format is DocumentFormat.PDF:
             raise UnsupportedFormatError(media_type)
         path = Path(path)  # always a path: a str source would let Docling treat it as a URL
+        source: Path | DocumentStream = path
+        if spec.format is DocumentFormat.MARKDOWN:
+            # Placeholders such as <id> would be read as inline HTML and dropped (markdown_text).
+            text = escape_placeholders(path.read_text(encoding="utf-8", errors="replace"))
+            source = DocumentStream(name=path.name, stream=BytesIO(text.encode("utf-8")))
         with self._lock:
-            result = self._converter(INPUT_FORMATS[spec.format]).convert(path, raises_on_error=True)
+            result = self._converter(INPUT_FORMATS[spec.format]).convert(source, raises_on_error=True)
         if result.status is not ConversionStatus.SUCCESS:
             raise RuntimeError(f"Docling did not convert the document: {result.status.value}")
         content = to_office_content(result.document, spec.format)

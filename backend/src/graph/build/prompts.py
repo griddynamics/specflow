@@ -160,14 +160,17 @@ def _group_lines(ontology: Ontology, labels: Collection[str]) -> list[str]:
 
 
 def _id_families(ontology: Ontology, labels: Collection[str]) -> list[str]:
-    return sorted(
-        {
-            family
-            for node_type in ontology.node_types.values()
-            if node_type.label in labels
-            for family in node_type.id_families
-        }
-    )
+    """The id families of ``labels``; the documents' own families too when one of them keys by id."""
+
+    families = {
+        family
+        for node_type in ontology.node_types.values()
+        if node_type.label in labels
+        for family in node_type.id_families
+    }
+    if any(ontology.identity_rule(label).key == "id" for label in labels):
+        families.update(ontology.local_id_families)
+    return sorted(families)
 
 
 _TABLE_RULE: Final = (
@@ -234,9 +237,12 @@ def _statement_rules() -> list[str]:
         (
             "Never extract as an entity: rationale or background (why something is wanted), examples that "
             "only illustrate, "
-            "test or verification notes, documentation or process duties of people, meeting notes, ideas "
+            "notes on how or when testing is done, documentation or process duties of people, meeting notes, ideas "
             "nobody committed to, or descriptions of what something is or how it works today that commit "
-            "to nothing. When in doubt, do not extract."
+            "to nothing. When in doubt, do not extract. An acceptance criterion the text states (an input or "
+            "situation and the result the system must give, as in a list or table of acceptance criteria) is a "
+            "commitment: one statement per criterion, of the type of the behaviour it checks, its expected values "
+            "kept as written."
         ),
         (
             "Questions: a question or TBD the text states and leaves open (something still to decide or "

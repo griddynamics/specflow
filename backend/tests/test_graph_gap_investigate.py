@@ -30,13 +30,16 @@ from graph.gap.steps.investigate import (
     pack_message,
     primary_seed,
     reads_message,
+    resolved,
     run_read,
     site_budget,
     summary_message,
+    system_text,
 )
 from graph.gap.steps.pack import PackRun, build_pack, pack_tokens
 from graph.gap.steps.reads import UNKNOWN_ID, GraphSiteReads, cut_items
 from graph.gap.steps.sites import Site
+from graph.gap.steps.spec_text import SpecText
 from graph_support import ScriptedRequest
 
 LINE = "Orders over 1,000 EUR are reviewed."
@@ -141,6 +144,32 @@ async def test_a_refused_read_is_an_empty_result_with_the_code_and_results_are_c
     assert cut_items([{"a": 1}]) == (({"a": 1},), False)
 
 
+async def test_reads_forgive_relation_names_list_nodes_by_label_and_show_whole_sections() -> None:
+    graph, fragment = mini()
+    reads = GraphSiteReads(graph.reader(), PROJECT)
+
+    lower = await reads.neighbours("REQ::BR::REVIEW", ["part_of"])
+    unknown = await reads.neighbours("REQ::BR::REVIEW", ["affects", "contradicts"])
+    listed = await reads.find_nodes("", ["Module"])
+    section = await reads.section("REQ::BR::REVIEW")
+    by_fragment = await reads.section(fragment)
+
+    assert [item["relation"] for item in lower.items] == ["PART_OF"] and unknown.items == lower.items
+    assert listed.items == ({"spec_id": "MOD::ORDERS", "label": "Module", "name": "Orders service"},)
+    assert section.items == by_fragment.items and section.items[0]["fragment_id"] == fragment
+    text = section.items[0]["text"]
+    assert "Before the rule." in text and f": {LINE}" in text and "After the rule." in text
+    assert (await reads.section("REQ::NONE")).reason == UNKNOWN_ID
+    assert (await run_read(reads, WireRead(read="find_nodes", labels=["Module"]))).items == listed.items
+
+
+def test_a_single_item_over_the_read_budget_is_cut_not_dropped() -> None:
+    items, cut = cut_items([{"fragment_id": "F", "text": "line\n" * 4000}], budget=500)
+
+    assert cut and len(items) == 1 and items[0]["fragment_id"] == "F"
+    assert items[0]["text"].endswith(" …") and len(items[0]["text"]) < 2100
+
+
 async def test_run_read_maps_each_request_and_reports_missing_arguments() -> None:
     graph, _ = mini()
     reads = GraphSiteReads(graph.reader(), PROJECT)
@@ -159,7 +188,17 @@ async def test_run_read_maps_each_request_and_reports_missing_arguments() -> Non
 
     assert [result.read for result in results] == [request.read for request in requests]
     assert all(result.reason != "missing_argument" for result in results)
-    for bare in ("node", "evidence", "neighbours", "trace", "paths", "similar", "find_nodes", "find_fragments"):
+    for bare in (
+        "node",
+        "evidence",
+        "neighbours",
+        "trace",
+        "paths",
+        "similar",
+        "find_nodes",
+        "find_fragments",
+        "section",
+    ):
         assert (await run_read(reads, WireRead(read=bare))).reason == "missing_argument"
     message = reads_message(1, requests[:2], results[:2])
     assert UNTRUSTED_OPEN in message and json.loads(message.split("\n\n")[1])["round"] == 1
@@ -213,6 +252,28 @@ async def test_a_pack_survives_refused_reads_and_a_site_without_nodes() -> None:
 
     assert refused.context["trace"] == [] and refused.context["nearby"] == []
     assert empty.context["trace"] == [] and [item["role"] for item in empty.context["anchors"]] == ["context"]
+
+
+async def test_a_pack_with_only_the_conventions_in_front_still_brings_cited_and_linked_sections() -> None:
+    graph, fragment = mini()
+    linked = graph.section("Payments", "PAY-001 A payment is charged once.", document="payments.md")
+    graph.node("REQ::BR::CHARGE", "BusinessRule", "Charge once", quote="PAY-001 A payment is charged once.")
+    graph.edge("REQ::BR::REVIEW", "DEPENDS_ON", "REQ::BR::CHARGE")
+    conventions = graph.section("Error model", "Every failure is a 422.", document="api.md")
+    reader = graph.reader()
+    reads = GraphSiteReads(reader, PROJECT)
+    spec = SpecText("conventions text", (conventions,), 10, whole=False)
+
+    pack = await build_pack(site(fragment), graph.snapshot(), reads, run(reader, spec=spec))
+
+    assert pack.spec == "conventions text" and not pack.spec_whole
+    assert [(part["role"], part["fragment_ids"]) for part in pack.context["sections"]] == [
+        ("own", [fragment]),
+        ("linked", [linked]),
+    ]
+    assert {fragment, linked, conventions} <= reads.shown_fragment_ids
+    assert "nearby" in pack.context
+    assert system_text(pack).endswith("conventions text")
 
 
 # The structured loop
@@ -273,7 +334,9 @@ async def test_the_context_is_compacted_and_the_last_call_reports_only() -> None
 
     final = gateway.calls_of("gap_investigate")[-1]
     assert final.output_type is FinalTurn and result.rounds_used == 3
-    assert sum("summarised to save space" in str(message["content"]) for message in final.messages) == 3
+    # The last round's results are what the final call reads: never summarised before the model saw them.
+    assert sum("summarised to save space" in str(message["content"]) for message in final.messages) == 2
+    assert "Read results of round 3 (summarised" not in str(final.messages)
     assert [call.output_type for call in gateway.calls_of("gap_investigate")] == [LoopTurn] * 3 + [FinalTurn]
 
     def broken(request: ScriptedRequest) -> Any:
@@ -313,3 +376,29 @@ async def test_investigate_site_turns_a_raised_error_into_a_deferred_result() ->
 
 def test_the_tracing_reader_stays_the_offline_reader() -> None:
     assert isinstance(MiniGraph().reader(), TracingReader)
+
+
+async def test_a_report_may_name_up_to_four_more_gaps_of_the_place() -> None:
+    gap = {**REPORT, "verdict": "gap", "question": "Which limit applies?"}
+    others = [{**gap, "question": f"Question {number}?"} for number in range(5)]
+    answers = [
+        {"action": "report", "report": gap, "more": [*others, {**REPORT}]},
+        {"action": "report", "report": REPORT, "more": others},
+    ]
+    for answer, expected in zip(answers, (4, 0), strict=True):
+        gateway = RecordedGapGateway(recordings={}).handle(INVESTIGATE_PROMPT, lambda _request, given=answer: given)
+        result = await LoopInvestigator(gateway).investigate(
+            pack_of(), NO_READS, SiteBudget(rounds=2, reads_per_round=1, context_tokens=100)
+        )
+        assert len(result.more) == expected  # at most four; none beside a report that is no gap
+
+
+def test_a_pack_block_label_stands_for_its_id_in_a_read() -> None:
+    labels = {"S3": "doc.md#orders#ab12cd34", "E1": "REQ::FR::REFUND"}
+    section = resolved(WireRead(read="section", spec_id="S3"), labels)
+    node = resolved(WireRead(read="node", spec_id="E1 evidence of x"), labels)
+    assert section is not None and section.spec_id == "doc.md#orders#ab12cd34"
+    assert node is not None and node.spec_id == "REQ::FR::REFUND"
+    assert resolved(WireRead(read="node", spec_id="S3"), labels) is None  # a section is no spec id
+    plain = WireRead(read="node", spec_id="REQ::FR::X")
+    assert resolved(plain, labels) is plain

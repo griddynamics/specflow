@@ -41,6 +41,7 @@ def run(
     mixed: Iterable[str] = (),
     build: BuildFacts | None = None,
     registry: dict | None = None,
+    slice_: int = 1,
 ) -> tuple[DetectOutcome, GraphSnapshot]:
     """Detect on ``graph``; sections whose heading is in ``tracking``/``mixed`` are judged so, the rest spec."""
 
@@ -54,7 +55,7 @@ def run(
         for section in snapshot.sections
         if section.heading_path[-1] in set(mixed)
     }
-    kwargs = {} if registry is None else {"registry": registry}
+    kwargs: dict = {"slice_": slice_} if registry is None else {"registry": registry, "slice_": slice_}
     outcome = detect(snapshot, rules=shipped_rules(), relevance=RelevanceOutcome(judged), build=build, **kwargs)
     return outcome, snapshot
 
@@ -112,6 +113,10 @@ def test_a_structural_seed_in_a_mixed_section_needs_obligation_wording_and_becom
     graph.section("Release plan", "R2 must support refunds.", "R3 hardening.")
     graph.node("IFC::REFUNDS", "Interface", "Refunds API", quote="R2 must support refunds.")
     graph.node("IFC::HARDENING", "Interface", "Hardening API", quote="R3 hardening.")
+    graph.section("Interfaces", "The Orders API.")
+    owned_module(graph)
+    graph.node("IFC::ORDERS_API", "Interface", "Orders API", quote="The Orders API.")
+    graph.edge("IFC::ORDERS_API", "PROVIDED_BY", "MOD::ORDERS")
 
     outcome, _ = run(graph, mixed=["Release plan"])
 
@@ -139,6 +144,20 @@ def test_ms_provider_and_ms_store_fire_on_a_missing_relation_only() -> None:
     assert [seed.about for seed in by(outcome, "MS-PROVIDER")] == [("IFC::REFUND_API",)]
     assert [seed.about for seed in by(outcome, "MS-STORE")] == [("ENT::REFUND",)]
     assert by(outcome, "MS-STORE")[0].witness[0].fact == "ENT::REFUND has no outgoing STORED_IN relation"
+
+
+def test_a_relation_the_spec_never_states_gives_one_note_not_a_seed_per_node() -> None:
+    graph = MiniGraph()
+    graph.section("Data", "Orders are kept.", "Refunds are kept.", "Carts are kept.")
+    owned_module(graph)
+    for name in ("ORDER", "REFUND", "CART"):
+        graph.node(f"ENT::{name}", "DataEntity", name.title(), quote=f"{name.title()}s are kept.")
+
+    outcome, _ = run(graph)
+
+    assert by(outcome, "MS-STORE") == []
+    (note,) = [note for note in outcome.notes if note.detector == "MS-STORE"]
+    assert note.spec_ids == () and "STORED_IN" in note.text and outcome.by_detector["MS-STORE"]["notes"] == 1
 
 
 def test_ms_provider_skips_a_tracking_interface() -> None:
@@ -230,7 +249,7 @@ def test_attribute_detectors_fall_back_to_a_fact_and_skip_tracking() -> None:
 # MS-COVERAGE
 
 
-def test_ms_coverage_seeds_each_uncovered_topic_about_the_project() -> None:
+def test_ms_coverage_notes_each_uncovered_topic_about_the_project() -> None:
     graph = MiniGraph()
     graph.section("Qualities", "Response time under 2 s.", "Uptime is 99.9 %.")
     graph.node("REQ::NFR::LATENCY", "QualityRequirement", "Latency", quote="Response time under 2 s.")
@@ -241,9 +260,9 @@ def test_ms_coverage_seeds_each_uncovered_topic_about_the_project() -> None:
 
     outcome, _ = run(graph, tracking=["Sprint scope"])
 
-    topics = sorted(seed.witness[0].fact.rsplit(" ", 1)[-1] for seed in by(outcome, "MS-COVERAGE"))
+    topics = sorted(note.text.rsplit(" ", 1)[-1] for note in outcome.notes if note.detector == "MS-COVERAGE")
     assert topics == ["accessibility", "data_protection", "observability", "security"]
-    assert all(seed.about == () for seed in by(outcome, "MS-COVERAGE"))
+    assert by(outcome, "MS-COVERAGE") == []
 
 
 # MS-REF
@@ -276,6 +295,23 @@ def test_ms_ref_names_the_nodes_on_the_citing_line_and_is_a_text_detector() -> N
 
     seeds = by(outcome, "MS-REF")
     assert [(seed.about, seed.relevance) for seed in seeds] == [(("REQ::FR::ORDER",), "tracking")]
+
+
+def test_ms_ref_resolves_the_documents_own_rule_ids() -> None:
+    graph = MiniGraph()
+    graph.section("Orders", "ORD-020 Orders are fulfilled whole.", "ORD-021 Fulfilment decreases stock.")
+    graph.section("Stock", "| Order fulfilled | stock decreases | orders.md ORD-025 |", "See ORD-021 and AB-1.")
+
+    outcome, _ = run(graph)
+
+    assert [seed.witness[0].quote for seed in by(outcome, "MS-REF")] == [
+        "| Order fulfilled | stock decreases | orders.md ORD-025 |"
+    ]
+    (seed,) = by(outcome, "MS-REF")
+    assert len(seed.witness) == 1 and seed.detail == (
+        "the line cites ORD-025 (nearest defined: ORD-021, ORD-020); orders.md, which nothing in the specification"
+        " defines"
+    )
 
 
 # AM-VAGUE, AM-MEASURE
@@ -339,6 +375,23 @@ def test_ct_value_seeds_a_refused_pair_with_both_lines() -> None:
         "Orders over 1,000 EUR are reviewed.",
         "Payments over 500 EUR are held.",
     ]
+
+
+def test_ct_value_says_when_the_pair_is_two_parts_of_one_line() -> None:
+    graph = MiniGraph()
+    line = "A response 200-299 is success; 300-499 fails the delivery at once."
+    graph.section("Delivery", line)
+    graph.node("REQ::BR::SUCCESS", "BusinessRule", "Success", quote=line)
+    graph.node("REQ::BR::FAILS", "BusinessRule", "Fails", quote=line)
+    pair = RefusedPair(
+        first_spec_id="REQ::BR::SUCCESS", second_spec_id="REQ::BR::FAILS", label="BusinessRule", guard="numbers"
+    )
+
+    outcome, _ = run(graph, build=BuildFacts(refused_pairs=(pair,)))
+
+    (seed,) = by(outcome, "CT-VALUE")
+    assert seed.detail == "the two statements are parts of the same source line"
+    assert not [item.fact for item in seed.witness if item.fact]
 
 
 # IN-SCOPE
@@ -434,7 +487,7 @@ def test_a_stated_question_about_out_of_scope_nodes_only_is_an_info_note() -> No
     outcome, _ = run(graph)
 
     assert by(outcome, "OQ-STATED") == []
-    assert [(note.detector, note.spec_ids) for note in outcome.notes] == [
+    assert [(note.detector, note.spec_ids) for note in outcome.notes if note.detector == "OQ-STATED"] == [
         ("OQ-STATED", ("QST::COINS", "REQ::FR::CRYPTO"))
     ]
     assert outcome.by_detector["OQ-STATED"]["notes"] == 1
@@ -448,6 +501,156 @@ def test_oq_tbd_fires_on_a_placeholder_no_question_grounds() -> None:
     outcome, _ = run(graph)
 
     assert [seed.witness[0].quote for seed in by(outcome, "OQ-TBD")] == ["The refund limit is TBD."]
+
+
+# CT-EXAMPLE, MS-TABLE, IN-STATES
+
+
+EXAMPLE = (
+    "POL-9 The interval is 10,080 / n minutes, lowered to 1,440 if above it.",
+    "",
+    "**Worked example (default settings).** Five feeds are refreshed at 10:00:",
+    "",
+    "| Feed | n | Interval |",
+    "|---|---|---|",
+    "| D | 5 | 2,016 |",
+    "",
+    "POL-10 A worker skips a disabled feed.",
+)
+FILTER = (
+    "| # | Blocklist | Keeplist | Item is |",
+    "|---|---|---|---|",
+    "| 1 | not set | not set | stored |",
+    "| 2 | matches | not set or matches | dropped |",
+    "| 3 | set, does not match | matches | stored |",
+)
+LIMITS = ("| Check | Field |", "|---|---|", "| Quantity ≤ 50 | `quantity` |", "| Quantity > 0 | `quantity` |")
+STATES = ("```mermaid", "stateDiagram-v2", "    unread --> read: marked read", "```")
+FEED_STATES = (
+    "| State | `disabled` | Error count |",
+    "|---|---|---|",
+    "| active | false | c = 0 |",
+    "| failing | false | c ≥ 1 |",
+    "| disabled | true | any |",
+)
+
+
+def test_ct_example_seeds_a_worked_example_with_its_table_and_says_what_to_check() -> None:
+    graph = MiniGraph()
+    graph.section("5 Scheduling", *EXAMPLE)
+    graph.section("6 Errors", "| Status | Code |", "|---|---|", "| 400 | invalid |", "| 409 | duplicate |")
+
+    outcome, _ = run(graph)
+
+    (seed,) = by(outcome, "CT-EXAMPLE")
+    (witness,) = seed.witness
+    assert witness.quote is not None and witness.quote.splitlines() == list(EXAMPLE[2:7])
+    assert (seed.kind, seed.strength) == ("contradiction", "strong") and "recompute every value" in seed.detail
+    assert not by(outcome, "MS-TABLE") and not by(outcome, "IN-STATES")
+
+
+def test_an_artifact_that_grounds_no_node_is_about_the_nodes_grounded_nearest_to_it() -> None:
+    graph = MiniGraph()
+    scheduling = graph.section("5 Scheduling", *EXAMPLE)
+    graph.node("REQ::BR::POL_9", "BusinessRule", "Interval", quote=EXAMPLE[0], fragment=scheduling)
+    graph.node("REQ::BR::POL_10", "BusinessRule", "Skip", quote=EXAMPLE[-1], fragment=scheduling)
+    graph.section("6 Other", "OTH-1 Unrelated.")
+    graph.node("REQ::BR::OTHER", "BusinessRule", "Other", quote="OTH-1 Unrelated.")
+
+    outcome, _ = run(graph)
+
+    (seed,) = by(outcome, "CT-EXAMPLE")
+    assert seed.about == ("REQ::BR::POL_10", "REQ::BR::POL_9")
+
+
+def test_ms_table_seeds_condition_tables_but_not_check_lists() -> None:
+    graph = MiniGraph()
+    graph.section("ENT-4 Filters", "The decision:", "", *FILTER, "", "Every combination matches exactly one row.")
+    graph.section("Limits", *LIMITS)
+
+    outcome, _ = run(graph)
+
+    (seed,) = by(outcome, "MS-TABLE")
+    assert seed.witness[0].quote == "\n".join(FILTER) and "every combination" in seed.detail
+
+
+def test_in_states_seeds_state_diagrams_and_state_tables_and_skips_tracking_text() -> None:
+    graph = MiniGraph()
+    graph.section("Status", "ENT-6 Status follows this machine.", *STATES)
+    graph.section("Feed states", *FEED_STATES)
+    graph.section("Sprint 3", *STATES)
+
+    outcome, _ = run(graph, tracking=["Sprint 3"])
+
+    quotes = sorted(seed.witness[0].quote or "" for seed in by(outcome, "IN-STATES"))
+    assert quotes == sorted(["\n".join(STATES), "\n".join(FEED_STATES)])
+    assert not by(outcome, "MS-TABLE")
+
+
+def test_am_term_seeds_one_site_with_every_phrase_whose_word_occurs_once() -> None:
+    graph = MiniGraph()
+    graph.section(
+        "Fulfilment",
+        "ORD-20 The store warehouse holds the stock of the order.",
+        "| 7 | Every warehouse with stock is the fulfilment centre | `fulfilment` |",
+        "The store warehouse holds the order stock for the fulfilment.",
+        "Had the order been cancelled, see `the order zebra`.",
+    )
+    graph.section("Sprint 3", "the store kiosk opens")
+
+    assert not by(run(graph, tracking=["Sprint 3"])[0], "AM-TERM")  # slice 2: not shipped
+    outcome, _ = run(graph, tracking=["Sprint 3"], slice_=2)
+
+    (seed,) = by(outcome, "AM-TERM")
+    (witness,) = seed.witness
+    assert witness.quote is not None and "fulfilment centre" in witness.quote
+    assert '"the fulfilment centre"' in seed.detail and "kiosk" not in seed.detail and "zebra" not in seed.detail
+    assert (seed.kind, seed.strength) == ("ambiguous", "strong")
+
+
+def test_ct_criteria_seeds_each_acceptance_criteria_section_as_one_artifact() -> None:
+    graph = MiniGraph()
+    graph.section("Webhooks", "WHK-020 A failed delivery is retried after 10, 30 and 90 s.")
+    graph.section(
+        "Acceptance criteria",
+        "| Id | Given | Then |",
+        "|---|---|---|",
+        "| WHK-AC-04 | A delivery fails three times. | Retries after 10, 20 and 40 s. |",
+    )
+
+    outcome, _ = run(graph)
+
+    (seed,) = by(outcome, "CT-CRITERIA")
+    quotes = "\n".join(witness.quote or "" for witness in seed.witness)
+    assert "WHK-AC-04" in quotes and "|---|" not in quotes and "WHK-020" not in quotes
+    assert "acceptance criteria" in seed.detail and (seed.kind, seed.strength) == ("contradiction", "strong")
+
+
+def test_ms_code_seeds_the_listed_error_codes_no_other_line_names() -> None:
+    graph = MiniGraph()
+    graph.section(
+        "Channels",
+        "CHN-050 A channel with orders and no target fails with `CHANNEL_WITH_ORDERS`.",
+        "",
+        "`ChannelErrorCode`: `INVALID`, `NOT_FOUND`, `CHANNEL_WITH_ORDERS`,",
+        "`CHANNELS_CURRENCY_MUST_BE_THE_SAME`, `DUPLICATED_INPUT_ITEM`.",
+        "",
+        "A repeated id fails with DUPLICATED_INPUT_ITEM; an unknown one with `NOT_FOUND` and a bad one `INVALID`.",
+    )
+    graph.section("Shop", "`ShopErrorCode`: `GRAPHQL_ERROR`, `INVALID`, `REQUIRED`.")
+    graph.section("Sprint 3", "Ticket fixes `GRAPHQL_ERROR` and `REQUIRED`.")
+
+    outcome, _ = run(graph, tracking=["Sprint 3"])
+
+    seeds = by(outcome, "MS-CODE")
+    assert len(seeds) == 2
+    first, second = seeds
+    assert [witness.quote for witness in first.witness] == [
+        "`CHANNELS_CURRENCY_MUST_BE_THE_SAME`, `DUPLICATED_INPUT_ITEM`."
+    ]
+    assert "`CHANNELS_CURRENCY_MUST_BE_THE_SAME`" in first.detail and "DUPLICATED_INPUT_ITEM" not in first.detail
+    assert "`GRAPHQL_ERROR`" in second.detail and "REQUIRED" not in second.detail  # tracking names no code; one word
+    assert (first.kind, first.strength) == ("missing", "strong")
 
 
 # The driver
@@ -478,11 +681,20 @@ def test_a_rule_without_a_function_is_reported_as_not_shipped() -> None:
     }
 
 
+def provided_interface(graph: MiniGraph) -> None:
+    """An interface with a provider: the graph models PROVIDED_BY, so MS-PROVIDER seeds per interface."""
+
+    owned_module(graph)
+    graph.node("IFC::PROVIDED", "Interface", "Provided")
+    graph.edge("IFC::PROVIDED", "PROVIDED_BY", "MOD::ORDERS")
+
+
 def test_witnesses_resolve_against_the_snapshot() -> None:
     graph = MiniGraph()
     fragment = graph.section("Rules", "Every “customer” has   an email.")
     graph.node("REQ::CON::EMAIL", "Constraint", "Email", quote="Every “customer” has   an email.", is_assumption="yes")
     graph.node("IFC::X", "Interface", "X")
+    provided_interface(graph)
     outcome, snapshot = run(graph)
 
     assert witness_holds(snapshot, Witness(fragment_id=fragment, quote='Every "customer" has an email.'))
@@ -498,6 +710,7 @@ def test_seed_sections_and_signatures() -> None:
     graph.section("Rules", "Every customer has an email.")
     graph.node("REQ::CON::EMAIL", "Constraint", "Email", quote="Every customer has an email.", is_assumption="yes")
     graph.node("IFC::X", "Interface", "X")
+    provided_interface(graph)
     outcome, snapshot = run(graph)
 
     flag, provider = by(outcome, "AS-FLAG")[0], by(outcome, "MS-PROVIDER")[0]
@@ -514,3 +727,36 @@ def test_seed_sections_and_signatures() -> None:
 @pytest.mark.parametrize("code", sorted({rule.code for rule in shipped_rules().detectors_of_slice(1)}))
 def test_every_slice_one_detector_has_a_function(code: str) -> None:
     assert shipped_rules().detectors[code].rule in RULES
+
+
+def test_am_vague_reads_quickly_and_short_lived_and_splits_sentences_at_semicolons() -> None:
+    graph = MiniGraph()
+    line = "The access token is short-lived; the refresh token expires after 30 days."
+    graph.section("Tokens", line, "Each attempt must give up quickly on a slow receiver.")
+    graph.node("REQ::FR::TOKEN", "FunctionalRequirement", "Token", quote=line)
+    graph.node(
+        "REQ::FR::GIVE_UP",
+        "FunctionalRequirement",
+        "Give up",
+        quote="Each attempt must give up quickly on a slow receiver.",
+    )
+
+    outcome, _ = run(graph)
+
+    assert sorted(seed.about for seed in by(outcome, "AM-VAGUE")) == [("REQ::FR::GIVE_UP",), ("REQ::FR::TOKEN",)]
+    details = sorted(seed.detail for seed in by(outcome, "AM-VAGUE"))
+    assert details == ["vague term without a number: quickly", "vague term without a number: short-lived"]
+
+
+def test_am_measure_judges_a_quality_by_its_statement_not_the_numbers_on_its_line() -> None:
+    graph = MiniGraph()
+    line = "Each attempt gives up quickly. A response 200-299 is a success; up to 5 retries."
+    graph.section("Webhooks", line)
+    graph.node("REQ::NFR::GIVE_UP", "QualityRequirement", "Give up", quote=line, stmt="Each attempt gives up quickly.")
+    graph.node(
+        "REQ::NFR::RETRY", "QualityRequirement", "Retry", quote=line, stmt="A delivery is retried up to 5 times."
+    )
+
+    outcome, _ = run(graph)
+
+    assert [seed.about for seed in by(outcome, "AM-MEASURE")] == [("REQ::NFR::GIVE_UP",)]

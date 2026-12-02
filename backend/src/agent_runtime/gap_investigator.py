@@ -89,7 +89,8 @@ _REPORT_MARK: Final = "The report:"
 TOOLS_PARAGRAPH: Final = (
     "Work with the tools. To read more of the graph first, call the read tools: `node`, `evidence`, `neighbours`, "
     "`trace` (`direction` `based_on` or `affects`, `depth` 1 to 3), `paths` (between `spec_id` and `target`), "
-    "`similar` (a spec id or a text), `find_nodes` (words, optional labels) and `find_fragments` (words). Read only "
+    "`similar` (a spec id or a text), `find_nodes` (words, optional labels), `find_fragments` (words) and `section` "
+    "(a spec id or fragment id: the whole section with line numbers). Read only "
     "what you need: the number of turns and of reads per turn is limited, and every read result is data in a text "
     "block. When you know enough, call `report` exactly once with the report. Never answer with plain text.\n"
 )
@@ -106,6 +107,16 @@ def agent_instructions() -> str:
     if not turn_mark or not report_mark:
         raise ValueError("the investigate prompt lost its turn or report section")
     return f"{head}{TOOLS_PARAGRAPH}\n{_REPORT_MARK}{report.rstrip()}\n\n{UNTRUSTED_NOTICE}\n"
+
+
+def first_input(pack: SitePack, budget: SiteBudget) -> str | list[Any]:
+    """The pack message; after the run's whole specification as its own user message when the pack carries it (the
+    same for every site, so it is cached as a prompt prefix)."""
+
+    message = pack_message(pack, budget)
+    if not pack.spec:
+        return message
+    return [{"role": "user", "content": pack.spec}, {"role": "user", "content": message}]
 
 
 @dataclass
@@ -276,6 +287,17 @@ async def find_fragments(ctx: RunContextWrapper[SiteRun], words: str) -> str:
     return await _run(ctx, WireRead(read="find_fragments", words=words))
 
 
+@_TOOL
+async def section(ctx: RunContextWrapper[SiteRun], spec_id: str) -> str:
+    """The whole text of a section with its line numbers.
+
+    Args:
+        spec_id: A fragment id, or a spec id whose evidence names the section.
+    """
+
+    return await _run(ctx, WireRead(read="section", spec_id=spec_id))
+
+
 @function_tool(failure_error_function=None, name_override=REPORT_TOOL)
 async def report(ctx: RunContextWrapper[SiteRun], report: WireReport) -> str:
     """Submit the report; this ends the investigation. Call it exactly once.
@@ -297,6 +319,7 @@ READ_TOOLS: Final[tuple[FunctionTool, ...]] = (
     similar,
     find_nodes,
     find_fragments,
+    section,
 )
 TOOLS: Final[tuple[FunctionTool, ...]] = (*READ_TOOLS, report)
 
@@ -417,13 +440,15 @@ class AgentsInvestigator:
             await self._close()
 
     async def investigate(self, pack: SitePack, reads: SiteReads, budget: SiteBudget) -> InvestigationResult:
+        # The specification is the same for every site and is never compacted.
+        budget = budget.model_copy(update={"context_tokens": budget.context_tokens + estimate_tokens(pack.spec)})
         run = SiteRun(reads=reads, budget=budget, site_id=pack.site_id)
         started = time.monotonic()
         error: str | None = None
         try:
             await Runner.run(
                 build_agent(self._model),
-                pack_message(pack, budget),
+                first_input(pack, budget),
                 context=run,
                 max_turns=budget.rounds + 1,
                 hooks=_Hooks(),

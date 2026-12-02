@@ -113,6 +113,9 @@ class PlanArtifact(ArtifactModel):
     units: tuple[Unit, ...] = ()
     # Lines masked as parser comments, by lineage id; lineages without any are left out.
     masked_lines: dict[str, int] = {}
+    # The documents' own id families (``identity.local_id_families`` over every fragment line, the ontology's families
+    # left out): the later steps read explicit ids with them (``Ontology.with_local_id_families``).
+    local_id_families: tuple[str, ...] = ()
 
 
 # 2. Extract nodes

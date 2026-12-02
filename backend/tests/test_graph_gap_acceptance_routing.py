@@ -10,7 +10,7 @@ from typing import Any
 
 from gap_acceptance_support import Planted, assert_all_recorded, gap_corpus_graph
 from gap_detection_support import PROJECT, TracingReader
-from gap_investigation_support import loop_world
+from gap_investigation_support import ReportsBySite, loop_world, site_about
 from gap_port_fakes import SeedInvestigator, seed_report
 from graph.core import load_ontology
 from graph.gap import GapService, run_gap
@@ -173,16 +173,26 @@ async def test_fr_grte_03_minor_gap_routed_ai_kind_ai_kinds() -> None:
 async def test_fr_grte_04_info_report_become_run_note_graph_node() -> None:
     """Given an info report, then a `gap_note` row exists and no `Gap` node."""
 
+    site_id = await site_about(Planted.STATED_QUESTION, Planted.PLACE_ORDER)
     world = await loop_world()
+    title = "No security requirement in the spec"
+    info = GapReport(
+        verdict="gap",
+        kind="missing",
+        severity="info",
+        title=title,
+        question="Which security requirements apply to the shop?",
+        why="No statement names one; nothing to decide for this site.",
+    )
+    world.investigator = ReportsBySite({site_id: info})
 
-    result = await run_gap(world.context(), mode="full")
+    result = await run_gap(world.context(), mode="site", site_ids=[site_id])
 
-    titles = {"No security requirement in the spec", "No data protection requirement in the spec"}
-    notes = [note for note in world.records.notes[PROJECT] if note.run_id == result.run_id and note.text in titles]
-    assert len(notes) == 2 and all(note.detector == "MS-COVERAGE" for note in notes)
-    assert not any(props["title"] in titles for props in world.gap_nodes().values())
-    assert result.counts["notes"] >= 2
-    assert_all_recorded(world.gateway)
+    notes = [note for note in world.records.notes[PROJECT] if note.run_id == result.run_id and note.text == title]
+    assert len(notes) == 1 and not any(props["title"] == title for props in world.gap_nodes().values())
+    assert result.counts["notes"] >= 1
+    full = await run_gap((await loop_world()).context(), mode="full")
+    assert full.counts["notes"] >= 2  # MS-COVERAGE's uncovered topics are notes of the detection, never sites
 
 
 class EligibleInvestigator:
@@ -227,7 +237,8 @@ async def test_fr_grte_05_ai_answers_stop_at_run_limit_or_node_share() -> None:
 
     world = await eligible_world(25)
 
-    result = await run_gap(world.context(settings=GapSettings(limits={"ai_answers_max_node_share": 1.0})), mode="full")
+    settings = GapSettings(limits={"ai_answers_max_node_share": 1.0}, refute=False)
+    result = await run_gap(world.context(settings=settings), mode="full")
 
     routes = [props["route"] for props in world.gap_nodes().values()]
     assert (routes.count("ai"), routes.count("ask")) == (20, 5)

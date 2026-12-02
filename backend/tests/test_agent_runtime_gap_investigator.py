@@ -118,6 +118,7 @@ def test_the_read_tools_take_ids_and_words_only() -> None:
         "similar": {"subject", "limit"},
         "find_nodes": {"words", "labels"},
         "find_fragments": {"words"},
+        "section": {"spec_id"},
     }
     assert all(tool.strict_json_schema for tool in TOOLS)
     assert set(TOOLS[-1].params_json_schema["properties"]) == {"report"}
@@ -160,7 +161,7 @@ async def test_the_oldest_read_results_are_summarised_when_the_context_runs_full
     def script(call: AgentCall) -> list[ToolCall]:
         return node_reads(2) if call.turn < 3 else [("report", {"report": REPORT})]
 
-    result, model = await investigate(script, Reads(long=True), BUDGET.model_copy(update={"context_tokens": 2_600}))
+    result, model = await investigate(script, Reads(long=True), BUDGET.model_copy(update={"context_tokens": 3_850}))
 
     assert result.report is not None
     third = outputs(model.calls[2])

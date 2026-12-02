@@ -24,7 +24,7 @@ from typing import Final, cast
 
 from graph.core import normalise_id, slug
 from graph.core.errors import GraphError
-from graph.core.identity import explicit_id_pattern
+from graph.core.identity import LINE_LEAD, LOCAL_FAMILY_MIN, LOCAL_ID, declared_ids, explicit_id_pattern
 from graph.core.ontology.compiled import BUILD_OWNER, USED_BY, USES
 from graph.core.reader import GraphEdge, GraphNode
 from graph.gap.identity import gap_signature, normalise_question, normalise_quote, witness_entry
@@ -51,6 +51,9 @@ _DOCUMENT_NAME: Final = re.compile(
     r"(?<![\w./-])([\w-]+\.(?:md|markdown|docx?|pdf|txt|html?|rst|adoc))(?!\w)", re.IGNORECASE
 )
 _NOT_WORD: Final = re.compile(r"[^\w]+")
+_LOCAL_ID: Final = LOCAL_ID
+"""The document's own rule ids (``ACC-021``): MS-REF resolves them against the ids the documents define."""
+_LINE_LEAD: Final = LINE_LEAD
 DETECTOR_ERRORS: Final = (GraphError, ArithmeticError, AttributeError, LookupError, RuntimeError, TypeError, ValueError)
 """What a failing detector raises; it is skipped and counted, never fails the run (FR-GDET-10)."""
 
@@ -69,6 +72,9 @@ class Seed:
     context: tuple[str, ...] = ()
     relevance: Relevance = "spec"
     rule: str = ""
+    detail: str = ""
+    """What the detector found, in words for the investigator (the vague term, the reference that resolves to
+    nothing); not evidence and not part of the signature."""
 
     @cached_property
     def signature(self) -> str:
@@ -160,14 +166,20 @@ def no_spine_owner(source: DetectInput, rule: DetectorRule) -> Iterator[Seed]:
 
 
 def missing_relation(source: DetectInput, rule: DetectorRule) -> Iterator[Seed]:
-    """MS-PROVIDER, MS-STORE: a node with no ``relation`` edge in ``direction``."""
+    """MS-PROVIDER, MS-STORE: a node with no ``relation`` edge in ``direction``. When fewer than ``min_share`` of the
+    eligible nodes have one, the corpus does not model the relation: one seed about the project (no node), which the
+    driver turns into an info note, instead of one per node."""
 
     snapshot, relation = source.snapshot, rule.relation or ""
-    for node in source.nodes(rule):
-        edges = snapshot.incoming if rule.direction == "in" else snapshot.outgoing
-        if snapshot.out_of_spine(node) or any(edge.relation == relation for edge in edges.get(node.spec_id, ())):
-            continue
-        way = "incoming" if rule.direction == "in" else "outgoing"
+    edges = snapshot.incoming if rule.direction == "in" else snapshot.outgoing
+    eligible = [node for node in source.nodes(rule) if not snapshot.out_of_spine(node)]
+    lacking = [node for node in eligible if not any(edge.relation == relation for edge in edges.get(node.spec_id, ()))]
+    way = "incoming" if rule.direction == "in" else "outgoing"
+    if lacking and len(eligible) - len(lacking) < rule.min_share * len(eligible):
+        labels = " or ".join(rule.labels)
+        yield _seed(rule, [], [_fact(f"the spec states no {way} {relation} relation for its {labels} nodes")])
+        return
+    for node in lacking:
         yield _seed(rule, [node.spec_id], [_fact(f"{node.spec_id} has no {way} {relation} relation")])
 
 
@@ -409,15 +421,33 @@ def vague_terms(source: DetectInput, rule: DetectorRule) -> Iterator[Seed]:
             )
         ]
         if hits:
-            yield _seed(rule, [node.spec_id], [line.witness() for line in hits])
+            terms = sorted({term for line in hits for term in _vague_hits(pattern, line.text)})
+            seed = _seed(rule, [node.spec_id], [line.witness() for line in hits])
+            yield replace(seed, detail=f"vague term without a number: {', '.join(terms)}") if terms else seed
+
+
+def _vague_hits(pattern: re.Pattern[str] | None, text: str) -> list[str]:
+    """The vague terms ``pattern`` finds in the sentences of ``text`` that hold no number with a unit."""
+
+    if pattern is None:
+        return []
+    return [
+        found.group(0).strip().casefold()
+        for sentence in _SENTENCE.split(text)
+        if not _NUMBER_WITH_UNIT.search(sentence)
+        for found in pattern.finditer(sentence)
+    ]
 
 
 def no_number(source: DetectInput, rule: DetectorRule) -> Iterator[Seed]:
-    """AM-MEASURE: a node whose text holds no number."""
+    """AM-MEASURE: a node whose text holds no number. With an ``attribute`` (the node's one-sentence statement) a node
+    that has it is judged by it alone: the evidence line often holds other numbers (a status range, a retry count)
+    that do not measure this quality."""
 
     for node in source.nodes(rule):
         lines = source.snapshot.lines(node)
-        text = source.snapshot.text(node)
+        own = node.attributes.get(rule.attribute) if rule.attribute else None
+        text = own if isinstance(own, str) and own.strip() else source.snapshot.text(node)
         if not text or _NUMBER.search(text):
             continue
         yield _seed(
@@ -440,7 +470,21 @@ def refused_merge(source: DetectInput, rule: DetectorRule) -> Iterator[Seed]:
             *_line_or_fact(snapshot, first, f"{first.spec_id} differs from {second.spec_id} ({pair.guard})"),
             *_line_or_fact(snapshot, second, f"{second.spec_id} differs from {first.spec_id} ({pair.guard})"),
         ]
-        yield _seed(rule, [first.spec_id, second.spec_id], _unique(witness))
+        seed = _seed(rule, [first.spec_id, second.spec_id], _unique(witness))
+        yield (
+            replace(seed, detail="the two statements are parts of the same source line")
+            if _same_line(snapshot, first, second)
+            else seed
+        )
+
+
+def _same_line(snapshot: GraphSnapshot, first: GraphNode, second: GraphNode) -> bool:
+    """Whether two nodes are grounded on a common line of the same fragment."""
+
+    def lines(node: GraphNode) -> set[tuple[str, int | None]]:
+        return {(line.fragment_id, line.line_start) for line in snapshot.lines(node) if line.line_start is not None}
+
+    return bool(lines(first) & lines(second))
 
 
 def present(source: DetectInput, rule: DetectorRule) -> Iterator[Seed]:
@@ -470,12 +514,357 @@ def dangling_reference(source: DetectInput, rule: DetectorRule) -> Iterator[Seed
     no node, heading or document of the project."""
 
     snapshot = source.snapshot
-    index = _ReferenceIndex.of(snapshot)
+    index = _ReferenceIndex.of(snapshot, source.relevance)
     for fragment_id in snapshot.fragments:
         for line in snapshot.fragment_lines(fragment_id):
             missing = index.missing(line.text)
             if missing:
-                yield _seed(rule, _nodes_on(snapshot, line), [line.witness()])
+                yield replace(_seed(rule, _nodes_on(snapshot, line), [line.witness()]), detail=index.finding(missing))
+
+
+# Artifacts: worked examples, condition tables and state machines (detection.md "Artifacts")
+
+ARTIFACT_LINES: Final = 30
+"""At most this many lines of an artifact go into its witness."""
+ARTIFACT_ANCHORS: Final = 6
+"""An artifact that grounds no node is about this many nodes grounded nearest to it."""
+_EXAMPLE: Final = re.compile(r"^(?:worked\s+)?examples?\b(?:\s*\([^)]*\))?\s*[.:]", re.IGNORECASE)
+_TABLE_ROW: Final = re.compile(r"^\s*\|")
+_TABLE_RULE: Final = re.compile(r"^\s*\|[\s:|-]+\|?\s*$")
+_CONDITION_WORDS: Final = (
+    "otherwise",
+    "else",
+    "not set",
+    "set",
+    "matches",
+    "match",
+    "does not match",
+    "any",
+    "none",
+    "true",
+    "false",
+    "yes",
+    "no",
+)
+"""Cells that state a condition (with a comparison sign) in an MS-TABLE table."""
+_CONDITION: Final = re.compile(
+    r"[=<>≤≥≠]|\b(?:" + "|".join(re.escape(word) for word in _CONDITION_WORDS) + r")\b", re.IGNORECASE
+)
+MIN_TABLE_ROWS: Final = 2
+"""A condition or state table has at least this many rows under its header."""
+MIN_CONDITION_COLUMNS: Final = 2
+"""MS-TABLE: at least this many columns state conditions."""
+_STATE_HEADER: Final = re.compile(r"^(?:state|from)$", re.IGNORECASE)
+_FENCE: Final = re.compile(r"^\s*(```|~~~)")
+_STATE_DIAGRAM: Final = re.compile(r"\bstateDiagram", re.IGNORECASE)
+ARTIFACT_DETAILS: Final[Mapping[str, str]] = {
+    "worked_examples": (
+        "a worked example: recompute every value it shows from the rules it applies (their formulas, defaults, "
+        "minimum and maximum, rounding and order of steps) and compare; a value the rules do not give is a "
+        "contradiction"
+    ),
+    "decision_tables": (
+        "a condition table: list every combination of its condition columns (empty, boundary and equal values "
+        "too) and check that one row, or the first matching row when the text says so, applies to each; a "
+        "combination no row covers, or rows that give it different outcomes, is a gap"
+    ),
+    "state_diagrams": (
+        "a state machine: check each state and transition that other rules use against it; a state named "
+        "elsewhere but not here, or a transition a rule allows that it lacks or forbids, is a gap"
+    ),
+    "criteria_lists": (
+        "acceptance criteria: for each criterion, find the rule it tests and compare the expected result value by "
+        "value (numbers, schedules, lengths, codes, messages, states); an expected result the rule does not give is "
+        "a contradiction, and a criterion no rule covers is missing"
+    ),
+}
+_CRITERIA_HEADING: Final = re.compile(r"\b(?:acceptance\s+(?:criteria|tests?)|test\s+cases)\b", re.IGNORECASE)
+"""A heading of a list or table of acceptance criteria (CT-CRITERIA)."""
+
+
+def _section_lines(source: DetectInput) -> Iterator[list[Line]]:
+    """The lines of each section that is not tracking, in document order."""
+
+    snapshot = source.snapshot
+    for section in snapshot.sections:
+        if source.relevance.of(section) == TRACKING:
+            continue
+        yield [line for fragment_id in section.fragment_ids for line in snapshot.fragment_lines(fragment_id)]
+
+
+def _artifact(source: DetectInput, rule: DetectorRule, lines: Sequence[Line]) -> Seed:
+    """One seed over an artifact's lines: a witness per fragment run, the nodes on those lines as ``ABOUT``."""
+
+    shown = list(lines)[:ARTIFACT_LINES]
+    runs: list[list[Line]] = []
+    for line in shown:
+        if runs and runs[-1][-1].fragment_id == line.fragment_id:
+            runs[-1].append(line)
+        else:
+            runs.append([line])
+    witness = [
+        Witness(
+            fragment_id=run[0].fragment_id,
+            quote="\n".join(line.text for line in run),
+            line_start=run[0].line_start,
+            line_end=run[-1].line_end,
+        )
+        for run in runs
+    ]
+    about = {spec_id for line in shown for spec_id in _nodes_on(source.snapshot, line)} or set(
+        _nearest_nodes(source.snapshot, shown)
+    )
+    return replace(_seed(rule, about, witness), detail=ARTIFACT_DETAILS[rule.rule])
+
+
+def _nearest_nodes(snapshot: GraphSnapshot, lines: Sequence[Line]) -> list[str]:
+    """The ``ARTIFACT_ANCHORS`` nodes grounded nearest to an artifact in its fragments: an example or a diagram often
+    grounds no node itself, and the rules it illustrates stand right before it."""
+
+    fragments = {line.fragment_id for line in lines}
+    start = next((line.line_start for line in lines if line.line_start is not None), None)
+    found: dict[str, int] = {}
+    for node in snapshot.nodes.values():
+        for line in snapshot.lines(node):
+            if line.fragment_id not in fragments:
+                continue
+            distance = abs((line.line_start or 0) - start) if start is not None and line.line_start else 0
+            found[node.spec_id] = min(distance, found.get(node.spec_id, distance))
+    return sorted(found, key=lambda spec_id: (found[spec_id], spec_id))[:ARTIFACT_ANCHORS]
+
+
+def _tables(lines: Sequence[Line]) -> Iterator[list[Line]]:
+    """The Markdown tables among ``lines`` (consecutive rows starting with ``|``)."""
+
+    run: list[Line] = []
+    for line in [*lines, None]:
+        if line is not None and _TABLE_ROW.match(line.text):
+            run.append(line)
+            continue
+        if run:
+            yield run
+        run = []
+
+
+def _cells(line: Line) -> list[str]:
+    return [cell.strip() for cell in line.text.strip().strip("|").split("|")]
+
+
+def _paragraph_end(lines: Sequence[Line], start: int) -> int:
+    """The index after the paragraph at ``start``; a table right after it belongs to it."""
+
+    end = start + 1
+    while end < len(lines) and lines[end].text.strip() and not _TABLE_ROW.match(lines[end].text):
+        end += 1
+    after = end
+    while after < len(lines) and not lines[after].text.strip():
+        after += 1
+    if after < len(lines) and _TABLE_ROW.match(lines[after].text):
+        end = after
+        while end < len(lines) and _TABLE_ROW.match(lines[end].text):
+            end += 1
+    return end
+
+
+def _state_table(table: Sequence[Line]) -> bool:
+    """A table of at least two rows whose first column is headed State or From."""
+
+    header = _cells(table[0])
+    return len(table) > MIN_TABLE_ROWS + 1 and bool(header) and _STATE_HEADER.match(header[0].strip("*`_ ")) is not None
+
+
+def worked_examples(source: DetectInput, rule: DetectorRule) -> Iterator[Seed]:
+    """CT-EXAMPLE: a paragraph that starts "Example" or "Worked example", with the table that follows it."""
+
+    for lines in _section_lines(source):
+        for index, line in enumerate(lines):
+            if _EXAMPLE.match(_LINE_LEAD.sub("", line.text)):
+                yield _artifact(source, rule, lines[index : _paragraph_end(lines, index)])
+
+
+def criteria_lists(source: DetectInput, rule: DetectorRule) -> Iterator[Seed]:
+    """CT-CRITERIA: the lines of a section headed acceptance criteria, acceptance tests or test cases, in runs of at
+    most ``ARTIFACT_LINES`` (heading lines left out): each run's criteria are checked against the rules they test."""
+
+    snapshot = source.snapshot
+    for section in snapshot.sections:
+        if source.relevance.of(section) == TRACKING or not section.heading_path:
+            continue
+        if _CRITERIA_HEADING.search(section.heading_path[-1]) is None:
+            continue
+        lines = [
+            line
+            for fragment_id in section.fragment_ids
+            for line in snapshot.fragment_lines(fragment_id)
+            if line.text.strip() and not line.text.lstrip().startswith("#") and not _TABLE_RULE.match(line.text)
+        ]
+        for start in range(0, len(lines), ARTIFACT_LINES):
+            yield _artifact(source, rule, lines[start : start + ARTIFACT_LINES])
+
+
+def decision_tables(source: DetectInput, rule: DetectorRule) -> Iterator[Seed]:
+    """MS-TABLE: a table of at least two rows in which at least two columns before the last state conditions
+    (comparisons, "otherwise", "not set", "matches", true or false) in at least half of the rows; a state table is
+    IN-STATES's."""
+
+    for lines in _section_lines(source):
+        for table in _tables(lines):
+            if _state_table(table):
+                continue
+            rows = [_cells(line) for line in table[1:] if not _TABLE_RULE.match(line.text)]
+            if len(rows) < MIN_TABLE_ROWS:
+                continue
+            width = max(len(row) for row in rows)
+            columns = sum(
+                1
+                for column in range(width - 1)
+                if 2 * sum(1 for row in rows if column < len(row) and _CONDITION.search(row[column])) >= len(rows)
+            )
+            if columns >= MIN_CONDITION_COLUMNS:
+                yield _artifact(source, rule, table)
+
+
+def state_diagrams(source: DetectInput, rule: DetectorRule) -> Iterator[Seed]:
+    """IN-STATES: a fenced ``stateDiagram`` block, or a table whose first column is headed State or From."""
+
+    for lines in _section_lines(source):
+        index = 0
+        while index < len(lines):
+            if _FENCE.match(lines[index].text):
+                end = index + 1
+                while end < len(lines) and not _FENCE.match(lines[end].text):
+                    end += 1
+                block = lines[index : end + 1]
+                if any(_STATE_DIAGRAM.search(line.text) for line in block):
+                    yield _artifact(source, rule, block)
+                index = end + 1
+                continue
+            index += 1
+        for table in _tables(lines):
+            if _state_table(table):
+                yield _artifact(source, rule, table)
+
+
+# Undefined terms (detection.md "Undefined terms")
+
+TERM_LINES: Final = 12
+"""At most this many lines with a candidate term go into the one AM-TERM seed."""
+_TERM: Final = re.compile(r"\bthe ([a-z][a-z-]{2,}) ([a-z][a-z-]{2,})\b")
+_WORD: Final = re.compile(r"[a-z][a-z-]+")
+_CODE: Final = re.compile(r"`[^`]*`")
+_FUNCTION_WORD_TEXT: Final = (
+    "about above after again against all also although among and any are around as at be because been "
+    "before being below beside between beyond both but by can cannot could did does doing done down "
+    "during each either else even ever every few for from had has have having here how however if in into "
+    "is it its itself just less may might more most much must neither never no nor not now of off on once "
+    "one only onto or other otherwise our out over own per same shall should since so some still such "
+    "than that the their them then there these they this those though through thus till to too under "
+    "unless until upon very via was were what whatever when whenever where whether which while who whom "
+    "whose why will with within without would yet"
+)
+_FUNCTION_WORDS: Final = frozenset(_FUNCTION_WORD_TEXT.split())
+_TERM_DETAIL: Final = (
+    "each phrase {terms} uses a word the specification uses nowhere else: decide for each whether it names a thing "
+    "(a role, place, store, state or document) the specification never defines, or defines under another name; "
+    "such a phrase is a gap (which defined thing it means, or what it is), named in the title and witnessed by its "
+    "line; report one such phrase per answer, and skip a phrase an existing gap already asks about. A phrase that is "
+    "plain wording (a verb, an adjective, an ordinary description) is not. Report only about these phrases: any "
+    "other problem of the sections shown belongs to another site, and when no phrase is a gap the verdict is "
+    "not_a_gap"
+)
+
+
+def _term_text(line: Line) -> str:
+    return _CODE.sub(" ", line.text.lower())
+
+
+def undefined_terms(source: DetectInput, rule: DetectorRule) -> Iterator[Seed]:
+    """AM-TERM: "the A B" whose last word occurs once in the specification and whose first word occurs elsewhere
+    (a term used once, such as "the fulfilment centre" where the text says "the store warehouse"); one seed over
+    the first ``TERM_LINES`` such lines, whose detail lists the phrases, about the nodes on those lines."""
+
+    sections = list(_section_lines(source))
+    counts = Counter(word for lines in sections for line in lines for word in _WORD.findall(_term_text(line)))
+    hits: dict[Line, list[str]] = {}
+    for lines in sections:
+        for line in lines:
+            for first, last in _TERM.findall(_term_text(line)):
+                if {first, last} & _FUNCTION_WORDS or last.endswith("ly"):
+                    continue
+                if counts[last] == 1 and counts[first] > 1:
+                    hits.setdefault(line, []).append(f"the {first} {last}")
+    shown = list(hits)[:TERM_LINES]
+    if not shown:
+        return
+    about = {spec_id for line in shown for spec_id in _nodes_on(source.snapshot, line)}
+    terms = ", ".join(f'"{term}"' for line in shown for term in hits[line])
+    yield replace(_seed(rule, about, [line.witness() for line in shown]), detail=_TERM_DETAIL.format(terms=terms))
+
+
+# Unused codes (detection.md "Unused codes")
+
+_LISTED_CODE: Final = re.compile(r"`([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)`")
+"""A code as an error-code list writes it: upper case words joined by ``_``, in backticks (``CHANNEL_WITH_ORDERS``)."""
+_LIST_ITEM: Final = re.compile(r"`[A-Z][A-Z0-9_]+`")
+"""Any upper-case code in backticks, also a one-word one (``INVALID``): what a list of codes is counted by."""
+_ANY_CODE: Final = re.compile(r"(?<![\w])([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)(?![\w])")
+_CODE_LIST: Final = re.compile(r"ErrorCode\b|\berror codes?\b", re.IGNORECASE)
+"""What makes a paragraph an error-code list: a name ending in ``ErrorCode`` or the words "error code(s)"."""
+CODE_LIST_MIN: Final = 3
+"""A paragraph lists codes when it holds at least this many of them."""
+_CODE_DETAIL: Final = (
+    "each code {codes} is listed as an error code, yet no other line of the specification returns or names it: decide "
+    "for each whether the case it stands for is left without a rule (which operation returns it, and when), or "
+    "whether another line covers it under other words; a code without a rule is a gap (missing), named in the title "
+    "and witnessed by its list line. Report only about these codes; when every code is covered the verdict is "
+    "not_a_gap"
+)
+
+
+def _paragraphs(lines: Sequence[Line]) -> Iterator[list[Line]]:
+    paragraph: list[Line] = []
+    for line in lines:
+        if line.text.strip():
+            paragraph.append(line)
+        elif paragraph:
+            yield paragraph
+            paragraph = []
+    if paragraph:
+        yield paragraph
+
+
+def unused_codes(source: DetectInput, rule: DetectorRule) -> Iterator[Seed]:
+    """MS-CODE: a code of words joined by ``_`` that an error-code list declares (a paragraph naming an error-code type
+    or "error codes" with at least ``CODE_LIST_MIN`` backticked upper-case codes) and no line outside such lists names;
+    one seed per list, over the lines holding its unused codes. A one-word code (``INVALID``) is too generic to seed."""
+
+    lists: list[list[Line]] = []
+    used: set[str] = set()
+    for lines in _section_lines(source):
+        for paragraph in _paragraphs(lines):
+            text = "\n".join(line.text for line in paragraph)
+            if _CODE_LIST.search(text) and len(_LIST_ITEM.findall(text)) >= CODE_LIST_MIN:
+                lists.append(paragraph)
+            else:
+                used.update(_ANY_CODE.findall(text))
+    reported: set[str] = set()
+    for paragraph in lists:
+        unused = {
+            line: codes
+            for line in paragraph
+            if (
+                codes := [
+                    code for code in dict.fromkeys(_LISTED_CODE.findall(line.text)) if code not in used | reported
+                ]
+            )
+        }
+        if not unused:
+            continue
+        reported.update(code for codes in unused.values() for code in codes)
+        about = {spec_id for line in unused for spec_id in _nodes_on(source.snapshot, line)}
+        named = ", ".join(f"`{code}`" for found in unused.values() for code in found)
+        witness = [line.witness() for line in unused]
+        yield replace(_seed(rule, about, witness), detail=_CODE_DETAIL.format(codes=named))
 
 
 @dataclass(frozen=True)
@@ -484,9 +873,11 @@ class _ReferenceIndex:
     leads: frozenset[str]
     numbers: frozenset[str]
     documents: frozenset[str]
+    defined: frozenset[str] = frozenset()
+    families: frozenset[str] = frozenset()
 
     @classmethod
-    def of(cls, snapshot: GraphSnapshot) -> _ReferenceIndex:
+    def of(cls, snapshot: GraphSnapshot, relevance: RelevanceOutcome) -> _ReferenceIndex:
         ontology = snapshot.ontology
         families = [
             family
@@ -512,7 +903,36 @@ class _ReferenceIndex:
             for name in (document.path or "", (document.path or "").rsplit("/", 1)[-1], document.title or "")
             if name
         }
-        return cls(explicit_id_pattern(families), frozenset(leads), frozenset(numbers), frozenset(documents))
+        # Only spec text defines the documents' own ids: ticket keys starting the lines of a sprint list are not rules.
+        # A rule is declared where its id starts a line or a sentence (wrapped paragraphs declare rules mid-line).
+        defined = {
+            found
+            for fragment_id in snapshot.fragments
+            if (section := snapshot.section_of_fragment.get(fragment_id)) is None or relevance.of(section) != TRACKING
+            for line in snapshot.fragment_lines(fragment_id)
+            for found in declared_ids(line.text)
+        }
+        prefixes = Counter(item.split("-", 1)[0] for item in defined)
+        local = frozenset(prefix for prefix, count in prefixes.items() if count >= LOCAL_FAMILY_MIN)
+        return cls(
+            explicit_id_pattern(families),
+            frozenset(leads),
+            frozenset(numbers),
+            frozenset(documents),
+            frozenset(defined),
+            local,
+        )
+
+    def finding(self, missing: Sequence[str]) -> str:
+        """What MS-REF found, as a graph fact: the references that resolve to nothing and, for an id of the
+        documents' own family, the defined ids of that family nearest to it."""
+
+        parts = []
+        for reference in missing:
+            local = _LOCAL_ID.fullmatch(reference)
+            near = _nearest(reference, local[1], self.defined) if local is not None else ()
+            parts.append(f"{reference} (nearest defined: {', '.join(near)})" if near else reference)
+        return f"the line cites {'; '.join(parts)}, which nothing in the specification defines"
 
     def missing(self, text: str) -> list[str]:
         """The references of ``text`` that resolve to nothing."""
@@ -523,9 +943,22 @@ class _ReferenceIndex:
                 lead = slug("", normalise_id(match.group(0)))
                 if lead not in self.leads:
                     found.append(match.group(0))
+        for match in _LOCAL_ID.finditer(text):
+            # An id of the documents' own family (ACC-021) that no line defines, such as ORD-025 when the rules
+            # stop at ORD-021.
+            if match[1] in self.families and match[0] not in self.defined and match[0] not in found:
+                found.append(match[0])
         found += [match[1] for match in _NUMBERED_SECTION.finditer(text) if match[1] not in self.numbers]
         found += [match[1] for match in _DOCUMENT_NAME.finditer(text) if match[1].casefold() not in self.documents]
         return found
+
+
+def _nearest(reference: str, family: str, defined: Iterable[str], count: int = 2) -> tuple[str, ...]:
+    """The ``count`` defined ids of ``family`` whose numbers are nearest to the reference's."""
+
+    number = int(reference.rsplit("-", 1)[1])
+    same = [item for item in defined if item.startswith(f"{family}-")]
+    return tuple(sorted(same, key=lambda item: (abs(int(item.rsplit("-", 1)[1]) - number), item))[:count])
 
 
 def _prefixes(last: str) -> list[str]:
@@ -576,6 +1009,12 @@ RULES: Final[Mapping[str, Detector]] = {
     "cycle": cycle,
     "present": present,
     "placeholder_markers": placeholder_markers,
+    "worked_examples": worked_examples,
+    "criteria_lists": criteria_lists,
+    "decision_tables": decision_tables,
+    "state_diagrams": state_diagrams,
+    "undefined_terms": undefined_terms,
+    "unused_codes": unused_codes,
 }
 """The detector function of each catalogue rule that ships (slice 1)."""
 
@@ -682,8 +1121,12 @@ def _text_relevance(source: DetectInput, seed: Seed) -> Relevance:
 
 
 def _is_note(source: DetectInput, seed: Seed) -> bool:
-    """A stated question about out-of-scope nodes only can only ever be info (detection.md "Info notes")."""
+    """A finding of a ``note`` detector, a project-level finding of a corpus-gated ``missing_relation``, and a stated
+    question about out-of-scope nodes only can only ever be info (detection.md "Info notes")."""
 
+    rule = source.rules.detectors.get(seed.detector)
+    if rule is not None and (rule.note or (rule.rule == "missing_relation" and not seed.about)):
+        return True
     if seed.rule != "present":
         return False
     snapshot = source.snapshot
@@ -699,9 +1142,9 @@ def _labels(source: DetectInput, seed: Seed) -> set[str]:
 
 
 def _note(seed: Seed) -> NoteRow:
-    return NoteRow(
-        detector=seed.detector, spec_ids=seed.about, text="stated question about nodes outside the spine only"
-    )
+    facts = [item.fact for item in seed.witness if item.fact]
+    text = facts[0] if seed.rule != "present" and facts else "stated question about nodes outside the spine only"
+    return NoteRow(detector=seed.detector, spec_ids=seed.about, text=text)
 
 
 # Witnesses

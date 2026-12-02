@@ -43,9 +43,14 @@ def _items(value: str | list[Any]) -> list[Any]:
 
 
 def _site_of(items: Sequence[Any]) -> str:
-    first = items[0]
-    text = first["content"] if isinstance(first, Mapping) else first.content
-    return str(json.loads(str(text).split("\n\n")[1])["site_id"])
+    """The site id of the pack message (after the specification message when the run shows one)."""
+
+    for item in items:
+        text = str(item["content"] if isinstance(item, Mapping) else getattr(item, "content", ""))
+        parts = text.split("\n\n")
+        if len(parts) > 1 and parts[1].startswith("{") and '"site_id"' in parts[1]:
+            return str(json.loads(parts[1])["site_id"])
+    raise AssertionError("no pack message in the agent input")
 
 
 @dataclass

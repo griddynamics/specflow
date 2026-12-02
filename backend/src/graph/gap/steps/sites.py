@@ -9,13 +9,15 @@ corroboration", "Sites"; FR-GDET-06 to FR-GDET-09).
 3. **Grouping**: seeds sharing an ``ABOUT`` candidate merge; seeds whose candidates have the same owning modules and
    the same kind merge when their witnesses lie in one section; stated questions asking the same question merge;
    seeds matching an existing gap's signature join that gap's site. A site holds at most 12 seeds; a larger group
-   splits by section (FR-GDET-08, FR-GDET-09).
+   splits by section (FR-GDET-08, FR-GDET-09). With ``SiteRun.places`` seeds group by their home section instead,
+   at most ``PLACE_MAX_SEEDS`` per site (detection.md "Places").
 4. **Ranking**: strength weight (strong 2, weak 1) x the kind's severity prior x reach; reach is 1 + the nodes trace
    reaches from the candidates (``affects``, depth 2) + 2 x the plan tasks implementing them (``PlanView``).
 5. **Follow-ups**: a follow-up gap the run's close step opened is seeded like a raised gap (its question as a fact,
    its quoted lines, its ``ABOUT`` nodes) and joins the site its nodes form, so it is investigated in the same run.
-6. **Known sites**: a site whose input hash has a cached verdict is ``skipped``; the others are investigated in
-   rank order (sites deferred by the last run first) up to the mode's limit; the rest are ``deferred``.
+6. **Known sites**: a site whose input hash has a cached verdict is ``skipped``; the others are investigated up to
+   the mode's limit (sites deferred by the last run first), in turns across their lead detectors and in rank order
+   within each detector (``interleaved``); the rest are ``deferred``.
 
 The step writes every seed (with its site) and the ``skipped`` and ``deferred`` site rows, plus the info notes of
 detection; the sites to investigate are returned and written by the steps after investigation.
@@ -48,6 +50,8 @@ logger = get_logger(__name__)
 SITE_PREFIX: Final = "SITE::"
 SITE_HEX: Final = 12
 MAX_SEEDS: Final = 12
+PLACE_MAX_SEEDS: Final = 40
+"""With ``places`` a site is one section; its seeds are hints, so a section keeps more of them in one site."""
 REACH_DEPTH: Final = 2
 TRACE_IDS: Final = 50
 STRENGTH_WEIGHT: Final[Mapping[str, float]] = {"strong": 2.0, "weak": 1.0}
@@ -105,6 +109,8 @@ class Site:
     state: SiteState = "investigate"
     gap_id: str | None = None
     verdict: VerdictRow | None = None
+    continuation: int = 0
+    """With ``places``: 0 for a place's first investigation, then 1, 2 for the next ones after a new gap."""
 
     @property
     def kinds(self) -> tuple[str, ...]:
@@ -207,9 +213,11 @@ class _Union:
 
 
 def group_seeds(
-    snapshot: GraphSnapshot, seeds: Sequence[Seed], *, existing: Sequence[ExistingGap] = ()
+    snapshot: GraphSnapshot, seeds: Sequence[Seed], *, existing: Sequence[ExistingGap] = (), places: bool = False
 ) -> list[tuple[list[Seed], str | None]]:
-    """The groups of seeds that form sites, each with the existing gap it joins (None for a new one)."""
+    """The groups of seeds that form sites, each with the existing gap it joins (None for a new one). With
+    ``places`` the seeds group by the section of their witness (their home section) instead of by shared nodes and
+    owners, so each section is investigated once with all its seeds as hints (detection.md "Places")."""
 
     union = _Union(len(seeds))
     first_of: dict[Any, int] = {}
@@ -217,7 +225,7 @@ def group_seeds(
     by_signature |= {gap.signature: gap.gap_id for gap in existing if gap.signature}
     questions: list[tuple[int, str]] = []
     for index, seed in enumerate(seeds):
-        for key in _keys(snapshot, seed, by_signature):
+        for key in _place_keys(snapshot, seed, by_signature) if places else _keys(snapshot, seed, by_signature):
             union.join(first_of.setdefault(key, index), index)
         question = question_text(snapshot, seed)
         if question is not None:
@@ -230,14 +238,61 @@ def group_seeds(
     groups: list[tuple[list[Seed], str | None]] = []
     for members in grouped.values():
         gap = next((by_signature[seed.signature] for seed in members if seed.signature in by_signature), None)
-        groups += [(chunk, gap) for chunk in _split(snapshot, members)]
+        groups += [(chunk, gap) for chunk in _split(snapshot, members, PLACE_MAX_SEEDS if places else MAX_SEEDS)]
     return groups
+
+
+FOCUSED_DETECTORS: Final = frozenset({"CT-EXAMPLE", "MS-TABLE", "IN-STATES", "AM-TERM", "MS-CODE", "CT-CRITERIA"})
+"""Detectors whose seed asks for one check of one artifact (a worked example, a condition table, a state machine):
+each such seed is a site of its own (detection.md "Artifacts")."""
+
+
+LINE_BOUND: Final = frozenset({"AM-TERM"})
+"""Focused detectors whose seed lists phrases to check, each on its line (``listed_terms``): a site made only of
+them reports one of the phrases and is investigated again after a new gap (the next phrase)."""
+_LISTED: Final = re.compile(r'"the [a-z-]+ ([a-z-]+)"')
+
+
+def line_bound(seeds: Iterable[Seed]) -> bool:
+    """Whether a site is made only of ``LINE_BOUND`` seeds."""
+
+    listed = list(seeds)
+    return bool(listed) and all(seed.detector in LINE_BOUND for seed in listed)
+
+
+def listed_terms(seeds: Iterable[Seed]) -> set[str]:
+    """The words a ``LINE_BOUND`` seed asks about: the last word of each phrase its detail lists."""
+
+    return {word for seed in seeds for word in _LISTED.findall(seed.detail)}
+
+
+def focused(seeds: Iterable[Seed]) -> bool:
+    """Whether every seed of a site is an artifact check (``FOCUSED_DETECTORS``)."""
+
+    return all(seed.detector in FOCUSED_DETECTORS for seed in seeds)
+
+
+def _place_keys(snapshot: GraphSnapshot, seed: Seed, by_signature: Mapping[str, str]) -> list[tuple[Any, ...]]:
+    """What merges a seed with others in a ``places`` run: its home section, and the existing gap of its
+    signature. A seed with no section of its own keeps its ``ABOUT`` candidates as keys."""
+
+    if seed.detector in FOCUSED_DETECTORS:
+        return [("artifact", seed.signature)]
+    section = witness_section(snapshot, seed)
+    keys: list[tuple[Any, ...]] = (
+        [("place", section)] if section is not None else [("about", spec_id) for spec_id in seed.about]
+    )
+    if seed.signature in by_signature:
+        keys.append(("gap", by_signature[seed.signature]))
+    return keys
 
 
 def _keys(snapshot: GraphSnapshot, seed: Seed, by_signature: Mapping[str, str]) -> list[tuple[Any, ...]]:
     """What merges a seed with others: each ``ABOUT`` candidate, the existing gap of its signature, and its owning
     modules with its kind and witness section."""
 
+    if seed.detector in FOCUSED_DETECTORS:
+        return [("artifact", seed.signature)]
     keys: list[tuple[Any, ...]] = [("about", spec_id) for spec_id in seed.about]
     if seed.signature in by_signature:
         keys.append(("gap", by_signature[seed.signature]))
@@ -248,17 +303,17 @@ def _keys(snapshot: GraphSnapshot, seed: Seed, by_signature: Mapping[str, str]) 
     return keys
 
 
-def _split(snapshot: GraphSnapshot, seeds: list[Seed]) -> list[list[Seed]]:
-    """At most ``MAX_SEEDS`` seeds per site: a larger group splits by section, then in order."""
+def _split(snapshot: GraphSnapshot, seeds: list[Seed], most: int = MAX_SEEDS) -> list[list[Seed]]:
+    """At most ``most`` seeds per site: a larger group splits by section, then in order."""
 
-    if len(seeds) <= MAX_SEEDS:
+    if len(seeds) <= most:
         return [seeds]
     by_section: dict[Any, list[Seed]] = defaultdict(list)
     for seed in sorted(seeds, key=lambda item: item.signature):
         by_section[witness_section(snapshot, seed)].append(seed)
     chunks: list[list[Seed]] = []
     for _, members in sorted(by_section.items(), key=lambda item: str(item[0])):
-        chunks += [members[start : start + MAX_SEEDS] for start in range(0, len(members), MAX_SEEDS)]
+        chunks += [members[start : start + most] for start in range(0, len(members), most)]
     return chunks
 
 
@@ -307,6 +362,8 @@ class SiteRun:
     prompt_versions: Mapping[str, str] = field(default_factory=dict)
     use_cache: bool = True
     persist: bool = True
+    places: bool = False
+    """Group seeds by section (``group_seeds``)."""
 
 
 async def form_sites(snapshot: GraphSnapshot, detection: DetectOutcome, run: SiteRun) -> SitesOutcome:
@@ -461,7 +518,7 @@ def _enough(seed: Seed, signals: Sequence[str]) -> bool:
 
 async def _sites(snapshot: GraphSnapshot, seeds: Sequence[Seed], run: SiteRun) -> list[Site]:
     project_id, rules, reader, plan = run.project_id, run.rules, run.reader, run.plan
-    groups = group_seeds(snapshot, seeds, existing=run.existing)
+    groups = group_seeds(snapshot, seeds, existing=run.existing, places=run.places)
     candidates = sorted(
         {spec_id for members, _ in groups for seed in members for spec_id in (*seed.about, *seed.context)}
     )
@@ -518,9 +575,32 @@ async def _trace(reader: Any, project_id: str, spec_ids: Sequence[str]) -> tuple
     return tuple(sorted({node.spec_id for node in result.nodes} - set(spec_ids)))
 
 
+def lead_detector(site: Site) -> str:
+    """The detector a site is mainly from: its strongest seed's (ties by detector code)."""
+
+    return min(site.seeds, key=lambda seed: (-STRENGTH_WEIGHT[seed.strength], seed.detector)).detector
+
+
+def interleaved(sites: Sequence[Site]) -> list[Site]:
+    """The sites in turns across their lead detectors, each detector's sites in ``rank_score`` order, the detectors
+    in the order of their best site. One detector cannot take the whole limit: a site's reach grows with the nodes it
+    touches, so entity-wide seeds (a data entity without storage) would otherwise always rank above rule-level ones."""
+
+    queues: dict[str, list[Site]] = defaultdict(list)
+    for site in sorted(sites, key=lambda site: (-site.rank_score, site.site_id)):
+        queues[lead_detector(site)].append(site)
+    order = list(queues)
+    result: list[Site] = []
+    for turn in range(max((len(queue) for queue in queues.values()), default=0)):
+        result += [queues[code][turn] for code in order if turn < len(queues[code])]
+    return result
+
+
 async def _states(sites: list[Site], run: SiteRun) -> list[Site]:
     first = set(run.deferred_first)
-    ordered = sorted(sites, key=lambda site: (site.site_id not in first, -site.rank_score, site.site_id))
+    ordered = [site for site in sites if site.site_id in first]
+    ordered = sorted(ordered, key=lambda site: (-site.rank_score, site.site_id))
+    ordered += interleaved([site for site in sites if site.site_id not in first])
     limit = {"update": run.limits.sites_update_run, "full": run.limits.sites_full_run}.get(run.mode)
     result: list[Site] = []
     taken = 0

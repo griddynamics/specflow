@@ -67,6 +67,13 @@ host can run steps separately and resume after an interruption; `run_build` runs
    consecutive fragments of one document, never of several. A document that fits `unit_tokens` is one
    unit; a longer one is cut into balanced parts at fragment boundaries, preferring top-level headings.
    Units and their windows are working data only; they are never stored in the graph.
+6. The documents' own id families: each prefix of which at least two distinct ids (`PAY-040`, `PAY-041`) start a
+   line of the current fragments, after list, table, heading and emphasis markup, and that no ontology type declares
+   as an id family. The plan stores them (`local_id_families`) and every later step reads explicit ids with them
+   (`Ontology.with_local_id_families`): the naming rule lists them, edge references and `id_references` find their
+   ids. They key nothing and fix no label: a rule paragraph often holds several requirements, and one key per id
+   would merge them. In Conform, such an id names the first node of an id-keyed type whose defining line it starts
+   (the rule's first statement), so a mention of the id in another node's text links to it.
 
 ### Extract nodes
 
@@ -93,7 +100,7 @@ blocks) and the call's own user message (3 to 5):
 
 | # | Part | Content |
 |---|---|---|
-| 1 | System message | Fixed per ontology, the same for both passes: role, corpus framing and exclusions, the types of each list under its heading with their descriptions, group texts, the hub rules (every hub the text names, body and headings, also one mentioned in passing; never invented; one hub per thing by the name the text uses most consistently, other names as aliases, never two things joined in one name, never a generic noun alone; the other-names rule), the statement rules (rationale, questions: one per question asked, an either-or question is one, an answered one none; commitments), the table rule (a table is read as the sentences it stands for; statements: one per row of a requirements, rules, settings, services, environments, deployment, policies or integrations table, and of any table whose rows each state what the system supports, allows, limits or does (limits or quotas, supported or allowed items, outcomes and codes), never one for the whole table, also when the row names a hub; a row giving a value a sentence elsewhere only refers to is its own statement, never a restatement; a network or connection policy row is a rule the system enforces on its own traffic, never an integration contract; one entity per field table of one object, one per meaningful matrix cell with examples, a cell holding an error, status or response code counted like any other, permission cells as rules of who may do what, same-value cells of a row and a value a whole column shares grouped, none for empty or "n/a" cells, "-" cells only when the legend gives them a meaning, none for a glossary, people or RACI table or a list of hub names; hubs: every row of a list of features, modules, services, components or interfaces is a hub, every row of an out-of-scope, excluded or deferred list too (the type it would have in scope), a row naming several things one hub per thing, a row of another table may name one, a glossary, people or RACI table none unless a row names a part), the out-of-scope, naming and statement verbatim rules, the explicit id families, the known-terms rule, the window rule and the answer rule of both lists |
+| 1 | System message | Fixed per ontology, the same for both passes: role, corpus framing and exclusions, the types of each list under its heading with their descriptions, group texts, the hub rules (every hub the text names, body and headings, also one mentioned in passing; never invented; one hub per thing by the name the text uses most consistently, other names as aliases, never two things joined in one name, never a generic noun alone; the other-names rule), the statement rules (rationale, notes on how or when testing is done, questions: one per question asked, an either-or question is one, an answered one none; commitments; an acceptance criterion the text states is a commitment, one statement per criterion with its expected values as written), the table rule (a table is read as the sentences it stands for; statements: one per row of a requirements, rules, settings, services, environments, deployment, policies or integrations table, and of any table whose rows each state what the system supports, allows, limits or does (limits or quotas, supported or allowed items, outcomes and codes), never one for the whole table, also when the row names a hub; a row giving a value a sentence elsewhere only refers to is its own statement, never a restatement; a network or connection policy row is a rule the system enforces on its own traffic, never an integration contract; one entity per field table of one object, one per meaningful matrix cell with examples, a cell holding an error, status or response code counted like any other, permission cells as rules of who may do what, same-value cells of a row and a value a whole column shares grouped, none for empty or "n/a" cells, "-" cells only when the legend gives them a meaning, none for a glossary, people or RACI table or a list of hub names; hubs: every row of a list of features, modules, services, components or interfaces is a hub, every row of an out-of-scope, excluded or deferred list too (the type it would have in scope), a row naming several things one hub per thing, a row of another table may name one, a glossary, people or RACI table none unless a row names a part), the out-of-scope, naming and statement verbatim rules, the explicit id families, the known-terms rule, the window rule and the answer rule of both lists |
 | 2 | Unit message | A user message of its own, byte-identical for every call over the unit (both passes, every window): every fragment of the unit as an untrusted block `fragment 1..n`: a breadcrumb of the document title and heading path (prompt-only), a blank line, the fragment text |
 | 3 | Known terms | Starts the second user message: an untrusted block, when the unit has any: one line per term, `name (Label; also: a, b)` |
 | 4 | Pass line | `Pass: answer only the "hubs" list: ...` or the same for `statements`: the one list the call answers, ending `Leave "statements" empty ([]).` (or `"hubs"`) |
@@ -690,7 +697,7 @@ the ontology declares an `owner` pair or a `conform` section; an ontology with n
 | 5 | Distinct owner | An edge on a `distinct_owner` pair between two nodes of one owner is dropped (`redundant`) |
 | 6 | Cycles | Per cycle of an `acyclic` relation, the weakest edge (`inferred` < `implied` < `stated`, then fewer evidence fragments, then the lowest edge key) becomes the fallback relation when legal for its ends, decided by the judge as in stage 1, else is quarantined `cycle_broken` (no judge call when no fallback is legal, as for features) |
 | 7 | Unsupported nodes | A node of a type with `supported_by` and none of those edges is dropped with its edges (counted `unsupported`) |
-| 8 | Derived edges | `derive_via` adds `implied` edges consumer module → provider module through a shared hub (merged with a stated edge; stated wins); `id_references` adds `implied` edges, only between nodes with different owners (a node without an owner shares none). Both only on a declared pair whose conditions hold, and under the `locality` option |
+| 8 | Derived edges | `derive_via` adds `implied` edges consumer module → provider module through a shared hub (merged with a stated edge; stated wins); `id_references` adds `implied` edges, only between nodes with different owners (a node without an owner shares none); an id of the documents' own family names the rule's first statement (Plan 6). Both only on a declared pair whose conditions hold, and under the `locality` option |
 
 Edges normalisation drops are counted per relation and reason in `dropped_edges`: the quarantine
 reasons, `redundant`, and `unsupported` for the edges of a dropped node.
@@ -978,6 +985,22 @@ the new ontology, so edges of a relation the new ontology drops would stay. On t
 continuing node changed its label, so a `rebuild` over the 1.3 graph happened to give the clean 2.0
 graph (plus the old corpus's retired fragments and removed documents); that holds for no corpus in
 general.
+
+## Graph quality
+
+`ConsolidatedMetrics.graph_quality` (`graph.build.quality`) measures, from the plan and the conformed graph with no
+model call, how much of the corpus the graph holds and links; each is a share in 0..1, null without a base:
+
+| Metric | Share of |
+|---|---|
+| `evidence_coverage` | Content lines (not blank, a heading, a table rule or a code fence) that some node's evidence covers; evidence that is a whole fragment of more than 3 lines covers none |
+| `rule_lines_with_node` | Lines declaring a rule (an id of the documents' own families or the ontology's at the start of the line, a sentence or a table cell, followed by text, the next cell or the line's end: `identity.declares`) that node evidence covers |
+| `rule_mentions_resolved` | Other ids of those families the text names whose rule some line declares (the rest are dangling references) |
+| `criteria_coverage` | Content lines of sections headed acceptance criteria, acceptance tests or test cases that node evidence covers |
+| `requirements_linked_to:<label>` | Requirements (the owned spine sources) with a direct edge to a node of that hub label, one metric per hub label |
+
+Measured on the benchmark builds before the id, citation and acceptance-criteria changes: small-saleor 0.68, 0.83,
+0.92, 0.00 and 0.15 (to `DataEntity`); micro-saleor 0.74, 0.92, 0.98, none and 0.18.
 
 ## Cost estimate
 

@@ -47,6 +47,7 @@ ROOT_KEYS: Final = frozenset(
 RELEVANCE_KEYS: Final = frozenset(
     {
         "tracking_titles",
+        "convention_titles",
         "tracking_patterns",
         "isolated_share",
         "obligation_cues",
@@ -58,14 +59,14 @@ FAMILIES: Final[tuple[DetectorFamily, ...]] = ("structure", "text")
 STRENGTHS: Final[tuple[SeedStrength, ...]] = ("strong", "weak")
 DIRECTIONS: Final = ("in", "out")
 DETECTOR_CODE: Final = re.compile(r"^[A-Z]{2}-[A-Z]{2,16}$")
-DETECTOR_KEYS: Final = frozenset({"kind", "family", "strength", "rule", "slice"})
+DETECTOR_KEYS: Final = frozenset({"kind", "family", "strength", "rule", "slice", "note"})
 SEEDS_KEYS: Final = frozenset({"corroboration", "system_parts"})
 
 # The parameters each detector rule needs (detection.md "Detector catalogue"); a rule takes no other parameter.
 RULE_PARAMETERS: Final[Mapping[str, frozenset[str]]] = MappingProxyType(
     {
         "no_spine_owner": frozenset({"types", "exclude"}),
-        "missing_relation": frozenset({"types", "relation", "direction"}),
+        "missing_relation": frozenset({"types", "relation", "direction", "min_share"}),
         "integration_without_interface": frozenset(
             {"types", "relations", "members", "interfaces", "provided_by", "consumed_by", "exclude"}
         ),
@@ -74,7 +75,7 @@ RULE_PARAMETERS: Final[Mapping[str, frozenset[str]]] = MappingProxyType(
         "dangling_reference": frozenset(),
         "checklist_topic": frozenset({"types", "topic"}),
         "vague_terms": frozenset({"types"}),
-        "no_number": frozenset({"types"}),
+        "no_number": frozenset({"types", "attribute"}),
         "attribute_value": frozenset({"types", "attribute", "value"}),
         "refused_merge": frozenset({"types"}),
         "similar_across_documents": frozenset({"types"}),
@@ -85,9 +86,17 @@ RULE_PARAMETERS: Final[Mapping[str, frozenset[str]]] = MappingProxyType(
         "carries_differ": frozenset({"types", "relation"}),
         "present": frozenset({"types"}),
         "placeholder_markers": frozenset({"types"}),
+        "worked_examples": frozenset(),
+        "decision_tables": frozenset(),
+        "state_diagrams": frozenset(),
+        "undefined_terms": frozenset(),
+        "unused_codes": frozenset(),
+        "criteria_lists": frozenset(),
     }
 )
 PARAMETER_KEYS: Final = frozenset().union(*RULE_PARAMETERS.values())
+OPTIONAL_PARAMETERS: Final = frozenset({"min_share"})
+"""Rule parameters a detector entry may leave out (their defaults apply)."""
 
 # The detector catalogue (detection.md "Detector catalogue"): code -> kind, family, strength and rule. These are fixed
 # by the spec; a rules file may drop a detector or tune its parameters and slice, never add one or change these.
@@ -116,6 +125,12 @@ CATALOGUE: Final[Mapping[str, tuple[str, DetectorFamily, SeedStrength, str]]] = 
         "OQ-STATED": ("open_question", "text", "strong", "present"),
         "OQ-TBD": ("open_question", "text", "strong", "placeholder_markers"),
         "AS-FLAG": ("assumption", "structure", "strong", "attribute_value"),
+        "CT-EXAMPLE": ("contradiction", "text", "strong", "worked_examples"),
+        "MS-TABLE": ("missing", "text", "strong", "decision_tables"),
+        "IN-STATES": ("inconsistency", "text", "strong", "state_diagrams"),
+        "AM-TERM": ("ambiguous", "text", "strong", "undefined_terms"),
+        "MS-CODE": ("missing", "text", "strong", "unused_codes"),
+        "CT-CRITERIA": ("contradiction", "text", "strong", "criteria_lists"),
     }
 )
 # The kinds AI may answer (answers.md "Routing"); a rules file may only shrink the list.
@@ -133,6 +148,10 @@ class RelevanceRules:
     isolated_share: float
     obligation_cues: tuple[str, ...]
     classify_with_model: bool
+    convention_titles: tuple[str, ...] = ()
+    """Section or document titles that mark package-wide conventions (a glossary, an error model, mutation
+    conventions): every site of a run without the whole specification reads them (investigation.md "Specification
+    text")."""
 
 
 @dataclass(frozen=True)
@@ -164,6 +183,11 @@ class DetectorRule:
     consumed_by: str | None = None
     exclude: Mapping[str, tuple[str, ...]] = field(default_factory=lambda: MappingProxyType({}))
     """Ends of the rule (spine roots, joined modules) left out when an attribute has one of the listed values."""
+    note: bool = False
+    """Every finding of the detector is an info note about the project (no site, no investigation)."""
+    min_share: float = 0.0
+    """``missing_relation``: when fewer than this share of the eligible nodes have the relation, the corpus does not
+    model it at all and the detector gives one note about the project instead of a seed per node."""
 
 
 @dataclass(frozen=True)
@@ -326,6 +350,11 @@ def _relevance(value: Any, problems: list[str]) -> RelevanceRules | None:
         isolated_share=float(share),
         obligation_cues=_strings(raw.get("obligation_cues"), "relevance.obligation_cues", problems),
         classify_with_model=bool(classify),
+        convention_titles=(
+            _strings(raw.get("convention_titles"), "relevance.convention_titles", problems)
+            if "convention_titles" in raw
+            else ()
+        ),
     )
 
 
@@ -395,6 +424,25 @@ def _detector_header(code: str, raw: Mapping[str, Any], where: str, kinds: Seque
         problems.append(f"{where}.slice must be a positive integer")
 
 
+def _topics(
+    raw: Mapping[str, Any],
+    needed: frozenset[str],
+    checklist: Mapping[str, tuple[str, ...]],
+    where: str,
+    problems: list[str],
+) -> tuple[Any, tuple[str, ...]]:
+    """A detector's ``topic`` and ``topics``, each checked against the checklist when its rule needs it."""
+
+    topic = raw.get("topic")
+    if "topic" in needed and topic not in checklist:
+        problems.append(f"{where}.topic '{topic}' is not a checklist topic")
+    topics = _strings(raw.get("topics"), f"{where}.topics", problems) if "topics" in needed else ()
+    unknown = [name for name in topics if name not in checklist]
+    if unknown:
+        problems.append(f"{where}.topics are not checklist topics: {', '.join(unknown)}")
+    return topic, topics
+
+
 def _detector(
     code: str,
     entry: Any,
@@ -421,20 +469,14 @@ def _detector(
         return None
     needed = RULE_PARAMETERS[rule]
     _unknown(raw, DETECTOR_KEYS | needed, where, problems)
-    missing = sorted(needed - set(raw))
+    missing = sorted(needed - set(raw) - OPTIONAL_PARAMETERS)
     if missing:
         problems.append(f"{where}: rule '{rule}' needs {', '.join(missing)}")
     types, labels = _types(raw.get("types"), ontology, where, problems, needed="types" in needed)
     relation = _relation(raw, ontology, labels, where, problems, both_ends=rule == "cycle")
     relations = _relation_list(raw.get("relations"), ontology, where, problems)
     attribute, value = _attribute(raw, ontology, labels, where, problems)
-    topic = raw.get("topic")
-    if "topic" in needed and topic not in checklist:
-        problems.append(f"{where}.topic '{topic}' is not a checklist topic")
-    topics = _strings(raw.get("topics"), f"{where}.topics", problems) if "topics" in needed else ()
-    unknown_topics = [name for name in topics if name not in checklist]
-    if unknown_topics:
-        problems.append(f"{where}.topics are not checklist topics: {', '.join(unknown_topics)}")
+    topic, topics = _topics(raw, needed, checklist, where, problems)
     members, member_labels = _types(raw.get("members"), ontology, where, problems, needed=True, key="members")
     interfaces, interface_labels = _types(
         raw.get("interfaces"), ontology, where, problems, needed=True, key="interfaces"
@@ -443,6 +485,12 @@ def _detector(
     consumed_by = _named_relation(raw.get("consumed_by"), ontology, f"{where}.consumed_by", problems)
     ends = tuple(sorted(ontology.spine.roots)) if rule == "no_spine_owner" else labels
     exclude = _exclude(raw.get("exclude"), ontology, ends, where, problems) if "exclude" in needed else {}
+    note = raw.get("note", False)
+    if not isinstance(note, bool):
+        problems.append(f"{where}.note must be true or false")
+    min_share = raw.get("min_share", 0.0)
+    if not isinstance(min_share, int | float) or isinstance(min_share, bool) or not 0 <= min_share <= 1:
+        problems.append(f"{where}.min_share must be a number from 0 to 1")
     if len(problems) > count:
         return None
     return DetectorRule(
@@ -468,6 +516,8 @@ def _detector(
         provided_by=provided_by,
         consumed_by=consumed_by,
         exclude=MappingProxyType(exclude),
+        note=bool(note),
+        min_share=float(min_share),
     )
 
 

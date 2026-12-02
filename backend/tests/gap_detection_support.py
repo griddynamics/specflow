@@ -55,6 +55,10 @@ class TracingReader:
     base: Any
     ontology: Ontology
 
+    @property
+    def domain_relations(self) -> tuple[str, ...]:
+        return tuple(sorted(name for name in self.ontology.relations if self.ontology.owner_of(name) == "build"))
+
     async def nodes(self, project_id: str, labels: Sequence[str] | None = None, where: Any = None) -> list[Any]:
         return await self.base.nodes(project_id, labels, where)
 

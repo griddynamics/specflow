@@ -536,7 +536,7 @@ def _reference_finder(ctx: _EdgeContext, canonical: Sequence[CanonicalNode]) -> 
         titles=ctx.titles,
         canonical=canonical,
         labels=requirement_labels(ontology),
-        id_families=sorted({family for node_type in ontology.node_types.values() for family in node_type.id_families}),
+        id_families=sorted(set(ontology.explicit_id_families)),
         hub_labels=section_hub_labels(ontology),
     )
 

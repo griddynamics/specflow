@@ -1641,8 +1641,12 @@ def _stated_edges(edges: EdgesArtifact, key_of: Mapping[str, str], corpus: _Corp
     return drafts, fallbacks
 
 
-def _surface_index(nodes: Sequence[_Node], ontology: Ontology) -> tuple[dict[str, list[_Node]], dict[str, _Node]]:
-    """The nodes by surface form (name, hub surface, ``surface`` keys) and by explicit id."""
+def _surface_index(
+    nodes: Sequence[_Node], ontology: Ontology, ids: IdFinder
+) -> tuple[dict[str, list[_Node]], dict[str, _Node]]:
+    """The nodes by surface form (name, hub surface, ``surface`` keys) and by explicit id. An id of the documents' own
+    family (``Ontology.local_id_families``) names the first node of an id-keyed type whose defining line it starts: the
+    rule's first statement, its other statements keep their own keys and are found through it."""
 
     by_surface: dict[str, list[_Node]] = {}
     by_id: dict[str, _Node] = {}
@@ -1660,7 +1664,20 @@ def _surface_index(nodes: Sequence[_Node], ontology: Ontology) -> tuple[dict[str
             by_surface.setdefault(surface, []).append(node)
         for explicit in node.explicit_ids:
             by_id.setdefault(explicit, node)
+    for node in nodes:
+        rule_id = _rule_id(node, ontology, ids)
+        if rule_id is not None:
+            by_id.setdefault(rule_id, node)
     return by_surface, by_id
+
+
+def _rule_id(node: _Node, ontology: Ontology, ids: IdFinder) -> str | None:
+    """The id of the documents' own family that starts the defining line of ``node`` (an id-keyed type), else None."""
+
+    if node.primary is None or not node.primary.lines or ontology.identity_rule(node.label).key != "id":
+        return None
+    own = ids.own(node.primary.lines[0])
+    return own if own is not None and ontology.is_local_id(own) else None
 
 
 _HubForms = Sequence[tuple[_Node, tuple[tuple[str, ...], ...]]]
@@ -1816,7 +1833,8 @@ def _id_reference_drafts(
     fragment_ids = sorted(node.fragment_ids)
     texts = [node.primary.text if node.primary else node.quote]
     texts.append(_text(node.attributes.get(STMT_ATTRIBUTE)))
-    named = [explicit for text in texts for explicit in ids.all(text) if explicit not in node.explicit_ids]
+    own = {*node.explicit_ids, _rule_id(node, ontology, ids)}
+    named = [explicit for text in texts for explicit in ids.all(text) if explicit not in own]
     for explicit in dict.fromkeys(named):
         target = by_id.get(explicit)
         if target is None or target is node or target.label not in spine_sources:
@@ -1838,7 +1856,7 @@ def _implied_edges(
     over a hub not named in the source's evidence fragments or their heading path (``names``).
     """
 
-    by_surface, by_id = _surface_index(nodes, ontology)
+    by_surface, by_id = _surface_index(nodes, ontology, ids)
     index = _DeriveIndex(by_surface, by_id, _hub_forms(nodes, ontology), names)
     derived: list[_EdgeDraft] = []
     references: list[_EdgeDraft] = []

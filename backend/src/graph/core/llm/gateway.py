@@ -22,7 +22,7 @@ from pydantic import BaseModel, ValidationError
 from graph.core.config import CallClass, LLMConfig
 from graph.core.errors import ConfigurationError, InfrastructureUnavailableError, LLMError, LLMFatalError
 from graph.core.llm.usage import UsageRecorder, UsageSnapshot
-from logger.logger import DEBUG, WARNING, get_logger, log_event
+from logger.logger import INFO, WARNING, get_logger, log_event
 
 T = TypeVar("T", bound=BaseModel)
 R = TypeVar("R")
@@ -641,7 +641,7 @@ class Gateway:
             delay = retry_after if retry_after is not None else self._backoff(attempt, rate_limited=last == "http_429")
             log_event(
                 logger,
-                DEBUG,
+                INFO,
                 "graph.llm.retry",
                 call_class=call_class,
                 prompt=prompt,

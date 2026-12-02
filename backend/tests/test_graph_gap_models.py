@@ -19,7 +19,7 @@ from gap_port_fakes import (
     MemoryStoryHolds,
     ScriptedInvestigator,
 )
-from graph.core import load_ontology
+from graph.core import CallBudget, LLMConfig, load_ontology
 from graph.core.errors import ConfigurationError, GraphError
 from graph.gap import (
     AmendmentRow,
@@ -55,6 +55,7 @@ from graph.gap import (
     SuppressionRow,
     TaskRef,
     Witness,
+    gap_llm_config,
     gap_settings_from_env,
     load_gap_rules,
 )
@@ -288,7 +289,9 @@ def test_a_run_result_may_be_degraded_and_a_view_carries_no_history_by_default()
 
 
 def test_settings_default_and_map_the_environment(tmp_path: Path) -> None:
-    assert GapSettings() == gap_settings_from_env({})
+    host = GapSettings(places=True)  # a host reviews section by section unless GAP_PLACES=false
+    assert gap_settings_from_env({}) == host and not GapSettings().places
+    assert gap_settings_from_env({"GAP_PLACES": "false", "GAP_REFUTE": "no"}) == GapSettings(refute=False)
     settings = gap_settings_from_env(
         {
             "GAP_ENABLED": "false",
@@ -296,6 +299,9 @@ def test_settings_default_and_map_the_environment(tmp_path: Path) -> None:
             "GAP_INVESTIGATOR": "agents",
             "GAP_AI_ANSWERS": "no",
             "GAP_RULES_PATH": str(tmp_path / "rules.yaml"),
+            "GAP_INVESTIGATE_CONCURRENCY": "3",
+            "GAP_KEEP_TRANSCRIPTS": "yes",
+            "GAP_CALL_TIMEOUT_SECONDS": "45",
             "GAP_APPLY_QUIET_SECONDS": "30",
             "OTHER": "x",
         }
@@ -307,9 +313,31 @@ def test_settings_default_and_map_the_environment(tmp_path: Path) -> None:
         ai_answers=False,
         investigator="agents",
         rules_path=tmp_path / "rules.yaml",
+        investigate_concurrency=3,
+        keep_transcripts=True,
+        call_timeout_s=45,
+        places=True,
     )
-    assert gap_settings_from_env({"GAP_ENABLED": " ", "GAP_RULES_PATH": ""}) == GapSettings()
-    assert gap_settings_from_env({"GAP_APPLY_QUIET_SECONDS": "soon"}) == GapSettings()
+    assert gap_settings_from_env({"GAP_ENABLED": " ", "GAP_RULES_PATH": ""}) == host
+    assert gap_settings_from_env({"GAP_APPLY_QUIET_SECONDS": "soon"}) == host
+
+
+def test_a_gap_run_caps_the_attempt_timeout_of_its_chat_calls() -> None:
+    llm = LLMConfig(
+        endpoint="http://gateway",
+        api_key="key",
+        main_model="main",
+        small_model="small",
+        embedding_model="embed",
+        embedding_dim=8,
+    )
+
+    capped = gap_llm_config(llm, GapSettings(call_timeout_s=60))
+
+    assert capped.budget("extraction") == CallBudget(timeout_s=60, attempts=llm.budget("extraction").attempts)
+    assert capped.budget("judge").timeout_s == 60 and capped.budget("small").timeout_s == 60
+    assert capped.budget("embedding") == llm.budget("embedding")
+    assert gap_llm_config(llm, GapSettings(call_timeout_s=600)).budgets == llm.budgets
 
 
 @pytest.mark.parametrize(
@@ -317,6 +345,9 @@ def test_settings_default_and_map_the_environment(tmp_path: Path) -> None:
     [
         ({"GAP_ENABLED": "maybe"}, "GAP_ENABLED"),
         ({"GAP_INVESTIGATOR": "crew"}, "GAP_INVESTIGATOR"),
+        ({"GAP_INVESTIGATE_CONCURRENCY": "0"}, "GAP_INVESTIGATE_CONCURRENCY"),
+        ({"GAP_KEEP_TRANSCRIPTS": "sometimes"}, "GAP_KEEP_TRANSCRIPTS"),
+        ({"GAP_CALL_TIMEOUT_SECONDS": "-1"}, "GAP_CALL_TIMEOUT_SECONDS"),
     ],
 )
 def test_invalid_settings_name_the_variable(environ: dict[str, str], variable: str) -> None:

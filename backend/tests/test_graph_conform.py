@@ -2063,6 +2063,61 @@ async def test_an_id_in_stmt_relates_too_and_a_stated_edge_beats_an_implied_one(
     assert merged.source_key == "requirement|id|FR-012"
 
 
+async def test_a_rule_id_of_the_documents_own_family_links_requirements_of_different_owners(
+    scripted_gateway: Factory,
+) -> None:
+    """``PAY-040`` is no family of a type: it keys nothing, yet a mention of it links to the rule's first statement."""
+
+    plan = plan_of(
+        ("pay", ["PAY-040 Customer can refund a captured payment.\nThe Payments service keeps refunds."]),
+        (
+            "ord",
+            ["ORD-010 Staff can cancel a paid order; the refund follows PAY-040.\nThe Orders service keeps orders."],
+        ),
+    )
+    graph = await run_conform(
+        plan,
+        [
+            node("c1", "PAY-040: Customer can refund a captured payment", FR, ["pay#s0"]),
+            node("c2", "ORD-010: Staff can cancel a paid order", FR, ["ord#s0"]),
+            node("m1", "Payments service", "Module", ["pay#s0"]),
+            node("m2", "Orders service", "Module", ["ord#s0"]),
+        ],
+        scripted_gateway(),
+        attributes={
+            "c1": {"quote": "PAY-040 Customer can refund a captured payment", "module": "Payments service"},
+            "c2": {
+                "quote": "ORD-010 Staff can cancel a paid order; the refund follows PAY-040",
+                "module": "Orders service",
+            },
+        },
+        setup=Setup(ontology=ONT.with_local_id_families(("ORD", "PAY"))),
+    )
+    keys = {item.name: item.identity_key for item in graph.nodes}
+    assert keys["PAY-040: Customer can refund a captured payment"].startswith("requirement|span|")
+    implied = {(e.relation, e.source_key, e.target_key) for e in graph.edges if e.basis == "implied"}
+    pay, order = keys["PAY-040: Customer can refund a captured payment"], keys["ORD-010: Staff can cancel a paid order"]
+    assert ("RELATES_TO", order, pay) in implied or ("RELATES_TO", pay, order) in implied
+    without = await run_conform(
+        plan,
+        [
+            node("c1", "PAY-040: Customer can refund a captured payment", FR, ["pay#s0"]),
+            node("c2", "ORD-010: Staff can cancel a paid order", FR, ["ord#s0"]),
+            node("m1", "Payments service", "Module", ["pay#s0"]),
+            node("m2", "Orders service", "Module", ["ord#s0"]),
+        ],
+        scripted_gateway(),
+        attributes={
+            "c1": {"quote": "PAY-040 Customer can refund a captured payment", "module": "Payments service"},
+            "c2": {
+                "quote": "ORD-010 Staff can cancel a paid order; the refund follows PAY-040",
+                "module": "Orders service",
+            },
+        },
+    )
+    assert not any(e.relation == "RELATES_TO" for e in without.edges)
+
+
 # 4. Legalisation and edge keys
 
 

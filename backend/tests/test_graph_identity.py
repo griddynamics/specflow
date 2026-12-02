@@ -20,14 +20,17 @@ from graph.core.identity import (
     SpecIdRegistry,
     SpecIdRow,
     allocate_spec_id,
+    declared_ids,
     edge_uuid,
     identity_key,
+    local_id_families,
     node_uuid,
     normalise_id,
     normalise_surface,
     slug,
     validate_project_id,
 )
+from graph_support import shipped_ontology
 
 # validate_project_id
 
@@ -428,3 +431,38 @@ def test_write_atomic_cleans_up_when_the_rename_fails(tmp_path: Path, monkeypatc
     monkeypatch.undo()
     assert target.read_bytes() == b"keep"
     assert files_under(tmp_path) == ["file.bin"]
+
+
+def test_local_id_families_are_prefixes_with_two_ids_starting_lines() -> None:
+    lines = [
+        "| PAY-040 | Customer can refund a payment |",
+        "- **PAY-041** Refunds never exceed the capture.",
+        "### ORD-001 Orders",
+        "Refunds follow ORD-002 and HTTP-200 responses.",
+        "FR-1 Customer can log in.",
+        "FR-2 Customer can log out.",
+        "PAY-040 restated.",
+    ]
+    assert local_id_families(lines, known=("FR",)) == ("PAY",)
+    assert local_id_families(lines) == ("FR", "PAY")
+
+
+def test_an_ontology_reads_the_documents_own_families_without_fixing_a_label() -> None:
+    ontology = shipped_ontology()
+    local = ontology.with_local_id_families(["PAY", "FR", "ORD"])
+    assert local.local_id_families == ("ORD", "PAY")  # FR is a family a type declares
+    assert local is ontology.with_local_id_families(["PAY", "ORD"])
+    assert ontology.with_local_id_families([]) is ontology
+    assert local.is_local_id("pay_040") and not local.is_local_id("FR-1")
+    assert local.label_for_id_family("PAY-040") is None
+    assert local.explicit_id_families[-2:] == ("ORD", "PAY")
+
+
+def test_a_rule_is_declared_where_its_id_starts_a_line_a_sentence_or_a_cell() -> None:
+    assert declared_ids("- **PAY-040** A refund never exceeds the capture.") == ["PAY-040"]
+    assert declared_ids("the checkout. CHK-041 **Re-evaluation** recomputes the voucher") == ["CHK-041"]
+    assert declared_ids("| `taxClassUpdate` | TAX-030 Country in both lists fails |") == ["TAX-030"]
+    assert declared_ids("set `isActive` = false. DSC-031") == ["DSC-031"]  # its text wraps to the next line
+    assert declared_ids("**FR-1.4** Every error body names its code.") == ["FR-1"]
+    assert declared_ids("Refunds follow PAY-040 and ORD-010.") == []
+    assert declared_ids("| Codes | PAY-040, PAY-041. |") == []

@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
@@ -22,8 +23,12 @@ from graph.gap.steps.sites import (
     SitesOutcome,
     SystemParts,
     corroboration,
+    focused,
     form_sites,
     group_seeds,
+    lead_detector,
+    line_bound,
+    listed_terms,
     node_fingerprint,
     site_id,
 )
@@ -32,10 +37,14 @@ AT = datetime(2026, 11, 1, tzinfo=UTC)
 
 
 def rules() -> Any:
-    """The shipped rules without MS-COVERAGE, whose project-wide seeds every small graph would get."""
+    """The shipped rules without MS-COVERAGE, whose project-wide seeds every small graph would get, and without the
+    corpus gate of MS-PROVIDER and MS-STORE (no interface or entity of these small graphs has the relation)."""
 
     loaded = load_gap_rules(ontology=load_ontology())
-    return replace(loaded, detectors={code: rule for code, rule in loaded.detectors.items() if code != "MS-COVERAGE"})
+    detectors = {code: rule for code, rule in loaded.detectors.items() if code != "MS-COVERAGE"}
+    for code in ("MS-PROVIDER", "MS-STORE"):
+        detectors[code] = replace(detectors[code], min_share=0.0)
+    return replace(loaded, detectors=detectors)
 
 
 async def sites(graph: MiniGraph, *, records: MemoryGapRecords | None = None, **run: Any) -> SitesOutcome:
@@ -148,6 +157,56 @@ async def test_fr_gdet_08_seeds_sharing_a_node_or_an_owner_and_section_merge() -
     assert len(questions) == 1 and "QST::TWICE" in questions[0].about
     vague = [site for site in outcome.sites if "REQ::NFR::FAST" in site.about]
     assert len(vague) == 1 and "REQ::NFR::SIMPLE" in vague[0].about
+
+
+async def test_with_places_the_seeds_of_one_section_form_one_site_and_other_sections_their_own() -> None:
+    graph = MiniGraph()
+    orders = graph.section("Orders", "Can a customer cancel?", "Orders are fast.")
+    payments = graph.section("Payments", "Can a customer pay twice?", document="payments.md")
+    graph.node("QST::CANCEL", "OpenQuestion", "Can a customer cancel?", quote="Can a customer cancel?", fragment=orders)
+    graph.node("REQ::NFR::FAST", "QualityRequirement", "Orders are fast.", quote="Orders are fast.", fragment=orders)
+    graph.node("QST::TWICE", "OpenQuestion", "Pay twice", quote="Can a customer pay twice?", fragment=payments)
+
+    by_nodes = await sites(graph)
+    by_places = await sites(graph, places=True)
+
+    assert len(by_nodes.sites) == 3
+    assert sorted(sorted(site.about) for site in by_places.sites) == [
+        ["QST::CANCEL", "REQ::NFR::FAST"],
+        ["QST::TWICE"],
+    ]
+    assert {site.continuation for site in by_places.sites} == {0}
+
+
+async def test_with_places_a_worked_example_is_a_site_of_its_own_beside_its_section() -> None:
+    graph = MiniGraph()
+    orders = graph.section(
+        "Orders", "Can a customer cancel?", "**Worked example.** An order of 3 leaves 7 in stock.", "Orders are fast."
+    )
+    graph.node("QST::CANCEL", "OpenQuestion", "Can a customer cancel?", quote="Can a customer cancel?", fragment=orders)
+    graph.node("REQ::NFR::FAST", "QualityRequirement", "Orders are fast.", quote="Orders are fast.", fragment=orders)
+
+    outcome = await sites(graph, places=True)
+
+    detectors = sorted(tuple(sorted({seed.detector for seed in site.seeds})) for site in outcome.sites)
+    assert len(detectors) == 2 and ("CT-EXAMPLE",) in detectors and "OQ-STATED" in detectors[0]
+    assert focused(next(site for site in outcome.sites if site.seeds[0].detector == "CT-EXAMPLE").seeds)
+
+
+def test_a_term_seed_is_line_bound_and_lists_the_words_it_asks_about() -> None:
+    term = Seed(
+        detector="AM-TERM",
+        kind="ambiguous",
+        family="text",
+        strength="strong",
+        about=(),
+        witness=(),
+        detail='each phrase "the fulfilment centre", "the store kiosk" uses a word found nowhere else',
+    )
+    example = dataclasses.replace(term, detector="CT-EXAMPLE", detail="")
+
+    assert line_bound([term]) and focused([term]) and not line_bound([term, example]) and not line_bound([])
+    assert listed_terms([term]) == {"centre", "kiosk"}
 
 
 async def test_fr_gdet_08_reach_through_plan_tasks_ranks_a_site_higher() -> None:
@@ -305,3 +364,17 @@ def test_site_ids_and_fingerprints_are_stable() -> None:
     node = snapshot.nodes["REQ::FR::EXPORT"]
     assert node_fingerprint(node) == node_fingerprint(node.model_copy())
     assert node_fingerprint(node) != node_fingerprint(node.model_copy(update={"name": "Other"}))
+
+
+async def test_the_limit_is_shared_in_turns_across_detectors() -> None:
+    graph = MiniGraph()
+    graph.section("Model", "Orders are stored.", "Carts are stored.", "Users are stored.", "Search must be fast.")
+    for name in ("Orders", "Carts", "Users"):
+        graph.node(f"ENT::{name.upper()}", "DataEntity", name, quote=f"{name} are stored.")
+    graph.node("REQ::NFR::SEARCH", "QualityRequirement", "Search", quote="Search must be fast.", stmt="Search is 2 s.")
+    loaded = rules()
+
+    outcome = await sites(graph, limits=loaded.limits.model_copy(update={"sites_full_run": 2}))
+
+    taken = [site for site in outcome.sites if site.state == "investigate"]
+    assert sorted(lead_detector(site) for site in taken) == ["AM-VAGUE", "MS-STORE"]

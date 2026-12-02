@@ -84,9 +84,13 @@ Classification, in order, stops at the first answer:
 3. **Rules.** From `relevance` in the rules file: a title word of `tracking_titles` in the heading path or the
    document title; hits of `tracking_patterns` (ticket key, version, release name, quarter, date) in the
    node names of the section; the share of isolated nodes (no spec relation except `PART_OF` to a document
-   chapter) at least `isolated_share`; and hits of `obligation_cues`. Tracking signals without obligation
-   cues decide `tracking`; no tracking signal decides `spec`; tracking signals with obligation cues are
-   uncertain.
+   chapter) at least `isolated_share`; and hits of `obligation_cues`. A title signal without obligation
+   cues decides `tracking`; no tracking signal decides `spec`; everything else is uncertain. Pattern hits
+   and isolation alone never decide `tracking`: specs number their own rules like ticket keys (`ACC-021`)
+   and often state them without modal verbs, and a section of conventions or table rows is often unlinked
+   (the share changes between builds of the same text), so such a section goes to the model.
+   (`convention_titles` in the same block marks the sections every site reads when the specification does not go
+   whole: [investigation.md](investigation.md) "Specification text"; it does not change relevance.)
 4. **Model.** When `classify_with_model` is true, every uncertain section of the run goes into one batched
    structured call (gateway role `gap_relevance`, at most 40 sections per call), each section as an untrusted
    data block with its heading path and at most 1,500 characters. The answer is one relevance per section
@@ -123,17 +127,17 @@ measured on the test corpus.
 | Code | Kind | Strength | Rule | Witness | Slice |
 |---|---|---|---|---|---|
 | MS-OWNER | `missing` | weak | `no_spine_owner`: a node of the `types` groups that reaches no internal module along the spine after inference, with `in_scope` not `no` (spine roots matching `exclude`, `external` `yes`, are not internal) | Graph fact and the node's evidence line | 1 |
-| MS-PROVIDER | `missing` | strong | `missing_relation`: a node of `types` with no outgoing `relation` (`PROVIDED_BY`) | Graph fact | 1 |
-| MS-STORE | `missing` | strong | `missing_relation`: a node of `types` with no outgoing `relation` (`STORED_IN`) | Graph fact | 1 |
+| MS-PROVIDER | `missing` | strong | `missing_relation`: a node of `types` with no outgoing `relation` (`PROVIDED_BY`); when fewer than `min_share` (0.25) of the eligible nodes have one, the spec does not model the relation and one info note about the project replaces the seeds | Graph fact | 1 |
+| MS-STORE | `missing` | strong | `missing_relation`: a node of `types` with no outgoing `relation` (`STORED_IN`); corpus gate `min_share` 0.25 as MS-PROVIDER | Graph fact | 1 |
 | MS-CONTRACT | `missing` | strong | `integration_without_interface`: two internal modules (of `types`, not matching `exclude`) joined by one of `relations` (`INTEGRATES_WITH`, or a requirement of `members` owned by one, along spine paths without those relations, that `RELATES_TO` the other) with no node of `interfaces` that `provided_by` one and `consumed_by` the other | Graph fact and the naming line | 1 |
 | MS-CRITERIA | `missing` | weak | `empty_attribute`: a node of `types` whose `attribute` (`acceptance_criteria`) is empty | Graph fact | 1 |
-| MS-COVERAGE | `missing` | strong | `checklist`: a topic of `topics` (security, performance, availability, observability, data protection, accessibility; cues from `checklist`) with no node of `types` outside `tracking` sections whose name or text contains one of its cues; one seed per missing topic, about the project | Absence over the declared checklist | 1 |
-| MS-REF | `missing` | strong | `dangling_reference`: a fragment line citing an explicit spec id, a numbered section or a document name that resolves to no node, heading or document of the project | The line | 1 |
+| MS-COVERAGE | `missing` | strong | `checklist`: a topic of `topics` (security, performance, availability, observability, data protection, accessibility; cues from `checklist`) with no node of `types` outside `tracking` sections whose name or text contains one of its cues; one info note per missing topic, about the project (`note: true`: no site) | Absence over the declared checklist | 1 |
+| MS-REF | `missing` | strong | `dangling_reference`: a fragment line citing an explicit spec id, a numbered section, a document name, or an id of the documents' own family (a prefix with at least two ids starting lines of non-tracking sections, such as `ACC-021`) that resolves to no node, heading, document or defining line of the project (an id defines its rule where it starts a line, a sentence or a table cell and text, the next cell or the line's end follows it: wrapped paragraphs declare rules mid-line; small-saleor: 49 false MS-REF seeds per run when only line starts counted) | The line | 1 |
 | MS-CONSUMER | `missing` | weak | `missing_relation`: a node of `types` with no outgoing `relation` (`CONSUMED_BY`) and no integration requirement `RELATES_TO` it | Graph fact | 2 |
 | MS-ERROR | `missing` | weak | `checklist_topic`: a node of `types` with no related node matching the cues of `topic` (`failure`) | Absence | 2 |
 | MS-LIFECYCLE | `missing` | weak | `checklist_topic`: a node of `types` with no related node matching the cues of `topic` (`lifecycle`) | Absence | 2 |
 | AM-VAGUE | `ambiguous` | strong | `vague_terms`: a node of `types` whose text holds a term of `vague_terms` and no number with a unit in the same sentence | The line | 1 |
-| AM-MEASURE | `ambiguous` | strong | `no_number`: a node of `types` whose text holds no number | The line | 1 |
+| AM-MEASURE | `ambiguous` | strong | `no_number`: a node of `types` whose text holds no number; with `attribute` (`stmt`), a node that has it is judged by it alone, since its evidence line may hold unrelated numbers | The line | 1 |
 | AM-IMPLIED | `ambiguous` | weak | `attribute_value`: a node of `types` whose `attribute` (`source_status`) is `value` (`implied`) | The line | 1 |
 | CT-VALUE | `contradiction` | strong | `refused_merge`: a pair of nodes of `types` the build kept apart although near-duplicate, because a number, a negation or the modality differs (the build's dedup refusals) | Both lines | 1 |
 | CT-CROSS | `contradiction` | weak | `similar_across_documents`: pairs of `types` from different documents with similarity at least 0.85 and no relation between them | Both lines | 2 |
@@ -145,6 +149,12 @@ measured on the test corpus.
 | OQ-STATED | `open_question` | strong | `present`: every node of `types` (`open_question`) still in the graph | The question line | 1 |
 | OQ-TBD | `open_question` | strong | `placeholder_markers`: a fragment line holding a marker of `placeholder_markers` whose evidence range grounds no node of `types` (`open_question`) | The line | 1 |
 | AS-FLAG | `assumption` | strong | `attribute_value`: a node of `types` whose `attribute` (`is_assumption`) is `value` (`yes`) | The line | 1 |
+| CT-EXAMPLE | `contradiction` | strong | `worked_examples`: a paragraph that starts "Example" or "Worked example", with the table right after it ("Artifacts") | The example's lines | 1 |
+| MS-TABLE | `missing` | strong | `decision_tables`: a table in which at least two columns before the last state conditions (comparisons, "otherwise", "not set", "matches", true or false) in at least half of the rows; a state table is IN-STATES's ("Artifacts") | The table | 1 |
+| IN-STATES | `inconsistency` | strong | `state_diagrams`: a fenced `stateDiagram` block, or a table of at least two rows whose first column is headed State or From ("Artifacts") | The diagram or table | 1 |
+| AM-TERM | `ambiguous` | strong | `undefined_terms`: "the A B" whose last word occurs once in the specification and whose first word occurs elsewhere ("Undefined terms") | Up to 12 lines, one seed | 2 |
+| MS-CODE | `missing` | strong | `unused_codes`: a code an error-code list declares (a paragraph naming an error-code type, such as `ChannelErrorCode`, or the words "error codes", with at least three upper-case codes in backticks) of words joined by `_` that no line outside such lists names ("Unused codes") | The list lines holding the codes, one seed per list | 1 |
+| CT-CRITERIA | `contradiction` | strong | `criteria_lists`: the lines of a section headed acceptance criteria, acceptance tests or test cases, in runs of at most 30 ("Artifacts") | The criteria lines | 1 |
 | DV-AGENT | any | strong | Not a detector query: a coding agent's report through MCP becomes a seed of its own site ([lifecycle.md](lifecycle.md) "Development gaps") | The agent's quoted lines and spec ids | 5 |
 | DV-PLAN | any | weak | A plan review issue that names a requirement no task can build | Plan artifact | later |
 | AG-FLOW | `missing` | weak | Agent hypothesis: a flow across modules misses a step; the agent must return a re-checked path and quotes | Path and quotes | later |
@@ -168,6 +178,57 @@ A detector returns, per hit, a **seed**: detector code, kind, strength, the spec
 (fragment id, line range, verbatim text) or a graph fact (a short statement that the same detector proves
 again when it runs). A detector that fails (a query error) is skipped, counted in the run metrics, and never
 fails the run.
+
+## Artifacts
+
+Worked examples, condition tables and state machines restate rules in another form, so a builder checks
+the rules against them, and a defect in one of them (a value the rules do not give, a combination no row
+covers, a state no rule uses) is found only by doing that check. Their graph nodes hold the rules, not the
+computation. CT-EXAMPLE, MS-TABLE and IN-STATES therefore seed each artifact with its lines as witness (at
+most 30), about the nodes grounded on those lines or, when there are none (an example or a diagram rarely grounds
+a node), the six nodes grounded nearest to it in its fragments, and a `detail` that says which check to do: recompute each value of an example from the rules it
+applies, list each combination of a table's conditions and find the row for it, compare a state machine with
+the states and transitions other rules use. Each such seed is a site of its own (it joins no other seed, also
+with places), and a place made only of them is investigated once (no further investigation after a new gap).
+A seed's question is the check, not a suspicion: most artifacts are right, and `not_a_gap` says what was
+checked.
+
+Acceptance criteria (CT-CRITERIA) are an artifact too: each criterion states an input and the result the system
+must give, so it is a second statement of the rule it tests, often in another section, and the two can disagree
+(small-saleor seeded A-05: the retry formula gives 10, 30, 90 s while `WHK-AC-04` expects 10, 20, 40 s; A-06:
+`APP-AC-01` expects a 30-character token the platform reads as a user token). The detail asks to compare each
+expected result with the rule it tests, value by value.
+
+## Undefined terms
+
+Slice 2: on the benchmark specs the site reached the seeded term in every run, and the investigator judged it
+settled by the text (one warehouse, so "the fulfilment centre" can only be it), so it raised nothing for its cost.
+
+A term used once and defined nowhere ("the fulfilment centre" in a spec that otherwise says "the store
+warehouse") is term drift: the reader has to guess what it means, and no graph node marks it. AM-TERM finds
+"the A B" where B occurs nowhere else in the specification (outside code spans and tracking sections) and A
+does, skipping function words and words ending in "-ly". Many hits are plain wording ("the entry came from"),
+which a pattern cannot tell from a name, so AM-TERM makes one seed for the whole specification over the first
+12 such lines, with a `detail` that lists the phrases and asks the investigator to keep only those that name a
+thing the specification never defines or defines under another name. The seed is about the nodes on those
+lines and, like an artifact, is a site of its own. Its detail says that any other problem of the sections
+shown belongs to another site and asks for one phrase per answer, named in the title. The check rejects a gap
+from it whose witness is on none of the listed lines (`witness_off_seed`) or whose title and question name
+none of the listed words (`term_not_named`, investigation.md). Unlike an artifact, the site is investigated again
+after a new gap, a duplicate or a gap the check dropped as not about a phrase, with that gap listed, so the next phrase gets its turn (at most three investigations, as a place).
+
+## Unused codes
+
+An error code that a list declares but no rule returns is a case the specification names and never specifies: the
+reader cannot tell which operation fails with it or when (small-saleor seeded A-02: `CHANNELS_CURRENCY_MUST_BE_THE_SAME`
+listed, no channel rule raising it). MS-CODE reads the paragraphs of each non-tracking section; a paragraph that
+names an error-code type (a word ending in `ErrorCode`) or says "error code(s)" and holds at least three backticked
+upper-case codes is a list, and every other paragraph names codes, backticked or bare. A listed code of words joined
+by `_` that no other paragraph names is unused (a one-word code such as `INVALID` is too generic to seed); each code counts once, at its first list. One seed per list, over the lines holding its
+unused codes and about the nodes on them, with a `detail` that names the codes and asks, for each, whether the case it
+stands for lacks a rule. Like an artifact, the seed is a site of its own. On the benchmark corpora the rule flags
+exactly the seeded code in small-saleor and nothing in its clean copy or the micro corpora (which hold no
+error-code list).
 
 ## Stated open questions
 
@@ -220,8 +281,12 @@ counted. A dismissal suppresses the dismissed gap's signature and its `seed_sign
 are dropped here when their nodes and witness did not change (FR-GDET-07). A seed whose signature matches an existing gap in the graph is attached to that gap's site, so the
 gap is re-checked, never duplicated.
 
-**Info notes.** A seed whose detector and nodes can only ever be info (for example a stated question about an
-out-of-scope node only) is written to `gap_note` and not investigated.
+**Info notes.** A seed whose detector and nodes can only ever be info is written to `gap_note` and not
+investigated: a stated question about an out-of-scope node only, every finding of a detector with `note: true`
+(MS-COVERAGE), and the project-level finding of a corpus-gated `missing_relation` (`min_share`). These detectors
+test what the extraction modelled, not what a builder reads: per-node sites on a relation the spec never states
+were almost never gaps, and a missing checklist topic is a question about the whole project. A detector entry may
+set `note` (true or false) and, for `missing_relation`, `min_share` (0 to 1, default 0: off).
 
 ## Sites
 
@@ -239,10 +304,28 @@ The step `sites` groups corroborated seeds into sites, the entry points of inves
 | Reach | 1 + the number of nodes reached by trace from the candidates along impact roles to depth 2 + 2 x the number of plan tasks implementing them (from `PlanView`, 0 without a plan) |
 
 A site whose `input_hash` equals that of a site with a cached verdict (`gap_verdict`) reuses the verdict and is
-not investigated (`outcome` `skipped`). Sites are investigated in `rank_score` order up to the mode's limit;
-the rest get `outcome` `deferred` and are first in the next run. Each investigated site is checked, routed and
+not investigated (`outcome` `skipped`). Sites are investigated up to the mode's limit in turns across their
+lead detectors (the detector of a site's strongest seed), each detector's sites in `rank_score` order and the
+detectors in the order of their best site, so no single detector takes the whole limit (reach favours
+entity-wide seeds over rule-level ones); the rest get `outcome` `deferred` and are first in the next run. Each investigated site is checked, routed and
 recorded before the next one starts, so its gaps show while the run goes on ([architecture.md](architecture.md)
 "Run steps").
+
+### Places
+
+A host reviews section by section unless `GAP_PLACES=false` (`GapSettings.places`, off for a caller that builds the settings itself): a site is a place: seeds group by the section of their witness (their home section; a
+seed with no section keeps its `ABOUT` candidates as keys) instead of by shared nodes and owners, with at most 40
+seeds per site. The seeds are hints: the investigator reviews the section as a builder would, with the whole
+specification in view ([investigation.md](investigation.md) "Specification text"). The answer names the place's
+most important gap and up to four more (`more`, each a whole report with verdict `gap`); each other gap becomes the
+place's next investigation, taken from that answer without a model call and checked and recorded like any report
+(duplicates and the check drop a repeat); at most 5 investigations per place (`PLACE_REPORTS`; the prompt asks for every gap of the section: on micro-saleor, the gaps a run missed were mostly at a site that reported another gap on the same lines or none of them). Before, each next
+investigation was a model call with the whole pack again: on small-saleor those took 57% of investigation tokens
+for one more gap each. Only a site that lists phrases (AM-TERM) is still investigated again after a new gap, with
+that gap among the existing gaps and `find_another` in the pack. The next investigation's site id is the place's
+site id with `-1`, `-2`; its input hash is the place's with its number. It runs after the place's gap is recorded
+and is checked against the gaps in the graph at that moment. A resumed run takes it from the stored answer again
+and does not start it twice.
 
 ## Limits
 
@@ -252,10 +335,12 @@ From `limits` in the rules file; all are starting values for the test corpus.
 |---|---|---|
 | `sites_update_run` | 30 | Sites investigated in an `update` run |
 | `sites_full_run` | 120 | Sites investigated in a `full` run |
-| `rounds_per_site` | 4 | Read rounds of one investigation |
+| `rounds_per_site` | 2 | Read rounds of one investigation (at most three model calls with the forced report call; small-saleor: a site with four or more calls cost five times a one-call site and mostly ended answered or not a gap) |
 | `reads_per_round` | 4 | Reads one round may request |
 | `context_tokens` | 24,000 | Context of one investigation call |
 | `pack_tokens` | 3,000 | Nearby nodes in the context pack |
+| `spec_tokens` | 20,000 | The whole specification goes with every site when it fits ([investigation.md](investigation.md) "Specification text"); 0 never |
+| `convention_tokens` | 8,000 | Else the convention sections (`relevance.convention_titles`) go with every site, as many as fit ([investigation.md](investigation.md) "Specification text"); 0 never |
 | `ai_answers_per_run` | 20 | AI answers per run, counted as the run routes its sites one by one |
 | `ai_answers_max_node_share` | 0.05 | Share of spec nodes AI answers of one run may touch |
 | `options_min`, `options_max` | 2, 4 | Options per gap |

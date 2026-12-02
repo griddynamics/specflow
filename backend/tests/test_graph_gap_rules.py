@@ -54,7 +54,7 @@ def test_the_shipped_rules_load_against_the_merged_ontology(ontology: Ontology) 
 
     assert isinstance(rules, GapRules)
     assert (rules.name, rules.version) == ("gap-rules", "1.0")
-    assert len(rules.detectors) == 23
+    assert len(rules.detectors) == 29
     assert {rule.code for rule in rules.detectors_of_slice(1)} == {
         "MS-OWNER",
         "MS-PROVIDER",
@@ -72,6 +72,11 @@ def test_the_shipped_rules_load_against_the_merged_ontology(ontology: Ontology) 
         "OQ-STATED",
         "OQ-TBD",
         "AS-FLAG",
+        "CT-EXAMPLE",
+        "MS-CODE",
+        "CT-CRITERIA",
+        "MS-TABLE",
+        "IN-STATES",
     }
     assert rules.detectors["MS-PROVIDER"].relation == "PROVIDED_BY"
     assert rules.detectors["MS-PROVIDER"].direction == "out"
@@ -81,6 +86,8 @@ def test_the_shipped_rules_load_against_the_merged_ontology(ontology: Ontology) 
     assert set(rules.detectors["MS-OWNER"].labels) == set(ontology.node_groups["requirement"].labels)
     assert rules.relevance.tracking_patterns["ticket_key"].search("see SHOP-142") is not None
     assert rules.relevance.isolated_share == 0.6
+    assert {"convention", "glossary", "error model"} <= set(rules.relevance.convention_titles)
+    assert rules.limits.convention_tokens == 8000
     assert rules.corroboration == (
         "obligation_wording",
         "names_system_part",
@@ -198,6 +205,18 @@ def test_fr_gont_03_every_section_reports_its_problems_in_one_error(tmp_path: Pa
         (
             lambda data: data["detectors"]["MS-OWNER"].update(slice=0),
             "slice must be a positive integer",
+        ),
+        (
+            lambda data: data["detectors"]["MS-STORE"].update(min_share=2),
+            "min_share must be a number from 0 to 1",
+        ),
+        (
+            lambda data: data["detectors"]["MS-OWNER"].update(min_share=0.5),
+            "detectors.MS-OWNER has unknown keys: min_share",
+        ),
+        (
+            lambda data: data["detectors"]["MS-COVERAGE"].update(note="yes"),
+            "note must be true or false",
         ),
         (
             lambda data: data["detectors"]["MS-OWNER"].update(family="vibes", strength="medium"),

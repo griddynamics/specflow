@@ -24,6 +24,14 @@ relevance:                      # detection.md "Relevance filter"
     - meeting notes
     - minutes
     - retrospective
+  convention_titles:            # section or document titles of package-wide conventions every site reads (same matching)
+    - convention
+    - glossary
+    - definitions
+    - terminology
+    - error model
+    - common types
+    - out of scope
   tracking_patterns:            # regular expressions over node names and section text
     ticket_key: '\b[A-Z][A-Z0-9]{1,9}-\d{1,6}\b'
     version: '\b[vVrR]?\d+\.\d+(\.\d+)?\b'
@@ -43,17 +51,17 @@ seeds:                          # detection.md "Seeds and corroboration"
 
 detectors:                      # detection.md "Detector catalogue"; one entry per detector
   MS-OWNER:     {kind: missing,       family: structure, strength: weak,   types: [requirement], rule: no_spine_owner, exclude: {external: ["yes"]}}
-  MS-PROVIDER:  {kind: missing,       family: structure, strength: strong, types: [interface], rule: missing_relation, relation: PROVIDED_BY, direction: out}
-  MS-STORE:     {kind: missing,       family: structure, strength: strong, types: [data_entity], rule: missing_relation, relation: STORED_IN, direction: out}
+  MS-PROVIDER:  {kind: missing,       family: structure, strength: strong, types: [interface], rule: missing_relation, relation: PROVIDED_BY, direction: out, min_share: 0.25}
+  MS-STORE:     {kind: missing,       family: structure, strength: strong, types: [data_entity], rule: missing_relation, relation: STORED_IN, direction: out, min_share: 0.25}
   MS-CONTRACT:  {kind: missing,       family: structure, strength: strong, types: [module], rule: integration_without_interface, relations: [INTEGRATES_WITH, RELATES_TO], members: [requirement], interfaces: [interface], provided_by: PROVIDED_BY, consumed_by: CONSUMED_BY, exclude: {external: ["yes"]}}
   MS-CRITERIA:  {kind: missing,       family: structure, strength: weak,   types: [functional_requirement], rule: empty_attribute, attribute: acceptance_criteria}
-  MS-COVERAGE:  {kind: missing,       family: structure, strength: strong, types: [quality_requirement, constraint], rule: checklist, topics: [security, performance, availability, observability, data_protection, accessibility]}
+  MS-COVERAGE:  {kind: missing,       family: structure, strength: strong, types: [quality_requirement, constraint], rule: checklist, topics: [security, performance, availability, observability, data_protection, accessibility], note: true}
   MS-REF:       {kind: missing,       family: text,      strength: strong, rule: dangling_reference}
   MS-CONSUMER:  {kind: missing,       family: structure, strength: weak,   types: [interface], rule: missing_relation, relation: CONSUMED_BY, direction: out, slice: 2}
   MS-ERROR:     {kind: missing,       family: structure, strength: weak,   types: [interface, integration_requirement], rule: checklist_topic, topic: failure, slice: 2}
   MS-LIFECYCLE: {kind: missing,       family: structure, strength: weak,   types: [data_entity], rule: checklist_topic, topic: lifecycle, slice: 2}
   AM-VAGUE:     {kind: ambiguous,     family: text,      strength: strong, types: [requirement], rule: vague_terms}
-  AM-MEASURE:   {kind: ambiguous,     family: text,      strength: strong, types: [quality_requirement], rule: no_number}
+  AM-MEASURE:   {kind: ambiguous,     family: text,      strength: strong, types: [quality_requirement], rule: no_number, attribute: stmt}
   AM-IMPLIED:   {kind: ambiguous,     family: structure, strength: weak,   types: [requirement], rule: attribute_value, attribute: source_status, value: implied}
   CT-VALUE:     {kind: contradiction, family: text,      strength: strong, types: [requirement], rule: refused_merge}
   CT-CROSS:     {kind: contradiction, family: text,      strength: weak,   types: [requirement], rule: similar_across_documents, slice: 2}
@@ -65,9 +73,15 @@ detectors:                      # detection.md "Detector catalogue"; one entry p
   OQ-STATED:    {kind: open_question, family: text,      strength: strong, types: [open_question], rule: present}
   OQ-TBD:       {kind: open_question, family: text,      strength: strong, types: [open_question], rule: placeholder_markers}
   AS-FLAG:      {kind: assumption,    family: structure, strength: strong, types: [requirement], rule: attribute_value, attribute: is_assumption, value: "yes"}
+  CT-EXAMPLE:   {kind: contradiction, family: text,      strength: strong, rule: worked_examples}
+  MS-TABLE:     {kind: missing,       family: text,      strength: strong, rule: decision_tables}
+  IN-STATES:    {kind: inconsistency, family: text,      strength: strong, rule: state_diagrams}
+  AM-TERM:      {kind: ambiguous,     family: text,      strength: strong, rule: undefined_terms, slice: 2}
+  MS-CODE:      {kind: missing,       family: text,      strength: strong, rule: unused_codes}
+  CT-CRITERIA:  {kind: contradiction, family: text,      strength: strong, rule: criteria_lists}
 
 placeholder_markers: [TBD, TODO, TBC, "to be defined", "to be decided", "to be confirmed", "???"]
-vague_terms: [fast, quick, simple, easy, user-friendly, intuitive, secure, robust, scalable, flexible, efficient, modern, seamless, appropriate, adequate, as soon as possible, in a timely manner, etc]
+vague_terms: [fast, quick, quickly, promptly, soon, shortly, briefly, short-lived, long-lived, oversized, too large, too long, too many, excessive, simple, easy, user-friendly, intuitive, secure, robust, scalable, flexible, efficient, modern, seamless, appropriate, adequate, reasonable, reasonably, sufficient, sufficiently, as soon as possible, in a timely manner, etc]
 
 checklist:                      # MS-COVERAGE, MS-ERROR, MS-LIFECYCLE: each topic is covered when a node matches a cue
   security: [authentication, authorisation, authorization, access control, encryption, secret]
@@ -96,10 +110,12 @@ routing:                        # answers.md "Routing"
 limits:                         # detection.md "Limits"
   sites_update_run: 30
   sites_full_run: 120
-  rounds_per_site: 4
+  rounds_per_site: 2
   reads_per_round: 4
   context_tokens: 24000
   pack_tokens: 3000
+  spec_tokens: 20000            # whole spec in front of every site when it fits; 0 never
+  convention_tokens: 8000       # else the convention sections (relevance.convention_titles) in front of every site; 0 never
   ai_answers_per_run: 20
   ai_answers_max_node_share: 0.05
   options_min: 2

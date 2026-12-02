@@ -127,8 +127,8 @@ def finder(
     [
         # 2 scoped by 1: the Billing Guide's 4.2 holds b#0 and its subsection b#1 (not the hub m-b)
         ("See section 4.2 of the Billing Guide for totals.", ["r-b#0", "r-b#1"], "section_number"),
-        # 2 unscoped: 4.2 in two other documents (b, c) is ambiguous; the same document's 4.2 is never reached
-        ("As in §4.2, totals are rounded.", [], None),
+        # 2 unscoped: the same document's 4.2 (another unit) comes before 4.2 in two other documents (b, c)
+        ("As in §4.2, totals are rounded.", ["r-a#2"], "section_number"),
         ("§ 5 applies to refunds.", ["r-b#2"], "section_number"),  # "5. Refunds": one document has a 5
         ("Taxes follow section 4.2.1.", ["r-b#1"], "section_number"),  # any depth, exact number
         ("Section 4.2 of the Operations Handbook covers hosting.", ["r-c#0"], "section_number"),  # not 4.21
@@ -428,3 +428,48 @@ def test_ids_rank_before_glossary_and_chapters_and_fragments_take_turns_before_t
         "g#1": ("r-fr1", "r-fr2", "r-fr3"),
         "g#2": ("r-fr3", "r-fr2", "r-fr1", "r-q#0", "r-q#1"),  # chapter 26 by overlap: "FR" shared with r-fr1
     }
+
+
+def test_a_document_number_before_a_section_sign_scopes_it_and_a_rule_id_names_its_statements() -> None:
+    """ "06 §4.2" is section 4.2 of the document whose file name starts with 06; "PAY-040" names the requirements
+    whose name or quote it leads, though it keys none (an id of the documents' own family)."""
+
+    headings = {
+        "01-api.md#0": ("API", "1 Overview"),
+        "06-orders.md#0": ("Orders", "4.2 Refunds"),
+        "07-payments.md#0": ("Payments", "4.2 Captures"),
+    }
+    fragments = [
+        fragment_of("01-api.md#0", headings["01-api.md#0"], "Refunds follow 06 §4.2; captures follow PAY-040."),
+        fragment_of("06-orders.md#0", headings["06-orders.md#0"], "Orders can be refunded."),
+        fragment_of("07-payments.md#0", headings["07-payments.md#0"], "PAY-040 A capture never exceeds the total."),
+    ]
+    nodes = [
+        CanonicalNode(
+            cid="r-ord",
+            identity_key="k1",
+            name="Rule refunds",
+            label=FR,
+            member_ids=(),
+            fragment_ids=("06-orders.md#0",),
+        ),
+        CanonicalNode(
+            cid="r-pay",
+            identity_key="k2",
+            name="PAY-040: System can cap a capture at the total",
+            label=FR,
+            member_ids=(),
+            fragment_ids=("07-payments.md#0",),
+        ),
+    ]
+    units = [unit_of([fid]) for fid in headings]
+    found = ReferenceFinder(
+        units=units,
+        fragments_by_id={item.fragment_id: item for item in fragments},
+        titles={"01-api.md": "API", "06-orders.md": "Orders", "07-payments.md": "Payments"},
+        canonical=nodes,
+        labels=requirement_labels(ONT),
+        id_families=["PAY"],
+    ).for_unit(units[0])
+    assert list(found.cids) == ["r-ord", "r-pay"]
+    assert [reference.rule for reference in found.found["01-api.md#0"]] == ["section_number", "explicit_id"]

@@ -362,6 +362,8 @@ class PackSeed(GapModel):
     spec_ids: tuple[str, ...]
     context_ids: tuple[str, ...] = ()
     witness: tuple[Witness, ...] = ()
+    detail: str = ""
+    """What the detector found, in words (``Seed.detail``)."""
 
 
 class DevelopmentContext(GapModel):
@@ -384,6 +386,10 @@ class SitePack(GapModel):
     seeds: tuple[PackSeed, ...]
     context: Mapping[str, Any] = Field(default_factory=_empty)
     development: DevelopmentContext | None = None
+    spec: str = ""
+    """The whole specification text of the run (``steps.spec_text``), rendered; empty when it does not fit. Without
+    it, the package-wide conventions (``spec_whole`` False), or empty when there are none."""
+    spec_whole: bool = True
 
 
 class WitnessRef(GapModel):
@@ -443,14 +449,21 @@ class ReadResult(GapModel):
 
 
 class InvestigationResult(GapModel):
-    """What an ``Investigator`` returns: the report or none, the rounds and reads used, the cost, an error code."""
+    """What an ``Investigator`` returns: the report or none, the rounds and reads used, the cost, an error code and
+    the conversation."""
 
     report: GapReport | None = None
+    more: tuple[GapReport, ...] = ()
+    """Other gaps of the same place in the same answer, most important first (at most four): the run checks and
+    records each as the place's next investigation, with no model call (detection.md "Places")."""
     rounds_used: int = 0
     reads: tuple[ReadRecord, ...] = ()
     model_calls: int = 0
     tokens: int = 0
     error: str | None = None
+    transcript: tuple[Mapping[str, Any], ...] = ()
+    """The conversation as sent (system, pack, rounds); kept on the site's artifact only when the host asks for it
+    (``GapSettings.keep_transcripts``), for evaluation."""
 
 
 # Run results

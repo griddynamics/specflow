@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import inspect
 import json
-from typing import Any
+from typing import Any, Final
 
 from agent_runtime.gap_investigator import PROMPT_VERSION, TOOLS, AgentsInvestigator
 from api.gap.runner import GapRunnerDependencies, investigator_for
@@ -31,12 +31,12 @@ from gap_investigation_support import (
     site_about,
 )
 from gap_port_fakes import MemoryPlanView
-from gap_run_support import corpus_world
+from gap_run_support import GapWorld, corpus_world
 from graph.core import load_ontology
 from graph.core.errors import LLMError
 from graph.core.llm.gateway import UNTRUSTED_CLOSE, UNTRUSTED_OPEN, estimate_tokens, strict_json_schema
 from graph.gap import run_gap
-from graph.gap.models import Edit, EditTarget, GapReport, Quote, ReportOption, TaskRef, WitnessRef
+from graph.gap.models import Edit, EditTarget, GapReport, GapRunResult, Quote, ReportOption, TaskRef, WitnessRef
 from graph.gap.ports import SiteReads
 from graph.gap.prompts import INVESTIGATE_PROMPT, JUDGE_PROMPT, REPAIR_PROMPT
 from graph.gap.rules import load_gap_rules
@@ -106,15 +106,15 @@ async def test_fr_ginv_01_investigation_go_through_investigator_port_default_ada
     structured = [call for call in world.gateway.calls if call.call_class != "embedding"]
     assert structured and all(gateway_role(call.prompt) is not None for call in structured)
     investigate = world.gateway.calls_of("gap_investigate")
-    assert len(investigate) == result.counts["sites"]["investigated"] == 19
+    assert len(investigate) == result.counts["sites"]["investigated"] == 13
     assert {call.output_type for call in investigate} == {LoopTurn}
-    assert result.cost["gap_investigate"]["calls"] == 19
+    assert result.cost["gap_investigate"]["calls"] == 13
     assert_all_recorded(world.gateway)
 
 
 async def test_fr_ginv_02_structured_loop_stop_after_configured_rounds_reads() -> None:
-    """Given a fake that always asks for reads, then the site ends after 4 rounds with at most 4 reads each and a
-    forced report call.
+    """Given a fake that always asks for reads, then the site ends after the configured rounds (2) with at most 4
+    reads each and a forced report call.
     """
 
     site_id = await site_about(Planted.STATED_QUESTION, Planted.PLACE_ORDER)
@@ -132,8 +132,9 @@ async def test_fr_ginv_02_structured_loop_stop_after_configured_rounds_reads() -
     result = await LoopInvestigator(gateway).investigate(pack, reads, site_budget(limits))
 
     calls = gateway.calls_of("gap_investigate")
-    assert [call.output_type for call in calls] == [LoopTurn] * 4 + [FinalTurn]
-    assert result.rounds_used == 4 and result.model_calls == 5 and len(result.reads) == 16
+    assert (limits.rounds_per_site, limits.reads_per_round) == (2, 4)
+    assert [call.output_type for call in calls] == [LoopTurn] * 2 + [FinalTurn]
+    assert result.rounds_used == 2 and result.model_calls == 3 and len(result.reads) == 8
     assert result.report is not None and result.report.verdict == "not_a_gap"
 
 
@@ -245,28 +246,50 @@ DEFECTS: dict[str, tuple[dict[str, Any], set[str]]] = {
 }
 
 
+OPTION_DEFECTS: Final = frozenset({"one option", "five options", "two recommended", "anchor not found"})
+
+
+async def _run_defective(site_id: str, defective: GapReport) -> tuple[GapWorld, GapRunResult, dict[str, Any]]:
+    """Run the site with ``defective`` as its report, whose repair returns it unchanged; return the check record."""
+
+    world = await corpus_world()
+    world.investigator = ReportsBySite({site_id: defective})
+    world.gateway.handle(
+        REPAIR_PROMPT,
+        lambda _request: {"action": "report", "report": defective.model_dump(mode="json")},
+    )
+    result = await run_gap(world.context(), mode="site", site_ids=[site_id])
+    checked = (await world.store.get_artifact(PROJECT, result.run_id, "investigate"))["sites"][site_id]["checked"]
+    return world, result, checked
+
+
 async def test_fr_ginv_05_check_step_reject_report_whose_quote_found() -> None:
-    """Given one fake report per defect, then each is rejected with its reason and no gap is written."""
+    """Given one fake report per defect, then a quote or id defect is rejected with its reason and no gap is written,
+    and an option defect gives a gap without proposed answers and a warning."""
 
     site_id = await site_about(Planted.STATED_QUESTION, Planted.PLACE_ORDER)
     for name, (changes, reasons) in DEFECTS.items():
-        defective = cancel_report(**changes)
-        world = await corpus_world()
-        world.investigator = ReportsBySite({site_id: defective})
-        world.gateway.handle(
-            REPAIR_PROMPT,
-            lambda _request, report=defective: {"action": "report", "report": report.model_dump(mode="json")},
-        )
-
-        result = await run_gap(world.context(), mode="site", site_ids=[site_id])
-
-        checked = (await world.store.get_artifact(PROJECT, result.run_id, "investigate"))["sites"][site_id]["checked"]
+        if name in OPTION_DEFECTS:
+            continue
+        world, result, checked = await _run_defective(site_id, cancel_report(**changes))
         assert checked["outcome"] == "not_a_gap" and checked["rejected"], name
         assert reasons <= {*checked["rejected"], *checked["warnings"]}, (name, checked)
         assert world.gap_nodes() == {} and world.records.option_rows.get(PROJECT, {}) == {}, name
         (event,) = [item for item in world.records.event_rows[PROJECT] if item.event == "report_rejected"]
         assert event.gap_id is None and set(event.detail["checks"]) == set(checked["rejected"]), name
         assert result.counts["rejected"] == 1, name
+    await _option_defects_keep_the_gap(site_id)
+
+
+async def _option_defects_keep_the_gap(site_id: str) -> None:
+    """Each option defect whose repair fails too gives a gap without the failing options."""
+
+    for name in sorted(OPTION_DEFECTS):
+        changes, _ = DEFECTS[name]
+        world, result, checked = await _run_defective(site_id, cancel_report(**changes))
+        assert checked["outcome"] == "gap" and checked["rejected"] == [], name
+        assert "options_kept_without_failing" in checked["warnings"], name
+        assert len(world.gap_nodes()) == 1 and result.counts["rejected"] == 0, name
 
 
 async def test_fr_ginv_06_report_signature_existing_gap_similar_question_cosine() -> None:
@@ -336,8 +359,9 @@ async def test_fr_ginv_07_report_kind_witness_text_spec_already_answers() -> Non
     assert world.executor.edge_keys("GROUNDED_IN") == {f"{clarification['clr_id']}|GROUNDED_IN|{REFUNDS}"}
     assert world.executor.edge_keys("ANSWERS") == {f"{clarification['clr_id']}|ANSWERS|{gap_id}"}
     assert world.amendments.rows == {} and world.records.option_rows.get(PROJECT, {}) == {}
+    # The answered-elsewhere check is off by default (GAP_REFUTE): only the pointer's second check.
     assert result.counts["pointers"] == 1 and result.cost["gap_judge"]["calls"] == 1
-    assert len(world.gateway.calls_of("gap_judge")) == 1
+    assert [call.prompt for call in world.gateway.calls_of("gap_judge")] == [JUDGE_PROMPT]
 
 
 async def test_fr_ginv_08_investigation_failure_leave_no_partial_gap() -> None:
@@ -365,7 +389,7 @@ async def test_fr_ginv_08_investigation_failure_leave_no_partial_gap() -> None:
     assert events == []
     (row,) = [row for row in world.records.sites[PROJECT] if row.site_id == site_id]
     assert row.outcome == "deferred" and row.gap_id is None
-    assert len(world.records.verdicts[PROJECT]) == 18
+    assert len(world.records.verdicts[PROJECT]) == 12
 
 
 async def test_fr_ginv_09_investigator_agents_host_adapter_offer_read_menu() -> None:
@@ -392,7 +416,7 @@ async def test_fr_ginv_09_investigator_agents_host_adapter_offer_read_menu() -> 
     assert found(world.gap_nodes()) == found(loop.gap_nodes()) and len(world.gap_nodes()) == 8
     assert world.records.option_rows[PROJECT].keys() == loop.records.option_rows[PROJECT].keys()
     assert result.counts["sites"] == expected.counts["sites"] and result.counts["rejected"] == 0
-    assert result.cost["gap_investigate"]["calls"] == len(model.calls) == 19
+    assert result.cost["gap_investigate"]["calls"] == len(model.calls) == 13
     assert world.gateway.calls_of("gap_investigate") == []
     assert {call.tools for call in model.calls} == {tuple(tool.name for tool in TOOLS)}
     assert world.records.runs[PROJECT][result.run_id].prompt_versions["gap_investigate"] == PROMPT_VERSION

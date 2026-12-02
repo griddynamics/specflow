@@ -7,7 +7,7 @@ import re
 import string
 import unicodedata
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Final, Literal, Protocol
@@ -92,6 +92,59 @@ def _explicit_id_pattern(families: tuple[str, ...]) -> re.Pattern[str] | None:
         return None
     alternatives = "|".join(re.escape(family) for family in families)
     return re.compile(rf"(?<![\w-])(?:{alternatives})(?:[-_](?:[A-Z]{{1,10}}[-_])*| )\d+(?:[-_.]\d+)*(?!\w|-\w)")
+
+
+LOCAL_ID: Final = re.compile(r"(?<![\w-])([A-Z][A-Z0-9]{1,5})-\d{1,5}(?![\w-])")
+"""An id of the documents' own family as it starts a line: the family (group 1), a hyphen, digits (``PAY-040``)."""
+LINE_LEAD: Final = re.compile(r"^[\s|>*#`+-]*")
+"""List, table, quote, heading and emphasis markup before a line's first word."""
+LOCAL_FAMILY_MIN: Final = 2
+"""A prefix counts as the documents' own id family when at least this many of its ids start a line."""
+
+
+def local_id_families(lines: Iterable[str], known: Collection[str] = ()) -> tuple[str, ...]:
+    """The documents' own id families: each prefix of which at least ``LOCAL_FAMILY_MIN`` distinct ids start a line
+    of ``lines`` (after list, table, heading and emphasis markup), sorted; ``known`` families are left out.
+    """
+
+    ids: dict[str, set[str]] = {}
+    for line in lines:
+        found = LOCAL_ID.match(LINE_LEAD.sub("", line))
+        if found is not None and found[1] not in known:
+            ids.setdefault(found[1], set()).add(found[0])
+    return tuple(sorted(family for family, members in ids.items() if len(members) >= LOCAL_FAMILY_MIN))
+
+
+_SUB_NUMBER: Final = re.compile(r"(?:\.\d+)*")
+_SENTENCE_END: Final = re.compile(r"(?:[.;:!?]\**\s+|\|\s*)\**$")
+"""Before a declaring id inside a line: the end of a sentence, or the start of a table cell."""
+_TEXT_AFTER: Final = re.compile(r"^\**(?:\s*(?:\|\s*)?[*`(]*[A-Za-z]|\s*$)")
+"""Text right after a declaring id: words, the next cell of its table row, or the end of the line (its text wraps
+to the next one); never a comma or "and" list."""
+
+
+def declares(text: str, start: int, end: int) -> bool:
+    """Whether the id at ``start:end`` of ``text`` (list, table and heading markup stripped from its start, as
+    ``LINE_LEAD`` strips it) declares a rule: it starts the line, a sentence (``... checkout. CHK-041 Rules``) or a
+    table cell, and text, the next table cell or the end of the line follows it."""
+
+    before = text[:start]
+    opens = not before.strip("* ") or _SENTENCE_END.search(before) is not None
+    return opens and _TEXT_AFTER.match(text[end:]) is not None
+
+
+def declared_ids(text: str) -> list[str]:
+    """The ids of the documents' own form (``LOCAL_ID``) that a line declares (``declares``), in order."""
+
+    lead = LINE_LEAD.sub("", text)
+    found_ids: list[str] = []
+    for found in LOCAL_ID.finditer(lead):
+        # A numbered sub-rule (``FR-1.4``) declares its rule id like the rule itself.
+        sub_rule = _SUB_NUMBER.match(lead, found.end())
+        end = sub_rule.end() if sub_rule else found.end()
+        if declares(lead, found.start(), end):
+            found_ids.append(found[0])
+    return found_ids
 
 
 def normalise_surface(text: str) -> str:

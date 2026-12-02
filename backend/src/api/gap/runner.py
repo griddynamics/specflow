@@ -94,6 +94,7 @@ from graph.gap import (
     LoopInvestigator,
     NoiseReport,
     ensure_gap_schema,
+    gap_llm_config,
     load_gap_rules,
     open_gap_run_store,
     run_gap,
@@ -136,8 +137,11 @@ def postgres_ports(transaction: Transaction) -> tuple[PostgresGapRecords, Postgr
     return PostgresGapRecords(transaction), PostgresAmendments(transaction)
 
 
-def graph_reader(store: GraphStore, ontology: Ontology) -> GraphReader:
-    return GraphReader(as_executor(store), ontology)
+def graph_reader(store: GraphStore, ontology: Ontology, gateway: Any = None) -> GraphReader:
+    """The graph reader of a gap run; with the run's ``gateway`` its ``similar`` read compares stored vectors and its
+    searches add the vector list (without one both read the text only)."""
+
+    return GraphReader(as_executor(store), ontology, gateway)
 
 
 def plan_view(store: GraphStore, ontology: Ontology) -> PlanReaderView:
@@ -720,13 +724,17 @@ class GapRunner:
         changes = await self._changes(project_id, build_id)
         facts = await self._facts(project_id, build_id)
         records, amendments = self._deps.ports(self._transaction)
-        gateway = self._deps.gateway_factory(self._llm)
+        gateway = self._deps.gateway_factory(gap_llm_config(self._llm, self._gap))
         investigator = (self._deps.investigator or investigator_for(self._gap.investigator))(gateway)
         try:
             context = GapContext(
                 project_id=project_id,
                 executor=self._deps.executor(self._store),
-                reader=self._deps.reader(self._store, ontology),
+                reader=(
+                    graph_reader(self._store, ontology, gateway)
+                    if self._deps.reader is graph_reader
+                    else self._deps.reader(self._store, ontology)
+                ),
                 gateway=gateway,
                 ontology=ontology,
                 rules=rules,

@@ -398,6 +398,10 @@ class _NoReads:
         del words
         return await self._empty("find_fragments")
 
+    async def section(self, ident: str) -> ReadResult:
+        del ident
+        return await self._empty("section")
+
 
 NO_READS: SiteReads = _NoReads()
 
