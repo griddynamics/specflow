@@ -1,6 +1,7 @@
 "use client";
-// The files inside a source node (upload, Drive folder, Confluence link, Jira epic): the first page, then "Show more". It is the V1 reader
-// (`use-source-files.ts`: paging, the 5 s refresh while something is still working), shown with the Graphico list, not the V1 rows.
+// The files inside a source node (upload, Drive folder, Confluence link, Jira epic, Notion pages): the first page, then "Show more". It is
+// the V1 reader (`use-source-files.ts`: paging, the 5 s refresh while something is still working), shown with the Graphico list, not the V1
+// rows.
 import { Button, FileList, Notice, SectionHead } from "@graphico/ui";
 import { useSourceFiles } from "@/components/shared/sources/use-source-files";
 import type { SourceKind } from "@/lib/domain/sources";
@@ -29,7 +30,7 @@ export function NodeFiles({
       </>
     );
   } else if (files.items.length === 0) body = <Notice>{CANVAS_COPY.filesNone}</Notice>;
-  else body = <FileList label={CANVAS_COPY.filesLabel} rows={files.items.map(fileRowOf)} />;
+  else body = <FileList label={CANVAS_COPY.filesLabel} rows={files.items.map((f) => fileRowOf(f, kind))} />;
   return (
     <>
       <SectionHead title={CANVAS_COPY.filesTitle[kind]} />

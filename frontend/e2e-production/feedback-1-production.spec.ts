@@ -196,6 +196,50 @@ test.describe("Mission Control V2: owner feedback, round one", { tag: "@producti
     await expect(many.getByRole("button", { name: "Show more" })).toHaveCount(0);
   });
 
+  test("a Notion source lists its pages: done, already in the project with the holder, and failed, each with the shared words", async ({
+    page,
+  }) => {
+    const pid = await canvas(page, unique("Notion pages"));
+    const link = "https://www.notion.so/0123456789abcdef0123456789abcdef";
+    const first = await seedSource(pid, {
+      kind: "notion",
+      name: "Notion spec",
+      link,
+      files: [{ name: "Notion spec", state: "done", category: "other_files" }],
+    });
+    const holder = { id: first, kind: "notion", name: "Notion spec", name_suffix: 1, created_at: new Date().toISOString() };
+    await seedSource(pid, {
+      kind: "notion",
+      name: "Notion spec again",
+      link,
+      files: [
+        { name: "Notion spec", state: "already_in_project", reason: "already_in_project", category: "other_files", holder },
+        { name: "Deep page", state: "failed", reason: "read_failed", category: "other_files" },
+      ],
+    });
+    await page.goto(`/projects/${pid}`);
+    await nodes(page).filter({ hasText: "Notion spec again" }).getByRole("button").click();
+    const again = dialog(page, "Notion spec again");
+    await expect(again.getByText("Pages", { exact: true })).toBeVisible();
+    const rows = again.getByRole("list", { name: FILES_LIST }).getByRole("listitem");
+    await expect(rows).toHaveCount(2);
+    const row = (name: string) => rows.filter({ hasText: name });
+    await expect(row("Notion spec")).toContainText("Notion page");
+    await expect(row("Notion spec").getByText("Already in project", { exact: true })).toBeVisible();
+    await expect(row("Notion spec")).toContainText("The same file is already in Notion spec.");
+    await expect(row("Deep page").getByText("Failed", { exact: true })).toBeVisible();
+    await expect(row("Deep page")).toContainText("Specflow could not read this file.");
+    await expect(again).not.toContainText("Other files");
+    await again.getByRole("button", { name: "Done" }).click();
+
+    await nodes(page).filter({ hasText: "Notion spec", hasNotText: "again" }).getByRole("button").click();
+    const kept = dialog(page, "Notion spec");
+    const done = kept.getByRole("list", { name: FILES_LIST }).getByRole("listitem");
+    await expect(done).toHaveCount(1);
+    await expect(done).toContainText("Notion page");
+    await expect(done).not.toContainText(/Done|Skipped|Failed|Processing|Waiting|Already in project/); // done: no state
+  });
+
   test("Rename an upload: Save renames the node; a refused name, a source that is not an upload and a source that is gone are said in words", async ({
     page,
     requests,
