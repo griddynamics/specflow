@@ -105,7 +105,7 @@ Built in round 0 with no model call:
 | Seeds | Detector code, kind, strength and witness of every seed of the site |
 | Anchors | Every `ABOUT` and `IMPACTS` candidate: label, spec id, name, attributes, owner |
 | Evidence | `evidence(spec_id, context_lines=2)` of every anchor: source lines with two lines around them; only the fragment id and line range when the specification or the line's section is shown whole |
-| Sections | Without the whole specification: the whole section of each evidence and witness line, then the sections their text cites (a section number such as `§ 3.2` or `05 §6`, or a rule id of the documents' own family that starts a line of another section), each at most 1,500 tokens, together at most 4,000; then up to four linked sections, together at most 3,000 ("Specification text") |
+| Sections | Without the whole specification: the whole section of each evidence and witness line, then the sections their text cites (a section number after the section sign or the word section, optionally after a document number, or a rule id of the documents' own family that starts a line of another section), each at most 1,500 tokens, together at most 4,000; then up to four linked sections, together at most 3,000 ("Specification text") |
 | Trace | `trace` from every anchor in both directions to depth 2, as spec ids, labels, names and the impact role of each step |
 | Nearby | `expand` from the anchors, leaving out the anchors and the trace nodes, within the budget the other parts left of `limits.pack_tokens` (none when less than 100 tokens are left, the least `expand` takes); none when the whole specification is shown |
 | Existing gaps | Open gaps and dismissed signatures on the anchors: id or signature, kind, question, status, reason; never the gap the site itself investigates (a raised gap or a follow-up), and a report that names that gap as `duplicate_of` is rejected (`duplicate_unknown`) |
@@ -137,8 +137,8 @@ A larger specification never goes whole, so the graph and the text's own referen
   go with every site the same way as the whole specification, in document order, within
   `limits.convention_tokens` (8,000; 0 never), and count as shown. Unlike the whole specification they do not
   replace the cited sections, linked sections and nearby nodes.
-- **Cited sections.** A section number resolves in the citing document (`§ 3.2`), in the document a leading
-  document number names (`05 §6`: the document whose file name or title starts with 5), or else in the one
+- **Cited sections.** A section number (`section 3.2`) resolves in the citing document, in the document a leading
+  document number names (`05` before the section sign: the document whose file name or title starts with 5), or else in the one
   document that has the number; a number several other documents share is not guessed.
 - **Linked sections.** The nodes within two domain edges of the site's anchors (edges whose ontology `impact` is
   `contains`, such as `PART_OF`, only place a node in the outline and are not followed) score the sections they
