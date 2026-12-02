@@ -382,9 +382,16 @@ configuration objects, and shared policies separately.
 
 ## Scaling and availability
 
+When autoscaling is disabled, set `replicaCount: 0` to stop a component while
+leaving its release resources in place. Its Service and route, if configured,
+remain but have no ready endpoints; workers stop consuming work. The API may be
+set only to `0` or `1`, so bringing it back starts its migration as a singleton.
+
 Set `autoscaling.enabled=true` to render an `autoscaling/v2` HPA. At least one
 CPU or memory target is required. API autoscaling is rejected until migrations
-gain a distributed lock or move into a reliable migration Job.
+gain a distributed lock or move into a reliable migration Job. HPA-controlled
+components use `autoscaling.minReplicas`; this chart does not support HPA
+scale-to-zero with its CPU and memory metrics.
 
 Set `podDisruptionBudget.enabled=true` and exactly one of `minAvailable` or
 `maxUnavailable`; set the other to `null`. Do not configure a PDB that prevents

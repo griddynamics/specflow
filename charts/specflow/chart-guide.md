@@ -134,7 +134,7 @@ helm upgrade --install specflow-api "$CHART" \
 
 The API profile:
 
-- Runs one replica using `Recreate`.
+- Runs one replica using `Recreate` when enabled; set `replicaCount: 0` to stop it.
 - Creates a retained PVC for `/var/lib/specflow/graph`.
 - Exposes an internal Service on port `8000`.
 - Does not create a public route by default.

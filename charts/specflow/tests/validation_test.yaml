@@ -2,12 +2,18 @@ suite: Cross-field validation
 templates:
   - validate.yaml
 tests:
-  - it: rejects multiple API replicas
+  - it: allows the API to be stopped
+    set:
+      replicaCount: 0
+    asserts:
+      - notFailedTemplate: {}
+
+  - it: rejects multiple running API replicas
     set:
       replicaCount: 2
     asserts:
       - failedTemplate:
-          errorMessage: api requires replicaCount=1 because its startup migration has no distributed lock
+          errorMessage: api requires replicaCount to be 0 or 1 because its startup migration has no distributed lock
 
   - it: rejects API autoscaling
     set:
