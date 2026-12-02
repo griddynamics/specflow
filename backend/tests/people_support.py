@@ -27,11 +27,11 @@ from gap_port_fakes import MemoryAmendments, MemoryGapRecords
 from gap_support import Clock, MemoryGapExecutor
 from graph.core import GraphReader
 from graph.core.reader import GraphEdge, GraphNode
-from graph.gap import GapService, NewGap, load_gap_rules
+from graph.gap import GapService, NewGap
 from graph.gap.gaps import gap_uuid
 from graph.plan import PlanService
 from graph.plan.lifecycle import TaskLifecycle
-from graph_plan_support import plan_ontology, plan_rules
+from graph_plan_support import gap_rules, plan_ontology, plan_rules
 from plan_claims_support import MemoryPlanExecutor, mini_plan
 from specflow_api_agent_support import ALPHA, AgentRig, serve_agent
 
@@ -172,7 +172,7 @@ async def serve_people(
             gap,
             GraphReader(rig.executor, ontology),
             ontology,
-            load_gap_rules(ontology=ontology),
+            gap_rules(),
             records,
             MemoryAmendments(),
             holds=PlanHolds(plan),

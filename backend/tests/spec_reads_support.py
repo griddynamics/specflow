@@ -24,6 +24,7 @@ import uuid
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Final
@@ -38,14 +39,14 @@ from gap_port_fakes import MemoryAmendments, MemoryGapRecords
 from gap_support import Clock, MemoryGapExecutor
 from graph.core import GraphReader, LLMError
 from graph.core.queries import Query
-from graph.gap import GapService, NewGap, load_gap_rules
+from graph.gap import GapService, NewGap
 from graph.gap.gaps import gap_uuid
 from graph.plan import PlanService
 from graph.plan.models import CurrentTask
 from graph.plan.reader import LoadedPlan
 from graph.stores._bolt.cypher import binds_project_id, render_cypher
 from graph.stores.postgres.dialect import PostgresDialect
-from graph_plan_support import plan_ontology, plan_rules
+from graph_plan_support import gap_rules, plan_ontology, plan_rules
 from graph_support import OfflineExecutor
 from graph_trace_support import TraceExecutor, TraceGraph, shop_graph
 from plan_claims_support import MemoryPlanExecutor
@@ -100,6 +101,13 @@ def vector_score(first: Sequence[float], second: Sequence[float]) -> float:
 
 
 def load_shop() -> dict[str, Any]:
+    """A fresh copy of the parsed shop fixture (callers change it)."""
+
+    return copy.deepcopy(_shop_data())
+
+
+@cache
+def _shop_data() -> dict[str, Any]:
     return yaml.safe_load(SHOP.read_text(encoding="utf-8"))
 
 
@@ -407,7 +415,7 @@ async def serve_spec(
         runner = DevelopmentRunner()
         port = OpenGaps(lambda: runner)
         records = MemoryGapRecords()
-        rules = load_gap_rules(ontology=ontology)
+        rules = gap_rules()
         clock = Clock()  # one clock: a gap raised through a route is newer than the seeds
 
         def gap_service(holds: Any) -> GapService:

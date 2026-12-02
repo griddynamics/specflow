@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +18,7 @@ from graph.core.ontology import Ontology
 from graph.core.queries import DOCUMENT, FRAGMENT
 from graph.core.reader import GraphDocument, GraphEdge, GraphFragment, GraphNode
 from graph.core.writer import NodeRef
+from graph.gap.rules import GapRules, load_gap_rules
 from graph.plan.answers import (
     ConventionAnswer,
     DescribeAnswer,
@@ -71,6 +73,7 @@ __all__ = [
     "SnapshotQueries",
     "applied_plan",
     "change_reports",
+    "gap_rules",
     "generic_planners",
     "live_context",
     "next_view",
@@ -96,16 +99,32 @@ _SHOP_FIXTURE: Path = Path(__file__).resolve().parent / "fixtures" / "graph" / "
 _EMPTY_REVISIONS = MeaningRevisions()
 
 
+@cache
 def plan_ontology() -> Ontology:
-    """The merged ontology the shipped plan rules target."""
+    """The merged ontology the shipped plan rules target. Parsed once per process: thousands of tests share it, and
+    ``Ontology`` is frozen."""
 
     return load_ontology()
 
 
 def plan_rules(ontology: Ontology | None = None) -> PlanRules:
-    """The shipped plan rules, validated against the merged ontology."""
+    """The shipped plan rules, validated against the merged ontology (``ontology`` when given)."""
 
-    return load_plan_rules(ontology=ontology or plan_ontology())
+    if ontology is None or ontology is plan_ontology():
+        return _shipped_plan_rules()
+    return load_plan_rules(ontology=ontology)
+
+
+@cache
+def _shipped_plan_rules() -> PlanRules:
+    return load_plan_rules(ontology=plan_ontology())
+
+
+@cache
+def gap_rules() -> GapRules:
+    """The shipped gap rules against the merged ontology, loaded once per process (``GapRules`` is frozen)."""
+
+    return load_gap_rules(ontology=plan_ontology())
 
 
 @dataclass(frozen=True)
@@ -741,6 +760,7 @@ def _changed_edge(edge: ChangedEdge) -> ChangedSpecEdge:
     )
 
 
+@cache  # the models are frozen and the fixture holds tuples, so every caller can share one parse
 def _load_shop_fixture() -> _ShopFixture:
     with _SHOP_FIXTURE.open(encoding="utf-8") as stream:
         data = yaml.safe_load(stream)

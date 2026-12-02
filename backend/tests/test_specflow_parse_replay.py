@@ -28,7 +28,7 @@ def load(name: str) -> str:
 
 
 def replayer(workflow=ParseDocumentWorkflow) -> Replayer:
-    return Replayer(workflows=[workflow], data_converter=pydantic_data_converter)
+    return Replayer(workflows=[workflow], data_converter=pydantic_data_converter, build_id="tests")
 
 
 def test_the_committed_fixtures_exist():

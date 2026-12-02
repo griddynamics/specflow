@@ -12,6 +12,7 @@ import copy
 import shutil
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from functools import cache
 from pathlib import Path
 from typing import Any, Final
 
@@ -53,10 +54,17 @@ class TraceGraph:
         return {node["uuid"]: (spec_id, node) for spec_id, node in self.nodes.items()}
 
 
+@cache
+def _shop_data() -> dict[str, Any]:
+    """The parsed shop fixture, read once; only read here (``shop_graph`` copies what it keeps)."""
+
+    return yaml.safe_load(SHOP_FIXTURE.read_text(encoding="utf-8"))
+
+
 def shop_graph() -> TraceGraph:
     """The shop fixture (``fixtures/graph/plan/shop.yaml``): its spec nodes and edges, copied."""
 
-    data = yaml.safe_load(SHOP_FIXTURE.read_text(encoding="utf-8"))
+    data = _shop_data()
     graph = TraceGraph()
     for node in data["nodes"]:
         graph.nodes[node["spec_id"]] = {

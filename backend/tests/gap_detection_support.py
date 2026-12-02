@@ -18,7 +18,7 @@ from typing import Any
 
 from gap_acceptance_support import GapCorpusGraph, RecordedGapGateway, gap_corpus_graph
 from gap_port_fakes import MemoryGapRecords
-from graph.core import Ontology, load_ontology
+from graph.core import Ontology
 from graph.core.evidence import EvidenceItem
 from graph.core.expand import Expansion, ExpansionItem, SimilarResult
 from graph.core.ontology.compiled import COUPLED, RELATED, USED_BY, USES
@@ -37,12 +37,12 @@ from graph.core.trace import Direction, TraceNode, TraceResult
 from graph.gap.models import BuildFacts, CutEdge, RefusedPair
 from graph.gap.names import RunMode
 from graph.gap.ports import PlanView
-from graph.gap.rules import GapRules, load_gap_rules
+from graph.gap.rules import GapRules
 from graph.gap.steps.detect import DetectOutcome, detect
 from graph.gap.steps.relevance import RelevanceOutcome, classify_sections
 from graph.gap.steps.sites import ExistingGap, SiteRun, SitesOutcome, form_sites
 from graph.gap.steps.snapshot import GraphSnapshot, read_snapshot
-from graph_plan_support import fixture_graph
+from graph_plan_support import fixture_graph, gap_rules, plan_ontology
 
 PROJECT = "shop"
 RUN_ID = "run-1"
@@ -306,8 +306,8 @@ async def run_detection(
 ) -> Detection:
     """``relevance``, ``detect`` and ``sites`` on ``reader`` (default: the shop corpus graph with trace)."""
 
-    ontology = load_ontology()
-    rules = load_gap_rules(ontology=ontology)
+    ontology = plan_ontology()
+    rules = gap_rules()
     given = setup or DetectionSetup()
     source = reader or TracingReader(gap_corpus_graph().reader, ontology)
     snapshot = await read_snapshot(source, project_id, ontology)
@@ -429,10 +429,10 @@ class MiniGraph:
         )
 
     def snapshot(self) -> GraphSnapshot:
-        return GraphSnapshot(load_ontology(), self.nodes, self.edges, self.documents.values(), self.fragments)
+        return GraphSnapshot(plan_ontology(), self.nodes, self.edges, self.documents.values(), self.fragments)
 
     def reader(self) -> TracingReader:
-        return TracingReader(_ListReader(self), load_ontology())
+        return TracingReader(_ListReader(self), plan_ontology())
 
 
 @dataclass(frozen=True)
@@ -477,7 +477,7 @@ def corpus_reader(
         fragment["line_end"] += 1
     data["nodes"] += [dict(item) for item in nodes]
     data["edges"] += [dict(item) for item in edges]
-    return TracingReader(fixture_graph(data, load_ontology()), load_ontology())
+    return TracingReader(fixture_graph(data, plan_ontology()), plan_ontology())
 
 
 def _replaced(value: Any, old: str, new: str) -> Any:

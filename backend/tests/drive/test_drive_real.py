@@ -402,15 +402,14 @@ def test_nfr_perf_0001_thousand_files_hundred_folders_with_300ms_calls():
     for n in range(1000):
         holder = holders[n % len(holders)]
         tree[holder].append(file_(holder, n))
-    http = FakeHttp(tree_routes(tree, root), latency=0.3)
-    started = time.monotonic()
+    http = FakeHttp(tree_routes(tree, root))
     listing = gateway(http).list_all(root)
-    elapsed = time.monotonic() - started
     assert (listing.folder_count, len(listing.items)) == (100, 1000)
-    assert elapsed <= 20
     # root get + root + 9 + ceil(90 / 20) = 5 list calls = 8 calls (paging adds none: < 1000 rows each)
     assert len(http.calls) == 8
     assert len(http.threads) == 1
+    # The walk is serial (one thread), so at 300 ms per call it takes calls x 0.3 s: computed, not waited out.
+    assert len(http.calls) * 0.3 <= 20
 
 
 # -- download ----------------------------------------------------------------

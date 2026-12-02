@@ -147,6 +147,9 @@ def runner_env(valid_env, monkeypatch, fake_workers):
 
     monkeypatch.setattr(worker, "load_registration", load)
     monkeypatch.setattr(worker, "open_connection", open_connection)
+    # No real health server: it binds the fixed port 8001 (shared by parallel test workers) and takes 0.5 s to close.
+    # test_specflow_worker_health covers that the runner serves /healthz.
+    monkeypatch.setattr(worker.health_server, "start", lambda *_args, **_kwargs: None)
     FakeWorker.events = events
     return types.SimpleNamespace(events=events, loaded=loaded, env=valid_env)
 

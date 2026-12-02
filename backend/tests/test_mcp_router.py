@@ -225,16 +225,18 @@ async def test_a_hanging_api_ends_the_call_at_the_total_timeout_as_internal_erro
     assert (event.outcome, event.error_type) == ("internal_error", "ApiTimeout")
 
 
-async def test_a_hanging_api_makes_readyz_503_api_unreachable_within_the_probe_timeout(valid_env) -> None:
+async def test_a_hanging_api_makes_readyz_503_api_unreachable_within_the_probe_timeout(valid_env, monkeypatch) -> None:
     async def hang(_request: httpx.Request) -> httpx.Response:
         await asyncio.Event().wait()  # never answers
         return httpx.Response(200)
 
     assert READYZ_TIMEOUT_SECONDS == 3 < API_TIMEOUT_SECONDS
+    short = 0.2  # the probe reads its timeout at call time; a short one keeps the real wait out of the test
+    monkeypatch.setattr("mcp_server.api_client.READYZ_TIMEOUT_SECONDS", short)
     async with serving(build_app(mcp_env(valid_env), transport=httpx.MockTransport(hang))) as client:
         started = time.monotonic()
         reply = await client.get("/readyz")
 
-    assert time.monotonic() - started < READYZ_TIMEOUT_SECONDS + 1
+    assert time.monotonic() - started < short + 1
     assert reply.status_code == 503
     assert {c["detail"] for c in reply.json()["checks"].values()} == {"api_unreachable"}

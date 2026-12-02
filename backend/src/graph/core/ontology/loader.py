@@ -214,11 +214,11 @@ def _discover_submodule_sources() -> list[_Source]:
 # Parsing (check 1)
 
 
-class _UniqueKeyLoader(yaml.SafeLoader):
-    """Safe YAML loader that rejects a mapping key written twice."""
+class _UniqueKeyLoader(yaml.CSafeLoader):
+    """Safe YAML loader (libyaml, about 10x faster than the pure-Python one); rejects a mapping key written twice."""
 
 
-def _construct_unique_mapping(loader: yaml.SafeLoader, node: yaml.MappingNode) -> dict[Any, Any]:
+def _construct_unique_mapping(loader: yaml.CSafeLoader, node: yaml.MappingNode) -> dict[Any, Any]:
     loader.flatten_mapping(node)
     seen: set[Any] = set()
     for key_node, _ in node.value:
