@@ -2,6 +2,16 @@ suite: Deployment
 templates:
   - deployment.yaml
 tests:
+  - it: renders zero replicas when a component is stopped
+    values:
+      - ../examples/components/frontend.yaml
+    set:
+      replicaCount: 0
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 0
+
   - it: renders the secure API defaults
     asserts:
       - isKind:

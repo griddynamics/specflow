@@ -1,7 +1,7 @@
 {{- $component := .Values.component -}}
 {{- if eq $component "api" -}}
-  {{- if ne (int .Values.replicaCount) 1 -}}
-    {{- fail "api requires replicaCount=1 because its startup migration has no distributed lock" -}}
+  {{- if and (ne (int .Values.replicaCount) 0) (ne (int .Values.replicaCount) 1) -}}
+    {{- fail "api requires replicaCount to be 0 or 1 because its startup migration has no distributed lock" -}}
   {{- end -}}
   {{- if .Values.autoscaling.enabled -}}
     {{- fail "api does not support autoscaling while its startup migration has no distributed lock" -}}

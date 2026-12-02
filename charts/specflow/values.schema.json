@@ -20,7 +20,7 @@
       "type": "string",
       "enum": ["api", "frontend", "mcp", "site", "worker-agent", "worker-parse"]
     },
-    "replicaCount": {"type": "integer", "minimum": 1},
+    "replicaCount": {"type": "integer", "minimum": 0},
     "image": {"$ref": "#/definitions/image"},
     "imagePullSecrets": {"$ref": "#/definitions/imagePullSecrets"},
     "command": {"$ref": "#/definitions/stringArray"},
