@@ -37,7 +37,7 @@ All are read by the api role only.
 | `PUBLIC_URL` | required with the client ID; the callback is `{PUBLIC_URL}/api/integrations/atlassian/callback` (a trailing `/` is trimmed) |
 
 A partial OAuth set (a client ID without the site, the secret, the key or `PUBLIC_URL`), or a key that is not a Fernet
-key, stops the api at start and names the variable, like any bad variable. How to create the key and register the app:
+key, leaves the sync off (Inactive on the Integrations page); the api still starts and logs the warning `config.integration.inactive` with the names of the refused variables (never their values). How to create the key and register the app:
 [../configuration.md](../configuration.md#jira-sync).
 
 One client ID serves every deployment: each deployment's callback URL is registered on the same app (locally

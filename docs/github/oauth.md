@@ -34,8 +34,8 @@ registration of the app: [../configuration.md](../configuration.md#github-integr
 | `GITHUB_TOKEN_KEY` | required when on; a Fernet key; encrypts the refresh tokens and derives the `state` signing key |
 | `PUBLIC_URL` | required when on; the callback is `{PUBLIC_URL}/api/integrations/github/callback` |
 
-A partial set, a slug of another shape or a key that is not a Fernet key stops the role at start and names the
-variable. The api logs `api.github.mode` (`mode` `on`) at start when the integration is on.
+A partial set, a slug of another shape or a key that is not a Fernet key leaves GitHub off (Inactive); the role still
+starts and logs the warning `config.integration.inactive` with the names of the refused variables (never their values). The api logs `api.github.mode` (`mode` `on`) at start when the integration is on.
 
 ## Connect flow
 

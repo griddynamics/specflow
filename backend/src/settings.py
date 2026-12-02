@@ -18,8 +18,9 @@ import ipaddress
 import os
 import re
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from functools import partial
 from http.client import HTTP_PORT, HTTPS_PORT
 from typing import Annotated, Any, ClassVar, Final, Literal, overload, override
 from urllib.parse import urlsplit
@@ -883,7 +884,7 @@ class JiraSettings(_MappedSettings):
 
     @classmethod
     def configured_in(cls, env: Mapping[str, str]) -> bool:
-        """True when any of the three variables is non-blank (a partial set is then refused by the build)."""
+        """True when any of the three variables is non-blank (a partial set then leaves it off: ``_integration``)."""
 
         return any(env.get(name, "").strip() for name in cls.variables())
 
@@ -988,7 +989,7 @@ class GitHubSettings(_MappedSettings):
 
     @classmethod
     def configured_in(cls, env: Mapping[str, str]) -> bool:
-        """True when ``GITHUB_APP_CLIENT_ID`` is non-blank (a partial set is then refused by the build)."""
+        """True when ``GITHUB_APP_CLIENT_ID`` is non-blank (a partial set then leaves it off: ``_integration``)."""
 
         return bool(env.get("GITHUB_APP_CLIENT_ID", "").strip())
 
@@ -1025,7 +1026,7 @@ class LinearSettings(_MappedSettings):
 
     @classmethod
     def configured_in(cls, env: Mapping[str, str]) -> bool:
-        """True when ``LINEAR_OAUTH_CLIENT_ID`` is non-blank (a partial set is then refused by the build)."""
+        """True when ``LINEAR_OAUTH_CLIENT_ID`` is non-blank (a partial set then leaves it off: ``_integration``)."""
 
         return bool(env.get("LINEAR_OAUTH_CLIENT_ID", "").strip())
 
@@ -1060,7 +1061,7 @@ class BoxSettings(_MappedSettings):
 
     @classmethod
     def configured_in(cls, env: Mapping[str, str]) -> bool:
-        """True when ``BOX_OAUTH_CLIENT_ID`` is non-blank (a partial set is then refused by the build)."""
+        """True when ``BOX_OAUTH_CLIENT_ID`` is non-blank (a partial set then leaves it off: ``_integration``)."""
 
         return bool(env.get("BOX_OAUTH_CLIENT_ID", "").strip())
 
@@ -1095,7 +1096,7 @@ class DropboxSettings(_MappedSettings):
 
     @classmethod
     def configured_in(cls, env: Mapping[str, str]) -> bool:
-        """True when ``DROPBOX_OAUTH_CLIENT_ID`` is non-blank (a partial set is then refused by the build)."""
+        """True when ``DROPBOX_OAUTH_CLIENT_ID`` is non-blank (a partial set then leaves it off: ``_integration``)."""
 
         return bool(env.get("DROPBOX_OAUTH_CLIENT_ID", "").strip())
 
@@ -1137,7 +1138,7 @@ class NotionSettings(_MappedSettings):
 
     @classmethod
     def configured_in(cls, env: Mapping[str, str]) -> bool:
-        """True when ``NOTION_OAUTH_CLIENT_ID`` is non-blank (a partial set is then refused by the build)."""
+        """True when ``NOTION_OAUTH_CLIENT_ID`` is non-blank (a partial set then leaves it off: ``_integration``)."""
 
         return bool(env.get("NOTION_OAUTH_CLIENT_ID", "").strip())
 
@@ -1352,6 +1353,22 @@ def _build_notion(role: str, source: Mapping[str, str], bad: list[str]) -> Notio
     return _build(NotionSettings, source, bad)
 
 
+def _integration[T](name: str, role: str, build: Callable[[list[str]], T]) -> T | None:
+    """Build one optional integration with its own list of refused variables.
+
+    An integration that is set up only in part (for example a client ID without its secret) does not stop the role: it
+    stays off (``None``, its routes answer 503 and the Integrations page shows it inactive) and one warning names the
+    refused variables. Only names are logged, never values.
+    """
+
+    own: list[str] = []
+    found = build(own)
+    if own:
+        log_event(_ALIAS_LOGGER, WARNING, "config.integration.inactive", integration=name, role=role, variables=own)
+        return None
+    return found
+
+
 def _build_bindings(role: str, source: Mapping[str, str], bad: list[str]) -> _Bindings:
     """Build every binding ``role`` needs, flagging each refused variable in ``bad``."""
 
@@ -1370,17 +1387,17 @@ def _build_bindings(role: str, source: Mapping[str, str], bad: list[str]) -> _Bi
         found.api_internal = _build(ApiInternalSettings, source, bad)
     if role == "api" and source.get("MCP_RESOURCE_URL", "").strip():  # unset: the agent routes answer 503
         found.mcp = _build(McpSettings, source, bad)
-    found.jira = _build_jira(role, source, bad)
-    found.github = _build_github(role, source, bad)
-    found.linear = _build_linear(role, source, bad)
-    found.box = _build_box(role, source, bad)
-    found.dropbox = _build_dropbox(role, source, bad)
-    found.notion = _build_notion(role, source, bad)
+    found.jira = _integration("atlassian", role, partial(_build_jira, role, source))
+    found.github = _integration("github", role, partial(_build_github, role, source))
+    found.linear = _integration("linear", role, partial(_build_linear, role, source))
+    found.box = _integration("box", role, partial(_build_box, role, source))
+    found.dropbox = _integration("dropbox", role, partial(_build_dropbox, role, source))
+    found.notion = _integration("notion", role, partial(_build_notion, role, source))
     if role == "api" and GraphBuildSettings.enabled_in(source):
         found.graph_build = _build(GraphBuildSettings, source, bad)
         found.gap = _build_gap(source, bad)
-        found.slack_notice = _build_slack_notice(source, bad)
-        found.slack_app = _build_slack_app(source, bad)
+        found.slack_notice = _integration("slack_notice", role, partial(_build_slack_notice, source))
+        found.slack_app = _integration("slack", role, partial(_build_slack_app, source))
     if role == "api" or (role == "worker" and "agents" in _worker_queues(source)):
         found.graph_store = _build_graph_store(source, bad, found.database)
         found.agent_run = _build(AgentRunSettings, source, bad)

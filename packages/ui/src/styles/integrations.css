@@ -31,8 +31,29 @@
   color: var(--gx-ink);
 }
 
-.gx-igcard[data-state="unavailable"] {
-  opacity: 0.7;
+/* The server does not run the app (its settings are missing or incomplete): dimmed and grey, a pale dashed edge, no button. */
+.gx-igcard[data-state="inactive"] {
+  border: 1.5px dashed var(--gx-rule);
+  background: var(--gx-wash);
+  color: var(--gx-ink-3);
+  opacity: 0.55;
+  filter: grayscale(1);
+  transition: opacity 0.2s;
+}
+
+.gx-igcard[data-state="inactive"]:hover {
+  opacity: 0.8;
+}
+
+.gx-igcard__note {
+  font-size: 14px;
+  color: var(--gx-ink-3);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gx-igcard[data-state="inactive"] {
+    transition: none;
+  }
 }
 
 .gx-igcard__top {

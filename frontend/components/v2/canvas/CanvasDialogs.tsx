@@ -67,6 +67,7 @@ export function CanvasDialogs({
     onState(null);
   };
   const usable = (c: ConnectorSpec): boolean => c.app === null || input.integrations?.find((i) => i.app === c.app)?.health === "active";
+  const inactive = (c: ConnectorSpec): boolean => c.app !== null && input.integrations?.find((i) => i.app === c.app)?.available === false;
   const frame = (): { title: string; eyebrow: string; body: ReactNode } | null => {
     if (state === null) return null;
     if (state.type === "add") {
@@ -80,6 +81,7 @@ export function CanvasDialogs({
               zone={zone}
               connectors={CONNECTORS}
               usable={usable}
+              inactive={inactive}
               appName={(c) => (c.app === null ? "" : V2_COPY.appNames[c.app])}
               onPick={(c) => {
                 onState({ type: "form", kind: c.kind, zone });
