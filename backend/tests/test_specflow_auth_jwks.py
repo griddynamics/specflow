@@ -113,11 +113,12 @@ async def test_a_rotated_key_is_picked_up_with_one_refetch(
     assert refetches[1]["key_count"] == 1
 
 
-async def test_a_hanging_jwks_fails_in_about_5s_without_blocking_the_loop(
+async def test_a_hanging_jwks_fails_at_its_timeout_without_blocking_the_loop(
     stub_issuer: StubIssuer,
 ) -> None:
+    assert jwks_module.TIMEOUT_SECONDS == 5.0  # the production bound; the run below uses a short one to stay fast
     stub_issuer.mode = "hang"
-    verifier = OidcJwtVerifier(POLICY, JwksCache(stub_issuer.jwks_url))
+    verifier = OidcJwtVerifier(POLICY, JwksCache(stub_issuer.jwks_url, timeout=0.5))
     token = sign(claims(), KEY, kid="k1")
     ticks: list[float] = []
 
@@ -134,10 +135,10 @@ async def test_a_hanging_jwks_fails_in_about_5s_without_blocking_the_loop(
 
     assert all(isinstance(r, AuthError) and r.status == 401 for r in results)
     assert {r.reason for r in results} == {"jwks_unavailable"}
-    assert 4.0 <= elapsed <= 6.5
+    assert 0.4 <= elapsed <= 1.6
     assert stub_issuer.jwks_fetches == 1  # waiters share the one failed fetch
     gaps = [b - a for a, b in itertools.pairwise(ticks)]
-    assert len(ticks) >= 60 and max(gaps) < 0.5
+    assert len(ticks) >= 6 and max(gaps) < 0.25
 
 
 async def test_jwks_url_is_discovered_from_the_issuer_once(

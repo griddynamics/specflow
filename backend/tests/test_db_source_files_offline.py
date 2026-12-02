@@ -29,7 +29,8 @@ from db.source_files import (
 from db.sources import UPLOAD_STALE_AFTER
 
 CONTRACT = Path(sf.__file__).resolve().parents[1] / "api" / "fixtures" / "sources-contract.json"
-ID = uuid.uuid4()
+# Fixed, not uuid4(): it is in parametrize ids, which every xdist worker must collect the same.
+ID = uuid.UUID("9e924a8f-6663-4418-8cc7-e758414b4a6a")
 FRESH = timedelta(minutes=5)
 STALE = UPLOAD_STALE_AFTER + timedelta(seconds=1)
 

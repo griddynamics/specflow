@@ -30,12 +30,12 @@ import yaml
 from graph.build import BuildOptions
 from graph.build.models import DedupRefusal
 from graph.build.ports import CorpusRevision
-from graph.core import LLMConfig, load_ontology
+from graph.core import LLMConfig
 from graph.core.errors import LLMError, LLMErrorReason
 from graph.core.reader import GraphFragment, GraphNode
 from graph.gap.names import GATEWAY_ROLES, GatewayRole, ReconcileOutcome
 from graph.gap.prompts import REFUTE_PROMPT
-from graph_plan_support import ShopGraphReader, fixture_graph, write_spec_graph
+from graph_plan_support import ShopGraphReader, fixture_graph, plan_ontology, write_spec_graph
 from graph_support import NO_ANSWER, GraphProject, ScriptedGateway, ScriptedRequest
 
 __all__ = [
@@ -241,7 +241,7 @@ def gap_corpus_graph() -> GapCorpusGraph:
     return GapCorpusGraph(
         build_id=str(data["build_id"]),
         build_options=BuildOptions.model_validate(data.get("build_options", {})),
-        reader=fixture_graph(data, load_ontology()),
+        reader=fixture_graph(data, plan_ontology()),
         dedup_refused=tuple(DedupRefusal.model_validate(item) for item in data.get("dedup_refused", ())),
         data=data,
     )
@@ -251,7 +251,7 @@ async def write_gap_corpus_graph(project: GraphProject, project_id: str) -> GapC
     """Write the built graph to a live store project (spec nodes as owner ``build``) and return it."""
 
     graph = gap_corpus_graph()
-    await write_spec_graph(project, project_id, graph.reader, load_ontology())
+    await write_spec_graph(project, project_id, graph.reader, plan_ontology())
     return graph
 
 

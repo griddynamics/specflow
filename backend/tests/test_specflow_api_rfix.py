@@ -92,6 +92,8 @@ def stub_runtime_services(monkeypatch) -> list[str]:
     monkeypatch.setattr(runtime_module, "build_store", lambda _config: GraphStore())
     monkeypatch.setattr("storage.factory.build_object_store", Store)
     monkeypatch.setattr(temporal_module, "open_connection", open_connection)
+    # The stub engine has no database: the import recovery's clock read fails at once, so skip its 3.5 s of retries.
+    monkeypatch.setattr("api.imports.runner.CLOCK_BACKOFF", ())
     return order
 
 

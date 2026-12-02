@@ -16,12 +16,13 @@ from gap_acceptance_support import RecordedGapGateway, gap_corpus_graph
 from gap_detection_support import PROJECT, TracingReader, build_facts
 from gap_port_fakes import MemoryAmendments, MemoryGapRecords, SeedInvestigator
 from gap_support import MemoryGapExecutor
-from graph.core import Ontology, load_ontology
+from graph.core import Ontology
 from graph.gap import GapContext, MemoryGapRunStore
 from graph.gap.models import BuildFacts, GapChangeReport, InvestigationResult, SiteBudget, SitePack
 from graph.gap.ports import Investigator, PlanView, SiteReads
-from graph.gap.rules import GapRules, load_gap_rules
+from graph.gap.rules import GapRules
 from graph.gap.settings import GapSettings
+from graph_plan_support import gap_rules, plan_ontology
 
 
 class CountingInvestigator:
@@ -107,13 +108,13 @@ class GapWorld:
 async def corpus_world(reader: Any = None, *, plan: PlanView | None = None, project_id: str = PROJECT) -> GapWorld:
     """A world over the shop corpus graph (or ``reader``)."""
 
-    ontology = load_ontology()
+    ontology = plan_ontology()
     source = reader or TracingReader(gap_corpus_graph().reader, ontology)
     return GapWorld(
         reader=source,
         executor=await executor_for(source, project_id),
         ontology=ontology,
-        rules=load_gap_rules(ontology=ontology),
+        rules=gap_rules(),
         plan=plan,
         project_id=project_id,
     )

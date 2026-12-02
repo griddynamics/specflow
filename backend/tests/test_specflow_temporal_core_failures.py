@@ -15,6 +15,7 @@ async def test_a_missing_registration_module_fails_before_connecting(valid_env, 
         opened.append("connect")
 
     monkeypatch.setattr(worker, "open_connection", open_connection)
+    monkeypatch.setattr(worker.health_server, "start", lambda *_args, **_kwargs: None)  # no fixed port 8001
 
     def missing(name):
         raise ModuleNotFoundError(name=name)

@@ -19,8 +19,10 @@ models:
 lint:
 	uv run ruff check src examples tests migrations scripts
 
+# Parallel over all CPUs (pytest-xdist); loadfile keeps each test file in one process, so module fixtures load
+# once. A plain `uv run pytest <file>` still runs in one process.
 unit-test:
-	uv run pytest
+	uv run pytest -n auto --dist loadfile
 
 check: lint unit-test
 

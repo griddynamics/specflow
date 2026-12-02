@@ -18,6 +18,7 @@ from test_specflow_temporal_core_worker import FakeWorker, _until
 pytest_plugins = ["test_specflow_temporal_core_worker"]
 
 LOCAL = "127.0.0.1"
+REAL_START = health_server.start  # ``runner_env`` replaces it; the runner test below needs the real server
 
 
 def _free_port() -> int:
@@ -95,7 +96,8 @@ def test_the_port_defaults_to_8001_and_is_validated(valid_env):
     assert raised.value.variables == ("WORKER_HEALTH_PORT",)
 
 
-async def test_the_runner_serves_healthz_while_running_and_closes_it_after(runner_env):
+async def test_the_runner_serves_healthz_while_running_and_closes_it_after(runner_env, monkeypatch):
+    monkeypatch.setattr(health_server, "start", REAL_START)
     port = _free_port()
     settings = load_settings("worker", {**runner_env.env, "WORKER_HEALTH_PORT": str(port)})
     task = asyncio.create_task(worker.run(settings))

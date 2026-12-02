@@ -74,7 +74,7 @@ async def test_the_recorded_history_replays(name, valid_env):
         otel=False,
         model_provider=TestModelProvider(TestModel.returning_responses([ResponseBuilders.output_message("unused")])),
     )
-    result = await Replayer(workflows=[SummarizeDocumentWorkflow], plugins=[plugin]).replay_workflow(
+    result = await Replayer(workflows=[SummarizeDocumentWorkflow], plugins=[plugin], build_id="tests").replay_workflow(
         history, raise_on_replay_failure=False
     )
     assert result.replay_failure is None, repr(result.replay_failure)[:500]

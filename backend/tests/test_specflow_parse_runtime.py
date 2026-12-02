@@ -437,9 +437,10 @@ async def test_histories_recorded_with_the_old_timeouts_replay_under_the_new_con
     assert timedelta(seconds=2700) != workflows.PARSE_START_TO_CLOSE
     history = WorkflowHistory.from_json(FIXED_WORKFLOW_ID, text)
 
-    await Replayer(workflows=[workflows.ParseDocumentWorkflow], data_converter=pydantic_data_converter).replay_workflow(
-        history
+    replayer = Replayer(
+        workflows=[workflows.ParseDocumentWorkflow], data_converter=pydantic_data_converter, build_id="tests"
     )
+    await replayer.replay_workflow(history)
 
 
 def test_an_upload_goes_stale_exactly_when_the_parse_workflow_times_out():

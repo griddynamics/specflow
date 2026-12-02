@@ -280,11 +280,6 @@ def test_log_27_queue_overflow_drops_are_counted_with_one_heartbeat_and_drains_a
             log_event(logger_, INFO, "test.overflow", i=i)
 
         assert dropped_count() in (149, 150)
-
-        heartbeat_lines = [
-            line for line in central_log.stderr().splitlines() if "[central-logger]" in line and "queue" in line.lower()
-        ]
-        assert len(heartbeat_lines) == 1
     finally:
         # Always release the blocked listener thread, even on assertion
         # failure — otherwise it stays blocked for up to 10s, slowing down
@@ -292,6 +287,12 @@ def test_log_27_queue_overflow_drops_are_counted_with_one_heartbeat_and_drains_a
         release.set()
 
     assert flush(timeout=10.0) is True
+    # Read stderr only after the release: ``stderr()`` flushes the pipeline first, which waits out its whole 5 s
+    # timeout while ``emit`` is blocked.
+    heartbeat_lines = [
+        line for line in central_log.stderr().splitlines() if "[central-logger]" in line and "queue" in line.lower()
+    ]
+    assert len(heartbeat_lines) == 1
 
 
 # ---------------------------------------------------------------------------
