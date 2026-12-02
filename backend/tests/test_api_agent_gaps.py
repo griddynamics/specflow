@@ -8,8 +8,13 @@ from __future__ import annotations
 import pytest
 
 from agent_contracts import AGENT_ROUTES, GAP_CARD_ROUTE
+from api.gap.runner import RunnerClosedError
+from api.gap.state import GapRunState
+from api.plan.state import NoGraphBuildError
 from gap_acceptance_support import Planted
 from gap_agent_support import ALPHA, API_LOGIC, API_STORY, QUESTION, GapRig, serve_gaps
+from gap_port_fakes import MemoryBuildRequests
+from graph.gap import AnswerInput
 from graph.gap.gaps import gap_uuid
 from specflow_api_agent_support import FOREIGN, agent_env
 
@@ -142,7 +147,7 @@ async def test_the_card_text_holds_the_question_the_options_the_quotes_and_the_w
     item = (await cards.get(GAP_CARD_ROUTE, project_id=ALPHA, gap_id=gap_id)).json()
 
     assert (item["severity"], item["kind"], item["title"]) == (whole.severity, whole.kind, whole.title)
-    assert item["web_url"] == f"{WEB}/projects/{ALPHA}/gaps?gap={gap_id}"
+    assert item["web_url"] == f"{WEB}/projects/{ALPHA}"
     card = item["card"]
     assert card.startswith(f"**{whole.title}** ({whole.severity} open question, found by analysis, `{gap_id}`)")
     assert f"**Question:** {QUESTION}" in card
@@ -191,7 +196,7 @@ async def test_the_gap_card_has_the_parts_the_dialog_shows(cards: GapRig) -> Non
         for index, option in enumerate(sorted(whole.options, key=lambda option: option.rank))
     ]
     assert card["updated_at"].startswith(whole.updated_at.strftime("%Y-%m-%dT%H:%M:%S"))
-    assert card["web_url"] == f"{WEB}/projects/{ALPHA}/gaps?gap={gap_id}" and card["card"].startswith("**")
+    assert card["web_url"] == f"{WEB}/projects/{ALPHA}" and card["card"].startswith("**")
 
 
 async def test_the_gap_card_is_only_for_a_gap_that_waits_for_an_answer(cards: GapRig) -> None:
@@ -220,12 +225,46 @@ async def test_an_answer_from_the_dialog_is_recorded_as_the_callers_with_via_eli
     record = response.json()
     gap = await cards.gaps.get_gap(ALPHA, gap_id)
     assert response.status_code == 200 and record["gap_id"] == gap_id and record["immediate"] is False
-    assert record["apply_at"] is None  # staged: nothing applies it until someone presses "Resolve gaps"
+    assert record["apply_at"] is None and record["applied"] is False  # the rig has no build port: it stays staged
     assert gap.status == "answered" and gap.clarification is not None
     assert (gap.clarification.clr_id, gap.clarification.mode) == (record["clr_id"], "option")
     assert gap.clarification.answered_by == cards.rig.alice_id
     answered = [event for event in gap.history.events if event.event == "answered"] if gap.history else []
     assert [event.detail["via"] for event in answered] == ["elicitation"]
+
+
+async def test_an_answer_from_the_dialog_is_applied_at_once_with_every_staged_answer_in_one_build(
+    monkeypatch, valid_env, caplog
+) -> None:
+    caplog.set_level("INFO")
+    builds = MemoryBuildRequests()
+    async with serve_gaps(monkeypatch, agent_env(valid_env), builds=builds) as rig:
+        waiting, answered = rig.contradiction_gap(), rig.question_gap()
+        earlier = await rig.gaps.get_gap(ALPHA, waiting)
+        await rig.gaps.answer_gap(  # staged before: an answer nobody applied (an AI answer waits the same way)
+            ALPHA,
+            AnswerInput(gap_id=waiting, option_rank=1, answered_by=rig.rig.alice_id, updated_at=earlier.updated_at),
+        )
+
+        response = await rig.rig.post(ANSWER, await chosen(rig, answered, option_rank=1), project_id=ALPHA)
+
+        statuses = [(await rig.gaps.get_gap(ALPHA, gap_id)).status for gap_id in (waiting, answered)]
+    record = response.json()
+    assert response.status_code == 200 and (record["immediate"], record["applied"]) == (False, True)
+    assert statuses == ["applying", "applying"] and len(builds.requests) == 1
+    assert not [event for event in caplog.records if getattr(event, "event", "") == "api.agent.gap_apply_failed"]
+
+
+async def test_an_answer_whose_apply_fails_stays_recorded_and_staged(cards: GapRig, caplog) -> None:
+    caplog.set_level("INFO")
+    gap_id = cards.question_gap()  # the rig's service has no build port: apply_now raises ConfigurationError
+
+    response = await cards.rig.post(ANSWER, await chosen(cards, gap_id, option_rank=1), project_id=ALPHA)
+
+    assert response.status_code == 200 and response.json()["applied"] is False
+    assert (await cards.gaps.get_gap(ALPHA, gap_id)).status == "answered"
+    failed = [event for event in caplog.records if getattr(event, "event", "") == "api.agent.gap_apply_failed"]
+    assert [event.error_type for event in failed] == ["ConfigurationError"]
 
 
 async def test_an_own_answer_from_the_dialog_goes_to_the_clarifications_document_as_written(cards: GapRig) -> None:
@@ -334,7 +373,7 @@ async def test_browse_gaps_filters_by_status_kind_and_severity(cards: GapRig) ->
     assert default == live
 
 
-async def test_browse_gaps_shows_an_answered_gap_as_staged_until_resolve_gaps(cards: GapRig) -> None:
+async def test_browse_gaps_shows_an_answered_gap_as_staged_until_it_is_applied(cards: GapRig) -> None:
     gap_id = cards.question_gap()
     await cards.rig.post(ANSWER, await chosen(cards, gap_id, option_rank=1), project_id=ALPHA)
 
@@ -438,7 +477,7 @@ async def test_open_gap_shows_an_open_gap_whole_as_its_web_card_does(cards: GapR
     assert "**Status:** open · **Assigned to:** nobody" in card and f"**Question:** {QUESTION}" in card
     assert f"`{whole.about[0].spec_id}`" in card and "- **Other**: your own answer" in card
     assert "  - Changes " in card and "**History:**\n- " in card and "Gap found (SpecFlow)" in card
-    assert card.endswith(f"Web card: {WEB}/projects/{ALPHA}/gaps?gap={gap_id}")
+    assert card.endswith(f"Web card: {WEB}/projects/{ALPHA}")
 
 
 async def test_open_gap_reads_an_answered_gap_with_its_answer_and_its_history_in_words(cards: GapRig) -> None:
@@ -479,3 +518,70 @@ async def test_open_gap_reads_a_resolved_gap_and_refuses_an_unknown_one(cards: G
     assert (unknown.status_code, unknown.json()["error"]["code"]) == (404, "gap_not_found")
     assert (foreign.status_code, foreign.json()["error"]["code"]) == (404, "project_not_found")
     assert (unconfigured.status_code, unconfigured.json()["error"]["code"]) == (404, "gap_not_found")
+
+
+# --- start_gap_run (POST /agent/gap-run) -------------------------------------------------------------------------
+
+RUN = AGENT_ROUTES["start_gap_run"]
+
+
+class FullRuns:
+    """A runner whose ``start_full`` records the project and answers ``state``, or raises ``refuse``."""
+
+    def __init__(self, state: GapRunState | None = None, refuse: Exception | None = None) -> None:
+        self.state = state or GapRunState(status="queued", mode="update", run_id="run-1", build_id="b-1", queued=1)
+        self.refuse = refuse
+        self.started: list[str] = []
+
+    async def start_full(self, project_id: str) -> GapRunState:
+        if self.refuse is not None:
+            raise self.refuse
+        self.started.append(project_id)
+        return self.state
+
+
+async def test_start_gap_run_queues_a_full_run_and_answers_its_state(gaps: GapRig, caplog) -> None:
+    caplog.set_level("INFO")
+    runs = FullRuns()
+    gaps.rig.runtime.gaps = runs
+
+    response = await gaps.rig.post(RUN, {}, project_id=ALPHA)
+
+    assert response.status_code == 200 and runs.started == [ALPHA]
+    assert response.json() == {
+        "project_id": ALPHA,
+        "status": "queued",
+        "run_id": "run-1",
+        "mode": "update",
+        "build_id": "b-1",
+        "queued": 1,
+    }
+    written = [event for event in caplog.records if getattr(event, "event", "") == "api.agent.written"]
+    assert [(event.route, event.outcome) for event in written] == [("gap-run", "ok")]
+
+
+@pytest.mark.parametrize(
+    ("runner", "status", "code"),
+    [
+        (None, 503, "gap_unavailable"),
+        (FullRuns(refuse=NoGraphBuildError(ALPHA)), 409, "no_graph_build"),
+        (FullRuns(refuse=RunnerClosedError("closed")), 503, "gap_unavailable"),
+    ],
+    ids=["no runner", "no build", "closing"],
+)
+async def test_start_gap_run_refusals(gaps: GapRig, runner, status, code) -> None:
+    gaps.rig.runtime.gaps = runner
+
+    response = await gaps.rig.post(RUN, {}, project_id=ALPHA)
+
+    assert (response.status_code, response.json()["error"]["code"]) == (status, code)
+
+
+async def test_start_gap_run_refuses_a_foreign_project_and_starts_nothing(gaps: GapRig) -> None:
+    runs = FullRuns()
+    gaps.rig.runtime.gaps = runs
+
+    response = await gaps.rig.post(RUN, {}, project_id=FOREIGN)
+
+    assert (response.status_code, response.json()["error"]["code"]) == (404, "project_not_found")
+    assert runs.started == []

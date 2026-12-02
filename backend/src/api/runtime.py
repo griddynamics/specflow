@@ -17,17 +17,35 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from api.errors import ApiError, database_unavailable, graph_unavailable, required
 from api.gap.notice import GapNotice
 from api.gap.runner import GapRunner
+from api.github_projects.runner import GitHubProjectsRunner
 from api.graph_build.runner import GraphBuildRunner
+from api.imports import ImportRunner
+from api.imports import linear_wiring as linear_import_wiring
 from api.jira.connections import AtlassianConnections
 from api.jira.runner import JiraSyncRunner
+from api.jira_gaps import JiraGaps
+from api.jira_gaps.poller import JiraGapPoller
+from api.jira_gaps.poster import JiraGapPoster
+from api.linear import wiring as linear_wiring
+from api.linear_gaps import wiring as linear_gaps_wiring
+from api.linear_plan import wiring as linear_plan_wiring
+from api.notion_plan.runner import NotionPlanRunner
 from api.plan.runner import GraphPlanRunner
+from api.plan_destinations import PlanDestinations
+from box.connections import BoxConnections
 from db import session as db_session
+from db.box import connection_store as box_connection_store
+from db.dropbox import connection_store as dropbox_connection_store
 from db.github import connection_store
 from db.models import Project
+from db.notion import connection_store as notion_connection_store
 from db.session import is_database_unreachable
+from dropbox.connections import DropboxConnections
 from github.connections import GitHubConnections
 from graph.core import InfrastructureUnavailableError
+from graph.core.store import as_executor
 from graph.gap import GapSettings
+from graph.plan.reader import load_plan
 from graph.stores import build_store
 from health import (
     Readiness,
@@ -39,6 +57,7 @@ from health import (
 from jira.http import HttpJiraGateway
 from logger.correlation import run_in_context
 from logger.logger import INFO, WARNING, get_logger, log_event
+from notion.connections import NotionConnections
 from settings import GRAPH_BUILD_SWITCHES, AtlassianOAuthSettings, GraphBuildSettings, JiraModeSettings, RoleSettings
 from storage import factory as storage_factory
 from temporal import client as temporal_client
@@ -95,6 +114,30 @@ class Runtime:
     slack: Any = None
     # github.connections.GitHubConnections; None = the GitHub integration is off (503); GITHUB_APP_CLIENT_ID sets it.
     github: Any = None
+    # box.connections.BoxConnections; None = the Box integration is off (503); BOX_OAUTH_CLIENT_ID sets it.
+    box: Any = None
+    # dropbox.connections.DropboxConnections; None = the Dropbox integration is off (503); DROPBOX_OAUTH_CLIENT_ID
+    dropbox: Any = None
+    # notion.connections.NotionConnections; None = the Notion integration is off (503); NOTION_OAUTH_CLIENT_ID sets it.
+    notion: Any = None
+    # api.plan_destinations.PlanDestinations: the plan runner's one post-plan hook; Jira is the first destination.
+    plan_destinations: Any = None
+    # api.jira_gaps.JiraGaps: the Jira gap channel; None without Atlassian OAuth or gap runs
+    jira_gaps: Any = None
+    # api.github_projects.runner.GitHubProjectsRunner: the GitHub Projects plan destination; None when GitHub is off
+    github_projects: Any = None
+    # api.linear.port.LinearConnectionsPort (stream S1); None = the Linear integration is off (503); set by
+    # api.linear.wiring when LINEAR_OAUTH_CLIENT_ID is
+    linear: Any = None
+    # api.linear_plan.wiring (stream S3): the Linear plan destination; None until it is built (needs ``linear``)
+    linear_plan: Any = None
+    # api.linear_gaps.wiring (stream S5): the Linear gap channel; None until it is built (needs ``linear``)
+    linear_gaps: Any = None
+    # api.notion_plan.runner.NotionPlanRunner: the Notion plan destination; None when Notion is off
+    notion_plan: Any = None
+    # api.imports.ImportRunner: the importers that run in this process (Confluence, Jira epics, Linear projects,
+    # Box links)
+    imports: Any = None
     # api.agent_reads.AgentReads, loaded on the first agent read; independent of the graph build switches
     agent_reads: Any = None
     cleanups: list[Callable[[], Awaitable[None]]] = field(default_factory=list)
@@ -236,6 +279,23 @@ async def build_runtime(settings: RoleSettings) -> Runtime:
             log_event(logger, INFO, "api.github.mode", mode="on")
             runtime.github = GitHubConnections(settings.github, store=connection_store(runtime.transaction))
             stack.push_async_callback(runtime.github.aclose)
+        linear_wiring.add_linear(runtime, settings.linear, stack)  # LINEAR S1
+        if settings.box is not None:
+            log_event(logger, INFO, "api.box.mode", mode="on")
+            runtime.box = BoxConnections(settings.box, store=box_connection_store(runtime.transaction))
+            stack.push_async_callback(runtime.box.aclose)
+        if settings.dropbox is not None:
+            log_event(logger, INFO, "api.dropbox.mode", mode="on")
+            runtime.dropbox = DropboxConnections(settings.dropbox, store=dropbox_connection_store(runtime.transaction))
+            stack.push_async_callback(runtime.dropbox.aclose)
+        if settings.notion is not None:
+            log_event(logger, INFO, "api.notion.mode", mode="on")
+            runtime.notion = NotionConnections(settings.notion, store=notion_connection_store(runtime.transaction))
+            stack.push_async_callback(runtime.notion.aclose)
+        runtime.imports = ImportRunner(transaction=runtime.transaction, store=store)
+        stack.push_async_callback(runtime.imports.aclose)
+        await runtime.imports.start_recovery()
+        linear_import_wiring.add_linear_importer(runtime, stack)  # LINEAR S4
         if settings.graph_build is None:
             # Build knowledge answers 503 graph_build_unavailable until one of these is set (all three are needed).
             log_event(logger, WARNING, "api.graph_build.disabled", missing=list(GRAPH_BUILD_SWITCHES))
@@ -298,7 +358,46 @@ def _add_runners(runtime: Runtime, graph_build: GraphBuildSettings, gap: GapSett
     if runtime.gaps is not None:  # answers are applied by update builds of this runner
         runtime.gaps.use_builds(runtime.graph_builds)
         runtime.gaps.start_recovery()  # applies a restart left behind (their update builds)
-    runtime.plans = GraphPlanRunner(graph_build, store=runtime.graph_store, gaps=runtime.gaps, jira=runtime.jira)
+        _add_jira_gaps(runtime, stack)
+        linear_gaps_wiring.add_linear_gaps(runtime, stack)  # LINEAR S5
+    destinations = PlanDestinations()
+    if runtime.jira is not None:
+        destinations.register(runtime.jira)
+    if runtime.github is not None:
+        runtime.github_projects = GitHubProjectsRunner(
+            runtime.github, transaction=runtime.transaction, graph_store=runtime.graph_store
+        )
+        stack.push_async_callback(runtime.github_projects.aclose)
+        runtime.github_projects.start_recovery()
+        destinations.register(runtime.github_projects)
+    linear_plan_wiring.add_linear_plan(runtime, destinations, stack)  # LINEAR S3
+    if runtime.notion is not None:
+        runtime.notion_plan = NotionPlanRunner(
+            runtime.notion, transaction=runtime.transaction, graph_store=runtime.graph_store
+        )
+        stack.push_async_callback(runtime.notion_plan.aclose)
+        runtime.notion_plan.start_recovery()
+        destinations.register(runtime.notion_plan)
+    runtime.plan_destinations = destinations  # the plan runner's one hook: a destination is added here
+    runtime.plans = GraphPlanRunner(graph_build, store=runtime.graph_store, gaps=runtime.gaps, jira=destinations)
     # Pushed last, so they run first: plan runs, builds and then gap runs stop before the store and engine close.
     stack.push_async_callback(runtime.graph_builds.aclose)
     stack.push_async_callback(runtime.plans.aclose)
+
+
+def _add_jira_gaps(runtime: Runtime, stack: AsyncExitStack) -> None:
+    """The Jira gap channel: a gap-run notice that posts the open questions as sub-tasks and a poller that reads the
+    answers back. It acts as the member the project's Atlassian is connected by, so it needs the users' connections."""
+
+    if runtime.jira is None or runtime.jira.connections is None or runtime.gaps is None:
+        return
+    store = runtime.graph_store
+    poster = JiraGapPoster(
+        runtime,
+        project_name=functools.partial(project_name, runtime.session_factory),
+        load_plan=lambda project_id: load_plan(as_executor(store), project_id),
+    )
+    runtime.jira_gaps = JiraGaps(runtime, poster, JiraGapPoller(runtime))
+    runtime.gaps.add_notice(runtime.jira_gaps)
+    runtime.jira_gaps.start()
+    stack.push_async_callback(runtime.jira_gaps.aclose)

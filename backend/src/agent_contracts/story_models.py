@@ -233,6 +233,16 @@ class StoryRelease(BaseModel):
     released: list[str]
 
 
+class ForceReleaseStoryBody(BaseModel):
+    """The JSON body of ``POST /story-force-release``: the story whose claim to free, whoever holds it."""
+
+    story_id: str = Field(min_length=1, max_length=MAX_ID_CHARS, description="The story whose claim to free.")
+
+
+class ForceReleaseStoryArgs(ForceReleaseStoryBody, ProjectArguments):
+    pass
+
+
 # --- error details --------------------------------------------------------------------------------------------
 
 

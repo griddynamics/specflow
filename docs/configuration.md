@@ -53,6 +53,11 @@ Services: **api** (HTTP API), **worker-parse** and **worker-agents** (Temporal w
 | `ATLASSIAN_EMAIL`, `ATLASSIAN_API_TOKEN` | api | The one Atlassian account of the [Jira sync](#jira-sync) (`token` mode). Set both with `ATLASSIAN_SITE_URL`, or none. Not read when `ATLASSIAN_OAUTH_CLIENT_ID` is set. |
 | `ATLASSIAN_OAUTH_CLIENT_ID`, `ATLASSIAN_OAUTH_CLIENT_SECRET`, `ATLASSIAN_TOKEN_KEY` | api | Per-user Atlassian connections of the [Jira sync](#jira-sync) (`oauth` mode, which wins over the one account). The client ID turns it on and then needs the secret, a Fernet key, `ATLASSIAN_SITE_URL` and `PUBLIC_URL`. |
 | `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, `GITHUB_APP_SLUG`, `GITHUB_TOKEN_KEY` | api, worker-agents | The GitHub App of the [GitHub integration](#github-integration). The client ID turns it on and then needs the secret, the app slug, a Fernet key and `PUBLIC_URL`. |
+| `LINEAR_OAUTH_CLIENT_ID`, `LINEAR_OAUTH_CLIENT_SECRET`, `LINEAR_TOKEN_KEY`, `LINEAR_WEBHOOK_SECRET` | api | The Linear OAuth app of the [Linear integration](#linear-integration). The client ID turns it on and then needs the secret, a Fernet key and `PUBLIC_URL`. The webhook secret is optional. |
+| `NOTION_OAUTH_CLIENT_ID`, `NOTION_OAUTH_CLIENT_SECRET`, `NOTION_TOKEN_KEY` | api | The public Notion connection of the [Notion integration](#notion-integration). The client ID turns it on and then needs the secret, a Fernet key and `PUBLIC_URL`. |
+
+| `BOX_OAUTH_CLIENT_ID`, `BOX_OAUTH_CLIENT_SECRET`, `BOX_TOKEN_KEY` | api | The Box app of the [Box integration](#box-integration). The client ID turns it on and then needs the secret, a Fernet key and `PUBLIC_URL`. |
+| `DROPBOX_OAUTH_CLIENT_ID`, `DROPBOX_OAUTH_CLIENT_SECRET`, `DROPBOX_TOKEN_KEY` | api | The Dropbox app of the [Dropbox integration](#dropbox-integration). The app key turns it on and then needs the app secret, a Fernet key and `PUBLIC_URL`. |
 
 ## Settings with a default (D)
 
@@ -64,6 +69,7 @@ Services: **api** (HTTP API), **worker-parse** and **worker-agents** (Temporal w
 | `NEO4J_DATABASE` | unset | api, workers, tools | Alias of `GRAPH_STORE_NAME` while `GRAPH_STORE` is `neo4j`. |
 | `AGENT_TRACE_SENSITIVE_DATA` | `false` | api, workers | `true` puts document text into traces. Use it only for local debugging. |
 | `GRAPH_EMBEDDING_DIM` | `1536` | api, tools | Vector size of `GRAPH_EMBEDDING_MODEL`; set it together with the model, because the default fits only models with 1536 dimensions (1 to 4096). The first build of each api process checks it with one embedding call, before the schema and any extraction: a mismatch fails that build at once with `embedding_dim_mismatch`, and the `api.graph_build.failed` log gives `expected` and `actual`. To change it after a build, see [Local stack](#local-stack). |
+| `NOTION_REQUESTS_PER_MINUTE` | `150` | api | Requests a minute one Notion connection may send; import and export share it. 1 to 600 ([Notion integration](#notion-integration)). |
 | `GRAPH_STATE_DIR` | `.graph-build/state` | api | Folder of the graph build file stores, relative to the working directory. |
 | `GRAPH_LLM_CONCURRENCY` | `8` | api, tools | How many graph-build model calls may run at once. |
 | `GAP_ENABLED` | `true` | api | With the graph build configured, runs gap runs and serves the gap routes; `false` makes them answer 503 `gap_unavailable` ([gap settings](graph/gap/architecture.md#settings)). |
@@ -103,9 +109,9 @@ Services: **api** (HTTP API), **worker-parse** and **worker-agents** (Temporal w
 | `MCP_CLIENT_IDS` | `specflow-mcp` | mcp, api | Comma-separated list of allowed MCP token client ids; at least one. The api value must equal the mcp value. See [architecture](mcp-server/architecture.md#settings). |
 | `MCP_ALLOWED_HOSTS` | empty | mcp; api (parsed only, see below) | Comma-separated `Host` values accepted besides the host of `MCP_RESOURCE_URL`. Exact match, no wildcard. |
 | `MCP_ALLOWED_ORIGINS` | empty | mcp; api (parsed only, see below) | Comma-separated browser `Origin` values accepted. Exact match, no wildcard. Empty refuses every request that carries an `Origin`. |
-| `MCP_PUBLIC_URL` | `PUBLIC_URL` + `/mcp` | frontend | Address of the MCP endpoint that the Guides page shows. Use the value of `MCP_RESOURCE_URL`. An `http` or `https` URL, `https` unless `APP_ENV` is `local`. Server-only. Locally, compose sets `http://localhost:8002/mcp`. See [deployment](mcp-server/deployment.md#web-app-settings-for-the-guides). |
-| `MCP_CLIENT_ID` | `specflow-mcp` | frontend | Client id that the Guides page shows. Use the first entry of `MCP_CLIENT_IDS`. Must not be blank. Server-only. |
-| `MCP_SERVER_NAME` | `specflow` | frontend | Name the Guides page registers the MCP server under in Claude Code (`claude mcp add ... <name> <url>`, `/mcp__<name>__select_project`). Letters, digits, `_` and `-`, 1 to 64 characters; empty means the default, and a value of only spaces is refused. Server-only. The local stack sets `specflow-local`. See [deployment](mcp-server/deployment.md#guides-in-the-web-app). |
+| `MCP_PUBLIC_URL` | `PUBLIC_URL` + `/mcp` | frontend | Address of the MCP endpoint that the MCP dialog shows. Use the value of `MCP_RESOURCE_URL`. An `http` or `https` URL, `https` unless `APP_ENV` is `local`. Server-only. Locally, compose sets `http://localhost:8002/mcp`. See [deployment](mcp-server/deployment.md#web-app-settings-for-the-mcp-dialog). |
+| `MCP_CLIENT_ID` | `specflow-mcp` | frontend | Client id that the MCP dialog shows. Use the first entry of `MCP_CLIENT_IDS`. Must not be blank. Server-only. |
+| `MCP_SERVER_NAME` | `specflow` | frontend | Name the MCP dialog registers the MCP server under in Claude Code (`claude mcp add ... <name> <url>`, `/mcp__<name>__select_project`). Letters, digits, `_` and `-`, 1 to 64 characters; empty means the default, and a value of only spaces is refused. Server-only. The local stack sets `specflow-local`. See [deployment](mcp-server/deployment.md#the-mcp-dialog-in-the-web-app). |
 | `MCP_PORT` | `8002` | mcp; api (parsed only, see below) | Listen port of the MCP role. See [architecture](mcp-server/architecture.md#settings). |
 | `ALEMBIC_CONFIG` | `/app/alembic.ini` | migration job | Path of the migration config. |
 | `WORKER_DIAG_STATE` | `<tmpdir>/specflow-worker-state.json` | workers | File for worker diagnostics. |
@@ -672,9 +678,14 @@ Settings > Developer settings > GitHub Apps > New GitHub App (or the same page o
 | Enable Device Flow | off |
 | Setup URL | `{PUBLIC_URL}/api/integrations/github/setup`, with **Redirect on update** on |
 | Webhook | not active |
-| Repository permissions | Contents: Read-only. Metadata: Read-only (GitHub sets it). Nothing else. |
-| Organization and account permissions | none |
+| Repository permissions | Contents: Read-only. Metadata: Read-only (GitHub sets it). Issues: Read and write (the [GitHub Projects plan destination](github/projects.md)). Nothing else. |
+| Organization permissions | Projects: Read and write (the same destination). Nothing else. |
+| Account permissions | none |
 | Where can this GitHub App be installed? | Any account (each user installs it on their own account; an organization owner can install it on the organization) |
+
+The Issues and Projects permissions are only used by the GitHub Projects plan destination. An App registered before it needs
+them added, and **every installation must approve the new permissions again** (GitHub asks the account or organization owner);
+until it does, the destination answers `github_permissions_missing`. The clone check and the sign-in are not affected.
 
 After you create it: copy the **Client ID** to `GITHUB_APP_CLIENT_ID`, generate a client secret for
 `GITHUB_APP_CLIENT_SECRET`, and copy the slug from the app's public page to `GITHUB_APP_SLUG`. Do not generate a
@@ -683,6 +694,110 @@ private key: Specflow does not use one. On the local stack the URLs start with `
 The api and the worker must reach `github.com` and `api.github.com` directly: their clients ignore `HTTPS_PROXY` and
 the other proxy variables (and `.netrc`).
 
+## Linear integration
+
+The Linear integration lets each user connect their own Linear account (OAuth 2.0, actor `user`: every write is made as the
+connected member). A project can then export its plan to a Linear team, import a Linear project as a source and post its
+open questions in Linear. It is off until `LINEAR_OAUTH_CLIENT_ID` is set. The api is the only role that reads these names.
+
+| Name | Rule |
+|---|---|
+| `LINEAR_OAUTH_CLIENT_ID` | The client ID of the Linear OAuth app. A non-blank value turns the integration on. |
+| `LINEAR_OAUTH_CLIENT_SECRET` | The client secret of the app. A secret: keep it in the cluster's secret store. |
+| `LINEAR_TOKEN_KEY` | A Fernet key that encrypts the users' access and refresh tokens and signs the OAuth `state`. Own key: rotating it expires only the Linear connections (each user connects again). |
+| `LINEAR_WEBHOOK_SECRET` | Optional. The signing secret of the app's webhook; it verifies `Linear-Signature` on `POST /api/v1/integrations/linear/webhook`. Unset: that route answers 503 and answers to gap questions are not read back. |
+| `PUBLIC_URL` | The web app's public address. The callback URL is `{PUBLIC_URL}/api/integrations/linear/callback`. |
+
+With the client ID unset the integration is off: the Linear routes answer 503 `linear_unavailable` and the connect card says
+so. A partial set stops the api at start and names the missing variables. The api logs `api.linear.mode` (`mode` `on`)
+at start. Make the key with
+`python3 -c "import base64, os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())"`. Only the api reads these
+names; compose passes them to it. Design: [Linear integration](linear/INDEX.md).
+
+The api must reach `linear.app` and `api.linear.app` directly: its Linear client ignores `HTTPS_PROXY` and the other
+proxy variables (and `.netrc`).
+
+### Register the Linear OAuth app
+
+Register one app per deployment (local, each shared environment): a Linear app has one webhook URL. Only an **admin** of
+the Linear workspace that should own the app can create it. On linear.app: Settings, API, OAuth applications, New.
+
+| Field | Value |
+|---|---|
+| Application name | for example `Graphico (local)` |
+| Callback URL | `{PUBLIC_URL}/api/integrations/linear/callback` |
+| Public | on, so members of other workspaces can connect (a private app installs in the owning workspace only) |
+| Scopes | `read` and `write`. Graphico asks for no `admin` scope. |
+| Webhook URL | `{api public URL}/api/v1/integrations/linear/webhook`: the public https address of the **api**, not the web app's `PUBLIC_URL` (on a local stack, a tunnel to the api port 8000) |
+| Webhook events | Comments (answers to gap questions) and OAuth app authorization events (revocations). Issues is not needed. |
+
+After you create it: copy the client ID to `LINEAR_OAUTH_CLIENT_ID`, the client secret to `LINEAR_OAUTH_CLIENT_SECRET` and
+the webhook signing secret to `LINEAR_WEBHOOK_SECRET`. A workspace can require an admin to approve third-party apps; its
+members cannot connect until an admin approves. Without `LINEAR_WEBHOOK_SECRET` the webhook route answers 503
+`linear_webhook_unavailable` and answers to gap questions in Linear are not read back (the api still reads them when the
+gap target is saved and at start).
+## Box integration
+
+The [Box integration](box/INDEX.md) lets each user connect their own Box account and lets a member add a Box folder,
+file or shared link to a project as a source (Graph stage, plus, Box link). Graphico acts with a Box **OAuth 2.0 user
+access token** of a Box Platform app and only reads. The api imports the files in process; `worker-parse` gets file
+bytes, never Box tokens.
+
+| Name | Rule |
+|---|---|
+| `BOX_OAUTH_CLIENT_ID` | The Client ID of the Box app (Configuration tab, OAuth 2.0 Credentials). A non-blank value turns the integration on. |
+| `BOX_OAUTH_CLIENT_SECRET` | The Client Secret of the app. A secret: keep it in the cluster's secret store. |
+| `BOX_TOKEN_KEY` | A Fernet key that encrypts the users' refresh tokens and signs the OAuth `state`. Own key: rotating it expires only the Box connections (each user connects again). |
+| `PUBLIC_URL` | The web app's public address. The redirect URI is `{PUBLIC_URL}/api/integrations/box/callback`. |
+
+Only the api reads these names. With the client ID unset the integration is off: the Box card says so and the Box routes
+answer 503 `box_unavailable`. A partial set stops the role at start and names the missing variables. Make the key with
+`python3 -c "import base64, os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())"`. The api must reach
+`account.box.com`, `api.box.com` and `dl.boxcloud.com` directly: the Box clients ignore `HTTPS_PROXY` and the other
+proxy variables (and `.netrc`). How to register the app: [oauth.md](box/oauth.md#app-setup).
+
+## Dropbox integration
+
+The [Dropbox integration](dropbox/INDEX.md) lets each user connect their own Dropbox account and lets a member add a
+Dropbox folder or file link to a project as a source (Graph stage, plus, Dropbox link). Graphico acts with the user's
+Dropbox token of a scoped app (Full Dropbox, four read scopes) and only reads. The api imports the files in process;
+`worker-parse` gets file bytes, never Dropbox tokens.
+
+| Name | Rule |
+|---|---|
+| `DROPBOX_OAUTH_CLIENT_ID` | The App key of the Dropbox app (App Console, Settings). A non-blank value turns the integration on. |
+| `DROPBOX_OAUTH_CLIENT_SECRET` | The App secret of the app. A secret: keep it in the cluster's secret store. |
+| `DROPBOX_TOKEN_KEY` | A Fernet key that encrypts the users' refresh tokens and signs the OAuth `state`. Own key: rotating it expires only the Dropbox connections (each user connects again). |
+| `PUBLIC_URL` | The web app's public address. The redirect URI is `{PUBLIC_URL}/api/integrations/dropbox/callback`. |
+
+Only the api reads these names. With the app key unset the integration is off: the Dropbox card says so and the Dropbox
+routes answer 503 `dropbox_unavailable`. A partial set stops the role at start and names the missing variables. Make the
+key as for Box. The api must reach `api.dropboxapi.com` and `content.dropboxapi.com` directly (the browser alone opens
+`www.dropbox.com`): the Dropbox client ignores `HTTPS_PROXY` and the other proxy variables (and `.netrc`). How to
+register the app: [oauth.md](dropbox/oauth.md#app-setup).
+
+## Notion integration
+
+The [Notion integration](notion/INDEX.md) lets each user connect their own Notion account, add a Notion page or
+database as a project source and export the plan to a Notion database. It uses one **public connection** (OAuth 2.0)
+of the deployment; only the api talks to Notion.
+
+| Name | Rule |
+|---|---|
+| `NOTION_OAUTH_CLIENT_ID` | The OAuth client ID of the public connection. A non-blank value turns the integration on. |
+| `NOTION_OAUTH_CLIENT_SECRET` | The OAuth client secret. A secret: keep it in the cluster's secret store. |
+| `NOTION_TOKEN_KEY` | A Fernet key that encrypts the users' refresh tokens and signs the OAuth `state`. Own key: rotating it expires only the Notion connections. |
+| `NOTION_REQUESTS_PER_MINUTE` | Requests per minute one Notion connection (one `bot_id`) may send in the api process; import and export share it. Default 150 (Notion allows 180 on Free and Plus workspaces, 600 on Business and Enterprise). 1 to 600. |
+| `PUBLIC_URL` | The web app's public address. The redirect URI is `{PUBLIC_URL}/api/integrations/notion/callback`. |
+
+With the client ID unset the integration is off: the Notion card says so and the Notion routes answer 503
+`notion_unavailable`. A partial set stops the role at start and names the missing variables. Make the key as for
+`GITHUB_TOKEN_KEY`. Register the redirect URI and the capabilities in [oauth.md](notion/oauth.md#settings).
+
+`NOTION_API_TOKEN` is not a product setting. It is the token of an internal Notion connection that the live tests use
+to record the fixtures of `backend/src/notion/fixtures/` and to check the client against a test workspace
+(`test_notion_http_live.py`, skipped without it). Keep it in `.env.local` only.
+
 ## Document parsing
 
 Uploads and Drive files are turned into Markdown by the `worker-parse` service with Docling. There
@@ -690,6 +805,7 @@ is no setting for the engine, the formats or the limits: they are fixed in the c
 [file parsers documentation](file-parsers/INDEX.md):
 
 - [accepted formats and upload caps](file-parsers/formats.md#accepted-formats);
+- diagrams.net links and `.drawio` files need no setting either: caps and hosts are constants ([importers](sources/importers.md#diagramsnet-link));
 - [parse limits](file-parsers/limits.md#parse-limits) and [error codes](file-parsers/errors.md#error-codes);
 - [time limits](file-parsers/runtime.md#time-limits): one parse runs at a time per `worker-parse` replica, so
   add replicas for a backlog;

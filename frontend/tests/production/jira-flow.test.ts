@@ -22,7 +22,7 @@ import {
   type Busy,
   type TabAction,
   type TabState,
-} from "../../components/settings/jira-logic";
+} from "@/components/shared/settings/jira-logic";
 
 const NONE: JiraSettings = {
   available: true,
@@ -52,7 +52,7 @@ test("a refused check (jira_auth_failed) names the deployment's token in the tok
     return outcome?.kind === "problem" ? outcome.texts.alert : undefined;
   };
   assert.equal(alertOf(TOKEN), "Jira refused the Specflow account. An administrator checks the Atlassian token.");
-  assert.equal(alertOf(OAUTH), "Atlassian refused the connection. Reconnect Atlassian in Settings → Jira.");
+  assert.equal(alertOf(OAUTH), "Atlassian refused the connection. Reconnect Atlassian on the Integrations page.");
 });
 
 test("flow: check -> save -> switch; the typed keys seed once, each answer is applied and busy ends clear", () => {

@@ -1,18 +1,11 @@
-"""The tool manifest rendered from the registry stays equal to the file the web app's guide reads (FR-MCP-UI-06)."""
+"""The manifest the MCP registry renders: one-line summaries, no description text, the declaration order and the
+read-only flags. (The committed-manifest comparison went with the guide page that read the file.)"""
 
 from __future__ import annotations
 
 import json
 
-from mcp_manifest_support import MANIFEST_PATH
 from mcp_server.registry import PROMPTS, TOOLS, render_manifest, render_manifest_json
-
-
-def test_the_committed_manifest_matches_the_registry() -> None:
-    committed = MANIFEST_PATH.read_bytes()
-    assert committed == render_manifest_json().encode("utf-8"), (
-        "frontend/lib/guides/mcp-tools.json is stale: run `make mcp-manifest`"
-    )
 
 
 def test_every_declaration_has_a_short_one_line_summary() -> None:
@@ -36,10 +29,9 @@ def test_the_manifest_lists_the_declarations_in_order() -> None:
     manifest = render_manifest()
     assert [t["name"] for t in manifest["tools"]] == [t.name for t in TOOLS]
     assert [p["name"] for p in manifest["prompts"]] == [p.name for p in PROMPTS]
-    # read-only exactly for the tools that do not write: the seven write tools are claim_story, release_story,
-    # add_finding, report_task, complete_story, answer_gap and sync_to_jira
-    writes = {"claim_story", "release_story", "add_finding", "report_task", "complete_story", "answer_gap"}
-    writes.add("sync_to_jira")
+    # read-only exactly for the tools that do not write
+    writes = {"claim_story", "release_story", "force_release_story", "add_finding", "report_task", "complete_story"}
+    writes |= {"answer_gap", "start_gap_run", "sync_to_jira", "sync_to_linear"}
     assert all(t["read_only"] is (t["name"] not in writes) for t in manifest["tools"])
     assert {t["name"] for t in manifest["tools"] if not t["read_only"]} == writes
     assert [(p["name"], p["arguments"]) for p in manifest["prompts"]] == [

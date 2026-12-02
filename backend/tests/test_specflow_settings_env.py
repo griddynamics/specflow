@@ -12,6 +12,7 @@ import yaml
 from temporalio.service import RPCError, RPCStatusCode
 
 import specflow_live
+from runtime_defaults_support import RUNTIME_DEFAULTS
 from settings import (
     AgentDatabaseSettings,
     AgentRunSettings,
@@ -20,13 +21,17 @@ from settings import (
     AppSettings,
     AtlassianOAuthSettings,
     AuthSettings,
+    BoxSettings,
     ConfigurationError,
+    DropboxSettings,
     GitHubSettings,
     GraphBuildSettings,
     GraphStoreSettings,
     JiraSettings,
     LangfuseSettings,
+    LinearSettings,
     McpSettings,
+    NotionSettings,
     SlackAppSettings,
     SlackNoticeSettings,
     StorageSettings,
@@ -49,6 +54,8 @@ SETTINGS_CLASSES = (
     JiraSettings,
     AtlassianOAuthSettings,
     GitHubSettings,
+    LinearSettings,
+    DropboxSettings,
     LangfuseSettings,
     McpSettings,
     ApiInternalSettings,
@@ -117,6 +124,20 @@ OPTIONAL_KEYS = frozenset(
         "GITHUB_APP_CLIENT_SECRET",
         "GITHUB_APP_SLUG",
         "GITHUB_TOKEN_KEY",
+        "LINEAR_OAUTH_CLIENT_ID",
+        "LINEAR_OAUTH_CLIENT_SECRET",
+        "LINEAR_TOKEN_KEY",
+        "LINEAR_WEBHOOK_SECRET",
+        "BOX_OAUTH_CLIENT_ID",
+        "BOX_OAUTH_CLIENT_SECRET",
+        "BOX_TOKEN_KEY",
+        "DROPBOX_OAUTH_CLIENT_ID",
+        "DROPBOX_OAUTH_CLIENT_SECRET",
+        "DROPBOX_TOKEN_KEY",
+        "NOTION_OAUTH_CLIENT_ID",
+        "NOTION_OAUTH_CLIENT_SECRET",
+        "NOTION_TOKEN_KEY",
+        "NOTION_REQUESTS_PER_MINUTE",
     }
 )
 # Names only the local stack reads (`make env-local` writes them, docker-compose.yml and the Keycloak realm use them).
@@ -181,7 +202,7 @@ def _env_names_read_in_code() -> set[str]:
 def test_the_env_template_has_exactly_the_documented_keys():
     assert set(example_entries()) == REQUIRED_KEYS | OPTIONAL_KEYS | STACK_KEYS
     assert len(REQUIRED_KEYS) == 23
-    assert len(OPTIONAL_KEYS) == 29
+    assert len(OPTIONAL_KEYS) == 43
     assert len(STACK_KEYS) == 6
 
 
@@ -550,3 +571,234 @@ def test_the_agents_worker_reads_the_github_settings_and_the_parse_worker_does_n
     assert load_settings("worker", env, queues=["agents"]).github is not None
     assert load_settings("worker", {**env, "PUBLIC_URL": ""}, queues=["parse"]).github is None
     assert load_settings("migrate", {**env, "PUBLIC_URL": ""}).github is None
+
+
+# Linear integration (api role only) ----------------------------------------------------------------------------------
+
+LINEAR_ENV = {
+    "LINEAR_OAUTH_CLIENT_ID": "lin-client-1",
+    "LINEAR_OAUTH_CLIENT_SECRET": "lin-secret-canary-4f2a",
+    "LINEAR_TOKEN_KEY": base64.urlsafe_b64encode(bytes(range(2, 34))).decode(),
+    "PUBLIC_URL": "http://localhost:3001/",
+}
+
+
+def test_the_linear_client_id_turns_the_integration_on_with_its_callback(valid_env):
+    linear = load_settings("api", {**valid_env, **LINEAR_ENV}).linear
+
+    assert isinstance(linear, LinearSettings)
+    assert linear.client_id == "lin-client-1"
+    assert linear.webhook_secret is None
+    assert linear.callback_url == "http://localhost:3001/api/integrations/linear/callback"
+
+
+def test_the_linear_webhook_secret_is_optional_and_a_blank_one_is_unset(valid_env):
+    with_secret = load_settings("api", {**valid_env, **LINEAR_ENV, "LINEAR_WEBHOOK_SECRET": "whsec-canary"}).linear
+    blank = load_settings("api", {**valid_env, **LINEAR_ENV, "LINEAR_WEBHOOK_SECRET": "  "}).linear
+
+    assert with_secret is not None
+    assert with_secret.webhook_secret is not None
+    assert with_secret.webhook_secret.get_secret_value() == "whsec-canary"
+    assert blank is not None
+    assert blank.webhook_secret is None
+
+
+def test_linear_is_off_without_the_client_id_and_in_the_other_roles(valid_env):
+    off = {**valid_env, **LINEAR_ENV, "LINEAR_OAUTH_CLIENT_ID": "  ", "LINEAR_TOKEN_KEY": "x"}
+
+    assert load_settings("api", off).linear is None
+    assert load_settings("worker", {**valid_env, **LINEAR_ENV}).linear is None
+
+
+@pytest.mark.parametrize("missing", ["LINEAR_OAUTH_CLIENT_SECRET", "LINEAR_TOKEN_KEY", "PUBLIC_URL"])
+def test_a_partial_linear_set_is_refused_at_startup_naming_the_missing_variable(valid_env, missing):
+    env = {**valid_env, **{name: value for name, value in LINEAR_ENV.items() if name != missing}}
+
+    with pytest.raises(ConfigurationError) as raised:
+        load_settings("api", env)
+
+    assert raised.value.variables == (missing,)
+    assert "lin-secret-canary" not in str(raised.value)
+
+
+@pytest.mark.parametrize(("name", "value"), [("LINEAR_TOKEN_KEY", "not-a-key"), ("LINEAR_OAUTH_CLIENT_SECRET", "  ")])
+def test_a_bad_linear_value_is_refused_naming_it(valid_env, name, value):
+    with pytest.raises(ConfigurationError) as raised:
+        load_settings("api", {**valid_env, **LINEAR_ENV, name: value})
+
+    assert raised.value.variables == (name,)
+
+
+def test_the_linear_secrets_are_not_in_the_repr_of_the_settings(valid_env):
+    settings = load_settings("api", {**valid_env, **LINEAR_ENV, "LINEAR_WEBHOOK_SECRET": "whsec-canary"})
+
+    shown = repr(settings)
+    assert "lin-secret-canary" not in shown
+    assert "whsec-canary" not in shown
+    assert LINEAR_ENV["LINEAR_TOKEN_KEY"] not in shown
+
+
+# Box integration (docs/box/oauth.md "Settings") -----------------------------------------------------------------------
+
+BOX_ENV = {
+    "BOX_OAUTH_CLIENT_ID": "box-client-1",
+    "BOX_OAUTH_CLIENT_SECRET": "box-secret-canary-7c1d",
+    "BOX_TOKEN_KEY": base64.urlsafe_b64encode(bytes(range(2, 34))).decode(),
+    "PUBLIC_URL": "http://localhost:3001/",
+}
+
+
+def test_the_box_client_id_turns_the_integration_on_with_its_redirect_uri(valid_env):
+    box = load_settings("api", {**valid_env, **BOX_ENV}).box
+
+    assert isinstance(box, BoxSettings)
+    assert box.client_id == "box-client-1"
+    assert box.callback_url == "http://localhost:3001/api/integrations/box/callback"
+
+
+def test_box_is_off_without_the_client_id_even_with_the_other_variables(valid_env):
+    env = {**valid_env, **BOX_ENV, "BOX_OAUTH_CLIENT_ID": "  ", "BOX_TOKEN_KEY": "x"}
+
+    assert load_settings("api", env).box is None
+
+
+@pytest.mark.parametrize("missing", ["BOX_OAUTH_CLIENT_SECRET", "BOX_TOKEN_KEY", "PUBLIC_URL"])
+def test_a_partial_box_set_is_refused_at_startup_naming_the_missing_variable(valid_env, missing):
+    env = {**valid_env, **{name: value for name, value in BOX_ENV.items() if name != missing}}
+
+    with pytest.raises(ConfigurationError) as raised:
+        load_settings("api", env)
+
+    assert raised.value.variables == (missing,)
+    assert "box-secret-canary" not in str(raised.value)
+
+
+def test_a_bad_box_key_is_refused_and_the_box_secrets_are_not_in_the_repr(valid_env):
+    with pytest.raises(ConfigurationError) as raised:
+        load_settings("api", {**valid_env, **BOX_ENV, "BOX_TOKEN_KEY": "not-a-key"})
+    settings = load_settings("api", {**valid_env, **BOX_ENV})
+
+    text = repr(settings) + repr(settings.box) + str(settings.box)
+    assert raised.value.variables == ("BOX_TOKEN_KEY",)
+    assert "box-secret-canary" not in text and BOX_ENV["BOX_TOKEN_KEY"] not in text
+
+
+def test_only_the_api_role_reads_the_box_settings(valid_env):
+    env = {**valid_env, **BOX_ENV}
+
+    assert load_settings("worker", env, queues=["agents"]).box is None
+    assert load_settings("worker", {**env, "PUBLIC_URL": ""}, queues=["parse"]).box is None
+    assert load_settings("migrate", {**env, "PUBLIC_URL": ""}).box is None
+
+
+# Dropbox integration (docs/dropbox/oauth.md "Settings") ---------------------------------------------------------------
+
+DROPBOX_ENV = {
+    "DROPBOX_OAUTH_CLIENT_ID": "dropbox-client-1",
+    "DROPBOX_OAUTH_CLIENT_SECRET": "dropdropbox-secret-canary-4e2a",
+    "DROPBOX_TOKEN_KEY": base64.urlsafe_b64encode(bytes(range(3, 35))).decode(),
+    "PUBLIC_URL": "http://localhost:3001/",
+}
+
+
+def test_the_dropbox_client_id_turns_the_integration_on_with_its_redirect_uri(valid_env):
+    box = load_settings("api", {**valid_env, **DROPBOX_ENV}).dropbox
+
+    assert isinstance(box, DropboxSettings)
+    assert box.client_id == "dropbox-client-1"
+    assert box.callback_url == "http://localhost:3001/api/integrations/dropbox/callback"
+
+
+def test_dropbox_is_off_without_the_client_id_even_with_the_other_variables(valid_env):
+    env = {**valid_env, **DROPBOX_ENV, "DROPBOX_OAUTH_CLIENT_ID": "  ", "DROPBOX_TOKEN_KEY": "x"}
+
+    assert load_settings("api", env).dropbox is None
+
+
+@pytest.mark.parametrize("missing", ["DROPBOX_OAUTH_CLIENT_SECRET", "DROPBOX_TOKEN_KEY", "PUBLIC_URL"])
+def test_a_partial_dropbox_set_is_refused_at_startup_naming_the_missing_variable(valid_env, missing):
+    env = {**valid_env, **{name: value for name, value in DROPBOX_ENV.items() if name != missing}}
+
+    with pytest.raises(ConfigurationError) as raised:
+        load_settings("api", env)
+
+    assert raised.value.variables == (missing,)
+    assert "dropbox-secret-canary" not in str(raised.value)
+
+
+def test_a_bad_dropbox_key_is_refused_and_the_dropbox_secrets_are_not_in_the_repr(valid_env):
+    with pytest.raises(ConfigurationError) as raised:
+        load_settings("api", {**valid_env, **DROPBOX_ENV, "DROPBOX_TOKEN_KEY": "not-a-key"})
+    settings = load_settings("api", {**valid_env, **DROPBOX_ENV})
+
+    text = repr(settings) + repr(settings.dropbox) + str(settings.dropbox)
+    assert raised.value.variables == ("DROPBOX_TOKEN_KEY",)
+    assert "dropbox-secret-canary" not in text and DROPBOX_ENV["DROPBOX_TOKEN_KEY"] not in text
+
+
+def test_only_the_api_role_reads_the_dropbox_settings(valid_env):
+    env = {**valid_env, **DROPBOX_ENV}
+
+    assert load_settings("worker", env, queues=["agents"]).dropbox is None
+    assert load_settings("worker", {**env, "PUBLIC_URL": ""}, queues=["parse"]).dropbox is None
+    assert load_settings("migrate", {**env, "PUBLIC_URL": ""}).dropbox is None
+
+
+# Notion integration (docs/notion/oauth.md "Settings") -----------------------------------------------------------------
+
+NOTION_ENV = {
+    "NOTION_OAUTH_CLIENT_ID": "notion-client-1",
+    "NOTION_OAUTH_CLIENT_SECRET": "notion-secret-canary-3f9a",
+    "NOTION_TOKEN_KEY": base64.urlsafe_b64encode(bytes(range(2, 34))).decode(),
+    "PUBLIC_URL": "http://localhost:3001/",
+}
+
+
+def test_the_notion_client_id_turns_the_integration_on_with_its_callback_and_the_default_rate(valid_env):
+    notion = load_settings("api", {**valid_env, **NOTION_ENV}).notion
+
+    assert isinstance(notion, NotionSettings)
+    assert (
+        notion.client_id == "notion-client-1"
+        and notion.requests_per_minute == RUNTIME_DEFAULTS["NOTION_REQUESTS_PER_MINUTE"]
+    )
+    assert notion.callback_url == "http://localhost:3001/api/integrations/notion/callback"
+
+
+def test_notion_takes_its_own_request_rate_and_treats_a_blank_one_as_the_default(valid_env):
+    env = {**valid_env, **NOTION_ENV}
+
+    assert load_settings("api", {**env, "NOTION_REQUESTS_PER_MINUTE": "90"}).notion.requests_per_minute == 90
+    assert (
+        load_settings("api", {**env, "NOTION_REQUESTS_PER_MINUTE": " "}).notion.requests_per_minute
+        == (RUNTIME_DEFAULTS["NOTION_REQUESTS_PER_MINUTE"])
+    )
+    with pytest.raises(ConfigurationError) as raised:
+        load_settings("api", {**env, "NOTION_REQUESTS_PER_MINUTE": "0"})
+    assert raised.value.variables == ("NOTION_REQUESTS_PER_MINUTE",)
+
+
+def test_notion_is_off_without_the_client_id_even_with_the_other_variables(valid_env):
+    env = {**valid_env, **NOTION_ENV, "NOTION_OAUTH_CLIENT_ID": "  ", "NOTION_TOKEN_KEY": "x"}
+
+    assert load_settings("api", env).notion is None
+
+
+@pytest.mark.parametrize("missing", ["NOTION_OAUTH_CLIENT_SECRET", "NOTION_TOKEN_KEY", "PUBLIC_URL"])
+def test_a_partial_notion_set_is_refused_at_startup_naming_the_missing_variable(valid_env, missing):
+    env = {**valid_env, **{name: value for name, value in NOTION_ENV.items() if name != missing}}
+
+    with pytest.raises(ConfigurationError) as raised:
+        load_settings("api", env)
+
+    assert raised.value.variables == (missing,)
+    assert "notion-secret-canary" not in str(raised.value)
+
+
+def test_the_notion_secrets_are_not_in_the_repr_and_only_the_api_role_reads_them(valid_env):
+    env = {**valid_env, **NOTION_ENV}
+    settings = load_settings("api", env)
+
+    text = repr(settings) + repr(settings.notion) + str(settings.notion)
+    assert "notion-secret-canary" not in text and NOTION_ENV["NOTION_TOKEN_KEY"] not in text
+    assert load_settings("worker", {**env, "PUBLIC_URL": ""}, queues=["agents"]).notion is None

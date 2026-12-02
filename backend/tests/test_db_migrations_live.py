@@ -48,10 +48,12 @@ pytestmark = requires_live("POSTGRES")
 
 APP_TABLES = [
     "atlassian_connections",
+    "box_connections",
     "connection_items",
     "connections",
     "corpus_amendment",
     "documents",
+    "dropbox_connections",
     "gap_assignment",
     "gap_event",
     "gap_noise_rule",
@@ -64,8 +66,21 @@ APP_TABLES = [
     "gap_suppression",
     "gap_verdict",
     "github_connections",
+    "github_project_items",
+    "github_project_targets",
+    "jira_gap_issues",
+    "jira_gap_targets",
     "jira_issues",
     "jira_targets",
+    "linear_connections",
+    "linear_gap_issues",
+    "linear_gap_targets",
+    "linear_issues",
+    "linear_targets",
+    "notion_connections",
+    "notion_plan_items",
+    "notion_plan_targets",
+    "project_integrations",
     "project_invites",
     "project_members",
     "project_repositories",
@@ -78,7 +93,15 @@ GAP_MODULE = "0003_gap_module"
 HEAD_0004 = "0004_gap_assignment"
 HEAD_0005 = "0005_jira_sync"
 HEAD_0006 = "0006_atlassian_connections"
-HEAD = "0007_github"
+HEAD_0007 = "0007_github"
+HEAD_0008 = "0008_project_integrations"
+HEAD_0009 = "0009_jira_gaps"
+HEAD_0010 = "0010_github_projects"
+HEAD_0011 = "0011_linear"
+HEAD_0012 = "0012_box"
+HEAD_0013 = "0013_dropbox"
+HEAD_0014 = "0014_notion"
+HEAD = "0015_drawio_source"
 # The member who resolves a gap, added by revision 0004.
 ASSIGNMENT = "gap_assignment"
 # The Jira target and the node-to-issue map, added by revision 0005.
@@ -88,6 +111,8 @@ CONNECTIONS = "atlassian_connections"
 # The users' GitHub connections (no policy) and the project repositories (project-scoped), added by revision 0007.
 GITHUB_CONNECTIONS = "github_connections"
 REPOSITORIES = "project_repositories"
+# The project integrations, added by revision 0008 (project-scoped).
+INTEGRATIONS = "project_integrations"
 # The relational rows of the gap module, added by revision 0003 (docs/graph/gap/data-model.md "Relational store").
 GAP_TABLES = [
     table for table in APP_TABLES if (table.startswith("gap_") or table == "corpus_amendment") and table != ASSIGNMENT
@@ -377,8 +402,8 @@ def test_l16_project_invites_has_rls_and_the_agent_has_no_grant(
         "SELECT count(*) FROM pg_class WHERE relkind = 'r' AND relrowsecurity "
         "AND relnamespace = 'public'::regnamespace",
     ) == [
-        7 + len(GAP_TABLES) + len(JIRA_TABLES) + 3
-    ]  # 0001's five, project_invites (0002), the gap tables (0003), 0004's, 0005's, 0006's, 0007's two
+        7 + len(GAP_TABLES) + len(JIRA_TABLES) + 18
+    ]  # 0001's five, project_invites (0002), the gap tables (0003), 0004's to 0008's, 0009's to 14's
     assert run_app(
         migrated_database,
         "SELECT has_table_privilege(:role, 'project_invites', 'SELECT,INSERT,UPDATE,DELETE')::text",
@@ -855,9 +880,9 @@ def test_l29_0007_adds_the_github_tables_and_its_downgrade_returns_to_0006(
     bo = insert_user(scratch_database, "bo@example.com")
     project = insert_project(scratch_database, ana, role="owner")
 
-    command.upgrade(cfg, "head")
+    command.upgrade(cfg, HEAD_0007)
 
-    assert stamped_versions(scratch_database) == [HEAD]
+    assert stamped_versions(scratch_database) == [HEAD_0007]
     for table, policies in ((GITHUB_CONNECTIONS, 0), (REPOSITORIES, 1)):
         assert run_app(
             scratch_database, "SELECT relrowsecurity::text FROM pg_class WHERE relname = :table", table=table
@@ -898,4 +923,535 @@ def test_l29_0007_adds_the_github_tables_and_its_downgrade_returns_to_0006(
     command.downgrade(cfg, "-1")
 
     assert stamped_versions(scratch_database) == [HEAD_0006]
+    assert fingerprint(scratch_database) == before
+
+
+# The project integrations and the wider source kinds, added by revision 0008 on top of 0007 -------------
+
+
+def insert_source(db: DatabaseSettings, project: uuid.UUID, user: uuid.UUID, kind: str, external_id: str) -> uuid.UUID:
+    source = uuid.uuid4()
+    run_app(
+        db,
+        "INSERT INTO connections (id, project_id, kind, external_id, name, connected_by) "
+        "VALUES (:id, :p, :kind, :ext, 'Source', :u)",
+        id=source,
+        p=project,
+        kind=kind,
+        ext=external_id,
+        u=user,
+    )
+    return source
+
+
+def test_l30_0008_backfills_the_bindings_and_widens_the_source_kinds_and_its_downgrade_returns_to_0007(
+    scratch_database: DatabaseSettings, agent_role: AgentRole
+) -> None:
+    cfg = alembic_config(scratch_database, agent_role.name)
+    command.upgrade(cfg, HEAD_0007)
+    before = fingerprint(scratch_database)
+    ana = insert_user(scratch_database, "ana@example.com")
+    bo = insert_user(scratch_database, "bo@example.com")
+    cy = insert_user(scratch_database, "cy@example.com")
+    jira_project = insert_project(scratch_database, ana, role="owner")  # a target acting as ana, who has a connection
+    gone_project = insert_project(scratch_database, ana, role="owner")  # a target acting as cy, who has none
+    repo_project = insert_project(scratch_database, ana, role="owner")  # two repositories, the first added by bo
+    stale_project = insert_project(scratch_database, ana, role="owner")  # a repository whose adder has no connection
+    for project, acting in ((jira_project, ana), (gone_project, cy)):
+        run_app(
+            scratch_database,
+            "INSERT INTO jira_targets (project_id, jira_project, enabled, updated_at, connected_user_id) "
+            "VALUES (:p, 'SF', true, now(), :u)",
+            p=project,
+            u=acting,
+        )
+    run_app(
+        scratch_database,
+        "INSERT INTO atlassian_connections (user_id, cloud_id, account_id, account_name, scopes, refresh_token, "
+        "status, connected_at, last_used_at) VALUES (:u, 'cloud-1', 'acc', 'Ana', 'read', :t, 'active', now(), now())",
+        u=ana,
+        t=b"cipher",
+    )
+    for user, github_id, login in ((bo, 11, "octo-bo"), (ana, 12, "octo-ana")):
+        run_app(
+            scratch_database,
+            "INSERT INTO github_connections (user_id, github_user_id, login, refresh_token, status, connected_at, "
+            "last_used_at) VALUES (:u, :g, :login, :t, 'active', now(), now())",
+            u=user,
+            g=github_id,
+            login=login,
+            t=b"cipher",
+        )
+    repository = (
+        "INSERT INTO project_repositories (id, project_id, github_repo_id, full_name, html_url, private, added_by, "
+        "created_at) VALUES (gen_random_uuid(), :p, :r, 'o/r', 'https://github.com/o/r', true, :u, :at)"
+    )
+    for project, repo_id, adder, created in (
+        (repo_project, 1, bo, "2026-01-01"),
+        (repo_project, 2, ana, "2026-01-02"),
+        (stale_project, 3, cy, "2026-01-01"),
+    ):
+        run_app(
+            scratch_database,
+            repository,
+            p=project,
+            r=repo_id,
+            u=adder,
+            at=datetime.fromisoformat(f"{created}T00:00:00+00:00"),
+        )
+
+    command.upgrade(cfg, HEAD_0008)
+
+    assert stamped_versions(scratch_database) == [HEAD_0008]
+    bound = run_app(
+        scratch_database,
+        "SELECT project_id::text || ' ' || app || ' ' || user_id::text || ' ' || workspace_id || ' ' || workspace_name "
+        "FROM project_integrations ORDER BY app, project_id",
+    )
+    assert sorted(bound) == sorted(
+        [
+            f"{jira_project} atlassian {ana} cloud-1 cloud-1",
+            f"{repo_project} github {bo} octo-bo octo-bo",
+        ]
+    )
+    for table, policies in ((INTEGRATIONS, 1),):
+        assert run_app(
+            scratch_database, "SELECT relrowsecurity::text FROM pg_class WHERE relname = :table", table=table
+        ) == ["true"]
+        assert run_app(scratch_database, "SELECT count(*) FROM pg_policies WHERE tablename = :table", table=table) == [
+            policies
+        ]
+        assert run_app(
+            scratch_database,
+            "SELECT has_table_privilege(:role, :table, 'SELECT,INSERT,UPDATE,DELETE')::text",
+            role=SESSION_AGENT_ROLE,
+            table=table,
+        ) == ["false"]
+    assert agent_grants(scratch_database) == ["documents SELECT"]  # still exactly one grant
+    binding = (
+        "INSERT INTO project_integrations (project_id, app, workspace_id, workspace_name, connected_at) "
+        "VALUES (:p, :app, 'w', 'W', now())"
+    )
+    with pytest.raises(IntegrityError):  # one row per app and project
+        run_app(scratch_database, binding, p=jira_project, app="atlassian")
+    with pytest.raises(IntegrityError):  # a closed set of apps
+        run_app(scratch_database, binding, p=jira_project, app="notion")
+    run_app(scratch_database, binding, p=jira_project, app="slack")
+    run_app(scratch_database, "DELETE FROM users WHERE id = :u", u=bo)  # the member goes, the binding stays
+    assert run_app(scratch_database, "SELECT app FROM project_integrations WHERE user_id IS NULL ORDER BY app") == [
+        "github",
+        "slack",  # inserted above with no member
+    ]
+
+    for kind in ("confluence", "jira_epic"):
+        insert_source(scratch_database, jira_project, ana, kind, str(uuid.uuid4()))
+    with pytest.raises(IntegrityError):  # a closed set of kinds
+        insert_source(scratch_database, jira_project, ana, "notion", str(uuid.uuid4()))
+    insert_source(scratch_database, jira_project, ana, "upload", str(uuid.uuid4()))
+    confluence = run_app(scratch_database, "SELECT id FROM connections WHERE kind = 'confluence'")[0]
+    run_app(
+        scratch_database,
+        "INSERT INTO documents (id, project_id, content_hash, original_filename, media_type, size_bytes, origin, "
+        "original_key, source_id, markdown, status) VALUES (gen_random_uuid(), :p, :h, 'page.md', 'text/markdown', 1, "
+        "'connection', 'projects/x/documents/y/original.md', :s, '# page', 'parsed')",
+        p=jira_project,
+        h="a" * 64,
+        s=confluence,
+    )
+
+    command.downgrade(cfg, "-1")
+
+    assert stamped_versions(scratch_database) == [HEAD_0007]
+    assert run_app(scratch_database, "SELECT kind FROM connections") == ["upload"]
+    assert run_app(scratch_database, "SELECT count(*) FROM documents") == [0]
+    assert run_app(scratch_database, "DELETE FROM connections WHERE kind = 'upload' RETURNING 1") == [1]
+    assert fingerprint(scratch_database) == before
+
+
+# The Jira gap channel, added by revision 0009 on top of 0008 ------------------------------------------------
+
+
+def test_l31_0009_adds_the_gap_tables_scoped_to_the_agent_role_and_its_downgrade_returns_to_0008(
+    scratch_database: DatabaseSettings, agent_role: AgentRole
+) -> None:
+    cfg = alembic_config(scratch_database, agent_role.name)
+    command.upgrade(cfg, HEAD_0008)
+    before = fingerprint(scratch_database)
+    ana = insert_user(scratch_database, "ana@example.com")
+    project = insert_project(scratch_database, ana, role="owner")
+
+    command.upgrade(cfg, HEAD_0009)
+
+    assert stamped_versions(scratch_database) == [HEAD_0009]
+    for table in ("jira_gap_targets", "jira_gap_issues"):
+        assert run_app(
+            scratch_database, "SELECT relrowsecurity::text FROM pg_class WHERE relname = :table", table=table
+        ) == ["true"]
+        assert run_app(scratch_database, "SELECT count(*) FROM pg_policies WHERE tablename = :table", table=table) == [
+            1
+        ]
+        assert run_app(
+            scratch_database,
+            "SELECT has_table_privilege(:role, :table, 'SELECT,INSERT,UPDATE,DELETE')::text",
+            role=SESSION_AGENT_ROLE,
+            table=table,
+        ) == ["false"]
+    assert agent_grants(scratch_database) == ["documents SELECT"]  # still exactly one grant
+    target = (
+        "INSERT INTO jira_gap_targets (project_id, jira_project, grouping, enabled, updated_at) "
+        "VALUES (:p, 'SHOP', :grouping, true, now())"
+    )
+    with pytest.raises(IntegrityError):  # a closed set of groupings
+        run_app(scratch_database, target, p=project, grouping="both")
+    run_app(scratch_database, target, p=project, grouping="area")
+    with pytest.raises(IntegrityError):  # one target per project
+        run_app(scratch_database, target, p=project, grouping="one")
+    issue = (
+        "INSERT INTO jira_gap_issues (project_id, gap_id, issue_key, area, number, posted_at) "
+        "VALUES (:p, 'G-1', 'SHOP-2', 'a', 1, now())"
+    )
+    run_app(scratch_database, issue, p=project)
+    with pytest.raises(IntegrityError):  # one row per gap
+        run_app(scratch_database, issue, p=project)
+
+    command.downgrade(cfg, "-1")
+
+    assert stamped_versions(scratch_database) == [HEAD_0008]
+    assert fingerprint(scratch_database) == before
+
+
+# The GitHub Projects destination, added by revision 0010 on top of 0009 ------------------------------------
+
+
+def test_l32_0010_adds_the_projects_tables_scoped_to_the_agent_role_and_its_downgrade_returns_to_0009(
+    scratch_database: DatabaseSettings, agent_role: AgentRole
+) -> None:
+    cfg = alembic_config(scratch_database, agent_role.name)
+    command.upgrade(cfg, HEAD_0009)
+    before = fingerprint(scratch_database)
+    ana = insert_user(scratch_database, "ana@example.com")
+    project = insert_project(scratch_database, ana, role="owner")
+
+    command.upgrade(cfg, HEAD_0010)
+
+    assert stamped_versions(scratch_database) == [HEAD_0010]
+    for table in ("github_project_targets", "github_project_items"):
+        assert run_app(
+            scratch_database, "SELECT relrowsecurity::text FROM pg_class WHERE relname = :table", table=table
+        ) == ["true"]
+        assert run_app(scratch_database, "SELECT count(*) FROM pg_policies WHERE tablename = :table", table=table) == [
+            1
+        ]
+        assert run_app(
+            scratch_database,
+            "SELECT has_table_privilege(:role, :table, 'SELECT,INSERT,UPDATE,DELETE')::text",
+            role=SESSION_AGENT_ROLE,
+            table=table,
+        ) == ["false"]
+    assert agent_grants(scratch_database) == ["documents SELECT"]  # still exactly one grant
+    run_app(
+        scratch_database,
+        "INSERT INTO project_repositories (id, project_id, github_repo_id, full_name, html_url, private) "
+        "VALUES (:r, :p, 7, 'acme/shop', 'https://github.com/acme/shop', true)",
+        r=project,
+        p=project,
+    )
+    target = (
+        "INSERT INTO github_project_targets "
+        "(project_id, repository_id, project_node_id, project_title, project_url, enabled, updated_at, last_trigger) "
+        "VALUES (:p, :r, 'PVT_1', 'Plan', 'https://x', true, now(), :trigger)"
+    )
+    with pytest.raises(IntegrityError):  # a closed set of triggers
+        run_app(scratch_database, target, p=project, r=project, trigger="mcp")
+    run_app(scratch_database, target, p=project, r=project, trigger="settings")
+    with pytest.raises(IntegrityError):  # one target per project
+        run_app(scratch_database, target, p=project, r=project, trigger="plan_run")
+    item = (
+        "INSERT INTO github_project_items (project_id, node_id, kind, issue_number, requested_at) "
+        "VALUES (:p, :node, :kind, :number, now())"
+    )
+    with pytest.raises(IntegrityError):  # a closed set of kinds
+        run_app(scratch_database, item, p=project, node="X", kind="epic", number=1)
+    run_app(scratch_database, item, p=project, node="STORY::A", kind="story", number=1)
+    with pytest.raises(IntegrityError):  # one row per node
+        run_app(scratch_database, item, p=project, node="STORY::A", kind="story", number=2)
+    with pytest.raises(IntegrityError):  # one node per issue number
+        run_app(scratch_database, item, p=project, node="STORY::B", kind="story", number=1)
+    run_app(scratch_database, item, p=project, node="STORY::C", kind="story", number=None)
+    run_app(scratch_database, item, p=project, node="STORY::D", kind="story", number=None)  # pending rows repeat
+
+    command.downgrade(cfg, "-1")
+
+    assert stamped_versions(scratch_database) == [HEAD_0009]
+    assert fingerprint(scratch_database) == before
+
+
+# Linear, added by revision 0011 on top of 0010 --------------------------------------------------------------
+
+
+def test_l33_0011_adds_the_linear_tables_and_widens_the_checks_and_its_downgrade_returns_to_0010(
+    scratch_database: DatabaseSettings, agent_role: AgentRole
+) -> None:
+    cfg = alembic_config(scratch_database, agent_role.name)
+    command.upgrade(cfg, HEAD_0010)
+    before = fingerprint(scratch_database)
+    ana = insert_user(scratch_database, "ana@example.com")
+    project = insert_project(scratch_database, ana, role="owner")
+
+    command.upgrade(cfg, HEAD_0011)
+
+    assert stamped_versions(scratch_database) == [HEAD_0011]
+    for table in ("linear_targets", "linear_issues", "linear_gap_targets", "linear_gap_issues"):
+        assert run_app(
+            scratch_database, "SELECT relrowsecurity::text FROM pg_class WHERE relname = :table", table=table
+        ) == ["true"]
+        assert run_app(scratch_database, "SELECT count(*) FROM pg_policies WHERE tablename = :table", table=table) == [
+            1
+        ]
+    assert run_app(scratch_database, "SELECT count(*) FROM pg_policies WHERE tablename = 'linear_connections'") == [0]
+    assert agent_grants(scratch_database) == ["documents SELECT"]  # still exactly one grant
+    integration = (
+        "INSERT INTO project_integrations (project_id, app, workspace_id, workspace_name, connected_at) "
+        "VALUES (:p, :app, 'w', 'W', now())"
+    )
+    with pytest.raises(IntegrityError):  # a closed set of apps
+        run_app(scratch_database, integration, p=project, app="asana")
+    run_app(scratch_database, integration, p=project, app="linear")
+    target = (
+        "INSERT INTO linear_targets (project_id, team_id, team_key, linear_project_id, linear_project_name, "
+        "created_by_graphico, enabled, updated_at, last_trigger) "
+        "VALUES (:p, 't', 'ENG', 'lp', 'Plan', true, true, now(), :trigger)"
+    )
+    with pytest.raises(IntegrityError):  # a closed set of triggers
+        run_app(scratch_database, target, p=project, trigger="manual")
+    run_app(scratch_database, target, p=project, trigger="settings")
+    with pytest.raises(IntegrityError):  # one target per project
+        run_app(scratch_database, target, p=project, trigger="plan_run")
+    item = (
+        "INSERT INTO linear_issues (project_id, node_id, kind, identifier, requested_at) "
+        "VALUES (:p, :node, :kind, :identifier, now())"
+    )
+    with pytest.raises(IntegrityError):  # a closed set of kinds
+        run_app(scratch_database, item, p=project, node="X", kind="epic", identifier="ENG-1")
+    run_app(scratch_database, item, p=project, node="STORY::A", kind="story", identifier="ENG-1")
+    with pytest.raises(IntegrityError):  # one row per node
+        run_app(scratch_database, item, p=project, node="STORY::A", kind="story", identifier="ENG-2")
+    with pytest.raises(IntegrityError):  # one node per identifier
+        run_app(scratch_database, item, p=project, node="STORY::B", kind="story", identifier="ENG-1")
+    run_app(scratch_database, item, p=project, node="STORY::C", kind="story", identifier=None)
+    run_app(scratch_database, item, p=project, node="STORY::D", kind="story", identifier=None)  # pending rows repeat
+
+    command.downgrade(cfg, "-1")
+
+    assert stamped_versions(scratch_database) == [HEAD_0010]
+    assert fingerprint(scratch_database) == before
+
+
+# Box, added by revision 0012 on top of 0011 ----------------------------------------------------------------
+
+
+def test_l34_0012_adds_box_connections_the_box_app_and_kind_and_its_downgrade_returns_to_0011(
+    scratch_database: DatabaseSettings, agent_role: AgentRole
+) -> None:
+    cfg = alembic_config(scratch_database, agent_role.name)
+    command.upgrade(cfg, HEAD_0011)
+    before = fingerprint(scratch_database)
+    ana = insert_user(scratch_database, "ana@example.com")
+    project = insert_project(scratch_database, ana, role="owner")
+
+    command.upgrade(cfg, HEAD_0012)
+
+    assert stamped_versions(scratch_database) == [HEAD_0012]
+    assert run_app(scratch_database, "SELECT relrowsecurity::text FROM pg_class WHERE relname = 'box_connections'") == [
+        "true"
+    ]
+    assert run_app(
+        scratch_database,
+        "SELECT has_table_privilege(:role, 'box_connections', 'SELECT,INSERT,UPDATE,DELETE')::text",
+        role=SESSION_AGENT_ROLE,
+    ) == ["false"]
+    assert agent_grants(scratch_database) == ["documents SELECT"]  # still exactly one grant
+    connection = (
+        "INSERT INTO box_connections (user_id, box_user_id, name, refresh_token, status, connected_at, last_used_at) "
+        "VALUES (:u, '42', 'Ana', 'x', :status, now(), now())"
+    )
+    with pytest.raises(IntegrityError):  # a closed set of statuses
+        run_app(scratch_database, connection, u=ana, status="revoked")
+    run_app(scratch_database, connection, u=ana, status="active")
+    with pytest.raises(IntegrityError):  # one connection per user
+        run_app(scratch_database, connection, u=ana, status="active")
+    run_app(
+        scratch_database,
+        "INSERT INTO project_integrations (project_id, app, user_id, workspace_id, workspace_name, connected_at) "
+        "VALUES (:p, 'box', :u, '7', 'Acme', now())",
+        p=project,
+        u=ana,
+    )
+
+    command.downgrade(cfg, "-1")
+
+    assert stamped_versions(scratch_database) == [HEAD_0011]
+    assert fingerprint(scratch_database) == before
+
+
+# Dropbox, added by revision 0013 on top of 0012 ------------------------------------------------------------
+
+
+def test_l35_0013_adds_dropbox_connections_the_dropbox_app_and_kind_and_its_downgrade_returns_to_0012(
+    scratch_database: DatabaseSettings, agent_role: AgentRole
+) -> None:
+    cfg = alembic_config(scratch_database, agent_role.name)
+    command.upgrade(cfg, HEAD_0012)
+    before = fingerprint(scratch_database)
+    ana = insert_user(scratch_database, "ana@example.com")
+    project = insert_project(scratch_database, ana, role="owner")
+
+    command.upgrade(cfg, HEAD_0013)
+
+    assert stamped_versions(scratch_database) == [HEAD_0013]
+    assert run_app(
+        scratch_database, "SELECT relrowsecurity::text FROM pg_class WHERE relname = 'dropbox_connections'"
+    ) == ["true"]
+    assert run_app(
+        scratch_database,
+        "SELECT has_table_privilege(:role, 'dropbox_connections', 'SELECT,INSERT,UPDATE,DELETE')::text",
+        role=SESSION_AGENT_ROLE,
+    ) == ["false"]
+    assert agent_grants(scratch_database) == ["documents SELECT"]  # still exactly one grant
+    connection = (
+        "INSERT INTO dropbox_connections "
+        "(user_id, account_id, name, refresh_token, status, connected_at, last_used_at) "
+        "VALUES (:u, 'dbid:AA1', 'Ana', :token, :status, now(), now())"
+    )
+    long_token = b"x" * 4096  # Dropbox tokens can pass 1 KB; the Fernet ciphertext is longer still
+    with pytest.raises(IntegrityError):  # a closed set of statuses
+        run_app(scratch_database, connection, u=ana, token=long_token, status="revoked")
+    run_app(scratch_database, connection, u=ana, token=long_token, status="active")
+    with pytest.raises(IntegrityError):  # one connection per user
+        run_app(scratch_database, connection, u=ana, token=long_token, status="active")
+    run_app(
+        scratch_database,
+        "INSERT INTO project_integrations (project_id, app, user_id, workspace_id, workspace_name, connected_at) "
+        "VALUES (:p, 'dropbox', :u, 'user:dbid:AA1', 'Ana', now())",
+        p=project,
+        u=ana,
+    )
+
+    command.downgrade(cfg, "-1")
+
+    assert stamped_versions(scratch_database) == [HEAD_0012]
+    assert fingerprint(scratch_database) == before
+
+
+# Notion, added by revision 0014 on top of 0013 --------------------------------------------------------------
+
+
+def test_l36_0014_adds_the_notion_tables_and_widens_the_app_and_kind_checks_and_its_downgrade_returns_to_0013(
+    scratch_database: DatabaseSettings, agent_role: AgentRole
+) -> None:
+    cfg = alembic_config(scratch_database, agent_role.name)
+    command.upgrade(cfg, HEAD_0013)
+    before = fingerprint(scratch_database)
+    ana = insert_user(scratch_database, "ana@example.com")
+    project = insert_project(scratch_database, ana, role="owner")
+    binding = (
+        "INSERT INTO project_integrations (project_id, app, workspace_id, workspace_name, connected_at) "
+        "VALUES (:p, 'notion', 'w', 'W', now())"
+    )
+    with pytest.raises(IntegrityError):  # the app is not allowed before 0014
+        run_app(scratch_database, binding, p=project)
+
+    command.upgrade(cfg, HEAD_0014)
+
+    assert stamped_versions(scratch_database) == [HEAD_0014]
+    for table in ("notion_connections", "notion_plan_targets", "notion_plan_items"):
+        assert run_app(
+            scratch_database, "SELECT relrowsecurity::text FROM pg_class WHERE relname = :table", table=table
+        ) == ["true"]
+        assert run_app(
+            scratch_database,
+            "SELECT has_table_privilege(:role, :table, 'SELECT,INSERT,UPDATE,DELETE')::text",
+            role=SESSION_AGENT_ROLE,
+            table=table,
+        ) == ["false"]
+    assert run_app(scratch_database, "SELECT count(*) FROM pg_policies WHERE tablename = 'notion_connections'") == [
+        0
+    ]  # not project-scoped: no policy, no grant
+    assert run_app(  # the access token of a grant with no refresh token: nullable ciphertext
+        scratch_database,
+        "SELECT format_type(atttypid, atttypmod) || ':' || attnotnull::text FROM pg_attribute "
+        "WHERE attrelid = 'notion_connections'::regclass AND attname = 'access_token'",
+    ) == ["bytea:false"]
+    for table in ("notion_plan_targets", "notion_plan_items"):
+        assert run_app(scratch_database, "SELECT count(*) FROM pg_policies WHERE tablename = :table", table=table) == [
+            1
+        ]
+    assert agent_grants(scratch_database) == ["documents SELECT"]  # still exactly one grant
+    run_app(scratch_database, binding, p=project)  # the app is allowed now
+    item = "INSERT INTO notion_plan_items (project_id, node_id, kind, requested_at) VALUES (:p, :node, :kind, now())"
+    with pytest.raises(IntegrityError):  # a closed set of kinds
+        run_app(scratch_database, item, p=project, node="X", kind="subtask")
+    run_app(scratch_database, item, p=project, node="STORY::A", kind="story")
+    with pytest.raises(IntegrityError):  # one row per node
+        run_app(scratch_database, item, p=project, node="STORY::A", kind="task")
+
+    command.downgrade(cfg, "-1")
+
+    assert stamped_versions(scratch_database) == [HEAD_0013]
+    assert fingerprint(scratch_database) == before
+
+
+# The diagrams.net link source, added by revision 0015 on top of 0014 ----------------------------------------
+
+
+def test_l37_0015_accepts_the_drawio_kind_and_its_downgrade_deletes_those_sources(
+    scratch_database: DatabaseSettings, agent_role: AgentRole
+) -> None:
+    cfg = alembic_config(scratch_database, agent_role.name)
+    command.upgrade(cfg, HEAD_0014)
+    ana = insert_user(scratch_database, "ana@example.com")
+    project = insert_project(scratch_database, ana, role="owner")
+    insert_source(scratch_database, project, ana, "notion", str(uuid.uuid4()))
+    with pytest.raises(IntegrityError):  # not yet a kind
+        insert_source(scratch_database, project, ana, "drawio", str(uuid.uuid4()))
+    run_app(scratch_database, "DELETE FROM connections WHERE kind = 'notion' RETURNING 1")
+    before = fingerprint(scratch_database)
+
+    command.upgrade(cfg, "head")
+
+    assert stamped_versions(scratch_database) == [HEAD]
+    drawio = insert_source(scratch_database, project, ana, "drawio", str(uuid.uuid4()))
+    insert_source(scratch_database, project, ana, "upload", str(uuid.uuid4()))
+    with pytest.raises(IntegrityError):  # still a closed set of kinds
+        insert_source(scratch_database, project, ana, "onedrive", str(uuid.uuid4()))
+    document = uuid.uuid4()
+    run_app(
+        scratch_database,
+        "INSERT INTO documents (id, project_id, content_hash, original_filename, media_type, size_bytes, origin, "
+        "original_key, source_id, markdown, status) VALUES (:d, :p, :h, 'Flow · Main', "
+        "'application/vnd.jgraph.mxfile', 1, 'connection', 'projects/x/documents/y/original.drawio', :s, '# Flow', "
+        "'parsed')",
+        d=document,
+        p=project,
+        h="b" * 64,
+        s=drawio,
+    )
+    run_app(
+        scratch_database,
+        "INSERT INTO connection_items (id, connection_id, project_id, external_id, name, mime_type, category, "
+        "processing_class, state, document_id) VALUES (gen_random_uuid(), :s, :p, 'page:p1', 'Flow · Main', "
+        "'text/markdown', 'other_files', 'processed', 'processed', :d)",
+        s=drawio,
+        p=project,
+        d=document,
+    )
+    assert run_app(scratch_database, "SELECT count(*) FROM connection_items") == [1]
+
+    command.downgrade(cfg, "-1")
+
+    assert stamped_versions(scratch_database) == [HEAD_0014]
+    assert run_app(scratch_database, "SELECT kind FROM connections") == ["upload"]
+    assert run_app(scratch_database, "SELECT count(*) FROM documents") == [0]
+    assert run_app(scratch_database, "SELECT count(*) FROM connection_items") == [0]
+    assert run_app(scratch_database, "DELETE FROM connections WHERE kind = 'upload' RETURNING 1") == [1]
     assert fingerprint(scratch_database) == before

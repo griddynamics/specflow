@@ -8,9 +8,10 @@ from datetime import timedelta
 
 import pytest
 
+from api.exports.digest import digest
+from api.exports.rank import plan_moves
 from api.jira import content as rules
 from api.jira.desired import EPIC
-from api.jira.rank import plan_moves
 from api.jira.sync import SEARCH_INDEX_LAG_SECONDS, sync_once
 from graph.plan.models import CurrentPlan
 from graph.plan.reader import LoadedPlan
@@ -110,7 +111,7 @@ async def test_the_first_sync_creates_the_epic_stories_and_sub_tasks_without_ran
     assert h.gateway.called("add_blocks_link") == [{"key": h.key(T2), "prerequisite": h.key(T1), "waiter": h.key(T2)}]
     for node in (EPIC, S1, T1):
         row = h.row(node)
-        assert row.content_hash == rules.digest(row.content) and row.synced_at is not None and row.removed_at is None
+        assert row.content_hash == digest(row.content) and row.synced_at is not None and row.removed_at is None
     assert h.row(T2).content["blocked_by"] == [T1] and h.row(S1).content["parent"] == h.key(EPIC)
     assert [h.row(node).position for node in (S1, S3, S2)] == [0, 1, 2]
 
@@ -859,7 +860,7 @@ async def test_the_remote_link_is_made_only_with_a_public_url(monkeypatch):
     await synced(with_url)
     assert len(with_url.gateway.remote_links) == 9
     url, title = with_url.gateway.remote_links[(with_url.key(T1), f"specflow:{with_url.project_id}:{T1}")]
-    assert (url, title) == (f"https://app.example/projects/{with_url.project_id}/plan", "Specflow plan")
+    assert (url, title) == (f"https://app.example/projects/{with_url.project_id}", "Specflow plan")
     mark = len(with_url.gateway.calls)
     await with_url.sync()
     assert names(with_url, mark) == []

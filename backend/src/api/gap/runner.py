@@ -16,18 +16,18 @@ wait for the process's run slot. Triggers:
   are set and the build neither failed nor lists ``documents_incomplete`` in its settlement. A queued update that has
   not started is replaced by a newer one (its change reports start from the same gap run). It never raises into the
   build.
-- ``start_full``: ``POST .../gap/runs`` queues a ``full`` run on the latest finished build (once: a full run queued or
-  running is joined).
+- ``start_full``: a coding agent's ``start_gap_run`` (``POST /agent/gap-run``) queues a ``full`` run on the latest
+  finished build (once: a full run queued or running is joined).
 - ``wait_idle``: the plan runner waits until the project's queue is drained before it plans, so the order after a
   build is build, gap run, plan run (lifecycle.md "Plan link"); a failed gap run is logged and never stops the plan.
 
-- ``start_site``: a gap a person raised (``POST .../gaps``) queues a ``site`` run on it at the head of the queue (never
-  beside the running run), on the build of the project's latest finished gap run, so the next update run's change
-  reports still start there.
-- Answers (a person's, and the AI answers a run records) are staged: nothing applies them on a timer. "Resolve
-  gaps" (``POST /gaps/apply``, ``GapService.apply_now``) makes the staged amendments active and requests one update
-  build through the build runner (``use_builds``; answers.md "Applying answers"); only a development gap that blocks
-  its story applies at once, inside ``answer_gap``.
+- ``start_site``: a gap raised on a project (a coding agent's ``add_finding``, ``agent_writes``) queues a ``site``
+  run on it at the head of the queue (never beside the running run), on the build of the project's latest finished
+  gap run, so the next update run's change reports still start there.
+- Answers (a person's, and the AI answers a run records) are staged: nothing applies them on a timer.
+  ``GapService.apply_now``, called right after a person's answer (MCP ``answer_gap``, a Slack or Jira reply), makes
+  every staged amendment active and requests one update build through the build runner (``use_builds``; answers.md
+  "Applying answers"); a development gap that blocks its story applies at once, inside ``answer_gap``.
 - ``start_recovery``: once per process, in the background, ``recover`` looks at every project of the application
   database. ``recover`` asks ``GapService.pending_answers`` what a restart left behind: an apply whose update build
   never started (no build started after its request finished, and none runs) requests it again, an apply whose build
@@ -306,7 +306,7 @@ class GapRunner:
             )
 
     async def start_full(self, project_id: str) -> GapRunState:
-        """Queue a ``full`` run, or join the one queued or running (a double click is safe).
+        """Queue a ``full`` run, or join the one queued or running (a repeat is safe).
 
         Raises ``NoGraphBuildError`` when the project has no finished graph build.
         """

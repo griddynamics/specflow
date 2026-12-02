@@ -20,7 +20,7 @@ export const COPY = {
   memberLimit: "This project has 50 people. Remove someone first.",
   listChanged: "The list changed. It is up to date now.", // toast: member_not_found, invite_not_found, cannot_remove_owner
   saveFailed: "Could not save. Try again.", // toast: owner_required, network, anything else
-  claimsNotFreed: "Some story claims could not be freed. Free the rest in Plan > Work.", // toast after a removal with claims_release_failed
+  claimsNotFreed: "Some story claims could not be freed. Ask your coding agent to free them (force_release_story).", // toast after a removal with claims_release_failed
   nameEmpty: "Enter a project name.", // the Create Project name messages, shared with the Settings name field
   nameTooLong: "Use 200 characters or fewer.",
   // Settings > Jira (docs/jira-sync/ui.md#errors-shown): the texts of the access-check reasons and of the sync status codes.
@@ -45,7 +45,7 @@ export const COPY = {
   jiraReconnectRequired: "Your Atlassian connection expired. Reconnect Atlassian.", // access check `jira_reconnect_required`
   jiraSyncNotConnected: "No Atlassian account to sync as. An owner connects Atlassian and saves the target.", // sync `jira_not_connected`
   jiraSyncReconnect: "The Atlassian connection this target syncs as expired. Its owner reconnects Atlassian.", // sync `jira_reconnect_required`
-  jiraAuthFailedOAuth: "Atlassian refused the connection. Reconnect Atlassian in Settings → Jira.", // access check `jira_auth_failed`
+  jiraAuthFailedOAuth: "Atlassian refused the connection. Reconnect Atlassian on the Integrations page.", // access check `jira_auth_failed`
   jiraSyncAuthFailedOAuth: "Atlassian refused the connection this target syncs as. Its owner reconnects Atlassian.", // sync `jira_auth_failed`
   atlassianConnected: "Atlassian connected",
   atlassianConsentDenied: "Atlassian access was not granted.",

@@ -10,7 +10,7 @@ tags: [mcp]
 | Feature | What it adds |
 |---|---|
 | Develop tab flow | The web app's Plan › Develop tab built on the story tools; the story and spec tools ([tools.md](tools.md#story-and-spec-tools)) closed the earlier rows `get_feature` (now `get_node`), Search (`search_spec`, embedded by the API), Impact (`trace`), Other node types (`get_node`, `search_spec`), the next-task tool (`claim_story`) and Write tools |
-| Claim leases | A claim lasts until it is completed or released. Leases, heartbeats and expiry come only if forgotten claims become a burden; today a lead frees them in the web app (stale claims, forced release) |
+| Claim leases | A claim lasts until it is completed or released. Leases, heartbeats and expiry come only if forgotten claims become a burden; today a member frees them with `force_release_story` on the user's request, and removing a member frees theirs |
 | Merge from CI | A CI step reports the merge of a story's pull request instead of the agent's `complete_story` |
 | Story size | Measure story size against pull request size on a real plan before the planner changes how it cuts stories |
 | Change feed | Tell an agent when the spec or the plan changes under its claim, instead of `spec_changed` at completion |
@@ -33,7 +33,7 @@ tags: [mcp]
 | Service-side rate limits | Per-user limits in the role instead of only at the edge |
 | Header binding | The fallback if agents ignore the server instructions: a request header set in the repository's `.mcp.json` carries the project id, and `project_id` becomes optional in the project tools. It changes the tool contract and repeats the binding in each agent's own config (AD7 of [architecture.md](architecture.md#decisions)) |
 | `init-specflow` command | One command that adds the server to the agent, signs in and selects a project, so a developer needs no separate setup steps ([deployment.md](deployment.md#developer-setup-in-claude-code)) |
-| Guides for Codex and Cursor | Once each is tested end to end with SpecFlow, the Guides page shows its setup ([deployment.md](deployment.md#guides-in-the-web-app)) |
+| Guides for Codex and Cursor | Once each is tested end to end with SpecFlow, the MCP dialog shows its setup ([deployment.md](deployment.md#the-mcp-dialog-in-the-web-app)) |
 | Codex compatibility check | Verify that Codex loads the server instructions and can use the binding file; version 1 covers Codex by the instructions only, and no test runs it |
 | Several projects per workspace | A binding file that holds more than one project, and a rule for choosing among them; needs a new format version |
 | Web app on other IdPs | The frontend requests the API audience or scope, so the claim profile serves the web app on Auth0, Okta or Entra ID too |

@@ -7,11 +7,14 @@
 [source-ownership]
 # Directories that each run their own validation over their sources: the two applications
 # (make validate-python-* / validate-cypher / validate-sql for backend, validate-typescript-* for
-# frontend), the validation kits (make validate-selftest) and the kit's CI report folder, whose
+# frontend), the public landing page (site: make site-lint, site-build and site-test), the validation kits
+# (make validate-selftest) and the kit's CI report folder, whose
 # tests (validation/ci/test_*.py) run in make validate-ci-selftest, part of validate-selftest.
 projects = [
     "backend",
     "frontend",
+    "packages/ui",
+    "site",
     "validation/ci",
     "validation/python/lint",
     "validation/python/scripts",
@@ -29,16 +32,6 @@ paths = ["validation/run-all.sh"]
 owner = "validation/ci"
 reason = "the kit's track runner; validation/ci/test_run_all.py runs it in make validate-ci-selftest"
 
-# The GD Liquid Glass design system is vendored into docs/design-system read-only (AGENTS.md:
-# tokens are the source of truth, the folder is not edited here). Its component bundle (built
-# JavaScript/CSS, the minified React and xyflow builds it ships with, the type declarations) and
-# tokens.css are third-party design-token and component source: no project of this repository
-# builds, lints or tests them. The frontend uses its own copy, frontend/styles/ds/tokens.css, which
-# validate-typescript-scripts checks (tokens, contrast).
-[[source-ownership.external]]
-paths = ["docs/design-system/components/**/*", "docs/design-system/tokens.css"]
-reason = "vendored read-only third-party design system (GD Liquid Glass components and design tokens); validated by nobody in this repository"
-
 # `make env-local` and `make check-keycloak-env` run this script; backend/tests/test_specflow_env_local.py and
 # the check-keycloak-env tests in backend/tests/test_specflow_images.py run it through make.
 [[source-ownership.external]]
@@ -52,3 +45,10 @@ reason = "the local env file script; backend/tests/test_specflow_env_local.py an
 paths = ["scripts/postgres-tls.sh"]
 owner = "backend"
 reason = "the local TLS certificate script; backend/tests/test_postgres_tls.py runs it"
+
+# docs/mission-control is a clickable design prototype (static HTML, JavaScript and CSS) that is the visual and
+# behavioural source for Mission Control V2 (docs/mission-control/DECISIONS.md, D14). It is opened in a browser,
+# not built, linted or tested by any project here.
+[[source-ownership.external]]
+paths = ["docs/mission-control/*.js", "docs/mission-control/*.css"]
+reason = "design prototype for Mission Control V2, a static page opened in a browser; validated by nobody in this repository"

@@ -90,10 +90,11 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: validation-reports-static-${{ matrix.track }}-${{ github.run_attempt }}
+          name: validation-reports-static-${{ matrix.track }}
           path: .reports/
           include-hidden-files: true
           if-no-files-found: error
+          overwrite: true
           retention-days: 14
 
   # Licence gate G6: the locked dependency set of each image (api, worker-agents, worker-parse, mcp) is installed into a
@@ -114,10 +115,11 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: validation-reports-static-licences-${{ github.run_attempt }}
+          name: validation-reports-static-licences
           path: .reports/
           include-hidden-files: true
           if-no-files-found: error
+          overwrite: true
           retention-days: 14
 
   static-typescript:
@@ -127,11 +129,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        track: [typescript-lint, typescript-scripts]
+        include:
+          - { track: typescript-lint, unit: frontend, prefix: frontend }
+          - { track: typescript-scripts, unit: frontend, prefix: frontend }
+          - { track: typescript-lint-ui, unit: ui, prefix: packages/ui }
+          - { track: typescript-scripts-ui, unit: ui, prefix: packages/ui }
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
-        with: { node-version: "24", cache: npm, cache-dependency-path: frontend/package-lock.json }
+        with: { node-version: "24", cache: npm, cache-dependency-path: package-lock.json }
       - uses: astral-sh/setup-uv@v10.2.0
         with: { enable-cache: true, python-version: "3.12" }
       - run: make frontend-setup
@@ -143,16 +149,45 @@ jobs:
       - if: matrix.track == 'typescript-scripts'
         run: make frontend-build
       - run: >-
-          python3 validation/ci/ci_report.py run --job static-${{ matrix.track }} --unit frontend
-          --step ${{ matrix.track }} --path-prefix frontend --findings-codes 1 2 --
+          python3 validation/ci/ci_report.py run --job static-${{ matrix.track }} --unit ${{ matrix.unit }}
+          --step ${{ matrix.track }} --path-prefix ${{ matrix.prefix }} --findings-codes 1 2 --
           make validate-${{ matrix.track }}
       - if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: validation-reports-static-${{ matrix.track }}-${{ github.run_attempt }}
+          name: validation-reports-static-${{ matrix.track }}
           path: .reports/
           include-hidden-files: true
           if-no-files-found: error
+          overwrite: true
+          retention-days: 14
+
+  site:
+    name: Site (landing page)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: "24", cache: npm, cache-dependency-path: package-lock.json }
+      - run: make frontend-setup
+      - run: >-
+          python3 validation/ci/ci_report.py run --job site --unit site --step lint --path-prefix site
+          --findings-codes 1 2 -- make site-lint
+      - run: >-
+          python3 validation/ci/ci_report.py run --job site --unit site --step build --path-prefix site
+          --findings-codes 1 2 -- make site-build
+      - run: >-
+          python3 validation/ci/ci_report.py run --job site --unit site --step node-test --path-prefix site
+          --findings-codes 1 2 -- make site-test
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: validation-reports-site
+          path: .reports/
+          include-hidden-files: true
+          if-no-files-found: error
+          overwrite: true
           retention-days: 14
 
   unit-python:
@@ -188,10 +223,11 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: validation-reports-unit-python-${{ github.run_attempt }}
+          name: validation-reports-unit-python
           path: .reports/
           include-hidden-files: true
           if-no-files-found: error
+          overwrite: true
           retention-days: 14
 
   unit-typescript:
@@ -201,7 +237,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
-        with: { node-version: "24", cache: npm, cache-dependency-path: frontend/package-lock.json }
+        with: { node-version: "24", cache: npm, cache-dependency-path: package-lock.json }
       - run: make frontend-setup
       # The server tests start the standalone build.
       - run: make frontend-build
@@ -217,13 +253,20 @@ jobs:
           node --test --test-reporter=spec --test-reporter-destination=stdout
           --test-reporter=junit --test-reporter-destination=junit.xml
           "tests/unit/**/*.test.mjs" "tests/ui/**/*.test.mjs"
+      - run: >-
+          python3 validation/ci/ci_report.py run --job unit-typescript --unit ui --step node-test
+          --cwd packages/ui --junit junit.xml --findings-codes 1 2 --
+          node --import tsx --test --test-reporter=spec --test-reporter-destination=stdout
+          --test-reporter=junit --test-reporter-destination=junit.xml
+          "tests/**/*.test.tsx"
       - if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: validation-reports-unit-typescript-${{ github.run_attempt }}
+          name: validation-reports-unit-typescript
           path: .reports/
           include-hidden-files: true
           if-no-files-found: error
+          overwrite: true
           retention-days: 14
 
   # The offline browser packs (frontend/e2e-production) run against the BUILT standalone app and a
@@ -243,7 +286,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
-        with: { node-version: "24", cache: npm, cache-dependency-path: frontend/package-lock.json }
+        with: { node-version: "24", cache: npm, cache-dependency-path: package-lock.json }
       - run: make frontend-setup
       - run: >-
           python3 validation/ci/ci_report.py run --job e2e-build --unit frontend --step next-build
@@ -260,17 +303,19 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: validation-reports-e2e-build-${{ github.run_attempt }}
+          name: validation-reports-e2e-build
           path: .reports/
           include-hidden-files: true
           if-no-files-found: error
+          overwrite: true
           retention-days: 14
 
   # Each shard reports as job e2e-<pack>-shard<i> (ci_report.py orders the shards, adds one combined row per pack and
   # names a shard that sent nothing). With CI set, frontend/playwright.reporter.ts writes the list, a JUnit file (the
   # run summary) and a blob report (merged by e2e-report). The shard counts here must match the gate's --expect list.
-  # The blob artifact is named per shard without the attempt and overwritten by a rerun, so after "Re-run failed
-  # jobs" e2e-report merges the latest result of every shard (and no stale copy of the rerun one).
+  # The blob artifact is named per shard without the attempt and overwritten by a rerun (as validation-reports-<job> is,
+  # see validation-gate), so after "Re-run failed jobs" e2e-report merges the latest result of every shard (and no
+  # stale copy of the rerun one).
   # The production specs share one stub API per server, so each shard runs one worker against its own server.
   e2e-production:
     name: E2E production (shard ${{ matrix.shard }}/2)
@@ -284,7 +329,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
-        with: { node-version: "24", cache: npm, cache-dependency-path: frontend/package-lock.json }
+        with: { node-version: "24", cache: npm, cache-dependency-path: package-lock.json }
       - run: make frontend-setup
       - uses: actions/download-artifact@v8
         with: { name: "${{ needs.e2e-build.outputs.artifact }}" }
@@ -313,10 +358,11 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: validation-reports-e2e-production-shard${{ matrix.shard }}-${{ github.run_attempt }}
+          name: validation-reports-e2e-production-shard${{ matrix.shard }}
           path: .reports/
           include-hidden-files: true
           if-no-files-found: error
+          overwrite: true
           retention-days: 14
 
   # One HTML report artifact (e2e-html-report-<attempt>, a folder per pack) merged from the latest blob report of
@@ -330,7 +376,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
-        with: { node-version: "24", cache: npm, cache-dependency-path: frontend/package-lock.json }
+        with: { node-version: "24", cache: npm, cache-dependency-path: package-lock.json }
       - run: make frontend-setup
       - uses: actions/download-artifact@v8
         with:
@@ -359,11 +405,15 @@ jobs:
   validation-gate:
     name: Validation gate
     if: always()
-    needs: [static-python, static-licences, static-typescript, unit-python, unit-typescript, e2e-build, e2e-production]
+    needs: [static-python, static-licences, static-typescript, site, unit-python, unit-typescript, e2e-build, e2e-production]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
+      # Every job uploads its .reports/ as validation-reports-<job>, without the attempt and with overwrite: true. So
+      # after "Re-run failed jobs" the run holds one report per job (the newest one of a rerun job), and the merge
+      # cannot read a stale <job>/summary.json from an earlier attempt. The gate's own upload is named
+      # validation-summary-* so that this pattern does not match it.
       - uses: actions/download-artifact@v8
         with:
           pattern: validation-reports-*
@@ -377,7 +427,7 @@ jobs:
         run: >-
           python3 validation/ci/ci_report.py merge --expect
           static-python-lint static-python-scripts static-python-arch static-cypher static-sql static-licences
-          static-typescript-lint static-typescript-scripts unit-python unit-typescript
+          static-typescript-lint static-typescript-scripts static-typescript-lint-ui static-typescript-scripts-ui site unit-python unit-typescript
           e2e-build
           e2e-production-shard1 e2e-production-shard2
       # Writes the tables to the run summary and file/line annotations to the pull request.
@@ -401,7 +451,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: validation-reports-${{ github.run_id }}-${{ github.run_attempt }}
+          name: validation-summary-${{ github.run_id }}-${{ github.run_attempt }}
           path: .reports/
           include-hidden-files: true
           if-no-files-found: error

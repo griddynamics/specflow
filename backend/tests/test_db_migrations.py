@@ -57,7 +57,15 @@ GAP_MODULE = "0003_gap_module"
 HEAD_0004 = "0004_gap_assignment"
 HEAD_0005 = "0005_jira_sync"
 HEAD_0006 = "0006_atlassian_connections"
-HEAD = "0007_github"
+HEAD_0007 = "0007_github"
+HEAD_0008 = "0008_project_integrations"
+HEAD_0009 = "0009_jira_gaps"
+HEAD_0010 = "0010_github_projects"
+HEAD_0011 = "0011_linear"
+HEAD_0012 = "0012_box"
+HEAD_0013 = "0013_dropbox"
+HEAD_0014 = "0014_notion"
+HEAD = "0015_drawio_source"
 # SHA-256 of versions/0001_initial.py as 2.0.0 shipped it; a mismatch means a frozen revision was edited.
 FROZEN_0001_SHA256 = "ebc6d2e0f6ca8eef9bcbc5acde990ed151fe17fbc1945c75e5d6289a455948dc"
 INITIAL_TABLES = (
@@ -91,6 +99,24 @@ CONNECTIONS = "atlassian_connections"
 # The users' GitHub connections (no policy) and the project repositories (project-scoped), added by 0007.
 GITHUB_CONNECTIONS = "github_connections"
 REPOSITORIES = "project_repositories"
+# The member and workspace of each project's apps (project-scoped), added by 0008.
+INTEGRATIONS = "project_integrations"
+# The Jira gap channel's target and gap-to-sub-task map (project-scoped), added by 0009.
+JIRA_GAP_TABLES = ("jira_gap_targets", "jira_gap_issues")
+# The GitHub Projects destination's target and plan-to-issue map (project-scoped), added by 0010.
+GITHUB_PROJECT_TABLES = ("github_project_targets", "github_project_items")
+# The users' Linear connections (no policy), then the plan destination's and the gap channel's tables (project-scoped),
+# added by 0011.
+LINEAR_CONNECTIONS = "linear_connections"
+LINEAR_TABLES = ("linear_targets", "linear_issues", "linear_gap_targets", "linear_gap_issues")
+# The users' Box connections (no policy: not project-scoped), added by 0012.
+BOX_CONNECTIONS = "box_connections"
+# The users' Dropbox connections (no policy: not project-scoped), added by 0013.
+DROPBOX_CONNECTIONS = "dropbox_connections"
+# The users' Notion connections (no policy) and the Notion plan destination's target and map (project-scoped), added by
+# 0014.
+NOTION_CONNECTIONS = "notion_connections"
+NOTION_PLAN_TABLES = ("notion_plan_targets", "notion_plan_items")
 APP_TABLES = (
     *INITIAL_TABLES,
     "project_invites",
@@ -100,6 +126,15 @@ APP_TABLES = (
     CONNECTIONS,
     GITHUB_CONNECTIONS,
     REPOSITORIES,
+    INTEGRATIONS,
+    *JIRA_GAP_TABLES,
+    *GITHUB_PROJECT_TABLES,
+    LINEAR_CONNECTIONS,
+    *LINEAR_TABLES,
+    BOX_CONNECTIONS,
+    DROPBOX_CONNECTIONS,
+    NOTION_CONNECTIONS,
+    *NOTION_PLAN_TABLES,
 )
 SCOPED_TABLES = (
     ("projects", "id"),
@@ -107,7 +142,20 @@ SCOPED_TABLES = (
     ("documents", "project_id"),
     ("connections", "project_id"),
     ("connection_items", "project_id"),
-    *((table, "project_id") for table in (*GAP_TABLES, ASSIGNMENT, *JIRA_TABLES, REPOSITORIES)),
+    *(
+        (table, "project_id")
+        for table in (
+            *GAP_TABLES,
+            ASSIGNMENT,
+            *JIRA_TABLES,
+            REPOSITORIES,
+            INTEGRATIONS,
+            *JIRA_GAP_TABLES,
+            *GITHUB_PROJECT_TABLES,
+            *LINEAR_TABLES,
+            *NOTION_PLAN_TABLES,
+        )
+    ),
 )
 INVITES = ("project_invites", "project_id")
 
@@ -136,6 +184,14 @@ def test_the_migration_history_is_the_initial_the_collaborators_the_gap_and_the_
     assert script.get_bases() == [FIRST]
     assert [revision.revision for revision in script.walk_revisions()] == [
         HEAD,
+        HEAD_0014,
+        HEAD_0013,
+        HEAD_0012,
+        HEAD_0011,
+        HEAD_0010,
+        HEAD_0009,
+        HEAD_0008,
+        HEAD_0007,
         HEAD_0006,
         HEAD_0005,
         HEAD_0004,
@@ -149,7 +205,15 @@ def test_the_migration_history_is_the_initial_the_collaborators_the_gap_and_the_
     assert script.get_revision(HEAD_0004).down_revision == GAP_MODULE
     assert script.get_revision(HEAD_0005).down_revision == HEAD_0004
     assert script.get_revision(HEAD_0006).down_revision == HEAD_0005
-    assert script.get_revision(HEAD).down_revision == HEAD_0006
+    assert script.get_revision(HEAD_0007).down_revision == HEAD_0006
+    assert script.get_revision(HEAD_0008).down_revision == HEAD_0007
+    assert script.get_revision(HEAD_0009).down_revision == HEAD_0008
+    assert script.get_revision(HEAD_0010).down_revision == HEAD_0009
+    assert script.get_revision(HEAD_0011).down_revision == HEAD_0010
+    assert script.get_revision(HEAD_0012).down_revision == HEAD_0011
+    assert script.get_revision(HEAD_0013).down_revision == HEAD_0012
+    assert script.get_revision(HEAD_0014).down_revision == HEAD_0013
+    assert script.get_revision(HEAD).down_revision == HEAD_0014
 
 
 # T9 ------------------------------------------------------------------------
@@ -304,7 +368,7 @@ def test_offline_upgrade_enables_rls_and_creates_the_policy_on_each_scoped_table
             f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY"
         )
     assert sql.count("CREATE POLICY agent_project_scope") == len(SCOPED_TABLES) + 1
-    assert sql.count("ENABLE ROW LEVEL SECURITY") == len(SCOPED_TABLES) + 3  # + the two connection tables, no policy
+    assert sql.count("ENABLE ROW LEVEL SECURITY") == len(SCOPED_TABLES) + 7  # + invites, 6 connection tables
     assert "users ENABLE ROW LEVEL SECURITY" not in sql  # users is not project-scoped
 
 
@@ -724,7 +788,7 @@ def github_sql() -> str:
     """The SQL of revision 0007 alone."""
 
     cfg, buffer = offline_config()
-    command.upgrade(cfg, f"{HEAD_0006}:{HEAD}", sql=True)
+    command.upgrade(cfg, f"{HEAD_0006}:{HEAD_0007}", sql=True)
     return buffer.getvalue()
 
 
@@ -774,7 +838,7 @@ def test_0007_scopes_the_repositories_to_the_agent_role_and_hides_the_connection
 def test_the_downgrade_of_0007_drops_only_the_github_tables_and_says_what_is_lost() -> None:
     cfg, buffer = offline_config()
 
-    command.downgrade(cfg, f"{HEAD}:{HEAD_0006}", sql=True)
+    command.downgrade(cfg, f"{HEAD_0007}:{HEAD_0006}", sql=True)
 
     sql = buffer.getvalue()
     assert re.findall(r"DROP TABLE (?:IF EXISTS )?(\w+)", sql) == [REPOSITORIES, GITHUB_CONNECTIONS]
@@ -782,3 +846,395 @@ def test_the_downgrade_of_0007_drops_only_the_github_tables_and_says_what_is_los
     assert sql.index("-- lock_timeout skipped (offline)") < sql.index("DROP TABLE")
     doc = (ALEMBIC_INI.parent / "migrations" / "versions" / "0007_github.py").read_text("utf-8")
     assert "Every GitHub connection is lost" in doc
+
+
+# The project integrations, added by revision 0008 on top of 0007 -------------------------
+
+
+def integrations_sql() -> str:
+    """The SQL of revision 0008 alone."""
+
+    cfg, buffer = offline_config()
+    command.upgrade(cfg, f"{HEAD_0007}:{HEAD_0008}", sql=True)
+    return buffer.getvalue()
+
+
+def test_0008_creates_the_integrations_table_with_its_keys_and_scopes_it_to_the_agent_role() -> None:
+    sql = integrations_sql()
+
+    assert re.findall(r"CREATE TABLE (?:IF NOT EXISTS )?(\w+) \(", sql) == [INTEGRATIONS]
+    assert "CONSTRAINT pk_project_integrations PRIMARY KEY (project_id, app)" in sql
+    assert "CONSTRAINT ck_project_integrations_app CHECK (app IN ('atlassian', 'github', 'slack'))" in sql
+    assert (
+        "CONSTRAINT fk_project_integrations_project_id_projects FOREIGN KEY(project_id) REFERENCES projects (id)"
+    ) in sql
+    assert (
+        "CONSTRAINT fk_project_integrations_user_id_users FOREIGN KEY(user_id) REFERENCES users (id) ON DELETE SET NULL"
+    ) in sql
+    assert "user_id UUID," in sql and "workspace_id TEXT NOT NULL" in sql  # the member may be gone
+    scope = "nullif(current_setting('app.project_id', true), '')::uuid"
+    assert sql.index("-- lock_timeout skipped (offline)") < sql.index(f"CREATE TABLE {INTEGRATIONS}")
+    assert sql.index(f"CREATE TABLE {INTEGRATIONS}") < sql.index(
+        f"ALTER TABLE {INTEGRATIONS} ENABLE ROW LEVEL SECURITY;"
+    )
+    assert (
+        f'CREATE POLICY agent_project_scope ON {INTEGRATIONS} TO "specflow_agent" '
+        f"USING (project_id = {scope}) WITH CHECK (project_id = {scope});"
+    ) in sql
+    assert "GRANT" not in sql.upper()
+    assert "UPDATE alembic_version SET version_num='0008_project_integrations'" in sql
+
+
+def test_0008_widens_the_source_kinds_and_backfills_the_atlassian_and_github_bindings() -> None:
+    sql = integrations_sql()
+
+    assert "DROP CONSTRAINT ck_connections_kind" in sql
+    assert ("ADD CONSTRAINT ck_connections_kind CHECK (kind IN ('gdrive', 'upload', 'confluence', 'jira_epic'))") in sql
+    inserts = [part for part in sql.split(";") if "INSERT INTO project_integrations" in part]
+    assert len(inserts) == 2
+    assert "'atlassian'" in inserts[0] and "FROM jira_targets JOIN atlassian_connections" in inserts[0]
+    assert "'github'" in inserts[1] and "github_connections" in inserts[1] and "first_adders.rank = 1" in inserts[1]
+
+
+def test_the_downgrade_of_0008_deletes_the_new_sources_drops_the_table_and_says_what_is_lost() -> None:
+    cfg, buffer = offline_config()
+
+    command.downgrade(cfg, f"{HEAD_0008}:{HEAD_0007}", sql=True)
+
+    sql = buffer.getvalue()
+    assert re.findall(r"DROP TABLE (?:IF EXISTS )?(\w+)", sql) == [INTEGRATIONS]
+    assert re.findall(r"DELETE FROM (\w+)", sql) == ["connection_items", "documents", "connections"]
+    assert "ADD CONSTRAINT ck_connections_kind CHECK (kind IN ('gdrive', 'upload'))" in sql
+    assert "UPDATE alembic_version SET version_num='0007_github'" in sql
+    assert sql.index("-- lock_timeout skipped (offline)") < sql.index("DELETE FROM")
+    doc = (ALEMBIC_INI.parent / "migrations" / "versions" / "0008_project_integrations.py").read_text("utf-8")
+    assert "every project integration" in doc and "DELETES every ``confluence`` and ``jira_epic`` row" in doc
+
+
+# The Jira gap channel, added by revision 0009 on top of 0008 -------------------------------
+
+
+def jira_gaps_sql() -> str:
+    """The SQL of revision 0009 alone."""
+
+    cfg, buffer = offline_config()
+    command.upgrade(cfg, f"{HEAD_0008}:{HEAD_0009}", sql=True)
+    return buffer.getvalue()
+
+
+def test_0009_creates_the_two_gap_tables_with_their_keys_and_scopes_them_to_the_agent_role() -> None:
+    sql = jira_gaps_sql()
+
+    assert re.findall(r"CREATE TABLE (?:IF NOT EXISTS )?(\w+) \(", sql) == list(JIRA_GAP_TABLES)
+    assert "CONSTRAINT pk_jira_gap_targets PRIMARY KEY (project_id)" in sql
+    assert "CONSTRAINT pk_jira_gap_issues PRIMARY KEY (project_id, gap_id)" in sql
+    assert "CONSTRAINT ck_jira_gap_targets_grouping CHECK (grouping IN ('one', 'area'))" in sql
+    scope = "nullif(current_setting('app.project_id', true), '')::uuid"
+    for table in JIRA_GAP_TABLES:
+        assert f"CONSTRAINT fk_{table}_project_id_projects FOREIGN KEY(project_id) REFERENCES projects (id)" in sql
+        assert (
+            f'CREATE POLICY agent_project_scope ON {table} TO "specflow_agent" '
+            f"USING (project_id = {scope}) WITH CHECK (project_id = {scope});"
+        ) in sql
+    assert sql.index("-- lock_timeout skipped (offline)") < sql.index("CREATE TABLE jira_gap_targets")
+    assert "GRANT" not in sql.upper()
+    assert "UPDATE alembic_version SET version_num='0009_jira_gaps'" in sql
+
+
+def test_the_downgrade_of_0009_drops_both_tables_and_says_what_is_lost() -> None:
+    cfg, buffer = offline_config()
+
+    command.downgrade(cfg, f"{HEAD_0009}:{HEAD_0008}", sql=True)
+
+    sql = buffer.getvalue()
+    assert re.findall(r"DROP TABLE (?:IF EXISTS )?(\w+)", sql) == ["jira_gap_issues", "jira_gap_targets"]
+    assert "UPDATE alembic_version SET version_num='0008_project_integrations'" in sql
+    doc = (ALEMBIC_INI.parent / "migrations" / "versions" / "0009_jira_gaps.py").read_text("utf-8")
+    assert "Every Jira gap target and the whole gap-to-sub-task map is lost" in doc
+
+
+# The GitHub Projects destination, added by revision 0010 on top of 0009 ----------------------
+
+
+def github_projects_sql() -> str:
+    """The SQL of revision 0010 alone."""
+
+    cfg, buffer = offline_config()
+    command.upgrade(cfg, f"{HEAD_0009}:{HEAD_0010}", sql=True)
+    return buffer.getvalue()
+
+
+def test_0010_creates_the_two_projects_tables_with_their_keys_and_scopes_them_to_the_agent_role() -> None:
+    sql = github_projects_sql()
+
+    assert re.findall(r"CREATE TABLE (?:IF NOT EXISTS )?(\w+) \(", sql) == list(GITHUB_PROJECT_TABLES)
+    assert "CONSTRAINT pk_github_project_targets PRIMARY KEY (project_id)" in sql
+    assert "CONSTRAINT pk_github_project_items PRIMARY KEY (project_id, node_id)" in sql
+    assert "CONSTRAINT uq_github_project_items_project_id UNIQUE (project_id, issue_number)" in sql
+    assert "CONSTRAINT ck_github_project_items_kind CHECK (kind IN ('story', 'subtask'))" in sql
+    assert "CONSTRAINT ck_github_project_targets_last_trigger CHECK (last_trigger IN ('plan_run', 'settings'" in sql
+    assert "REFERENCES project_repositories (id) ON DELETE CASCADE" in sql
+    scope = "nullif(current_setting('app.project_id', true), '')::uuid"
+    for table in GITHUB_PROJECT_TABLES:
+        assert f"CONSTRAINT fk_{table}_project_id_projects FOREIGN KEY(project_id) REFERENCES projects (id)" in sql
+        assert (
+            f'CREATE POLICY agent_project_scope ON {table} TO "specflow_agent" '
+            f"USING (project_id = {scope}) WITH CHECK (project_id = {scope});"
+        ) in sql
+    assert sql.index("-- lock_timeout skipped (offline)") < sql.index("CREATE TABLE github_project_targets")
+    assert "GRANT" not in sql.upper()
+    assert "UPDATE alembic_version SET version_num='0010_github_projects'" in sql
+
+
+def test_the_downgrade_of_0010_drops_both_tables_and_says_what_is_lost() -> None:
+    cfg, buffer = offline_config()
+
+    command.downgrade(cfg, f"{HEAD_0010}:{HEAD_0009}", sql=True)
+
+    sql = buffer.getvalue()
+    assert re.findall(r"DROP TABLE (?:IF EXISTS )?(\w+)", sql) == ["github_project_items", "github_project_targets"]
+    assert "UPDATE alembic_version SET version_num='0009_jira_gaps'" in sql
+    doc = (ALEMBIC_INI.parent / "migrations" / "versions" / "0010_github_projects.py").read_text("utf-8")
+    assert "Every GitHub Projects target and the whole plan-to-issue map is lost" in doc
+
+
+# Linear, added by revision 0011 on top of 0010 -------------------------------------------------------------
+
+
+def linear_sql() -> str:
+    """The SQL of revision 0011 alone."""
+
+    cfg, buffer = offline_config()
+    command.upgrade(cfg, f"{HEAD_0010}:{HEAD_0011}", sql=True)
+    return buffer.getvalue()
+
+
+def test_0011_creates_the_linear_tables_with_their_keys_and_scopes_the_project_ones_to_the_agent_role() -> None:
+    sql = linear_sql()
+
+    assert re.findall(r"CREATE TABLE (?:IF NOT EXISTS )?(\w+) \(", sql) == [LINEAR_CONNECTIONS, *LINEAR_TABLES]
+    assert "CONSTRAINT pk_linear_connections PRIMARY KEY (user_id)" in sql
+    assert "CONSTRAINT ck_linear_connections_status CHECK (status IN ('active', 'expired', 'revoked'))" in sql
+    assert "CONSTRAINT pk_linear_issues PRIMARY KEY (project_id, node_id)" in sql
+    assert "CONSTRAINT uq_linear_issues_project_id UNIQUE (project_id, identifier)" in sql
+    assert "CONSTRAINT ck_linear_issues_kind CHECK (kind IN ('story', 'subtask'))" in sql
+    assert "CONSTRAINT ck_linear_gap_targets_grouping CHECK (grouping IN ('one', 'area'))" in sql
+    assert "CONSTRAINT pk_linear_gap_issues PRIMARY KEY (project_id, gap_id)" in sql
+    scope = "nullif(current_setting('app.project_id', true), '')::uuid"
+    for table in LINEAR_TABLES:
+        assert f"CONSTRAINT fk_{table}_project_id_projects FOREIGN KEY(project_id) REFERENCES projects (id)" in sql
+        assert (
+            f'CREATE POLICY agent_project_scope ON {table} TO "specflow_agent" '
+            f"USING (project_id = {scope}) WITH CHECK (project_id = {scope});"
+        ) in sql
+    assert f"ALTER TABLE {LINEAR_CONNECTIONS} ENABLE ROW LEVEL SECURITY" in sql
+    assert f"CREATE POLICY agent_project_scope ON {LINEAR_CONNECTIONS}" not in sql
+    assert "app IN ('atlassian', 'github', 'slack', 'linear')" in sql
+    assert "kind IN ('gdrive', 'upload', 'confluence', 'jira_epic', 'linear_project')" in sql
+    assert sql.index("-- lock_timeout skipped (offline)") < sql.index("CREATE TABLE linear_connections")
+    assert "GRANT" not in sql.upper()
+    assert "UPDATE alembic_version SET version_num='0011_linear'" in sql
+
+
+def test_the_downgrade_of_0011_drops_the_five_tables_narrows_both_checks_and_says_what_is_lost() -> None:
+    cfg, buffer = offline_config()
+
+    command.downgrade(cfg, f"{HEAD_0011}:{HEAD_0010}", sql=True)
+
+    sql = buffer.getvalue()
+    assert re.findall(r"DROP TABLE (?:IF EXISTS )?(\w+)", sql) == list(reversed([LINEAR_CONNECTIONS, *LINEAR_TABLES]))
+    assert "app IN ('atlassian', 'github', 'slack')" in sql
+    assert "kind IN ('gdrive', 'upload', 'confluence', 'jira_epic')" in sql
+    assert "UPDATE alembic_version SET version_num='0010_github_projects'" in sql
+    doc = (ALEMBIC_INI.parent / "migrations" / "versions" / "0011_linear.py").read_text("utf-8")
+    assert "Every Linear connection, target and map is lost" in doc
+
+
+# Box, added by revision 0012 on top of 0011 ----------------------------------------------------
+
+
+def box_sql() -> str:
+    """The SQL of revision 0012 alone."""
+
+    cfg, buffer = offline_config()
+    command.upgrade(cfg, f"{HEAD_0011}:{HEAD_0012}", sql=True)
+    return buffer.getvalue()
+
+
+def test_0012_creates_the_box_connections_table_without_a_policy_and_widens_the_two_checks() -> None:
+    sql = box_sql()
+
+    assert re.findall(r"CREATE TABLE (?:IF NOT EXISTS )?(\w+) \(", sql) == [BOX_CONNECTIONS]
+    assert "CONSTRAINT pk_box_connections PRIMARY KEY (user_id)" in sql
+    assert "CONSTRAINT ck_box_connections_status CHECK (status IN ('active', 'expired'))" in sql
+    assert "REFERENCES users (id) ON DELETE CASCADE" in sql
+    assert f"ALTER TABLE {BOX_CONNECTIONS} ENABLE ROW LEVEL SECURITY" in sql
+    assert "CREATE POLICY" not in sql
+    assert "GRANT" not in sql.upper()
+    assert "CHECK (app IN ('atlassian', 'github', 'slack', 'linear', 'box'))" in sql
+    assert "CHECK (kind IN ('gdrive', 'upload', 'confluence', 'jira_epic', 'linear_project', 'box'))" in sql
+    assert sql.index("-- lock_timeout skipped (offline)") < sql.index(f"CREATE TABLE {BOX_CONNECTIONS}")
+    assert "UPDATE alembic_version SET version_num='0012_box'" in sql
+
+
+def test_the_downgrade_of_0012_removes_box_rows_restores_the_checks_and_says_what_is_lost() -> None:
+    cfg, buffer = offline_config()
+
+    command.downgrade(cfg, f"{HEAD_0012}:{HEAD_0011}", sql=True)
+
+    sql = buffer.getvalue()
+    assert re.findall(r"DROP TABLE (?:IF EXISTS )?(\w+)", sql) == [BOX_CONNECTIONS]
+    assert "DELETE FROM project_integrations WHERE project_integrations.app = 'box'" in sql
+    assert "CHECK (app IN ('atlassian', 'github', 'slack', 'linear'))" in sql
+    assert "CHECK (kind IN ('gdrive', 'upload', 'confluence', 'jira_epic', 'linear_project'))" in sql
+    assert "UPDATE alembic_version SET version_num='0011_linear'" in sql
+    doc = (ALEMBIC_INI.parent / "migrations" / "versions" / "0012_box.py").read_text("utf-8")
+    assert "every Box connection is lost" in doc
+
+
+# Dropbox, added by revision 0013 on top of 0012 ------------------------------------------------
+
+
+def dropbox_sql() -> str:
+    """The SQL of revision 0013 alone."""
+
+    cfg, buffer = offline_config()
+    command.upgrade(cfg, f"{HEAD_0012}:{HEAD_0013}", sql=True)
+    return buffer.getvalue()
+
+
+def test_0013_creates_the_dropbox_connections_table_without_a_policy_or_refresh_expiry_and_widens_the_checks() -> None:
+    sql = dropbox_sql()
+
+    assert re.findall(r"CREATE TABLE (?:IF NOT EXISTS )?(\w+) \(", sql) == [DROPBOX_CONNECTIONS]
+    assert "CONSTRAINT pk_dropbox_connections PRIMARY KEY (user_id)" in sql
+    assert "CONSTRAINT ck_dropbox_connections_status CHECK (status IN ('active', 'expired'))" in sql
+    assert "REFERENCES users (id) ON DELETE CASCADE" in sql
+    assert "refresh_token BYTEA NOT NULL" in sql
+    assert "refresh_expires_at" not in sql and "email" not in sql
+    assert f"ALTER TABLE {DROPBOX_CONNECTIONS} ENABLE ROW LEVEL SECURITY" in sql
+    assert "CREATE POLICY" not in sql
+    assert "GRANT" not in sql.upper()
+    assert "CHECK (app IN ('atlassian', 'github', 'slack', 'linear', 'box', 'dropbox'))" in sql
+    assert "CHECK (kind IN ('gdrive', 'upload', 'confluence', 'jira_epic', 'linear_project', 'box', 'dropbox'))" in sql
+    assert sql.index("-- lock_timeout skipped (offline)") < sql.index(f"CREATE TABLE {DROPBOX_CONNECTIONS}")
+    assert "UPDATE alembic_version SET version_num='0013_dropbox'" in sql
+
+
+def test_the_downgrade_of_0013_removes_dropbox_rows_restores_the_checks_and_says_what_is_lost() -> None:
+    cfg, buffer = offline_config()
+
+    command.downgrade(cfg, f"{HEAD_0013}:{HEAD_0012}", sql=True)
+
+    sql = buffer.getvalue()
+    assert re.findall(r"DROP TABLE (?:IF EXISTS )?(\w+)", sql) == [DROPBOX_CONNECTIONS]
+    assert "DELETE FROM project_integrations WHERE project_integrations.app = 'dropbox'" in sql
+    assert "CHECK (app IN ('atlassian', 'github', 'slack', 'linear', 'box'))" in sql
+    assert "CHECK (kind IN ('gdrive', 'upload', 'confluence', 'jira_epic', 'linear_project', 'box'))" in sql
+    assert "UPDATE alembic_version SET version_num='0012_box'" in sql
+    doc = (ALEMBIC_INI.parent / "migrations" / "versions" / "0013_dropbox.py").read_text("utf-8")
+    assert "every Dropbox connection is lost" in doc
+
+
+# Notion, added by revision 0014 on top of 0013 -------------------------------------------------------------
+
+
+def notion_sql() -> str:
+    """The SQL of revision 0014 alone."""
+
+    cfg, buffer = offline_config()
+    command.upgrade(cfg, f"{HEAD_0013}:{HEAD_0014}", sql=True)
+    return buffer.getvalue()
+
+
+def test_0014_creates_the_notion_tables_with_their_keys_and_scopes_the_plan_tables_to_the_agent_role() -> None:
+    sql = notion_sql()
+
+    created = re.findall(r"CREATE TABLE (?:IF NOT EXISTS )?(\w+) \(", sql)
+    assert created == [NOTION_CONNECTIONS, *NOTION_PLAN_TABLES]
+    assert "CONSTRAINT pk_notion_connections PRIMARY KEY (user_id)" in sql
+    assert re.search(r"refresh_token BYTEA NOT NULL,\s+access_token BYTEA,", sql)  # nullable, no refresh token only
+    assert "CONSTRAINT pk_notion_plan_targets PRIMARY KEY (project_id)" in sql
+    assert "CONSTRAINT pk_notion_plan_items PRIMARY KEY (project_id, node_id)" in sql
+    assert "CONSTRAINT uq_notion_plan_items_project_id UNIQUE (project_id, page_id)" in sql
+    assert "CONSTRAINT ck_notion_plan_items_kind CHECK (kind IN ('story', 'task'))" in sql
+    assert "CONSTRAINT ck_notion_connections_status CHECK (status IN ('active', 'expired'))" in sql
+    assert "CONSTRAINT ck_notion_plan_targets_last_trigger CHECK (last_trigger IN ('plan_run', 'settings'" in sql
+    assert "REFERENCES users (id) ON DELETE CASCADE" in sql
+    scope = "nullif(current_setting('app.project_id', true), '')::uuid"
+    for table in NOTION_PLAN_TABLES:
+        assert f"CONSTRAINT fk_{table}_project_id_projects FOREIGN KEY(project_id) REFERENCES projects (id)" in sql
+        assert (
+            f'CREATE POLICY agent_project_scope ON {table} TO "specflow_agent" '
+            f"USING (project_id = {scope}) WITH CHECK (project_id = {scope});"
+        ) in sql
+    assert f"ALTER TABLE {NOTION_CONNECTIONS} ENABLE ROW LEVEL SECURITY" in sql
+    assert f"CREATE POLICY agent_project_scope ON {NOTION_CONNECTIONS}" not in sql
+    assert sql.index("-- lock_timeout skipped (offline)") < sql.index("CREATE TABLE notion_connections")
+    assert "GRANT" not in sql.upper()
+    assert "UPDATE alembic_version SET version_num='0014_notion'" in sql
+
+
+def test_0014_widens_the_app_and_source_kind_checks_with_notion() -> None:
+    sql = notion_sql()
+
+    assert (
+        "ADD CONSTRAINT ck_project_integrations_app CHECK "
+        "(app IN ('atlassian', 'github', 'slack', 'linear', 'box', 'dropbox', 'notion'))"
+    ) in sql
+    assert (
+        "ADD CONSTRAINT ck_connections_kind CHECK "
+        "(kind IN ('gdrive', 'upload', 'confluence', 'jira_epic', 'linear_project', 'box', 'dropbox', 'notion'))"
+    ) in sql
+
+
+def test_the_downgrade_of_0014_drops_the_tables_removes_notion_rows_and_says_what_is_lost() -> None:
+    cfg, buffer = offline_config()
+
+    command.downgrade(cfg, f"{HEAD_0014}:{HEAD_0013}", sql=True)
+
+    sql = buffer.getvalue()
+    dropped = re.findall(r"DROP TABLE (?:IF EXISTS )?(\w+)", sql)
+    assert dropped == ["notion_plan_items", "notion_plan_targets", NOTION_CONNECTIONS]
+    assert "DELETE FROM project_integrations WHERE project_integrations.app = 'notion'" in sql
+    assert "DELETE FROM connections WHERE connections.kind = 'notion'" in sql
+    assert "app IN ('atlassian', 'github', 'slack', 'linear', 'box', 'dropbox')" in sql
+    assert "kind IN ('gdrive', 'upload', 'confluence', 'jira_epic', 'linear_project', 'box', 'dropbox')" in sql
+    assert "UPDATE alembic_version SET version_num='0013_dropbox'" in sql
+    doc = (ALEMBIC_INI.parent / "migrations" / "versions" / "0014_notion.py").read_text("utf-8")
+    assert "every Notion connection" in doc
+
+
+# The diagrams.net link source, added by revision 0015 on top of 0014 -----------------------------------------
+
+
+def test_0015_widens_the_source_kinds_with_drawio_and_creates_no_table() -> None:
+    cfg, buffer = offline_config()
+
+    command.upgrade(cfg, f"{HEAD_0014}:{HEAD}", sql=True)
+
+    sql = buffer.getvalue()
+    assert "CREATE TABLE" not in sql
+    assert "DROP CONSTRAINT ck_connections_kind" in sql
+    assert (
+        "ADD CONSTRAINT ck_connections_kind CHECK (kind IN ('gdrive', 'upload', 'confluence', 'jira_epic', "
+        "'linear_project', 'box', 'dropbox', 'notion', 'drawio'))"
+    ) in sql
+    assert sql.index("-- lock_timeout skipped (offline)") < sql.index("DROP CONSTRAINT")
+    assert "UPDATE alembic_version SET version_num='0015_drawio_source'" in sql
+
+
+def test_the_downgrade_of_0015_deletes_the_drawio_sources_and_says_what_is_lost() -> None:
+    cfg, buffer = offline_config()
+
+    command.downgrade(cfg, f"{HEAD}:{HEAD_0014}", sql=True)
+
+    sql = buffer.getvalue()
+    assert re.findall(r"DELETE FROM (\w+)", sql) == ["connection_items", "documents", "connections"]
+    assert (
+        "ADD CONSTRAINT ck_connections_kind CHECK (kind IN ('gdrive', 'upload', 'confluence', 'jira_epic', "
+        "'linear_project', 'box', 'dropbox', 'notion'))"
+    ) in sql
+    assert "UPDATE alembic_version SET version_num='0014_notion'" in sql
+    doc = (ALEMBIC_INI.parent / "migrations" / "versions" / "0015_drawio_source.py").read_text("utf-8")
+    assert "DELETES every ``drawio`` row" in doc

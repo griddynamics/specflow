@@ -38,6 +38,7 @@ from collections import Counter
 from collections.abc import AsyncIterator, Callable
 from concurrent.futures import Executor
 from contextlib import asynccontextmanager, suppress
+from dataclasses import replace
 from typing import Any, Final, TypeVar, cast
 
 from sqlalchemy import func, select
@@ -47,12 +48,11 @@ from temporalio.exceptions import ApplicationError
 
 from db import repositories, sources
 from db.models import Connection, ConnectionItem, Document
-from drive.categories import Category, ProcessingClass
+from drive.categories import Category, ProcessingClass, drive_format
 from drive.convert import to_markdown
 from drive.gateway import DriveError, DriveGateway
 from drive.model import summarize
 from drive.reasons import FileErrorReason, Reason
-from file_parsers.formats import format_for_media_type
 from logger.logger import ERROR, INFO, WARNING, get_logger, log_event
 from storage import ObjectAlreadyExistsError, ObjectStore, ObjectStoreError
 from storage.keys import (
@@ -254,11 +254,15 @@ class DriveImportActivities:
         except DriveError as error:
             await self._fail(data.project_id, data.connection_id, error.reason)
             return ListResult(outcome="failed")
+        excluded = frozenset(data.exclude)
+        kept = tuple(item for item in listing.items if item.id not in excluded)
+        dropped = len(listing.items) - len(kept)
+        listing = replace(listing, items=kept)
         async with self._sessions() as session, session.begin():
             locked = await self._lock(session, data.project_id, data.connection_id)
             if locked is None or locked.state not in ("listing", "importing"):
                 return ListResult(outcome="stop")
-            await sources.upsert_items(session, data.connection_id, data.project_id, listing.items)
+            await sources.upsert_items(session, data.connection_id, data.project_id, kept)
             await sources.set_connection_state(session, data.connection_id, "importing")
         classes: Counter[str] = Counter()
         for row in summarize(listing):
@@ -272,6 +276,7 @@ class DriveImportActivities:
             folder_id=connection.external_id,
             folder_count=listing.folder_count,
             file_count=len(listing.items),
+            excluded=dropped,
             counts=dict(classes),
             duration_ms=round((time.monotonic() - started) * 1000),
         )
@@ -323,7 +328,7 @@ class DriveImportActivities:
             return "pdf"
         if row.category in {c.value for c in GOOGLE_SOURCE_TYPES}:
             return "google"
-        if format_for_media_type(row.mime_type) is not None:  # Office, HTML, Markdown, CSV
+        if drive_format(row.mime_type, row.name) is not None:  # Office, HTML, Markdown, CSV, draw.io
             return "document"
         return None
 
@@ -393,7 +398,7 @@ class DriveImportActivities:
         type is trusted here, as for the category); the parse workflow runs the content checks.
         """
 
-        spec = format_for_media_type(item.mime_type)
+        spec = drive_format(item.mime_type, item.name)
         if spec is None:  # ``_kind`` never sends such a file; a fixed code, not the type
             raise _ItemError(FileErrorReason.UNKNOWN_ERROR, "download")
         media_type = spec.media_type

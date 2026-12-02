@@ -67,7 +67,22 @@ def test_the_base_metadata_holds_exactly_the_app_tables() -> None:
         "jira_issues",
         "atlassian_connections",
         "github_connections",
+        "box_connections",
+        "dropbox_connections",
         "project_repositories",
+        "project_integrations",
+        "jira_gap_targets",
+        "jira_gap_issues",
+        "github_project_targets",
+        "github_project_items",
+        "linear_connections",
+        "linear_targets",
+        "linear_issues",
+        "linear_gap_targets",
+        "linear_gap_issues",
+        "notion_connections",
+        "notion_plan_targets",
+        "notion_plan_items",
     }
 
 

@@ -47,12 +47,14 @@ from agent_contracts import (
     FeatureList,
     FeatureTaskList,
     FindingResult,
+    ForceReleaseStoryArgs,
     GapAnswerOutcome,
     GapAnswerRecord,
     GapCard,
     GapDetail,
     GapList,
     GapRowList,
+    GapRunStarted,
     GetEvidenceArgs,
     GetNodeArgs,
     GetStoryBriefArgs,
@@ -62,6 +64,10 @@ from agent_contracts import (
     JiraSyncReport,
     JiraSyncStatus,
     JiraSyncStatusArgs,
+    LinearSyncArgs,
+    LinearSyncReport,
+    LinearSyncStatus,
+    LinearSyncStatusArgs,
     ListAreasArgs,
     ListFeaturesArgs,
     ListFeatureTasksArgs,
@@ -83,6 +89,7 @@ from agent_contracts import (
     SimilarNodes,
     SpecSearch,
     SpecTrace,
+    StartGapRunArgs,
     StoryBriefResult,
     StoryClaim,
     StoryCompletion,
@@ -114,8 +121,11 @@ READ_ONLY: Final = ToolAnnotations(
 WRITE: Final = ToolAnnotations(
     read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=False
 )
-# ``sync_to_jira`` writes to Jira, outside Specflow: not read-only, not destructive (nothing is deleted or moved
-# through the Jira workflow), idempotent (repeats converge Jira to the same
+# ``force_release_story`` ends another member's claim: not read-only, destructive (the holder loses the claim and
+# their token stops working), idempotent (a repeat frees nothing more), closed-world.
+FORCE: Final = ToolAnnotations(read_only_hint=False, destructive_hint=True, idempotent_hint=True, open_world_hint=False)
+# ``sync_to_jira`` and ``sync_to_linear`` write to Jira or Linear, outside Specflow: not read-only, not destructive
+# (nothing is deleted or moved through their workflows), idempotent (repeats converge them to the same
 # state; repeats during a pass merge into one more pass), open-world (D27).
 WRITE_OPEN_WORLD: Final = ToolAnnotations(
     read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=True
@@ -259,6 +269,16 @@ TOOLS: Final[tuple[ToolDeclaration, ...]] = (
         annotations=WRITE,
     ),
     ToolDeclaration(
+        name="force_release_story",
+        summary="Frees a story another member claimed and left; its tasks go back to pending.",
+        description=descriptions.FORCE_RELEASE_DESCRIPTION,
+        arguments=ForceReleaseStoryArgs,
+        output=StoryRelease,
+        route=AGENT_ROUTES["force_release_story"],
+        project_scoped=True,
+        annotations=FORCE,
+    ),
+    ToolDeclaration(
         name="get_story_brief",
         summary="Reads what an agent needs to start a story: tasks, done-when, spec sources, prerequisites, findings.",
         description=descriptions.STORY_BRIEF_DESCRIPTION,
@@ -370,6 +390,16 @@ TOOLS: Final[tuple[ToolDeclaration, ...]] = (
         asks_user=True,
     ),
     ToolDeclaration(
+        name="start_gap_run",
+        summary="Starts a full gap analysis of the project's latest specification build; a running one is joined.",
+        description=descriptions.START_GAP_RUN_DESCRIPTION,
+        arguments=StartGapRunArgs,
+        output=GapRunStarted,
+        route=AGENT_ROUTES["start_gap_run"],
+        project_scoped=True,
+        annotations=WRITE,
+    ),
+    ToolDeclaration(
         name="add_finding",
         summary="Records a gap, conflict, question or note about the spec, linked to nodes and code; people answer it.",
         description=descriptions.ADD_FINDING_DESCRIPTION,
@@ -416,6 +446,26 @@ TOOLS: Final[tuple[ToolDeclaration, ...]] = (
         arguments=JiraSyncStatusArgs,
         output=JiraSyncReport,
         route=AGENT_ROUTES["jira_sync_status"],
+        project_scoped=True,
+    ),
+    ToolDeclaration(
+        name="sync_to_linear",
+        summary="Pushes the project's plan to its Linear project now; Backlog and Todo issues are updated, others "
+        "get a comment.",
+        description=descriptions.SYNC_TO_LINEAR_DESCRIPTION,
+        arguments=LinearSyncArgs,
+        output=LinearSyncStatus,
+        route=AGENT_ROUTES["sync_to_linear"],
+        project_scoped=True,
+        annotations=WRITE_OPEN_WORLD,
+    ),
+    ToolDeclaration(
+        name="linear_sync_status",
+        summary="Shows the last Linear sync: status, counts, errors and the Linear identifier of each story and task.",
+        description=descriptions.LINEAR_SYNC_STATUS_DESCRIPTION,
+        arguments=LinearSyncStatusArgs,
+        output=LinearSyncReport,
+        route=AGENT_ROUTES["linear_sync_status"],
         project_scoped=True,
     ),
 )
@@ -646,9 +696,12 @@ CONTRADICTION_OWN: Final = (
     "the clarifications document. Call answer_gap again so that the user can tick an option, or give the user web_url "
     "to answer in their own words on the web card, which turns the text into edits of the losing line."
 )
+APPLIED: Final = (
+    "Recorded as the user's answer and applied with every other answer that waited: the specification is being rebuilt."
+)
 STAGED: Final = (
-    "Staged as the user's answer. It reaches the specification when someone presses Resolve gaps on the web Gaps "
-    "screen (web_url)."
+    "Recorded as the user's answer. Applying did not start now: it goes into the specification with the next answer "
+    "that is applied."
 )
 APPLIED_AT_ONCE: Final = (
     "Recorded as the user's answer and applied at once, because a coding agent waits on this gap: the specification "
@@ -771,7 +824,7 @@ async def _answer(
             placement=record.placement,
             clr_id=record.clr_id,
             apply_at=record.apply_at,
-            note=APPLIED_AT_ONCE if record.immediate else STAGED,
+            note=APPLIED_AT_ONCE if record.immediate else APPLIED if record.applied else STAGED,
         ),
         1,
     )

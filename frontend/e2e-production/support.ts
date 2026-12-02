@@ -5,7 +5,7 @@
 // and on any app `/api/` path outside `/api/backend/` (the BFF), `/api/auth/` (sign-in, sign-out) and the Atlassian consent callback.
 import { randomBytes } from "node:crypto";
 import { request, type Locator, type Page } from "@playwright/test";
-import { test as base, expect, networkQuiet } from "../e2e/support";
+import { test as base, expect } from "../e2e/support";
 
 export const ALLOWED_EXTRA_HOSTS = ["fonts.googleapis.com", "fonts.gstatic.com"];
 export const CONTROL = process.env.E2E_PRODUCTION_CONTROL_URL ?? "http://127.0.0.1:3262";
@@ -32,7 +32,14 @@ export interface StubEntry {
 const allowConsoleList = new WeakMap<Page, RegExp[]>();
 const allowOriginList = new WeakMap<Page, string[]>();
 /** The OAuth return routes a browser may open on the app (lib/oauth-route.ts): GitHub's and Atlassian's redirects land there. */
-const OAUTH_RETURN_ROUTES = ["/api/integrations/atlassian/callback", "/api/integrations/github/callback", "/api/integrations/github/setup"];
+const OAUTH_RETURN_ROUTES = [
+  "/api/integrations/atlassian/callback",
+  "/api/integrations/github/callback",
+  "/api/integrations/github/setup",
+  "/api/integrations/box/callback",
+  "/api/integrations/dropbox/callback",
+  "/api/integrations/notion/callback",
+];
 
 export const test = base.extend<{ requests: RequestLog[]; guards: undefined }>({
   requests: async ({}, use) => {
@@ -50,6 +57,9 @@ export const test = base.extend<{ requests: RequestLog[]; guards: undefined }>({
       page.on("request", (r) => {
         const u = new URL(r.url());
         if (u.protocol === "data:" || u.protocol === "blob:") return;
+        // The font hosts of the Graphico screens (V2) are not the app's traffic: their URLs carry an `@` by design (`wght@400`), which
+        // the specs that check "no email in a URL" must not mistake for data. They stay allowed origins; they are just not logged here.
+        if (ALLOWED_EXTRA_HOSTS.includes(u.hostname)) return;
         requests.push({
           method: r.method(),
           path: u.pathname,
@@ -96,43 +106,13 @@ export async function setTheme(page: Page, theme: "light" | "dark"): Promise<voi
   await page.context().addCookies([{ name: "specflow-theme", value: theme, url: baseURL }]);
 }
 
-/** FE-BP-03.AC5: the OIDC sign-in button on /login; the stub issuer signs the default user in and `/` follows. */
-export async function login(page: Page): Promise<void> {
+/** The V2 header's navigation (every V2 screen has it; the V1 shell does not). */
+export const v2Header = (page: Page): Locator => page.getByRole("navigation", { name: "App" });
+
+/** FE-BP-03.AC5: /login starts the OIDC sign-in by itself; the stub issuer signs the default user in and `/` (the V2 screens) follows. */
+export async function loginV2(page: Page): Promise<void> {
   await page.goto("/login");
-  await page.getByTestId("login-oidc").click();
-  await expect(page.getByTestId("app-shell")).toBeVisible();
-  // `/` settles on the newest project's Mission Control, or the empty state when there is no project (O12).
-  await expect(page.getByTestId("screen-mission-control").or(page.getByTestId("home-empty"))).toBeVisible();
-}
-
-/** The top bar's current project name (inside the project switcher's trigger). */
-export const topbarProjectName = (page: Page): Locator => page.getByTestId("topbar-project-name");
-
-/** The top bar's project switcher: the button that shows the current project name and opens the "Switch project" menu. */
-export const projectSwitcher = (page: Page): Locator => page.getByRole("button").filter({ has: topbarProjectName(page) });
-
-/** The app shell's sidebar (the Sidebar landmark, labelled "Primary"). */
-export const rail = (page: Page): Locator => page.getByRole("complementary", { name: "Primary" });
-
-/** Owner decision 2026-10-15: "Create project" is the last item of the top bar's project dropdown (no separate New button). */
-export async function openCreateProject(page: Page): Promise<void> {
-  await projectSwitcher(page).click();
-  await page.getByRole("menuitem", { name: "Create project" }).click();
-}
-
-/**
- * Creates a project through the top bar's Create project modal (name only, A9) and returns its id. Waits for a NEW Mission Control
- * URL: the page usually sits on another project's Mission Control already, so "any Mission Control URL" would match too early.
- */
-export async function createViaNew(page: Page, name: string): Promise<string> {
-  const before = page.url();
-  await openCreateProject(page);
-  await page.getByLabel("Name").fill(name);
-  await page.getByTestId("cp-create").click();
-  await page.waitForURL((u) => /^\/projects\/[0-9a-f-]{36}\/mission-control$/.test(u.pathname) && u.href !== before);
-  await expect(topbarProjectName(page)).toHaveText(name);
-  await expect(page.getByTestId("mcs-empty")).toBeVisible();
-  return defined(/\/projects\/([0-9a-f-]{36})\//.exec(new URL(page.url()).pathname + "/"))[1];
+  await expect(v2Header(page)).toBeVisible();
 }
 
 /** Calls the BFF the way the browser does (the page's session cookie, Origin, X-Requested-With). The caller names the body's shape. */
@@ -169,18 +149,6 @@ export async function seedDocument(page: Page, pid: string, filename: string): P
   return (up.json as { document: { id: string } }).document.id;
 }
 
-/** Local files: picks a PDF in the sources screen's hidden file input (the Add source menu opens the same picker). */
-export async function pickLocalPdf(page: Page, name: string, size = 4096): Promise<Buffer> {
-  const buffer = syntheticPdf(size);
-  await page.getByTestId("mcs-upload-input").setInputFiles({ name, mimeType: "application/pdf", buffer });
-  return buffer;
-}
-
-/** Local files: picks any file in the hidden input; `mimeType` is what the browser would say (it may be empty or odd). */
-export async function pickLocalFile(page: Page, name: string, mimeType: string, buffer: Buffer): Promise<void> {
-  await page.getByTestId("mcs-upload-input").setInputFiles({ name, mimeType, buffer });
-}
-
 /** A tiny synthetic file of an accepted type: the API's first-byte check, then filler; never a real document. */
 export function syntheticDocument(extension: string, size = 512): Buffer {
   const zip = Buffer.from("PK\x03\x04", "latin1");
@@ -192,46 +160,6 @@ export function syntheticDocument(extension: string, size = 512): Buffer {
   if (extension === ".pdf") return syntheticPdf(size);
   if (extension in text) return Buffer.concat([Buffer.from(text[extension]), Buffer.from(" ".repeat(size))]);
   return Buffer.concat([zip, randomBytes(size)]);
-}
-
-/** Saves a Drive folder through the BFF (the stub's reserved ids; the source stays in `listing`). */
-export const saveDriveApi = (page: Page, pid: string, folderId = "fake-synthetic-30") =>
-  bff(page, "POST", `/projects/${pid}/sources/gdrive`, { link: `https://drive.google.com/drive/folders/${folderId}` });
-
-type SourceCardKind = "upload" | "gdrive";
-type SourceCardState = "processing" | "done" | "done_with_problems" | "failed";
-
-/**
- * A source card found by the kind it shows: a Local files card is named "Local files" (its open button), a Drive card's second line
- * reads "Google Drive" (FR-SRC-0001).
- */
-function sourceCard(page: Page, kind: SourceCardKind): Locator {
-  const cards = page.getByTestId("source-card");
-  return kind === "upload"
-    ? cards.filter({ has: page.getByRole("button", { name: "Local files", exact: true }) })
-    : cards.filter({ has: page.getByText("Google Drive", { exact: true }) });
-}
-
-/** The source card whose open button (the card's name) reads `name`; source names are unique within a fresh project. */
-export const namedSourceCard = (page: Page, name: string): Locator =>
-  page.getByTestId("source-card").filter({ has: page.getByRole("button", { name, exact: true }) });
-
-/** Waits until the project's card of `kind` is visible, carries that kind and, when given, is in `state`. Returns the card. */
-export async function expectSourceCard(
-  page: Page,
-  kind: SourceCardKind,
-  { state, timeout }: { state?: SourceCardState; timeout?: number } = {},
-): Promise<Locator> {
-  const card = sourceCard(page, kind);
-  if (state !== undefined) await expect(card).toHaveAttribute("data-state", state, { timeout });
-  await expect(card).toHaveAttribute("data-kind", kind, { timeout });
-  await expect(card).toBeVisible({ timeout });
-  return card;
-}
-
-/** Waits until the project's Local files card is Done and the project is Ready (>= 1 processed document, stub parse 1.5 s). */
-export async function expectUploadReady(page: Page): Promise<void> {
-  await expectSourceCard(page, "upload", { state: "done", timeout: 30_000 });
 }
 
 /** A tiny synthetic "PDF" (magic bytes + filler): enough for the stub API, never a real document. */
@@ -254,7 +182,7 @@ export async function stubLog(): Promise<StubEntry[]> {
   return (await control("GET", "/log")) as StubEntry[];
 }
 
-/** Stub knobs (parseMs, summarizeMs, parseOutcome, graphMs, graphOutcome, graphStartFail, planMs, workFail, workReadFail, gapFail); a null time = never finishes. */
+/** Stub knobs (parseMs, summarizeMs, parseOutcome, graphMs, graphOutcome, graphStartFail, planMs, workFail, workReadFail, gapFail, sourcesFail); a null time = never finishes. */
 export async function stubTiming(t: Record<string, number | string | null>): Promise<void> {
   await control("POST", "/timing", t);
 }
@@ -264,25 +192,51 @@ export const STUB_TIMING = {
   summarizeMs: 1500,
   parseOutcome: "parsed",
   graphMs: 1500,
+  gapMs: 1000,
   graphOutcome: "succeeded",
   graphStartFail: null,
   planMs: 2000,
   workFail: null,
   workReadFail: null,
   gapFail: null,
+  sourcesFail: null,
 };
+
+/** The V2 Integrations stub (`POST /seed-integrations`, tests/support/stub-integrations.mjs `seed`): the Slack knobs and, with `pid`, a project's bindings. */
+export interface SeedIntegrations extends Record<string, unknown> {
+  /** Put the Slack knobs back first. */
+  reset?: boolean;
+  pid?: string;
+  slackAvailable?: boolean;
+  /** "ok", or the API code the next Test connection answers with. */
+  slackTest?: string;
+  atlassian?: { by?: { user_id: string; name: string } | null; workspace?: { id: string; name: string }; health?: string } | null;
+  github?: { by?: { user_id: string; name: string } | null; workspace?: { id: string; name: string }; health?: string } | null;
+  dropbox?: { by?: { user_id: string; name: string } | null; workspace?: { id: string; name: string }; health?: string } | null;
+  box?: { by?: { user_id: string; name: string } | null; workspace?: { id: string; name: string }; health?: string } | null;
+  notion?: { by?: { user_id: string; name: string } | null; workspace?: { id: string; name: string }; health?: string } | null;
+  slack?: { channel?: { id: string; name: string; private: boolean }; by?: { user_id: string; name: string } | null } | null;
+}
+export async function seedIntegrations(spec: SeedIntegrations): Promise<void> {
+  await control("POST", "/seed-integrations", spec);
+}
+
+/** The Slack channel of a project in the stub (`POST /seed-slack`): `channel: null` = none bound yet; `available: false` = Slack is off on the server. */
+export interface SeedSlack extends Record<string, unknown> {
+  pid: string;
+  channel: { id: string; name: string; private: boolean } | null;
+  by?: { user_id: string; name: string } | null;
+  available?: boolean;
+  /** "ok", or the API code the next Test connection answers with. */
+  test?: string;
+}
+export async function seedSlack(spec: SeedSlack): Promise<void> {
+  await control("POST", "/seed-slack", spec);
+}
 
 /** Seeds a source with chosen file states in the stub (the case control port; see tests/support/stub-sources.mjs `seed`). Returns its id. */
 export async function seedSource(pid: string, source: Record<string, unknown>): Promise<string> {
   return ((await control("POST", "/seed-source", { pid, source })) as { id: string }).id;
-}
-
-/** Seeds the findings and claims of a project in the stub (rows as the API answers them; see tests/support/stub-api.mjs `workRoute`). */
-export async function seedWork(
-  pid: string,
-  work: { findings?: Record<string, unknown>[]; claims?: Record<string, unknown>[] },
-): Promise<void> {
-  await control("POST", "/seed-work", { pid, work });
 }
 
 /** Seeds the gaps (full `GapView` rows, plus stub-only `stories` and `documents` id lists), the latest gap run, the noise rules and the
@@ -297,16 +251,6 @@ export async function seedGaps(
   },
 ): Promise<void> {
   await control("POST", "/seed-gaps", { pid, ...seed });
-}
-
-/** A running gap run records one more site (stub): its gaps join the project's (same id replaces) and the run counts the site. */
-export async function recordGaps(pid: string, gaps: Record<string, unknown>[]): Promise<void> {
-  await control("POST", "/record-gaps", { pid, gaps });
-}
-
-/** The update build of the applied answers finished (stub): every applying gap of the project resolves with its answer applied. */
-export async function settleGaps(pid: string): Promise<void> {
-  await control("POST", "/settle-gaps", { pid });
 }
 
 /** The stub's collaborator knobs; `resetPeopleState` puts them back so one case never decides another. */
@@ -350,6 +294,45 @@ export async function seedJira(spec: SeedJira): Promise<void> {
   await control("POST", "/seed-jira", spec);
 }
 
+/** The Jira gap channel of one seeded project (`POST /seed-jira-gaps`, tests/support/stub-jira-gaps.mjs `seed`). `target: null` removes it; `access` scripts the next checks. */
+export interface SeedJiraGaps extends Record<string, unknown> {
+  pid: string;
+  available?: boolean;
+  target?: {
+    jira_project: string;
+    grouping: "one" | "area";
+    enabled: boolean;
+    story_key?: string | null;
+    posted?: number;
+    answered?: number;
+    error_code?: string | null;
+  } | null;
+  access?: "ok" | { reason: string; field?: string | null };
+}
+export async function seedJiraGaps(spec: SeedJiraGaps): Promise<void> {
+  await control("POST", "/seed-jira-gaps", spec);
+}
+
+/** The GitHub Projects destination of one seeded project (`POST /seed-github-projects`, tests/support/stub-github-projects.mjs `seed`). */
+export interface SeedGitHubProjects extends Record<string, unknown> {
+  pid?: string;
+  available?: boolean;
+  /** null = the repository belongs to a user. */
+  organization?: string | null;
+  target?: {
+    repository_id: string;
+    repository: string;
+    project_node_id: string;
+    project_title: string;
+    enabled?: boolean;
+    sync?: Record<string, unknown>;
+  } | null;
+  access?: "ok" | { reason: string; field?: string | null };
+}
+export async function seedGitHubProjects(spec: SeedGitHubProjects): Promise<void> {
+  await control("POST", "/seed-github-projects", spec);
+}
+
 /** The GitHub stub (`POST /seed-github`, tests/support/stub-github.mjs `seed`): global knobs and, with `pid`, a project's repositories. */
 export interface SeedGitHub extends Record<string, unknown> {
   /** Put every global knob back first. */
@@ -371,8 +354,50 @@ export async function seedGitHub(spec: SeedGitHub): Promise<void> {
   await control("POST", "/seed-github", spec);
 }
 
-/** Builds the knowledge graph of a Ready project and then its plan through the BFF, waiting for each (the stub runs both without a model). */
-export async function buildGraphAndPlan(page: Page, pid: string): Promise<void> {
+/** The Box stub (`POST /seed-box`, tests/support/stub-box.mjs `seed`): the caller's own connection and the Box knobs. */
+export interface SeedBox extends Record<string, unknown> {
+  /** Put every knob back first. */
+  reset?: boolean;
+  enabled?: boolean;
+  connection?: { status: "active" | "expired"; name?: string; enterprise_name?: string | null } | null;
+  callbackError?: string | null;
+}
+export async function seedBox(spec: SeedBox): Promise<void> {
+  await control("POST", "/seed-box", spec);
+}
+
+/** The Dropbox stub (`POST /seed-dropbox`, tests/support/stub-dropbox.mjs `seed`): the caller's own connection and the Dropbox knobs. */
+export interface SeedDropbox extends Record<string, unknown> {
+  /** Put every knob back first. */
+  reset?: boolean;
+  enabled?: boolean;
+  connection?: { status: "active" | "expired"; name?: string; team_name?: string | null } | null;
+  callbackError?: string | null;
+}
+export async function seedDropbox(spec: SeedDropbox): Promise<void> {
+  await control("POST", "/seed-dropbox", spec);
+}
+
+/** The Notion stub (`POST /seed-notion`, tests/support/stub-notion.mjs): the caller's connection and, with `pid`, the plan destination of a project. */
+export interface SeedNotion extends Record<string, unknown> {
+  /** Put every knob back first. */
+  reset?: boolean;
+  enabled?: boolean;
+  connection?: { status: "active" | "expired"; workspace_name: string } | null;
+  callbackError?: string | null;
+  pid?: string;
+  available?: boolean;
+  /** The destination as the API reports it (null = none); `sync` overrides fields of the finished pass. */
+  target?: Record<string, unknown> | null;
+  /** "ok", or the closed code the next access check and save answer with. */
+  access?: "ok" | { reason: string };
+}
+export async function seedNotion(spec: SeedNotion): Promise<void> {
+  await control("POST", "/seed-notion", spec);
+}
+
+/** Builds the knowledge graph of a Ready project through the BFF and waits for it (the stub runs it without a model). */
+export async function buildGraph(page: Page, pid: string): Promise<void> {
   expect((await bff(page, "POST", `/projects/${pid}/graph_build`, { reasoning_level: 3 })).status).toBe(202);
   await expect
     .poll(
@@ -381,6 +406,11 @@ export async function buildGraphAndPlan(page: Page, pid: string): Promise<void> 
       { timeout: 10_000 },
     )
     .toBe("succeeded");
+}
+
+/** Builds the knowledge graph of a Ready project and then its plan through the BFF, waiting for each (the stub runs both without a model). */
+export async function buildGraphAndPlan(page: Page, pid: string): Promise<void> {
+  await buildGraph(page, pid);
   expect((await bff(page, "POST", `/projects/${pid}/plan`, { replan: false })).status).toBe(202);
   await expect
     .poll(async () => ((await bff(page, "GET", `/projects/${pid}/plan`)).json as { has_plan: boolean }).has_plan, { timeout: 15_000 })
@@ -425,81 +455,4 @@ export async function setEndSession(enabled: boolean): Promise<void> {
 export function defined<T>(value: T | null | undefined, what = "value"): T {
   if (value === null || value === undefined) throw new Error(`expected ${what} to be present`);
   return value;
-}
-
-/** The requests that went to the backend through the BFF. */
-export const calls = <T extends { path: string }>(requests: T[]): T[] => requests.filter((r) => r.path.startsWith("/api/backend/"));
-
-/** The explicit allow-list while a Ready gate answers: the shell's project reads and ONE project-scoped GET of the sources status. */
-export function allowedGateCalls(pid: string): (r: { method: string; path: string }) => boolean {
-  const shell = new RegExp(`^/api/backend/projects(/${pid})?$`);
-  const docs = new RegExp(`^/api/backend/projects/${pid}/sources$`);
-  return (r) => r.method === "GET" && (shell.test(r.path) || docs.test(r.path));
-}
-
-/** After a gate screen: nothing keeps polling, the backend calls since `from` stay inside the allow-list (the gate's by default), no write, no parse or summarize. */
-export async function expectGateNetwork(
-  page: Page,
-  requests: RequestLog[],
-  from: number,
-  pid: string,
-  allowed: (r: { method: string; path: string }) => boolean = allowedGateCalls(pid),
-): Promise<void> {
-  await networkQuiet(page, 2_500); // no request for longer than a poll interval: nothing keeps polling
-  const made = calls(requests.slice(from));
-  expect(
-    made.filter((r) => !allowed(r)).map((r) => `${r.method} ${r.path}`),
-    "backend calls outside the allow-list",
-  ).toEqual([]);
-  expect(made.filter((r) => r.method !== "GET")).toEqual([]);
-  expect(made.filter((r) => /\/(?:parse|summarize)$/.test(r.path))).toEqual([]);
-  expect(
-    made.filter((r) => new RegExp(`^/api/backend/projects/${pid}/sources$`).test(r.path)).length,
-    "one GET of the sources status (the gate)",
-  ).toBeLessThanOrEqual(1);
-}
-
-// ---- the Build knowledge button (plans/connect-build-kg-button): helpers p17 and p18 share ----
-
-export type DocumentStatus = "uploaded" | "processing" | "parsed" | "failed" | "ingested" | "partially_ingested"; // backend DOCUMENT_STATUSES
-
-export const kbBuild = (page: Page): Locator => page.getByTestId("kb-build");
-export const confirmDialog = (page: Page): Locator => page.getByTestId("kb-build-dialog");
-
-/** A project with one parsed document (the stub parses at once), on its Mission Control with the first build offered. */
-export async function readyProject(page: Page, name: string): Promise<string> {
-  await login(page);
-  await stubTiming({ parseMs: 0 });
-  const pid = await createProjectApi(page, `${name} ${Date.now().toString(36)}${randomBytes(2).toString("hex")}`);
-  const id = await seedDocument(page, pid, "spec.pdf");
-  await expect
-    .poll(async () => ((await bff(page, "GET", `/projects/${pid}/documents/${id}`)).json as { status: DocumentStatus }).status)
-    .toBe("parsed");
-  await page.goto(`/projects/${pid}/mission-control`);
-  await expect(kbBuild(page)).toHaveAttribute("data-mode", "first");
-  return pid;
-}
-
-/** Opens the confirm the keyboard way: focus the button, press Enter. */
-export async function openConfirm(page: Page): Promise<void> {
-  await kbBuild(page).focus();
-  await page.keyboard.press("Enter");
-  await expect(confirmDialog(page)).toBeVisible();
-}
-
-/** Build -> Confirm, driven by the keyboard (focus the button, Enter; focus Confirm, Enter). */
-export async function startBuild(page: Page): Promise<void> {
-  await openConfirm(page);
-  await page.getByTestId("kb-build-dialog-confirm").focus();
-  await page.keyboard.press("Enter");
-}
-
-/**
- * Lets the page render twice (two animation frames, no timer). Call it after the event a negative check is about, so a toast or a
- * dialog that would appear one render later is already there when `toHaveCount(0)` runs.
- */
-export async function settled(page: Page): Promise<void> {
-  const nextFrame = () => page.evaluate(() => new Promise<number>((done) => requestAnimationFrame(done)));
-  await nextFrame();
-  await nextFrame();
 }

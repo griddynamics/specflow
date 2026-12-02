@@ -59,7 +59,15 @@ export function toProgress(v: unknown): { listingFinished: boolean; total: numbe
 
 function toRef(v: Record<string, unknown>, addedAt: unknown): SourceRef {
   expectShape(
-    (v.kind === "gdrive" || v.kind === "upload") &&
+    (v.kind === "gdrive" ||
+      v.kind === "upload" ||
+      v.kind === "confluence" ||
+      v.kind === "jira_epic" ||
+      v.kind === "linear_project" ||
+      v.kind === "box" ||
+      v.kind === "dropbox" ||
+      v.kind === "notion" ||
+      v.kind === "drawio") &&
       isString(v.id) &&
       v.id !== "" &&
       isString(v.name) &&
@@ -78,7 +86,18 @@ function toRef(v: Record<string, unknown>, addedAt: unknown): SourceRef {
 }
 
 /** A source of a kind this client does not know (a newer API) is skipped by the status instead of rejecting it. */
-export const isUnknownKind = (v: unknown): boolean => isRecord(v) && isString(v.kind) && v.kind !== "gdrive" && v.kind !== "upload";
+export const isUnknownKind = (v: unknown): boolean =>
+  isRecord(v) &&
+  isString(v.kind) &&
+  v.kind !== "gdrive" &&
+  v.kind !== "upload" &&
+  v.kind !== "confluence" &&
+  v.kind !== "jira_epic" &&
+  v.kind !== "linear_project" &&
+  v.kind !== "box" &&
+  v.kind !== "dropbox" &&
+  v.kind !== "notion" &&
+  v.kind !== "drawio";
 
 /** `SourceSummaryOut` -> `Source`. A failure reason outside the Drive set reads as `unknown_error`. */
 export function toSource(v: unknown): Source {
@@ -115,6 +134,7 @@ export function toSource(v: unknown): Source {
     counts,
     failure,
     github: null,
+    link: v.link,
   };
 }
 

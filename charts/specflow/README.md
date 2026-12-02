@@ -1,13 +1,14 @@
 # Specflow Helm chart
 
 This chart deploys exactly one Specflow component. Install the same chart as
-five independent Helm releases to run the complete application:
+six independent Helm releases to run the complete application:
 
 | Release | `component` | Public Service |
 | --- | --- | --- |
 | `specflow-api` | `api` | Optional, port 8000 |
 | `specflow-frontend` | `frontend` | Optional, port 3000 |
 | `specflow-mcp` | `mcp` | Optional, port 8002 |
+| `specflow-site` | `site` | Optional, port 8080 (the public landing page, no Secret) |
 | `specflow-worker-agent` | `worker-agent` | No |
 | `specflow-worker-parse` | `worker-parse` | No |
 
@@ -214,11 +215,15 @@ Common optional pass-through settings are grouped below. They are ordinary
   `ATLASSIAN_API_TOKEN` (one account), or `ATLASSIAN_OAUTH_CLIENT_ID`,
   `ATLASSIAN_OAUTH_CLIENT_SECRET`, `ATLASSIAN_TOKEN_KEY` and `PUBLIC_URL`
   (per-user OAuth, which wins when the client ID is set).
+- Notion integration (the API only): `NOTION_OAUTH_CLIENT_ID`, `NOTION_OAUTH_CLIENT_SECRET`,
+  `NOTION_TOKEN_KEY` and `PUBLIC_URL`; `NOTION_REQUESTS_PER_MINUTE` is optional.
 - GitHub integration (the API and the agents worker): `GITHUB_APP_CLIENT_ID`,
   `GITHUB_APP_CLIENT_SECRET`, `GITHUB_APP_SLUG`, `GITHUB_TOKEN_KEY` and `PUBLIC_URL`.
   The worker-agent example also sets `TMPDIR=/var/tmp/specflow` on a 4Gi disk
   `emptyDir` (`clones`): a clone check needs room for one repository (1 GiB cap)
   and its `tar.gz` at once, and `/tmp` stays a small volume.
+- Linear integration (the API only, optional): `LINEAR_OAUTH_CLIENT_ID`, `LINEAR_OAUTH_CLIENT_SECRET`,
+  `LINEAR_TOKEN_KEY`, `PUBLIC_URL` and, for gap answers, `LINEAR_WEBHOOK_SECRET`.
 - Graph store: `GRAPH_STORE`, `GRAPH_STORE_NAME`, `GRAPH_STORE_ADMIN_URI`,
   `GRAPH_STORE_POOL_SIZE`.
 - Authentication: `AUTH_JWKS_URL`, `AUTH_API_AUDIENCE`,
@@ -410,7 +415,7 @@ From this chart directory:
 jq empty values.schema.json
 helm lint --strict .
 
-for component in api frontend mcp worker-agent worker-parse; do
+for component in api frontend mcp site worker-agent worker-parse; do
   helm template "specflow-${component}" . \
     --namespace specflow \
     --values "examples/components/${component}.yaml" >/dev/null

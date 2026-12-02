@@ -14,7 +14,13 @@ card shows it (``api.gap.cards.gap_detail``).
 
 ``answer_gap`` writes only what the person sent from the dialog that the client showed on the MCP server's request,
 never the agent's text (decision D6): the answer is recorded as the token's user with ``via`` ``elicitation``, with the
-web card's checks and apply (``api.gap.answering``), and audited as ``api.agent.written``.
+service's checks (``api.gap.answering``), then applied at once with every other staged answer of the project (one
+update build, ``api.gap.replies.apply_staged``, as a Slack or Jira reply does), and audited as ``api.agent.written``.
+An apply that fails leaves the answer recorded and staged: it goes with the next answer that is applied.
+
+``start_gap_run`` (``POST /agent/gap-run``) queues a ``full`` gap run on the latest finished build, or joins the one
+queued or running (``GapRunner.start_full``): ``no_graph_build`` without a finished build, ``gap_unavailable`` while
+gap runs are not configured or the runner is closing.
 """
 
 from __future__ import annotations
@@ -36,15 +42,23 @@ from agent_contracts import (
     GapItem,
     GapList,
     GapRowList,
+    GapRunStarted,
     ListGapsQuery,
 )
 from api.agent_reads import agent_reads
 from api.agent_views import holders_of
+from api.contained import Contained
 from api.deps import AgentProjectDep, AgentUserDep, RuntimeDep
 from api.errors import ApiError, invalid_arguments, invalid_cursor
 from api.gap.answering import answer_invalid, gap_not_found, gap_stale, gap_wrong_state, record_answer
 from api.gap.cards import detail_user_ids, gap_card, gap_detail, gap_row
+from api.gap.replies import apply_staged
+from api.gap.runner import RunnerClosedError
+from api.gap.state import GapRunnerReads
+from api.plan.state import NoGraphBuildError
 from api.routers.agent import AgentRoute, cursor_within_limit
+from api.routers.gaps import gap_unavailable
+from api.routers.plan import no_graph_build
 from api.runtime import Runtime
 from api.write_support import plan_read, written
 from db import members
@@ -57,7 +71,9 @@ from graph.gap import (
     StaleGapError,
 )
 from graph.gap.assignment import NO_ASSIGNEE
+from logger.logger import WARNING, get_logger, log_event
 
+logger = get_logger("api.routers.agent_gaps")
 router = APIRouter(prefix="/agent", tags=["agent"], route_class=AgentRoute)
 
 CURSOR: Final = "cursor"
@@ -270,13 +286,62 @@ async def answer_gap(
         except AnswerInvalidError as error:
             raise answer_invalid(error) from None
         ids["clr_id"] = result.clr_id
+        applied = False if result.immediate else await _apply(runner, graph_id, user.id)
         recorded = GapAnswerRecord(
             gap_id=result.gap_id,
             clr_id=result.clr_id,
             placement=result.placement,
             apply_at=result.apply_at,
             immediate=result.immediate,
+            applied=applied,
         )
         return recorded, False
 
     return await written("gap-answer", graph_id, user, ids, record)
+
+
+async def _apply(runner: GapRunnerReads, graph_id: str, user_id: uuid.UUID) -> bool:
+    """Apply the staged answers after a recorded one; never raises: the answer is recorded either way, and a failed
+    apply is logged (class name only) and leaves it staged."""
+
+    applied = False
+    with Contained() as step:
+        applied = await apply_staged(runner, graph_id, user_id)
+    if step.error is not None:
+        log_event(
+            logger,
+            WARNING,
+            "api.agent.gap_apply_failed",
+            project_id=graph_id,
+            error_type=type(step.error).__name__,
+        )
+    return applied
+
+
+@router.post("/gap-run", response_model=GapRunStarted)
+async def start_gap_run(project: AgentProjectDep, runtime: RuntimeDep, user: AgentUserDep) -> GapRunStarted:
+    """Queue a full gap run on the latest finished build; a full run already queued or running is joined."""
+
+    graph_id = str(project.id)
+    runner = runtime.gaps
+
+    async def start() -> tuple[GapRunStarted, bool]:
+        if runner is None:
+            raise gap_unavailable()
+        try:
+            state = await runner.start_full(graph_id)
+        except NoGraphBuildError:
+            raise no_graph_build() from None
+        except RunnerClosedError:
+            raise gap_unavailable() from None
+        started = GapRunStarted(
+            project_id=graph_id,
+            status=state.status,
+            run_id=state.run_id,
+            mode=state.mode,
+            build_id=state.build_id,
+            queued=state.queued,
+        )
+        return started, False
+
+    return await written("gap-run", graph_id, user, {}, start)

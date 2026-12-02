@@ -6,7 +6,7 @@ import type { Unsubscribe } from "./common";
 /** What a pasted link can point to (parsed into ids on the server, never fetched). */
 export type LinkKind = "github" | "gdrive";
 /** Every kind of source: a link kind, or a Local files batch (DATA-SRC-0003). */
-export type SourceKind = LinkKind | "upload";
+export type SourceKind = LinkKind | "upload" | "confluence" | "jira_epic" | "linear_project" | "box" | "dropbox" | "notion" | "drawio";
 /** A pasted link to a source. */
 export interface SourceLink {
   kind: LinkKind;
@@ -46,8 +46,26 @@ export interface DriveCategoryCount {
   processingClass: ProcessingClass;
   count: number;
 }
+/** One file a Drive import would take: `path` is the folders from the shared root (root left out) to its parent, joined with "/"; "" for a file in the root. */
+export interface DriveFile {
+  id: string;
+  name: string;
+  path: string;
+  category: DriveCategory;
+}
 export type DriveTestResult =
-  | { ok: true; folderId: string; folderName: string; folderCount: number; fileCount: number; categories: DriveCategoryCount[] }
+  | {
+      ok: true;
+      folderId: string;
+      folderName: string;
+      folderCount: number;
+      fileCount: number;
+      categories: DriveCategoryCount[];
+      /** The files of the folder, ordered by path then name; at most the import cap. */
+      files: DriveFile[];
+      /** The folder has more files than the list holds: only the first ones are listed and imported. */
+      filesCapped: boolean;
+    }
   | { ok: false; reason: DriveReason };
 export type DriveSaveResult = { ok: true; connection: Connection } | { ok: false; reason: DriveReason };
 /** Import progress of one source or of the project (INT-GDUI-0004). Finished = processed, stored, skipped or error. */
@@ -197,6 +215,8 @@ export interface Source extends SourceRef {
   /** Why the source failed as a whole (DATA-SRC-0001 table 2); null = it did not. */
   failure: DriveReason | null;
   github: GithubDetail | null;
+  /** The address the source was added from, as the API keeps it (Box: the canonical folder or file link); null when it has none. */
+  link: string | null;
 }
 export interface SourceFile {
   id: string;
@@ -233,6 +253,108 @@ export interface UploadReport {
   tooLarge?: TooLargeFile[]; // the refused files among `notAdded` that are over their cap; absent when none
 }
 
+/** What a Confluence link import needs: the link as pasted and whether the pages and Jira issues it links to are read too (one hop). */
+export interface ConfluenceInput {
+  link: string;
+  follow: boolean;
+}
+/** What the check of a Confluence link found, nothing stored: a page (with its descendants) or a space; `pages` an import would take (at most
+ * the cap), `capped` = there are more; `linkedIssues` the Jira issues the first page links to (only with follow). */
+export interface ConfluenceCheck {
+  kind: "page" | "space";
+  title: string;
+  pages: number;
+  capped: boolean;
+  linkedIssues: number;
+}
+
+/** One importable file of a checked Box link: `id` is the Box file id (digits; what `exclude` carries), `path` the folder inside the source ("" in the root). */
+export interface BoxCheckFile {
+  id: string;
+  name: string;
+  path: string;
+  category: "pdf" | "word" | "powerpoint" | "excel" | "html" | "markdown" | "csv" | "text" | "note";
+}
+
+/** What the check of a Box link found, nothing stored (docs/box/source.md): a folder (its whole tree) or one file. `files` are the importable files an
+ * import would take (at most 1000), `filesCapped` = there are more than listed, `skipped` the items of other types (declared, never downloaded), `folders`
+ * walked, `bytes` the listed size of the importable files, `capped` = a cap stopped the walk. */
+export interface BoxCheck {
+  kind: "folder" | "file";
+  name: string;
+  files: BoxCheckFile[];
+  filesCapped: boolean;
+  skipped: number;
+  folders: number;
+  bytes: number;
+  capped: boolean;
+}
+
+/** One importable file of a checked Dropbox link, as a Box one (`BoxCheckFile`): `id` is Dropbox's `id:...` (what `exclude` carries), and a Paper doc is
+ * `paper` where Box has its notes. */
+export type DropboxCheckFile = Omit<BoxCheckFile, "category"> & { category: Exclude<BoxCheckFile["category"], "note"> | "paper" };
+
+/** What the check of a Dropbox link found, nothing stored (docs/dropbox/source.md), in the shape of a Box check (`BoxCheck`); `capped` also covers the
+ * size cap of the listing. */
+export type DropboxCheck = Omit<BoxCheck, "files"> & { files: DropboxCheckFile[] };
+
+/** What the check of a Jira epic found, nothing stored: its key and summary and the issues under it that the bound member can see (an import
+ * takes at most `EPIC_ISSUE_CAP`). */
+export interface JiraEpicCheck {
+  key: string;
+  summary: string;
+  issues: number;
+  /** The issues an import would take, in key order (at most `EPIC_ISSUE_CAP`); each can be left out. */
+  children: JiraEpicChild[];
+  /** There are more issues under the epic than the cap: only the first `EPIC_ISSUE_CAP` are listed and imported. */
+  capped: boolean;
+}
+export interface JiraEpicChild {
+  key: string;
+  summary: string;
+  type: string;
+  /** The name of its Jira status ("In Progress"); free text, not a closed set. */
+  statusName: string;
+}
+/** The most issues one epic import reads (the backend's `MAX_EPIC_ISSUES`). */
+export const EPIC_ISSUE_CAP = 200;
+
+/** What a Notion link would import (docs/notion/source.md): a page with its sub-pages or a database with its rows; `capped` when there are more than the cap. */
+export interface NotionCheck {
+  kind: "page" | "database";
+  title: string;
+  pages: number;
+  capped: boolean;
+}
+
+/** A page or database the member the project's Notion is connected by shared with Graphico; `link` is what the check, the add and the plan
+ * destination take, `parentTitle` the title of its parent page when that page is shared too. */
+export interface NotionSharedItem {
+  kind: "page" | "database";
+  title: string;
+  link: string;
+  parentTitle: string | null;
+}
+
+/** What the Notion pickers offer, sorted by title; `capped` when there is more than the list holds. */
+export interface NotionShared {
+  items: NotionSharedItem[];
+  capped: boolean;
+}
+
+/** What the check of a diagrams.net link found, nothing stored: the diagram's name and one entry per page with the shapes and arrows an import
+ * would take; `capped` = a cap dropped pages or cells. */
+export interface DrawioCheck {
+  name: string;
+  pages: DrawioPage[];
+  capped: boolean;
+}
+export interface DrawioPage {
+  name: string;
+  shapes: number;
+  arrows: number;
+}
+
 /** Collect side (D1, D6, D7): sources, sync, access, uploads and removal. The status read carries the counts per source; `files` the
  * file list of one source (sources-ux). */
 export interface SourcesPort {
@@ -248,14 +370,53 @@ export interface SourcesPort {
   syncNow(projectId: string, connectionId: string): Promise<void>;
   /** Phase 1: a simulated token check; the token is never stored. */
   addToken(projectId: string, connectionId: string, token: string): Promise<void>;
-  /** One Local files batch: start, add the files one by one, end (INT-SRC-0004). The build button processes them (D7). */
-  upload(projectId: string, files: File[]): Promise<UploadReport>;
+  /** One Local files batch: start, add the files one by one, end (INT-SRC-0004). The build button processes them (D7). `name` is the batch's
+   * own name (the server trims it; blank or absent keeps "Local files"). */
+  upload(projectId: string, files: File[], name?: string): Promise<UploadReport>;
+  /** Renames an upload batch (any member). Rejects `validation` for a bad name, `not_found` (apiCode `source_not_found`) for a source that is gone and
+   * `conflict` (apiCode `source_not_renamable`) for a source that is not an upload. */
+  rename(projectId: string, sourceId: string, name: string): Promise<Source>;
   /** The Drive account email to share folders with (FR-GDUI-0002). A failure is a reason, not an exception. */
   driveIdentity(): Promise<DriveIdentity>;
   /** Lists the folder, creates nothing (FR-GDUI-0009). Transport failures reject; the modal shows them as `unknown_error`. */
   testDrive(projectId: string, link: string): Promise<DriveTestResult>;
-  /** Adds the folder as a source and starts its import (FR-GDUI-0017). The UI owns the 60 s and 30 s cutoffs. */
-  saveDrive(projectId: string, link: string): Promise<DriveSaveResult>;
+  /** Adds the folder as a source and starts its import (FR-GDUI-0017). `exclude` are the ids of the files not to import. The UI owns the 60 s and 30 s cutoffs. */
+  saveDrive(projectId: string, link: string, exclude?: readonly string[]): Promise<DriveSaveResult>;
+  /** Reads a Confluence page or space link of the project's Atlassian site and counts what an import would take; stores nothing. A refusal rejects
+   * a `DataError` whose `detail.apiCode` is the closed code (`confluence_not_found`, `atlassian_not_connected`, ...). */
+  checkConfluence(projectId: string, input: ConfluenceInput): Promise<ConfluenceCheck>;
+  /** Adds the link as a source (one per link, D5) and starts its import, once (D7); the card is in the next status. Rejects like the check. */
+  addConfluence(projectId: string, input: ConfluenceInput): Promise<void>;
+  /** Reads a Box folder, file or shared link as the member the project's Box is connected by and counts what an import would take; stores nothing. A
+   * refusal rejects a `DataError` whose `detail.apiCode` is the closed code (`box_link_invalid`, `box_no_access`, `box_not_connected`, ...). */
+  checkBox(projectId: string, link: string): Promise<BoxCheck>;
+  /** Adds the link as a source (one per link, D5) and starts its import, once (D7); `exclude` are the Box file ids of the listed files the member unchecked
+   * (at most 1000). The card is in the next status. Rejects like the check. */
+  addBox(projectId: string, link: string, exclude?: readonly string[]): Promise<void>;
+  /** Reads a Dropbox folder, file or shared link as the member the project's Dropbox is connected by, lists the importable files and counts the rest; stores
+   * nothing. A refusal rejects a `DataError` whose `detail.apiCode` is the closed code (`dropbox_link_invalid`, `dropbox_no_access`, `dropbox_not_connected`, ...). */
+  checkDropbox(projectId: string, link: string): Promise<DropboxCheck>;
+  /** Adds the link as a source (one per link, D5) and starts its import, once (D7); `exclude` are the `id:...` of the listed files the member unchecked
+   * (at most 1000). The card is in the next status. Rejects like the check. */
+  addDropbox(projectId: string, link: string, exclude?: readonly string[]): Promise<void>;
+  /** Reads a Jira epic (a key such as `ABC-12`, or its link) of the project's Atlassian site and counts its issues; stores nothing. Rejects like the Confluence check. */
+  checkJiraEpic(projectId: string, keyOrLink: string): Promise<JiraEpicCheck>;
+  /** Adds the epic as a source (one per epic, D5) and starts its import, once (D7). `exclude` are the keys of the children not to import (the epic
+   * itself is always imported); a key that is not a child rejects `validation`. */
+  addJiraEpic(projectId: string, keyOrLink: string, exclude?: readonly string[]): Promise<void>;
+  /** Reads a Notion page or database link as the member the project's Notion is connected by and counts what an import would take; stores nothing. A refusal
+   * rejects a `DataError` whose `detail.apiCode` is the closed code (`notion_link_invalid`, `notion_not_shared`, `notion_not_connected`, ...). */
+  checkNotion(projectId: string, link: string): Promise<NotionCheck>;
+  /** The pages and databases the member the project's Notion is connected by shared with Graphico, for the pickers. Rejects like the check. */
+  listNotion(projectId: string): Promise<NotionShared>;
+  /** Adds the picked pages and databases (their links, 1 to 100) as one source and starts its import, once (D7); the card is in the next status.
+   * Rejects like the check: `notion_not_shared` when one of them is no longer shared, and then nothing is added. */
+  addNotion(projectId: string, links: readonly string[]): Promise<void>;
+  /** Reads a diagrams.net link (`#R` diagram in the link, `#U` public HTTPS file) and counts what an import would take; stores nothing. A refusal rejects
+   * a `DataError` whose `detail.apiCode` is the closed code (`drawio_link_invalid`, `drawio_link_unsupported`, `drawio_fetch_failed`, `drawio_not_a_diagram`, `drawio_too_large`). */
+  checkDrawio(projectId: string, link: string): Promise<DrawioCheck>;
+  /** Adds the link as a source and starts its import, once (D7): one document per page. Rejects like the check. */
+  addDrawio(projectId: string, link: string): Promise<void>;
 }
 
 /** The source-aware Mission Control port (D9, D11): project status and knowledge builds. */
