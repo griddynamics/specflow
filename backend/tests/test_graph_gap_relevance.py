@@ -39,7 +39,7 @@ from graph.gap.steps.snapshot import GraphSnapshot
 from graph_support import ScriptedRequest
 
 PROJECT = "shop"
-TOKEN_LINE = "ACC-021 The access token has exp = iat + 300 seconds."  # noqa: S105 - a spec line, not a secret
+LIFETIME_LINE = "ACC-021 The access token has exp = iat + 300 seconds."
 
 
 def rules(**relevance: Any) -> Any:
@@ -103,8 +103,8 @@ async def test_rules_decide_spec_and_tracking_and_the_model_settles_uncertain_se
 
 async def test_rule_ids_alone_do_not_decide_tracking_and_the_model_settles_the_section() -> None:
     graph = MiniGraph()
-    graph.section("Authentication", TOKEN_LINE)
-    graph.node("REQ::FR::ACC_021", "FunctionalRequirement", "ACC-021: Access token lifetime", quote=TOKEN_LINE)
+    graph.section("Authentication", LIFETIME_LINE)
+    graph.node("REQ::FR::ACC_021", "FunctionalRequirement", "ACC-021: Access token lifetime", quote=LIFETIME_LINE)
     graph.node("MOD::AUTH", "Module", "Auth")
     graph.edge("REQ::FR::ACC_021", "PART_OF", "MOD::AUTH")
     scripted = gateway("spec")

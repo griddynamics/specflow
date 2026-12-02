@@ -392,7 +392,7 @@ class Overlapping(CountingInvestigator):
     async def investigate(self, pack: SitePack, reads: SiteReads, budget: SiteBudget) -> InvestigationResult:
         self.running += 1
         self.most = max(self.most, self.running)
-        await asyncio.sleep(0.01)
+        await asyncio.sleep(0)
         try:
             return await super().investigate(pack, reads, budget)
         finally:

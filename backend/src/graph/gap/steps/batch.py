@@ -26,7 +26,7 @@ import asyncio
 import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Final
+from typing import Any, Final, override
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
@@ -197,6 +197,7 @@ class _KeyedBlocks(Blocks):
 
     key: str = ""
 
+    @override
     def add(self, label: str, text: str) -> str:
         return super().add(f"{self.key} {label}", text)
 

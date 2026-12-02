@@ -31,12 +31,12 @@ from gap_investigation_support import (
     site_about,
 )
 from gap_port_fakes import MemoryPlanView
-from gap_run_support import corpus_world
+from gap_run_support import GapWorld, corpus_world
 from graph.core import load_ontology
 from graph.core.errors import LLMError
 from graph.core.llm.gateway import UNTRUSTED_CLOSE, UNTRUSTED_OPEN, estimate_tokens, strict_json_schema
 from graph.gap import run_gap
-from graph.gap.models import Edit, EditTarget, GapReport, Quote, ReportOption, TaskRef, WitnessRef
+from graph.gap.models import Edit, EditTarget, GapReport, GapRunResult, Quote, ReportOption, TaskRef, WitnessRef
 from graph.gap.ports import SiteReads
 from graph.gap.prompts import INVESTIGATE_PROMPT, JUDGE_PROMPT, REPAIR_PROMPT
 from graph.gap.rules import load_gap_rules
@@ -249,6 +249,20 @@ DEFECTS: dict[str, tuple[dict[str, Any], set[str]]] = {
 OPTION_DEFECTS: Final = frozenset({"one option", "five options", "two recommended", "anchor not found"})
 
 
+async def _run_defective(site_id: str, defective: GapReport) -> tuple[GapWorld, GapRunResult, dict[str, Any]]:
+    """Run the site with ``defective`` as its report, whose repair returns it unchanged; return the check record."""
+
+    world = await corpus_world()
+    world.investigator = ReportsBySite({site_id: defective})
+    world.gateway.handle(
+        REPAIR_PROMPT,
+        lambda _request: {"action": "report", "report": defective.model_dump(mode="json")},
+    )
+    result = await run_gap(world.context(), mode="site", site_ids=[site_id])
+    checked = (await world.store.get_artifact(PROJECT, result.run_id, "investigate"))["sites"][site_id]["checked"]
+    return world, result, checked
+
+
 async def test_fr_ginv_05_check_step_reject_report_whose_quote_found() -> None:
     """Given one fake report per defect, then a quote or id defect is rejected with its reason and no gap is written,
     and an option defect gives a gap without proposed answers and a warning."""
@@ -257,17 +271,7 @@ async def test_fr_ginv_05_check_step_reject_report_whose_quote_found() -> None:
     for name, (changes, reasons) in DEFECTS.items():
         if name in OPTION_DEFECTS:
             continue
-        defective = cancel_report(**changes)
-        world = await corpus_world()
-        world.investigator = ReportsBySite({site_id: defective})
-        world.gateway.handle(
-            REPAIR_PROMPT,
-            lambda _request, report=defective: {"action": "report", "report": report.model_dump(mode="json")},
-        )
-
-        result = await run_gap(world.context(), mode="site", site_ids=[site_id])
-
-        checked = (await world.store.get_artifact(PROJECT, result.run_id, "investigate"))["sites"][site_id]["checked"]
+        world, result, checked = await _run_defective(site_id, cancel_report(**changes))
         assert checked["outcome"] == "not_a_gap" and checked["rejected"], name
         assert reasons <= {*checked["rejected"], *checked["warnings"]}, (name, checked)
         assert world.gap_nodes() == {} and world.records.option_rows.get(PROJECT, {}) == {}, name
@@ -282,17 +286,7 @@ async def _option_defects_keep_the_gap(site_id: str) -> None:
 
     for name in sorted(OPTION_DEFECTS):
         changes, _ = DEFECTS[name]
-        defective = cancel_report(**changes)
-        world = await corpus_world()
-        world.investigator = ReportsBySite({site_id: defective})
-        world.gateway.handle(
-            REPAIR_PROMPT,
-            lambda _request, report=defective: {"action": "report", "report": report.model_dump(mode="json")},
-        )
-
-        result = await run_gap(world.context(), mode="site", site_ids=[site_id])
-
-        checked = (await world.store.get_artifact(PROJECT, result.run_id, "investigate"))["sites"][site_id]["checked"]
+        world, result, checked = await _run_defective(site_id, cancel_report(**changes))
         assert checked["outcome"] == "gap" and checked["rejected"] == [], name
         assert "options_kept_without_failing" in checked["warnings"], name
         assert len(world.gap_nodes()) == 1 and result.counts["rejected"] == 0, name

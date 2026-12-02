@@ -140,7 +140,8 @@ def declared_ids(text: str) -> list[str]:
     found_ids: list[str] = []
     for found in LOCAL_ID.finditer(lead):
         # A numbered sub-rule (``FR-1.4``) declares its rule id like the rule itself.
-        end = found.end() + len(_SUB_NUMBER.match(lead, found.end())[0])
+        sub_rule = _SUB_NUMBER.match(lead, found.end())
+        end = sub_rule.end() if sub_rule else found.end()
         if declares(lead, found.start(), end):
             found_ids.append(found[0])
     return found_ids

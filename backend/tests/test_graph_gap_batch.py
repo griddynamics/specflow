@@ -13,6 +13,7 @@ from graph.gap.models import SitePack
 from graph.gap.prompts import BATCH_PROMPT, VERIFY_PROMPT
 from graph.gap.settings import GapSettings
 from graph.gap.steps.batch import Partition, Prepared, partitions, prefix_messages
+from graph.gap.steps.reads import GraphSiteReads
 from graph.gap.steps.sites import Site
 from graph_support import ScriptedRequest
 from test_graph_gap_run import mini_world
@@ -27,7 +28,7 @@ def prepared(name: str, sections: dict[str, int], order: int) -> Prepared:
     ]
     site = Site(site_id=name, seeds=(), about=(), context=(), input_hash=name, rank_score=0.0, reach=0)
     pack = SitePack(project_id="p", site_id=name, input_hash=name, mode="full", seeds=(), context={"sections": parts})
-    return Prepared(site=site, pack=pack, reads=None, order=order)  # type: ignore[arg-type]
+    return Prepared(site=site, pack=pack, reads=GraphSiteReads(None, "p"), order=order)
 
 
 def names(found: list[Partition]) -> list[list[str]]:
