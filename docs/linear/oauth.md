@@ -28,7 +28,7 @@ No worker role gets `LINEAR_*` (plan export, gap channel, importer and webhook a
 | `LINEAR_WEBHOOK_SECRET` | optional; the signing secret of the app's webhook; unset: the webhook route answers 503 `linear_webhook_unavailable` |
 | `PUBLIC_URL` | required when on; the callback is `{PUBLIC_URL}/api/integrations/linear/callback` |
 
-A partial set, or a key that is not a Fernet key, stops the api at start and names the variable
+A partial set, or a key that is not a Fernet key, leaves Linear off (Inactive); the api still starts and logs the warning `config.integration.inactive` with the names of the refused variables (never their values)
 (`LinearSettings` in `backend/src/settings.py`). The api logs `api.linear.mode` (`mode` `on`) at start when the
 integration is on. With the integration off every Linear route answers 503 `linear_unavailable`, except
 `GET /integrations/linear` (`available` false) and the `GET` of the role targets (`available` false).

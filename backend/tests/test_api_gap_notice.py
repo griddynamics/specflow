@@ -4,6 +4,7 @@ approved"): its payload, its POST on a mock transport, the runner's call after a
 from __future__ import annotations
 
 import json
+import logging
 from typing import Any
 
 import httpx
@@ -13,7 +14,7 @@ from api.gap.notice import GapNotice, notice_payload, notice_text
 from gap_host_support import PROJECT, StubGapRun, drained, make_gap_runner, store_build
 from graph.gap import GapRunResult
 from logger_harness import events, fields
-from settings import ConfigurationError, SlackNoticeSettings, load_settings
+from settings import SlackNoticeSettings, load_settings
 
 HOOK = "https://hooks.slack.com/triggers/T000/111/secret-part"
 OTHER_PROJECT = "00000000-0000-4000-8000-00000000beef"
@@ -237,11 +238,14 @@ def test_the_api_reads_the_hook_the_projects_and_the_public_url(valid_env):
     ],
     ids=["other-host", "plain-http", "no-project", "not-an-id"],
 )
-def test_a_hook_elsewhere_or_a_bad_project_list_is_refused(valid_env, variable, value):
+def test_a_hook_elsewhere_or_a_bad_project_list_leaves_the_notice_off(valid_env, variable, value, caplog):
     env = {**valid_env, **GRAPH_BUILD, "SLACK_WORKFLOW_WEBHOOK_URL": HOOK, "SLACK_WORKFLOW_PROJECTS": PROJECT}
     env[variable] = value
 
-    with pytest.raises(ConfigurationError) as refused:
-        load_settings("api", env)
+    with caplog.at_level(logging.WARNING):
+        settings = load_settings("api", env)
 
-    assert variable in str(refused.value)
+    assert settings.slack_notice is None
+    records = [r for r in caplog.records if getattr(r, "event", None) == "config.integration.inactive"]
+    assert [(r.integration, list(r.variables)) for r in records] == [("slack_notice", [variable])]
+    assert HOOK not in caplog.text

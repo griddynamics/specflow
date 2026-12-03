@@ -54,7 +54,7 @@ Read by the api only. The table: [../configuration.md](../configuration.md#box-i
 | `BOX_TOKEN_KEY` | required when on; a Fernet key; encrypts the refresh tokens and derives the `state` signing key |
 | `PUBLIC_URL` | required when on; the redirect URI is `{PUBLIC_URL}/api/integrations/box/callback` (`BOX_CALLBACK_PATH`) |
 
-A partial set or a key that is not a Fernet key stops the api at start and names the variable. The api logs `api.box.mode`
+A partial set or a key that is not a Fernet key leaves Box off (Inactive); the api still starts and logs the warning `config.integration.inactive` with the names of the refused variables (never their values). The api logs `api.box.mode`
 (`mode` `on`) at start when the integration is on. With the integration off the Box routes answer `503 box_unavailable`.
 The Box clients ignore the proxy variables and `.netrc`.
 

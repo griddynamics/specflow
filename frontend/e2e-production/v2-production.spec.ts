@@ -425,9 +425,10 @@ test.describe("Mission Control V2: header, Members, Integrations", { tag: "@prod
     const pid = await createProjectApi(page, unique("Unavailable"));
     await seedIntegrations({ pid, slackAvailable: false });
     await page.goto(INTEGRATIONS(pid));
-    await expect(card(page, "Slack")).toHaveAttribute(STATE, "unavailable");
-    await expect(card(page, "Slack").getByRole("button", { name: "Unavailable" })).toBeDisabled();
-    await expect(card(page, "Slack")).toContainText("Not on this server");
+    await expect(card(page, "Slack")).toHaveAttribute(STATE, "inactive");
+    await expect(card(page, "Slack").getByRole("button")).toHaveCount(0);
+    await expect(card(page, "Slack")).toContainText("Inactive");
+    await expect(card(page, "Slack")).toContainText("Not set up on this server");
   });
 
   test("/login shows one fixed message for a failed sign-in and never echoes the error parameter", async ({ page }) => {

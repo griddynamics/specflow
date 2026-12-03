@@ -17,6 +17,8 @@ export const CANVAS_COPY = {
   forStage: "For",
   available: "Available",
   setUpFirst: "Set up first",
+  inactive: "Inactive",
+  inactiveLine: "{app} is not set up on this server.",
   setUpLine: "Connect {app} in Integrations first.",
   alwaysOn: "Always on: MCP for coding agents. Apps are connected in",
   integrationsLink: "Integrations",

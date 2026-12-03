@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import base64
+import logging
 import re
 from pathlib import Path
 
@@ -379,6 +380,43 @@ JIRA_ENV = {
 }
 
 
+# Optional integrations: a partial or bad set never stops the api ------------------------------------------------------
+
+
+def _inactive(env, caplog, field: str, integration: str, canary: str | None = None) -> tuple[str, ...]:
+    """Load the api with ``env``: it starts, ``field`` is off, and one warning names the refused variables (never a
+    value). Answers those variables."""
+
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        settings = load_settings("api", env)
+    assert getattr(settings, field) is None
+    records = [r for r in caplog.records if getattr(r, "event", None) == "config.integration.inactive"]
+    assert len(records) == 1
+    assert records[0].integration == integration
+    if canary is not None:
+        rendered = "".join(f"{r.getMessage()} {r.__dict__}" for r in caplog.records)
+        assert canary not in rendered
+    return tuple(records[0].variables)
+
+
+def test_a_complete_integration_logs_no_inactive_warning(valid_env, caplog):
+    with caplog.at_level(logging.WARNING):
+        load_settings("api", {**valid_env, **JIRA_ENV})
+
+    assert "config.integration.inactive" not in caplog.text
+
+
+def test_a_core_setting_still_stops_the_api_while_a_partial_integration_is_only_off(valid_env, caplog):
+    env = {**valid_env, "NOTION_OAUTH_CLIENT_ID": "notion-client-1"}
+    del env["OIDC_ISSUER"]
+
+    with pytest.raises(ConfigurationError) as raised:
+        load_settings("api", env)
+
+    assert raised.value.variables == ("OIDC_ISSUER",)
+
+
 @pytest.mark.parametrize("blank", [False, True])
 def test_no_atlassian_variable_means_no_jira_settings(valid_env, blank):
     valid_env.update(dict.fromkeys(JIRA_VARIABLES, "  ") if blank else {})
@@ -395,36 +433,28 @@ def test_all_three_atlassian_variables_build_the_account(valid_env):
 
 
 @pytest.mark.parametrize("present", [{"ATLASSIAN_EMAIL"}, {"ATLASSIAN_SITE_URL", "ATLASSIAN_API_TOKEN"}])
-def test_a_partial_atlassian_set_names_the_missing_variables(valid_env, present):
+def test_a_partial_atlassian_set_leaves_jira_off_naming_the_missing_variables(valid_env, caplog, present):
     valid_env.update({name: JIRA_ENV[name] for name in present})
 
-    with pytest.raises(ConfigurationError) as raised:
-        load_settings("api", valid_env)
+    missing = _inactive(valid_env, caplog, "jira", "atlassian", "token-canary")
 
-    assert set(raised.value.variables) == set(JIRA_VARIABLES) - present
-    assert "token-canary" not in str(raised.value)
+    assert set(missing) == set(JIRA_VARIABLES) - present
 
 
 @pytest.mark.parametrize("name", ["ATLASSIAN_API_TOKEN", "ATLASSIAN_EMAIL", "ATLASSIAN_SITE_URL"])
-def test_a_blank_atlassian_value_is_refused_when_the_others_are_set(valid_env, name):
+def test_a_blank_atlassian_value_leaves_jira_off_when_the_others_are_set(valid_env, caplog, name):
     valid_env.update({**JIRA_ENV, name: "   "})
 
-    with pytest.raises(ConfigurationError) as raised:
-        load_settings("api", valid_env)
-
-    assert raised.value.variables == (name,)
+    assert _inactive(valid_env, caplog, "jira", "atlassian") == (name,)
 
 
 @pytest.mark.parametrize(
     "url", ["http://example.atlassian.net", "https://example.atlassian.net/wiki", "https://u:p@example.atlassian.net"]
 )
-def test_the_site_url_must_be_an_https_origin(valid_env, url):
+def test_the_site_url_must_be_an_https_origin(valid_env, caplog, url):
     valid_env.update({**JIRA_ENV, "ATLASSIAN_SITE_URL": url})
 
-    with pytest.raises(ConfigurationError) as raised:
-        load_settings("api", valid_env)
-
-    assert raised.value.variables == ("ATLASSIAN_SITE_URL",)
+    assert _inactive(valid_env, caplog, "jira", "atlassian") == ("ATLASSIAN_SITE_URL",)
 
 
 def test_only_the_api_role_reads_the_atlassian_account(valid_env):
@@ -477,22 +507,17 @@ def test_the_token_mode_is_unchanged_without_the_client_id(valid_env):
 @pytest.mark.parametrize(
     "missing", ["ATLASSIAN_OAUTH_CLIENT_SECRET", "ATLASSIAN_TOKEN_KEY", "PUBLIC_URL", "ATLASSIAN_SITE_URL"]
 )
-def test_a_partial_oauth_set_is_refused_at_startup_naming_the_missing_variable(valid_env, missing):
+def test_a_partial_oauth_set_leaves_jira_off_naming_the_missing_variable(valid_env, caplog, missing):
     env = {**valid_env, **{name: value for name, value in OAUTH_ENV.items() if name != missing}}
 
-    with pytest.raises(ConfigurationError) as raised:
-        load_settings("api", env)
-
-    assert raised.value.variables == (missing,)
-    assert "secret-canary" not in str(raised.value)
+    assert _inactive(env, caplog, "jira", "atlassian", "secret-canary") == (missing,)
 
 
 @pytest.mark.parametrize("key", ["not-a-key", base64.urlsafe_b64encode(bytes(16)).decode(), "   "])
-def test_the_token_key_must_be_a_fernet_key(valid_env, key):
-    with pytest.raises(ConfigurationError) as raised:
-        load_settings("api", {**valid_env, **OAUTH_ENV, "ATLASSIAN_TOKEN_KEY": key})
+def test_the_token_key_must_be_a_fernet_key(valid_env, caplog, key):
+    env = {**valid_env, **OAUTH_ENV, "ATLASSIAN_TOKEN_KEY": key}
 
-    assert raised.value.variables == ("ATLASSIAN_TOKEN_KEY",)
+    assert _inactive(env, caplog, "jira", "atlassian") == ("ATLASSIAN_TOKEN_KEY",)
 
 
 def test_the_oauth_secrets_are_not_in_the_repr_of_the_settings(valid_env):
@@ -532,14 +557,10 @@ def test_github_is_off_without_the_client_id_even_with_the_other_variables(valid
 
 
 @pytest.mark.parametrize("missing", ["GITHUB_APP_CLIENT_SECRET", "GITHUB_APP_SLUG", "GITHUB_TOKEN_KEY", "PUBLIC_URL"])
-def test_a_partial_github_set_is_refused_at_startup_naming_the_missing_variable(valid_env, missing):
+def test_a_partial_github_set_leaves_github_off_naming_the_missing_variable(valid_env, caplog, missing):
     env = {**valid_env, **{name: value for name, value in GITHUB_ENV.items() if name != missing}}
 
-    with pytest.raises(ConfigurationError) as raised:
-        load_settings("api", env)
-
-    assert raised.value.variables == (missing,)
-    assert "gh-secret-canary" not in str(raised.value)
+    assert _inactive(env, caplog, "github", "github", "gh-secret-canary") == (missing,)
 
 
 @pytest.mark.parametrize(
@@ -551,11 +572,8 @@ def test_a_partial_github_set_is_refused_at_startup_naming_the_missing_variable(
         ("GITHUB_APP_CLIENT_SECRET", "   "),
     ],
 )
-def test_a_bad_github_value_is_refused_naming_it(valid_env, name, value):
-    with pytest.raises(ConfigurationError) as raised:
-        load_settings("api", {**valid_env, **GITHUB_ENV, name: value})
-
-    assert raised.value.variables == (name,)
+def test_a_bad_github_value_leaves_github_off_naming_it(valid_env, caplog, name, value):
+    assert _inactive({**valid_env, **GITHUB_ENV, name: value}, caplog, "github", "github") == (name,)
 
 
 def test_the_github_secrets_are_not_in_the_repr_of_the_settings(valid_env):
@@ -611,22 +629,15 @@ def test_linear_is_off_without_the_client_id_and_in_the_other_roles(valid_env):
 
 
 @pytest.mark.parametrize("missing", ["LINEAR_OAUTH_CLIENT_SECRET", "LINEAR_TOKEN_KEY", "PUBLIC_URL"])
-def test_a_partial_linear_set_is_refused_at_startup_naming_the_missing_variable(valid_env, missing):
+def test_a_partial_linear_set_leaves_linear_off_naming_the_missing_variable(valid_env, caplog, missing):
     env = {**valid_env, **{name: value for name, value in LINEAR_ENV.items() if name != missing}}
 
-    with pytest.raises(ConfigurationError) as raised:
-        load_settings("api", env)
-
-    assert raised.value.variables == (missing,)
-    assert "lin-secret-canary" not in str(raised.value)
+    assert _inactive(env, caplog, "linear", "linear", "lin-secret-canary") == (missing,)
 
 
 @pytest.mark.parametrize(("name", "value"), [("LINEAR_TOKEN_KEY", "not-a-key"), ("LINEAR_OAUTH_CLIENT_SECRET", "  ")])
-def test_a_bad_linear_value_is_refused_naming_it(valid_env, name, value):
-    with pytest.raises(ConfigurationError) as raised:
-        load_settings("api", {**valid_env, **LINEAR_ENV, name: value})
-
-    assert raised.value.variables == (name,)
+def test_a_bad_linear_value_leaves_linear_off_naming_it(valid_env, caplog, name, value):
+    assert _inactive({**valid_env, **LINEAR_ENV, name: value}, caplog, "linear", "linear") == (name,)
 
 
 def test_the_linear_secrets_are_not_in_the_repr_of_the_settings(valid_env):
@@ -663,23 +674,18 @@ def test_box_is_off_without_the_client_id_even_with_the_other_variables(valid_en
 
 
 @pytest.mark.parametrize("missing", ["BOX_OAUTH_CLIENT_SECRET", "BOX_TOKEN_KEY", "PUBLIC_URL"])
-def test_a_partial_box_set_is_refused_at_startup_naming_the_missing_variable(valid_env, missing):
+def test_a_partial_box_set_leaves_box_off_naming_the_missing_variable(valid_env, caplog, missing):
     env = {**valid_env, **{name: value for name, value in BOX_ENV.items() if name != missing}}
 
-    with pytest.raises(ConfigurationError) as raised:
-        load_settings("api", env)
-
-    assert raised.value.variables == (missing,)
-    assert "box-secret-canary" not in str(raised.value)
+    assert _inactive(env, caplog, "box", "box", "box-secret-canary") == (missing,)
 
 
-def test_a_bad_box_key_is_refused_and_the_box_secrets_are_not_in_the_repr(valid_env):
-    with pytest.raises(ConfigurationError) as raised:
-        load_settings("api", {**valid_env, **BOX_ENV, "BOX_TOKEN_KEY": "not-a-key"})
+def test_a_bad_box_key_leaves_box_off_and_the_box_secrets_are_not_in_the_repr(valid_env, caplog):
+    missing = _inactive({**valid_env, **BOX_ENV, "BOX_TOKEN_KEY": "not-a-key"}, caplog, "box", "box")
     settings = load_settings("api", {**valid_env, **BOX_ENV})
 
     text = repr(settings) + repr(settings.box) + str(settings.box)
-    assert raised.value.variables == ("BOX_TOKEN_KEY",)
+    assert missing == ("BOX_TOKEN_KEY",)
     assert "box-secret-canary" not in text and BOX_ENV["BOX_TOKEN_KEY"] not in text
 
 
@@ -716,23 +722,18 @@ def test_dropbox_is_off_without_the_client_id_even_with_the_other_variables(vali
 
 
 @pytest.mark.parametrize("missing", ["DROPBOX_OAUTH_CLIENT_SECRET", "DROPBOX_TOKEN_KEY", "PUBLIC_URL"])
-def test_a_partial_dropbox_set_is_refused_at_startup_naming_the_missing_variable(valid_env, missing):
+def test_a_partial_dropbox_set_leaves_dropbox_off_naming_the_missing_variable(valid_env, caplog, missing):
     env = {**valid_env, **{name: value for name, value in DROPBOX_ENV.items() if name != missing}}
 
-    with pytest.raises(ConfigurationError) as raised:
-        load_settings("api", env)
-
-    assert raised.value.variables == (missing,)
-    assert "dropbox-secret-canary" not in str(raised.value)
+    assert _inactive(env, caplog, "dropbox", "dropbox", "dropbox-secret-canary") == (missing,)
 
 
-def test_a_bad_dropbox_key_is_refused_and_the_dropbox_secrets_are_not_in_the_repr(valid_env):
-    with pytest.raises(ConfigurationError) as raised:
-        load_settings("api", {**valid_env, **DROPBOX_ENV, "DROPBOX_TOKEN_KEY": "not-a-key"})
+def test_a_bad_dropbox_key_leaves_dropbox_off_and_the_dropbox_secrets_are_not_in_the_repr(valid_env, caplog):
+    missing = _inactive({**valid_env, **DROPBOX_ENV, "DROPBOX_TOKEN_KEY": "not-a-key"}, caplog, "dropbox", "dropbox")
     settings = load_settings("api", {**valid_env, **DROPBOX_ENV})
 
     text = repr(settings) + repr(settings.dropbox) + str(settings.dropbox)
-    assert raised.value.variables == ("DROPBOX_TOKEN_KEY",)
+    assert missing == ("DROPBOX_TOKEN_KEY",)
     assert "dropbox-secret-canary" not in text and DROPBOX_ENV["DROPBOX_TOKEN_KEY"] not in text
 
 
@@ -765,7 +766,7 @@ def test_the_notion_client_id_turns_the_integration_on_with_its_callback_and_the
     assert notion.callback_url == "http://localhost:3001/api/integrations/notion/callback"
 
 
-def test_notion_takes_its_own_request_rate_and_treats_a_blank_one_as_the_default(valid_env):
+def test_notion_takes_its_own_request_rate_and_treats_a_blank_one_as_the_default(valid_env, caplog):
     env = {**valid_env, **NOTION_ENV}
 
     assert load_settings("api", {**env, "NOTION_REQUESTS_PER_MINUTE": "90"}).notion.requests_per_minute == 90
@@ -773,9 +774,8 @@ def test_notion_takes_its_own_request_rate_and_treats_a_blank_one_as_the_default
         load_settings("api", {**env, "NOTION_REQUESTS_PER_MINUTE": " "}).notion.requests_per_minute
         == (RUNTIME_DEFAULTS["NOTION_REQUESTS_PER_MINUTE"])
     )
-    with pytest.raises(ConfigurationError) as raised:
-        load_settings("api", {**env, "NOTION_REQUESTS_PER_MINUTE": "0"})
-    assert raised.value.variables == ("NOTION_REQUESTS_PER_MINUTE",)
+    zero = {**env, "NOTION_REQUESTS_PER_MINUTE": "0"}
+    assert _inactive(zero, caplog, "notion", "notion") == ("NOTION_REQUESTS_PER_MINUTE",)
 
 
 def test_notion_is_off_without_the_client_id_even_with_the_other_variables(valid_env):
@@ -785,14 +785,10 @@ def test_notion_is_off_without_the_client_id_even_with_the_other_variables(valid
 
 
 @pytest.mark.parametrize("missing", ["NOTION_OAUTH_CLIENT_SECRET", "NOTION_TOKEN_KEY", "PUBLIC_URL"])
-def test_a_partial_notion_set_is_refused_at_startup_naming_the_missing_variable(valid_env, missing):
+def test_a_partial_notion_set_leaves_notion_off_naming_the_missing_variable(valid_env, caplog, missing):
     env = {**valid_env, **{name: value for name, value in NOTION_ENV.items() if name != missing}}
 
-    with pytest.raises(ConfigurationError) as raised:
-        load_settings("api", env)
-
-    assert raised.value.variables == (missing,)
-    assert "notion-secret-canary" not in str(raised.value)
+    assert _inactive(env, caplog, "notion", "notion", "notion-secret-canary") == (missing,)
 
 
 def test_the_notion_secrets_are_not_in_the_repr_and_only_the_api_role_reads_them(valid_env):

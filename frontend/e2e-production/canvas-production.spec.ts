@@ -106,7 +106,7 @@ test.describe("Mission Control V2: the canvas", { tag: "@production" }, () => {
       await d.getByText("Connections for the other stages").click();
       const boxes = await d
         .getByRole("button")
-        .filter({ hasText: /(Available|Set up first|For (Graph|Gap|Plan))$/ })
+        .filter({ hasText: /(Available|Set up first|Inactive|For (Graph|Gap|Plan))$/ })
         .evaluateAll((cards) =>
           cards.map((c) => {
             const [name, line] = [c.children[1], c.children[2]];

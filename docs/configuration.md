@@ -59,6 +59,13 @@ Services: **api** (HTTP API), **worker-parse** and **worker-agents** (Temporal w
 | `BOX_OAUTH_CLIENT_ID`, `BOX_OAUTH_CLIENT_SECRET`, `BOX_TOKEN_KEY` | api | The Box app of the [Box integration](#box-integration). The client ID turns it on and then needs the secret, a Fernet key and `PUBLIC_URL`. |
 | `DROPBOX_OAUTH_CLIENT_ID`, `DROPBOX_OAUTH_CLIENT_SECRET`, `DROPBOX_TOKEN_KEY` | api | The Dropbox app of the [Dropbox integration](#dropbox-integration). The app key turns it on and then needs the app secret, a Fernet key and `PUBLIC_URL`. |
 
+The integrations above (Atlassian, GitHub, Linear, Notion, Box, Dropbox) and the Slack settings are optional, and none
+of them stops a service at start. An integration with none of its variables is off. One that is set only in part, or
+with a value that is refused (a key that is not a Fernet key, a site that is not `https`), is off too: the service starts,
+logs one `config.integration.inactive` warning with the `integration` and the names of the refused `variables` (never a
+value), and the Integrations page shows its card dimmed as **Inactive**. The required settings above still stop the
+service at start.
+
 ## Settings with a default (D)
 
 | Name | Default | Read by | Meaning |
@@ -599,8 +606,8 @@ was made for: after a change of `ATLASSIAN_SITE_URL` every user must reconnect i
 
 A non-blank `ATLASSIAN_OAUTH_CLIENT_ID` selects `oauth`; the token variables are then not read. The api logs
 `api.jira.mode` with the mode at start. With neither set the api starts with the sync off: the Jira tab says so and the
-Jira routes answer 503 `jira_unavailable`. A partial set of the chosen mode stops the api at start and names the
-missing variables. Locally, put the values in `.env.local`; compose passes them to the api only.
+Jira routes answer 503 `jira_unavailable`. A partial set of the chosen mode leaves the sync off (the
+Integrations card shows it Inactive) and logs the warning `config.integration.inactive` with the names of the refused variables (never their values); the api still starts. Locally, put the values in `.env.local`; compose passes them to the api only.
 
 ### OAuth mode
 
@@ -609,7 +616,7 @@ missing variables. Locally, put the values in `.env.local`; compose passes them 
 - `ATLASSIAN_TOKEN_KEY`: a Fernet key that encrypts the users' refresh tokens in the database and signs the OAuth
   `state`: 32 random bytes in URL-safe base64. Generate one with
   `python3 -c "import base64, os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())"` and keep it in the
-  secret store. A value that is not a Fernet key stops the api at start. Rotating the key expires every connection:
+  secret store. A value that is not a Fernet key leaves the sync off, as a partial set does. Rotating the key expires every connection:
   each user reconnects in the Jira tab.
 - `PUBLIC_URL`: the web app's public address. The callback URL is
   `{PUBLIC_URL}/api/integrations/atlassian/callback`, for example
@@ -654,7 +661,8 @@ no installation token.
 
 The api and the `worker-agents` service read these names (the worker refreshes the token before a clone); compose
 passes them to both. With the client ID unset the integration is off: the GitHub tab says so and the GitHub routes
-answer 503 `github_unavailable`. A partial set stops the role at start and names the missing variables. The api logs
+answer 503 `github_unavailable`. A partial set leaves the integration off (Inactive) and the role
+logs the warning `config.integration.inactive` with the names of the refused variables (never their values). The api logs
 `api.github.mode` (`mode` `on`) at start. Make the key with
 `python3 -c "import base64, os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())"`.
 
@@ -709,7 +717,7 @@ open questions in Linear. It is off until `LINEAR_OAUTH_CLIENT_ID` is set. The a
 | `PUBLIC_URL` | The web app's public address. The callback URL is `{PUBLIC_URL}/api/integrations/linear/callback`. |
 
 With the client ID unset the integration is off: the Linear routes answer 503 `linear_unavailable` and the connect card says
-so. A partial set stops the api at start and names the missing variables. The api logs `api.linear.mode` (`mode` `on`)
+so. A partial set leaves the integration off (Inactive) and the api logs the warning `config.integration.inactive` with the names of the refused variables (never their values). The api logs `api.linear.mode` (`mode` `on`)
 at start. Make the key with
 `python3 -c "import base64, os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())"`. Only the api reads these
 names; compose passes them to it. Design: [Linear integration](linear/INDEX.md).
@@ -751,7 +759,7 @@ bytes, never Box tokens.
 | `PUBLIC_URL` | The web app's public address. The redirect URI is `{PUBLIC_URL}/api/integrations/box/callback`. |
 
 Only the api reads these names. With the client ID unset the integration is off: the Box card says so and the Box routes
-answer 503 `box_unavailable`. A partial set stops the role at start and names the missing variables. Make the key with
+answer 503 `box_unavailable`. A partial set leaves the integration off (Inactive) and the api logs the warning `config.integration.inactive` with the names of the refused variables (never their values). Make the key with
 `python3 -c "import base64, os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())"`. The api must reach
 `account.box.com`, `api.box.com` and `dl.boxcloud.com` directly: the Box clients ignore `HTTPS_PROXY` and the other
 proxy variables (and `.netrc`). How to register the app: [oauth.md](box/oauth.md#app-setup).
@@ -771,7 +779,7 @@ Dropbox token of a scoped app (Full Dropbox, four read scopes) and only reads. T
 | `PUBLIC_URL` | The web app's public address. The redirect URI is `{PUBLIC_URL}/api/integrations/dropbox/callback`. |
 
 Only the api reads these names. With the app key unset the integration is off: the Dropbox card says so and the Dropbox
-routes answer 503 `dropbox_unavailable`. A partial set stops the role at start and names the missing variables. Make the
+routes answer 503 `dropbox_unavailable`. A partial set leaves the integration off (Inactive) and the api logs the warning `config.integration.inactive` with the names of the refused variables (never their values). Make the
 key as for Box. The api must reach `api.dropboxapi.com` and `content.dropboxapi.com` directly (the browser alone opens
 `www.dropbox.com`): the Dropbox client ignores `HTTPS_PROXY` and the other proxy variables (and `.netrc`). How to
 register the app: [oauth.md](dropbox/oauth.md#app-setup).
@@ -791,7 +799,7 @@ of the deployment; only the api talks to Notion.
 | `PUBLIC_URL` | The web app's public address. The redirect URI is `{PUBLIC_URL}/api/integrations/notion/callback`. |
 
 With the client ID unset the integration is off: the Notion card says so and the Notion routes answer 503
-`notion_unavailable`. A partial set stops the role at start and names the missing variables. Make the key as for
+`notion_unavailable`. A partial set leaves the integration off (Inactive) and the api logs the warning `config.integration.inactive` with the names of the refused variables (never their values). Make the key as for
 `GITHUB_TOKEN_KEY`. Register the redirect URI and the capabilities in [oauth.md](notion/oauth.md#settings).
 
 `NOTION_API_TOKEN` is not a product setting. It is the token of an internal Notion connection that the live tests use
