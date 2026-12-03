@@ -64,8 +64,9 @@ never here (D10).
 **Nodes.** One node per object (D5) with the app's mark, a name, one line of meta and a state: `on` (ink), `busy` (spinner, moving wire),
 `wait` (grey, dashed wire), `stopped` (badge). A node stops only for what an API reports (D2). The wire between a node and its hub moves only
 while data moves. The background graph is decorative and grows with build progress (AC10). MCP joins by itself, marked "Automatic".
-Pressing a node opens its dialog: app, who set it up, state in a sentence, and for a source (upload, Drive folder, Confluence link, Jira epic) the
-files inside it (first page of 200, **Show more** for the next; name, kind, and a state with the V1 reason words only when the file is not done),
+Pressing a node opens its dialog: app, who set it up, state in a sentence, and for a source (upload, Drive folder, Confluence link, Jira epic,
+Notion pages) the files inside it (first page of 200, **Show more** for the next; name, kind, and a state with the V1 reason words only when the
+file is not done; a Notion item's kind is "Notion page"),
 for an upload batch **Rename** (a field with Save and Cancel; a refused name, a source that is not an upload or a source that is gone are said in
 words), **Remove** (sources and repositories only, owners, AC46) or
 **Reconnect** (a stopped node, to the Integrations page of that app).

@@ -22,13 +22,14 @@ const NAMES = {
   jira_epic: "NWO-12: Checkout redesign",
   box: "Project files",
   dropbox: "Project files",
+  notion: "QA Notion spec",
   drawio: "Release flow",
 } as const;
 
 /** One source of the sources API (`GET /sources?batches=1`): `kind` upload or gdrive, files by state. */
 export const wireSource = (
   id: string,
-  kind: "upload" | "gdrive" | "confluence" | "jira_epic" | "box" | "dropbox" | "drawio",
+  kind: "upload" | "gdrive" | "confluence" | "jira_epic" | "box" | "dropbox" | "notion" | "drawio",
   counts: Partial<typeof COUNTS>,
   over: Record<string, unknown> = {},
 ) => {

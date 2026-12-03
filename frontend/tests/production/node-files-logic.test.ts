@@ -38,6 +38,25 @@ test("a file that is not done shows its state and the V1 reason words", () => {
   assert.equal("note" in working, false, "a file still working has no reason");
 });
 
+test("a Notion source's items read as Notion pages with the shared states and reasons; other sources keep the file kind", () => {
+  const page = (over: Partial<SourceFile>) => file({ name: "QA Notion spec", category: "other_files", ...over });
+  assert.deepEqual(fileRowOf(page({}), "notion"), { key: "f1", name: "QA Notion spec", format: "Notion page" });
+  const holder = { id: "s1", kind: "notion", name: "QA Notion spec", nameSuffix: 1, addedAt: "2026-12-02T17:08:40Z" } as const;
+  assert.deepEqual(fileRowOf(page({ state: "already_in_project", reason: "already_in_project", holder }), "notion"), {
+    key: "f1",
+    name: "QA Notion spec",
+    format: "Notion page",
+    tag: "Already in project",
+    note: "The same file is already in QA Notion spec.",
+  });
+  const failed = fileRowOf(page({ state: "failed", reason: "read_failed" }), "notion");
+  assert.equal(failed.tag, "Failed");
+  assert.equal(failed.note, "Specflow could not read this file.");
+  assert.equal(fileRowOf(page({}), "gdrive").format, "Other files", "only a Notion source names its items pages");
+  assert.equal(fileRowOf(file({}), "dropbox").format, "PDF");
+  assert.equal(fileRowOf(file({ category: "markdown" }), "upload").format, "Markdown");
+});
+
 test("a refused rename says why in words: 422 the name, 409 not an upload, 404 gone, else try again", () => {
   assert.equal(renameProblem(new DataError("validation", false, { apiCode: "validation_failed" })), CANVAS_COPY.renameInvalid);
   assert.equal(renameProblem(new DataError("conflict", false, { apiCode: "source_not_renamable" })), CANVAS_COPY.renameNot);

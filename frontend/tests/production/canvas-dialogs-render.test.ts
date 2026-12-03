@@ -335,3 +335,13 @@ test("an upload's dialog: the files inside (loading first), Rename beside Remove
   assert.doesNotMatch(view.drive, />Rename</);
   assert.doesNotMatch(view.repository, /<b>Files<\/b>/, "a repository is not a source of the sources API");
 });
+
+test("a Notion source's dialog lists its pages like the other sources (loading first); no Rename", () => {
+  const input = BUILT({ status: statusOf([wireSource("n1", "notion", { already_in_project: 1 })], SUCCEEDED, 1) });
+  const view = html(createElement(NodeDialog, { node: nodeOf(input, "notion"), projectId: "p1", routes, onChanged: noop, onClose: noop }));
+  assert.match(view, /0 of 1 page processed/);
+  assert.match(view, /<b>Pages<\/b>/);
+  assert.match(view, />Loading</);
+  assert.match(view, />Remove<\/button>/);
+  assert.doesNotMatch(view, />Rename</);
+});
