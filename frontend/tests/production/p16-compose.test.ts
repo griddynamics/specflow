@@ -94,6 +94,7 @@ const http: HttpPorts = {
     authorize: never,
     install: never,
     available: never,
+    addable: never,
     list: never,
     add: never,
     remove: never,

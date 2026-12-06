@@ -70,6 +70,8 @@ export interface GitHubPort {
   install(returnTo: string): Promise<string>;
   /** The repositories the caller's connection can read. */
   available(): Promise<GitHubRepositoryList>;
+  /** What a member may add to the project: the repositories the project's GitHub connection reads (the member who connected it, D1). */
+  addable(projectId: string): Promise<GitHubRepositoryList>;
   list(projectId: string): Promise<ProjectRepositories>;
   add(projectId: string, githubRepoId: number): Promise<ProjectRepository>; // owner only; starts the clone check
   remove(projectId: string, repositoryId: string): Promise<void>; // owner only

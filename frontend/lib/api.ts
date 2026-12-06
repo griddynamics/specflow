@@ -273,6 +273,8 @@ export const installGitHub = (returnTo: string) =>
   httpPost("/integrations/github/install", json({ return_to: returnTo })).then((r) => r.body);
 export const listGitHubRepositories = () => httpGet("/integrations/github/repositories").then((r) => r.body);
 export const listProjectRepositories = (pid: string) => httpGet(`/projects/${encodeURIComponent(pid)}/repositories`).then((r) => r.body);
+export const listAddableRepositories = (pid: string) =>
+  httpGet(`/projects/${encodeURIComponent(pid)}/repositories/available`).then((r) => r.body);
 export const addProjectRepository = (pid: string, githubRepoId: number) =>
   httpPost(`/projects/${encodeURIComponent(pid)}/repositories`, json({ github_repo_id: githubRepoId })).then((r) => r.body);
 /** 204: resolves with the HTTP status. */

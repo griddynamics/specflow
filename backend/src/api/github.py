@@ -3,10 +3,13 @@ GitHub codes. Messages are fixed text; no GitHub text, token, code, ``state`` or
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Final
 
 from api.errors import ApiError
 from api.runtime import Runtime
+from api.schemas import GitHubRepositoriesOut, GitHubRepositoryOut
+from github.client import Repository
 from github.codes import GitHubCode, GitHubError
 from github.connections import GitHubConnections
 
@@ -50,6 +53,26 @@ def github_error(error: GitHubError) -> ApiError:
 
 def repository_read_only() -> ApiError:
     return ApiError(422, "github_repo_read_only", "Your GitHub account cannot create issues in this repository.")
+
+
+def repositories_out(repositories: Sequence[Repository], *, truncated: bool) -> GitHubRepositoriesOut:
+    """A list of repositories read through the app, as the routes answer it."""
+
+    return GitHubRepositoriesOut(
+        repositories=[
+            GitHubRepositoryOut(
+                github_repo_id=r.id,
+                full_name=r.full_name,
+                html_url=r.html_url,
+                private=r.private,
+                default_branch=r.default_branch,
+                size_kb=r.size_kb,
+                too_large=r.too_large,
+            )
+            for r in repositories
+        ],
+        truncated=truncated,
+    )
 
 
 def github_connections(runtime: Runtime) -> GitHubConnections:

@@ -1,6 +1,6 @@
 "use client";
 // GitHub: connect with the caller's own account (per-user OAuth, as in the GitHub tab), bind it to the project, then pick the project's
-// repositories of the one organization the app is installed on. A repository added here is cloned (the build does not read it yet, D19);
+// repositories of the one organization the app is installed on, from the list of the project's connection (every member sees the same). A repository added here is cloned (the build does not read it yet, D19);
 // its clone word shows beside it. Choosing which repositories the app may read happens on GitHub (the install page).
 import { useCallback, useEffect, useState } from "react";
 import { Button, Notice, PickList, PickRow, Row } from "@graphico/ui";
@@ -42,9 +42,8 @@ export function GitHubSetup(props: Readonly<SetupProps>) {
   const load = useCallback(() => {
     Promise.all([github.connection(), github.list(projectId).catch(() => NO_REPOSITORIES)])
       .then(([connection, list]) => {
-        // Another member's account holds the project when the caller's own connection is not active: only the added repositories show.
-        const asked =
-          working && connection.status === "active" ? github.available().catch((): "failed" => "failed") : Promise.resolve(null);
+        // The project's list (the member who connected it, D1), as on the canvas: never the caller's own, whoever opens the page.
+        const asked = working ? github.addable(projectId).catch((): "failed" => "failed") : Promise.resolve(null);
         return asked.then((available): Loaded => ({ connection, list, available }));
       })
       .then(setData, () => {

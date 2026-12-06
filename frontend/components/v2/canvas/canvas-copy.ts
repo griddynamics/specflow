@@ -58,8 +58,8 @@ export const CANVAS_COPY = {
   githubAdd: "Add selected",
   githubAdding: "Adding…",
   githubChoose: "Choose on GitHub in Integrations.",
-  githubLegend: "From your GitHub account",
-  githubConnectFirst: "Connect your own GitHub account in Integrations first.",
+  githubLegend: "From the project's GitHub connection",
+  githubConnectFirst: "Connect the project to GitHub in Integrations first.",
   // Confluence link
   confluenceLink: "Confluence page or space link",
   confluenceFollow: "Follow links to other pages and Jira issues",

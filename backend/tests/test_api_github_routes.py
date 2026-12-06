@@ -263,6 +263,7 @@ async def test_with_the_integration_off_the_routes_answer_503_and_the_list_says_
         ("POST", "integrations/github/callback", {"code": "c", "state": "s"}),
         ("POST", "integrations/github/setup", {"state": "s"}),
         ("GET", "integrations/github/repositories", None),
+        ("GET", f"projects/{ALPHA}/repositories/available", None),
         ("POST", f"projects/{ALPHA}/repositories", {"github_repo_id": 7}),
     ):
         assert error_of(await call(rig, method, path, body=body)) == (503, "github_unavailable"), path
@@ -322,6 +323,25 @@ async def test_a_collaborator_adds_a_repository_as_the_bound_member_and_a_non_me
         404,
         "project_not_found",
     )
+
+
+async def test_a_member_sees_what_the_projects_connection_reads_not_their_own_list(rig) -> None:
+    path = f"projects/{ALPHA}/repositories/available"
+    await connect(rig)  # alice's GitHub connection
+    assert error_of(await call(rig, "GET", path, BEN)) == (409, "github_not_connected")  # nobody bound the project
+    await bind(rig)
+
+    listed = (await call(rig, "GET", path, BEN)).json()  # ben has no connection of his own
+
+    assert [(r["full_name"], r["too_large"]) for r in listed["repositories"]] == [
+        ("octo/app", False),
+        ("octo/huge", True),
+    ]
+    assert listed["truncated"] is False
+    assert error_of(await call(rig, "GET", "integrations/github/repositories", BEN)) == (409, "github_not_connected")
+    assert error_of(await call(rig, "GET", path, CAROL)) == (404, "project_not_found")
+    rig.github.status = 503
+    assert error_of(await call(rig, "GET", path, BEN)) == (502, "github_unreachable")
 
 
 async def test_adding_needs_the_project_to_be_connected_to_github_by_a_member(rig) -> None:
