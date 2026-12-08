@@ -427,6 +427,16 @@ class ChatBackend(Protocol):
         prompt: str,
     ) -> Any: ...
 
+    async def warm_up(
+        self,
+        call_class: CallClass,
+        model: str | None,
+        messages: Sequence[Mapping[str, Any]],
+        output_type: type[Any],
+        *,
+        prompt: str,
+    ) -> None: ...
+
     async def embed(self, texts: Sequence[str]) -> list[list[float]]: ...
 
 
@@ -495,6 +505,18 @@ class RecordingGateway:
             raise
         entry["response"] = {"json": result.model_dump_json(by_alias=True)}
         return answer_structured(self._cassette.put(entry), output_type)
+
+    async def warm_up(
+        self,
+        call_class: CallClass,
+        model: str | None,
+        messages: Sequence[Mapping[str, Any]],
+        output_type: type[Any],
+        *,
+        prompt: str,
+    ) -> None:
+        """Only fills the provider's prompt cache: passed to the real gateway, nothing is stored."""
+        await self._real.warm_up(call_class, model, messages, output_type, prompt=prompt)
 
     async def embed(self, texts: Sequence[str]) -> list[list[float]]:
         model = self._real.config.embedding_model
@@ -585,6 +607,18 @@ class ReplayGateway:
             return answer_structured(entry, output_type)
         finally:
             self._usage.call(call_class, prompt, duration_s=time.monotonic() - started, failed=failed)
+
+    async def warm_up(
+        self,
+        call_class: CallClass,
+        model: str | None,
+        messages: Sequence[Mapping[str, Any]],
+        output_type: type[Any],
+        *,
+        prompt: str,
+    ) -> None:
+        """Replay makes no request, so there is no cache to fill."""
+        return None
 
     async def embed(self, texts: Sequence[str]) -> list[list[float]]:
         model = self._config.embedding_model
