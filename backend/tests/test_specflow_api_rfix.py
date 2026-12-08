@@ -10,6 +10,7 @@ from api import runtime as runtime_module
 from logger_harness import events, fields
 from settings import load_settings
 from specflow_api_support import PDF, bearer
+from storage.postgres import MAX_WRITERS
 
 PDF_HEADERS = {"Content-Type": "application/pdf"}
 MUTATIONS = (
@@ -60,8 +61,11 @@ def stub_runtime_services(monkeypatch) -> list[str]:
     order: list[str] = []
 
     class Engine:
+        def __init__(self, **pool):
+            self.pool = pool
+
         async def dispose(self):
-            order.append("engine")
+            order.append("store-engine" if self.pool else "engine")
 
     class GraphStore:
         async def close(self):
@@ -75,7 +79,7 @@ def stub_runtime_services(monkeypatch) -> list[str]:
             client=SimpleNamespace(), tracing=SimpleNamespace(shutdown=lambda: order.append("tracing"))
         )
 
-    monkeypatch.setattr(session_module, "build_engine", lambda _settings: Engine())
+    monkeypatch.setattr(session_module, "build_engine", lambda _settings, **pool: Engine(**pool))
     monkeypatch.setattr(runtime_module, "build_store", lambda _config: GraphStore())
     monkeypatch.setattr(temporal_module, "open_connection", open_connection)
     # The stub engine has no database: the import recovery's clock read fails at once, so skip its 3.5 s of retries.
@@ -84,7 +88,7 @@ def stub_runtime_services(monkeypatch) -> list[str]:
 
 
 async def test_the_services_are_closed_once_when_the_api_runtime_shuts_down(monkeypatch, valid_env):
-    """R-code LOW 8: ``build_runtime`` pushes each close on its exit stack (the object store is on the engine)."""
+    """R-code LOW 8: ``build_runtime`` pushes each close on its exit stack, the object store's own engine included."""
 
     order = stub_runtime_services(monkeypatch)
     runtime = await runtime_module.build_runtime(load_settings("api", valid_env))
@@ -92,7 +96,20 @@ async def test_the_services_are_closed_once_when_the_api_runtime_shuts_down(monk
     await runtime.aclose()
     await runtime.aclose()  # a second close changes nothing
 
-    assert sorted(order) == ["engine", "graph", "tracing"]
+    assert sorted(order) == ["engine", "graph", "store-engine", "tracing"]
+
+
+async def test_the_object_store_has_its_own_engine_sized_for_its_writers(monkeypatch, valid_env):
+    """An upload holds a connection for its whole stream: never one of the request-handling pool."""
+
+    stub_runtime_services(monkeypatch)
+    runtime = await runtime_module.build_runtime(load_settings("api", valid_env))
+    try:
+        store_engine = runtime.store._engine
+        assert store_engine.pool == {"pool_size": MAX_WRITERS + 2, "max_overflow": 0}
+        assert store_engine is not runtime.session_factory.kw["bind"]
+    finally:
+        await runtime.aclose()
 
 
 async def test_an_api_without_graph_models_logs_at_start_that_the_graph_build_is_off(monkeypatch, valid_env, caplog):

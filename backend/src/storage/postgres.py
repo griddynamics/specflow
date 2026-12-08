@@ -23,6 +23,11 @@ from storage.base import CHUNK_SIZE, ObjectAlreadyExistsError, ObjectNotFoundErr
 from storage.keys import validate_key, validate_prefix
 
 _UNIQUE_VIOLATION: Final = "23505"
+#: Writers open at once; each holds a connection and a transaction, so the store's pool needs this many (plus reads).
+MAX_WRITERS: Final = 8
+#: The pool of the store's own engine (api): the writers plus the reads and deletes, and nothing past it.
+POOL_SIZE: Final = MAX_WRITERS + 2
+POOL_OVERFLOW: Final = 0
 
 
 def _is_unique_violation(error: IntegrityError) -> bool:
@@ -32,10 +37,18 @@ def _is_unique_violation(error: IntegrityError) -> bool:
 
 
 class PostgresObjectWriter:
-    """One create-only write: a connection and its open transaction until ``close()`` or ``abort()``."""
+    """One create-only write: a connection, its open transaction and a writer slot until ``close()`` or ``abort()``."""
 
-    def __init__(self, connection: AsyncConnection, transaction: AsyncTransaction, key: str, content_type: str) -> None:
-        self._connection, self._transaction = connection, transaction
+    def __init__(
+        self,
+        connection: AsyncConnection,
+        transaction: AsyncTransaction,
+        key: str,
+        content_type: str,
+        slot: asyncio.Semaphore,
+    ) -> None:
+        self._connection, self._transaction, self._slot = connection, transaction, slot
+        self._slot_held = True
         self._key, self._content_type = key, content_type
         self._buffer = bytearray()
         self._seq = 0
@@ -67,7 +80,10 @@ class PostgresObjectWriter:
             await self.abort()
             raise
         self._done = True
-        await self._connection.close()
+        try:
+            await self._connection.close()
+        finally:
+            self._free_slot()
         return StoredObject(self._key, self._size)
 
     async def abort(self) -> None:
@@ -83,7 +99,15 @@ class PostgresObjectWriter:
         try:
             await self._transaction.rollback()
         finally:
-            await self._connection.close()
+            try:
+                await self._connection.close()
+            finally:
+                self._free_slot()
+
+    def _free_slot(self) -> None:
+        if self._slot_held:
+            self._slot_held = False
+            self._slot.release()
 
     async def _insert_chunk(self, data: bytes) -> None:
         await self._run(insert(PendingOriginalChunk).values(key=self._key, seq=self._seq, data=data))
@@ -99,20 +123,30 @@ class PostgresObjectWriter:
 
 
 class PostgresObjectStore:
-    """``ObjectStore`` on the app's database; ``engine`` stays the caller's to dispose."""
+    """``ObjectStore`` on the app's database; ``engine`` stays the caller's to dispose.
 
-    def __init__(self, engine: AsyncEngine) -> None:
+    At most ``max_writers`` writers are open at once: a further ``open_writer`` waits for a slot before it takes a
+    connection, so uploads never hold more than that many connections of the engine's pool.
+    """
+
+    def __init__(self, engine: AsyncEngine, *, max_writers: int = MAX_WRITERS) -> None:
         self._engine = engine
+        self._writers = asyncio.Semaphore(max_writers)
 
     async def open_writer(self, key: str, *, content_type: str) -> PostgresObjectWriter:
         key = validate_key(key)
-        connection = await self._engine.connect()
+        await self._writers.acquire()
         try:
-            transaction = await connection.begin()
+            connection = await self._engine.connect()
+            try:
+                transaction = await connection.begin()
+            except BaseException:
+                await connection.close()
+                raise
         except BaseException:
-            await connection.close()
+            self._writers.release()
             raise
-        return PostgresObjectWriter(connection, transaction, key, content_type)
+        return PostgresObjectWriter(connection, transaction, key, content_type, self._writers)
 
     async def download_to_path(self, key: str, path: Path) -> int:
         """Stream the chunks to ``path`` in ``seq`` order (never the whole file in memory); the size written."""

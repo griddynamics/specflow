@@ -58,7 +58,7 @@ from logger.correlation import run_in_context
 from logger.logger import INFO, WARNING, get_logger, log_event
 from notion.connections import NotionConnections
 from settings import GRAPH_BUILD_SWITCHES, AtlassianOAuthSettings, GraphBuildSettings, JiraModeSettings, RoleSettings
-from storage.postgres import PostgresObjectStore
+from storage.postgres import POOL_OVERFLOW, POOL_SIZE, PostgresObjectStore
 from temporal import client as temporal_client
 
 logger = get_logger("api.runtime")
@@ -236,7 +236,7 @@ RuntimeFactory = Callable[[RoleSettings], Awaitable[Runtime]]
 
 
 async def build_runtime(settings: RoleSettings) -> Runtime:
-    """Engine, the object store on it, the Temporal client, the graph store and,
+    """Engine, the object store on its own engine, the Temporal client, the graph store and,
     when configured, the graph build runner.
 
     A Temporal that cannot be reached fails the start (the container restarts);
@@ -248,7 +248,10 @@ async def build_runtime(settings: RoleSettings) -> Runtime:
     async with AsyncExitStack() as stack:
         engine = db_session.build_engine(settings.database)
         stack.push_async_callback(engine.dispose)
-        store = PostgresObjectStore(engine)
+        # The store has its own pool: an upload holds a connection for its whole stream, never one of the requests'.
+        store_engine = db_session.build_engine(settings.database, pool_size=POOL_SIZE, max_overflow=POOL_OVERFLOW)
+        stack.push_async_callback(store_engine.dispose)
+        store = PostgresObjectStore(store_engine)
         graph_store = build_store(graph_settings.to_store_config())
         stack.push_async_callback(graph_store.close)
         connection = await temporal_client.open_connection(settings)

@@ -136,6 +136,78 @@ async def test_check_passes_on_a_migrated_database(store):
     await store.check()
 
 
+# The writer limit ------------------------------------------------------------------------------------------------
+
+SHORT_WAIT = 0.2
+
+
+@pytest.fixture
+def two_writers(engine: AsyncEngine) -> PostgresObjectStore:
+    return PostgresObjectStore(engine, max_writers=2)
+
+
+def key_of(n: int) -> str:
+    return f"projects/p/documents/{n}/original.pdf"
+
+
+async def test_a_writer_beyond_the_limit_waits_until_one_closes(two_writers):
+    first = await two_writers.open_writer(key_of(1), content_type="application/pdf")
+    second = await two_writers.open_writer(key_of(2), content_type="application/pdf")
+    third = asyncio.ensure_future(two_writers.open_writer(key_of(3), content_type="application/pdf"))
+    try:
+        await asyncio.sleep(SHORT_WAIT)
+        assert not third.done()  # it waits, it does not fail
+
+        await first.write(b"1")
+        await first.close()
+        writer = await asyncio.wait_for(third, timeout=5)
+        await writer.write(b"3")
+        assert await writer.close() == StoredObject(key_of(3), 1)
+    finally:
+        await second.abort()
+
+
+async def test_an_abort_frees_the_slot(two_writers):
+    first = await two_writers.open_writer(key_of(1), content_type="application/pdf")
+    second = await two_writers.open_writer(key_of(2), content_type="application/pdf")
+    third = asyncio.ensure_future(two_writers.open_writer(key_of(3), content_type="application/pdf"))
+    try:
+        await asyncio.sleep(SHORT_WAIT)
+        assert not third.done()
+
+        await first.abort()
+        await first.abort()  # a second abort gives nothing back twice
+
+        await (await asyncio.wait_for(third, timeout=5)).abort()
+        # the double abort freed one slot only: with ``second`` open, one writer opens and a further one waits
+        fourth = await asyncio.wait_for(two_writers.open_writer(key_of(4), content_type="application/pdf"), timeout=5)
+        beyond = asyncio.ensure_future(two_writers.open_writer(key_of(5), content_type="application/pdf"))
+        await asyncio.sleep(SHORT_WAIT)
+        assert not beyond.done()
+        await fourth.abort()
+        await (await asyncio.wait_for(beyond, timeout=5)).abort()
+    finally:
+        await second.abort()
+
+
+async def test_a_refused_close_frees_the_slot(two_writers):
+    await put(two_writers, key_of(1), b"first")
+    refused = await two_writers.open_writer(key_of(1), content_type="application/pdf")
+    await refused.write(b"again")
+    held = await two_writers.open_writer(key_of(2), content_type="application/pdf")
+    with pytest.raises(ObjectAlreadyExistsError):
+        await refused.close()
+
+    # the refused writer's slot is free: one more writer opens while ``held`` is still open, and no further one
+    other = await asyncio.wait_for(two_writers.open_writer(key_of(3), content_type="application/pdf"), timeout=5)
+    beyond = asyncio.ensure_future(two_writers.open_writer(key_of(4), content_type="application/pdf"))
+    await asyncio.sleep(SHORT_WAIT)
+    assert not beyond.done()
+    await held.abort()
+    await other.abort()
+    await (await asyncio.wait_for(beyond, timeout=5)).abort()
+
+
 # Revision 0016 ------------------------------------------------------------------------------------------------------
 
 BEFORE = "0015_drawio_source"
