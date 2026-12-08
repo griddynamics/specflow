@@ -63,7 +63,11 @@ class PostgresObjectWriter:
         while len(self._buffer) >= CHUNK_SIZE:
             piece = bytes(self._buffer[:CHUNK_SIZE])
             del self._buffer[:CHUNK_SIZE]
-            await self._insert_chunk(piece)
+            try:
+                await self._insert_chunk(piece)
+            except BaseException:
+                await self.abort()  # a refused chunk (ObjectAlreadyExistsError) or a broken connection
+                raise
 
     async def close(self) -> StoredObject:
         if self._done:

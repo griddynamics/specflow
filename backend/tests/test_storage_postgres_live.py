@@ -23,7 +23,7 @@ from db.session import build_engine
 from settings import DatabaseSettings
 from specflow_db_live_support import AgentRole, alembic_config
 from specflow_live import requires_live
-from storage.base import MiB, ObjectAlreadyExistsError, ObjectNotFoundError, StoredObject
+from storage.base import CHUNK_SIZE, MiB, ObjectAlreadyExistsError, ObjectNotFoundError, ObjectStoreError, StoredObject
 from storage.postgres import PostgresObjectStore
 
 pytestmark = requires_live("POSTGRES")
@@ -100,6 +100,31 @@ async def test_a_prefix_delete_takes_its_documents_only(store):
 
     assert not await store.exists(one)
     assert await store.exists(ten)
+
+
+async def test_a_second_write_larger_than_a_chunk_is_refused_at_write_and_frees_its_slot(engine, tmp_path):
+    store = PostgresObjectStore(engine, max_writers=1)
+    first = os.urandom(CHUNK_SIZE + 3)
+    await put(store, KEY, first)
+    writer = await store.open_writer(KEY, content_type="application/pdf")
+
+    with pytest.raises(ObjectAlreadyExistsError):
+        await writer.write(os.urandom(CHUNK_SIZE + 1))  # the first chunk row clashes with the stored one
+
+    with pytest.raises(ObjectStoreError):  # the aborted writer refuses further use
+        await writer.write(b"x")
+    with pytest.raises(ObjectStoreError):
+        await writer.close()
+    await writer.abort()  # idempotent: no second slot release
+    assert await store.download_to_path(KEY, tmp_path / "out") == len(first)
+    assert (tmp_path / "out").read_bytes() == first
+    # the only slot is free again, once: one writer opens, a second waits
+    again = await asyncio.wait_for(store.open_writer(key_of(9), content_type="application/pdf"), timeout=5)
+    beyond = asyncio.ensure_future(store.open_writer(key_of(10), content_type="application/pdf"))
+    await asyncio.sleep(SHORT_WAIT)
+    assert not beyond.done()
+    await again.abort()
+    await (await asyncio.wait_for(beyond, timeout=5)).abort()
 
 
 async def test_wildcards_in_a_prefix_are_literal(store):
