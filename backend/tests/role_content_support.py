@@ -19,7 +19,7 @@ ROLE_IMAGE_CONTENT = {
         ("anthropic", "claude-agent-sdk", "langfuse", "dotenv", "docling-slim", "docling-core"),
     ),
     "worker-agents": (
-        ("temporal.agents.registration", "temporal.worker", "health"),
+        ("temporal.github.registration", "temporal.worker", "health"),
         ("temporalio", "openai", "openai-agents", "sqlalchemy", "asyncpg", "neo4j"),
         ("anthropic", "claude-agent-sdk", "langfuse", "dotenv", "docling-slim", "docling-core", "fastapi"),
     ),

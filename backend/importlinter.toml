@@ -341,7 +341,7 @@ forbidden_modules = ["db.session", "graph.stores", "postgres"]
 ignore_imports = [
     "api.runtime -> db.session",
     "api.runtime -> graph.stores",
-    "temporal.agents.registration -> db.session",
+    "temporal.github.registration -> db.session",
     "temporal.documents.registration -> db.session",
 ]
 

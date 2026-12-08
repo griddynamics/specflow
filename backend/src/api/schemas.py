@@ -138,28 +138,6 @@ class UploadOut(BaseModel):
     document: DocumentOut
 
 
-MODEL_MAX = 200
-
-
-class SummarizeRequest(BaseModel):
-    """``model`` is optional and only accepted when it equals the server's ``AGENT_MODEL``."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    # No control characters (Cc) at all, cheap to reject before any comparison.
-    model: str | None = Field(default=None, max_length=MODEL_MAX, pattern=r"^[^\x00-\x1f\x7f-\x9f]*$")
-
-
-class ParseStarted(BaseModel):
-    workflow_id: str
-    status: str
-
-
-class SummarizeStarted(BaseModel):
-    workflow_id: str
-    summarization_status: str
-
-
 class GraphBuildRequest(BaseModel):
     """Optional body of ``POST /graph_build``; the level is only validated and logged."""
 

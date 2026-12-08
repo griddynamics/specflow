@@ -26,11 +26,9 @@ Services: **api** (HTTP API), **worker-parse** and **worker-agents** (Temporal w
 |---|---|---|
 | `APP_ENV` | api, mcp, workers, frontend | `local`, `dev` or `prod`. A value other than `local` turns on the start-up guards. |
 | `DATABASE_HOST`, `DATABASE_NAME`, `DATABASE_USER`, `DATABASE_PASSWORD` | api, workers | PostgreSQL connection. A blank value is refused. |
-| `DATABASE_AGENT_PASSWORD` | api, workers | Password of the role that agent tools use (row-level security). |
 | `GRAPH_STORE_URI`, `GRAPH_STORE_USER`, `GRAPH_STORE_PASSWORD` | api, workers | Graph store connection; what they mean per backend is in [Graph store](#graph-store). `NEO4J_URI`, `NEO4J_USER` and `NEO4J_PASSWORD` are accepted instead while `GRAPH_STORE` is `neo4j`. A blank password is refused when `APP_ENV` is not `local`. `GRAPH_STORE=postgres` without a URI needs none of the three (it reuses `DATABASE_*`). |
 | `TEMPORAL_ADDRESS`, `TEMPORAL_NAMESPACE` | api, workers | Workflow engine address and namespace. |
-| `LLM_GATEWAY_URL`, `LLM_GATEWAY_API_KEY` | api, workers | OpenAI-compatible gateway route (no `/v1` suffix) and its key. |
-| `AGENT_MODEL` | api, workers | Model id of the agents on the gateway route. |
+| `LLM_GATEWAY_URL`, `LLM_GATEWAY_API_KEY` | api | OpenAI-compatible gateway route (no `/v1` suffix) and its key. |
 | `GRAPH_LLM_MODEL`, `GRAPH_SMALL_MODEL`, `GRAPH_EMBEDDING_MODEL` | api, tools | Models of the graph build behind **Build knowledge** in Mission Control, and of the plan runs behind **Create PLAN** on the Plan page. Set all three: one set without the others stops the api at start. With none set the api starts with the graph build and the plan off: it logs `api.graph_build.disabled` at start, each graph build request answers 503 `graph_build_unavailable` and logs `api.graph_build.unavailable`, and each plan request answers 503 `plan_unavailable` and logs `api.plan.unavailable`. Set `GRAPH_EMBEDDING_DIM` together with `GRAPH_EMBEDDING_MODEL`. |
 | `AUTH_ALLOWED_EMAIL_DOMAINS` | api, mcp | Comma-separated list of allowed e-mail domains. Also decides which addresses the owner may add as a collaborator ([projects](projects/INDEX.md)). |
 | `PUBLIC_URL` | frontend, api | Public URL of the app, without a trailing slash. The sign-in redirect and the logout return address are built from it. Locally the Keycloak realm builds its redirect URIs from the same value. The api (with `MCP_RESOURCE_URL` set) links the gap cards of the MCP tools to it ([apps.md](mcp-server/apps.md#terminal-dialogs)) and gives the issues the [Jira sync](#jira-sync) creates a link back to the plan; without it the cards and the issues have no web link. In the Jira sync's `oauth` mode the api builds the Atlassian callback URL from it and needs it; the [GitHub integration](#github-integration) builds its callback URL from it too. Compose gives the api the same value as the frontend. The api's Slack gap notice (`SLACK_WORKFLOW_WEBHOOK_URL`) links to it too. |
@@ -67,7 +65,6 @@ Services: **api** (HTTP API), **worker-parse** and **worker-agents** (Temporal w
 | `LOGS_RAISE_EXCEPTIONS` | off | all backend | Debug: a logging error raises. |
 | `GRAPH_STORE` | `neo4j` | api, workers, tools | The graph store backend: `neo4j`, `arcadedb`, `postgres` or `tigergraph`. |
 | `NEO4J_DATABASE` | unset | api, workers, tools | Alias of `GRAPH_STORE_NAME` while `GRAPH_STORE` is `neo4j`. |
-| `AGENT_TRACE_SENSITIVE_DATA` | `false` | api, workers | `true` puts document text into traces. Use it only for local debugging. |
 | `GRAPH_EMBEDDING_DIM` | `1536` | api, tools | Vector size of `GRAPH_EMBEDDING_MODEL`; set it together with the model, because the default fits only models with 1536 dimensions (1 to 4096). The first build of each api process checks it with one embedding call, before the schema and any extraction: a mismatch fails that build at once with `embedding_dim_mismatch`, and the `api.graph_build.failed` log gives `expected` and `actual`. To change it after a build, see [Local stack](#local-stack). |
 | `NOTION_REQUESTS_PER_MINUTE` | `150` | api | Requests a minute one Notion connection may send; import and export share it. 1 to 600 ([Notion integration](#notion-integration)). |
 | `GRAPH_STATE_DIR` | `.graph-build/state` | api | Folder of the graph build file stores, relative to the working directory. |
@@ -422,9 +419,9 @@ S3 keys come from the standard AWS credential chain. A bucket is never created b
 
 Run `make env-local` first: it writes `.env.local` (git-ignored) with random local secrets, including the
 password and id of your local sign-in user. Then it asks for your sign-in email (`LOCAL_TEST_USER_EMAIL`; Enter takes
-`git config user.email`; with no terminal it uses `dev@example.com`), for `AGENT_MODEL`, `LLM_GATEWAY_URL` and
+`git config user.email`; with no terminal it uses `dev@example.com`), for `LLM_GATEWAY_URL` and
 `LLM_GATEWAY_API_KEY` (the key without echo), and for the graph build models: `GRAPH_LLM_MODEL` and `GRAPH_SMALL_MODEL`
-(Enter takes `AGENT_MODEL`), then `GRAPH_EMBEDDING_MODEL` (no default). When it gets an embedding model, it also asks
+(no default), then `GRAPH_EMBEDDING_MODEL` (no default). When it gets an embedding model, it also asks
 for `GRAPH_EMBEDDING_DIM`, the vector size of that model: a required whole number from 1 to 4096 with no default,
 asked up to three times. It never writes `GRAPH_EMBEDDING_MODEL` without `GRAPH_EMBEDDING_DIM`. With no terminal it
 asks nothing and lists the missing names instead. It writes
@@ -545,7 +542,6 @@ temporal operator namespace create --address <host>:7233 --namespace specflow-lo
 | `DATABASE_PORT` | D + L | Host `5433`. |
 | `AUTH_ALLOWED_EMAIL_DOMAINS` | K + L | Written by `make env-local` as the domain of your email plus `example.com` (the QA users `alice` and `bob`; `carol` is refused). Compose falls back to `example.com`. |
 | `MCP_SERVER_NAME` | D + L | `specflow-local` (the frontend service). |
-| `AGENT_TRACE_SENSITIVE_DATA` | D + L | `true`. |
 | `FRONTEND_PORT`, `E2E_BASE_URL` | L | `3001`, `http://localhost:3001`. |
 
 ### Removed names

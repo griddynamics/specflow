@@ -27,7 +27,6 @@ api = [
     "httpx>=0.28.1",
     "neo4j>=6.4.1",
     "numpy>=2.5.4",
-    "openinference-instrumentation>=0.1.72",
     "openai>=3.37.0,<4",
     "openai-agents>=0.22.3,<0.23",
     "opentelemetry-exporter-otlp-proto-http>=1.45.1",
@@ -50,7 +49,6 @@ worker = [
     "httplib2>=0.22",
     "httpx>=0.28.1",
     "neo4j>=6.4.1",
-    "openinference-instrumentation>=0.1.72",
     "openai>=3.37.0,<4",
     "openai-agents>=0.22.3,<0.23",
     "opentelemetry-exporter-otlp-proto-http>=1.45.1",
@@ -151,7 +149,6 @@ docling-slim = ["docling"]
 google-api-python-client = ["googleapiclient"]
 google-auth = ["google"]
 openai-agents = ["agents"]
-openinference-instrumentation = ["openinference"]
 
 # asyncpg is the SQLAlchemy driver selected by the "postgresql+asyncpg" URL in src/settings.py
 # and is never imported by name, so deptry cannot see its use.

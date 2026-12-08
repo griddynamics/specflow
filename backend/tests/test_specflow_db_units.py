@@ -1,4 +1,4 @@
-"""Tier 1: repositories logic, agent_scope, migrate and the role script, without a database."""
+"""Tier 1: repositories logic, migrate and the role script, without a database."""
 
 from __future__ import annotations
 
@@ -18,10 +18,9 @@ from sqlalchemy.dialects import postgresql
 from sqlalchemy.exc import ProgrammingError
 
 from db import migrate, repositories
-from db.agent_scope import agent_scope, build_agent_session_factory
 from db.models import Document
 from db.session import build_engine
-from settings import AgentDatabaseSettings, DatabaseSettings, load_settings
+from settings import DatabaseSettings, load_settings
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 ROLE_SCRIPT = REPO_ROOT / "backend" / "postgres-init" / "10-specflow-roles.sh"
@@ -100,24 +99,11 @@ async def test_mark_processing_is_conditional_on_uploaded_or_failed() -> None:
     assert "RETURNING documents.id" in sql
 
 
-async def test_mark_summarizing_requires_parsed_and_not_running() -> None:
-    session = RecordingSession(rowcount=1)
-
-    assert await repositories.mark_summarizing(session, PID, DID) is True
-
-    sql = session.sql()
-    assert "summarization_status=" in sql
-    assert "documents.status =" in sql
-    assert "documents.summarization_status !=" in sql
-
-
 @pytest.mark.parametrize(
     ("function", "code"),
     [
         (repositories.mark_failed, "Traceback: connection refused"),
         (repositories.mark_failed, "agent_failed"),
-        (repositories.mark_summarization_failed, "pdf_parse_failed"),
-        (repositories.mark_summarization_failed, "boom"),
     ],
 )
 async def test_failures_accept_only_the_fixed_codes(function: Any, code: str) -> None:
@@ -137,67 +123,6 @@ async def test_failure_codes_are_stored_verbatim() -> None:
     params = session.statements[0][0].compile(dialect=postgresql.dialect()).params
     assert params["error"] == "pdf_parse_failed"
     assert params["status"] == "failed"
-
-
-# agent_scope ------------------------------------------------------------------
-
-
-class FakeSession(RecordingSession):
-    def __init__(self, log: list[str]) -> None:
-        super().__init__()
-        self.log = log
-
-    async def __aenter__(self) -> FakeSession:
-        self.log.append("open")
-        return self
-
-    async def __aexit__(self, *exc: Any) -> None:
-        self.log.append("close")
-
-    def begin(self) -> FakeSession.Transaction:
-        return FakeSession.Transaction(self.log)
-
-    class Transaction:
-        def __init__(self, log: list[str]) -> None:
-            self.log = log
-
-        async def __aenter__(self) -> None:
-            self.log.append("begin")
-
-        async def __aexit__(self, exc_type: Any, *exc: Any) -> None:
-            self.log.append("rollback" if exc_type else "commit")
-
-
-async def test_agent_scope_sets_the_project_first_in_one_transaction() -> None:
-    log: list[str] = []
-    session = FakeSession(log)
-
-    async with agent_scope(lambda: session, PID) as scoped:
-        assert scoped is session
-        await scoped.execute("SELECT 1")
-
-    first, params = session.statements[0]
-    assert str(first) == "SELECT set_config('app.project_id', :pid, true)"
-    assert params == {"pid": str(PID)}
-    assert len(session.statements) == 2
-    assert log == ["open", "begin", "commit", "close"]
-
-
-async def test_agent_scope_rolls_back_on_error() -> None:
-    log: list[str] = []
-
-    with pytest.raises(RuntimeError):
-        async with agent_scope(lambda: FakeSession(log), PID):
-            raise RuntimeError("tool failed")
-
-    assert log == ["open", "begin", "rollback", "close"]
-
-
-@pytest.mark.parametrize("bad", [str(PID), None, 1])
-async def test_agent_scope_requires_a_uuid(bad: Any) -> None:
-    with pytest.raises(TypeError):
-        async with agent_scope(lambda: FakeSession([]), bad):
-            pass
 
 
 # migrate ----------------------------------------------------------------------
@@ -405,9 +330,6 @@ async def test_the_status_read_skips_the_large_columns_and_the_detail_read_keeps
         lambda s: repositories.mark_processing(s, PID, DID),
         lambda s: repositories.mark_parsed(s, PID, DID, "# md", "pymupdf"),
         lambda s: repositories.mark_failed(s, PID, DID, "pdf_parse_failed"),
-        lambda s: repositories.mark_summarizing(s, PID, DID),
-        lambda s: repositories.save_summarization(s, PID, DID, "text", "m"),
-        lambda s: repositories.mark_summarization_failed(s, PID, DID, "tool_failed"),
     ],
 )
 async def test_updates_return_the_row_without_the_large_columns(call: Any) -> None:
@@ -444,8 +366,3 @@ def test_every_engine_hides_bound_parameters_from_error_messages() -> None:
     )
     assert leaked_value not in str(error)
     assert "parameters hidden" in str(error)
-
-    factory = build_agent_session_factory(
-        database, AgentDatabaseSettings(DATABASE_AGENT_USER="agent", DATABASE_AGENT_PASSWORD=PLACEHOLDER_CREDENTIAL)
-    )
-    assert factory.kw["bind"].sync_engine.hide_parameters is True

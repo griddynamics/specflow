@@ -26,11 +26,11 @@ its own image (`docker/api`, `docker/mcp`, `docker/worker-agents`, `docker/worke
 | `agent_contracts/` | Tool models, error codes and route paths shared by the API's agent routes and the MCP server (pure pydantic) |
 | `mcp_server/` | The `mcp` role: MCP endpoint that turns each tool call into a `GET` on an API agent route; no database or graph access |
 | `auth/` | Token claims, OIDC verifier with a throttled JWKS cache (the only verifier, shared by the API and MCP) |
-| `db/` | Models, repositories, async engine, `agent_scope` (RLS session), `migrate` |
+| `db/` | Models, repositories, async engine, `migrate` |
 | `storage/` | `ObjectStore` protocol, GCS adapter (create-only resumable writes), in-memory store (tests only) |
 | `graph/` | The graph library (`docs/graph/`); the host builds the graph store (`graph.stores.build_store`: Neo4j, ArcadeDB or PostgreSQL, chosen by `GRAPH_STORE`) and uses it for readiness |
-| `temporal/` | Client, worker runner, queues, ids, registry; `documents/` (parse workflow) and `agents/` (summarize workflow, tools, activities) |
-| `agent_runtime/` | Summarizer agent, LLM gateway model provider, Temporal plugin, Langfuse tracing |
+| `temporal/` | Client, worker runner, queues, ids, registry; `documents/` (parse workflow) and `github/` (the clone check, on the `agents` queue) |
+| `agent_runtime/` | Gap investigator, refusing model provider, Temporal plugin, Langfuse tracing |
 | `health.py` | The checks behind `/readyz` and `worker --check` (database, temporal, storage, graph) |
 
 The document entry point of the service, `file_parsers.convert`
@@ -104,8 +104,6 @@ are in `tests/fixtures/temporal/`.
 - Log only through `logger.logger` (`get_logger`, `log_event`, events named
   `area.object.verb`); no `import logging`, no `print`, no field names such as
   `token`, `secret`, `password`, `api_key`.
-- Agent tools take `project_id` and `document_id` from the run context, never from
-  the model; agent database sessions are built only through `agent_scope`.
 - Temporal workflows schedule activities by name and import project modules only
   inside `workflow.unsafe.imports_passed_through()`. Activity errors carry fixed
   codes, never DB or exception text.
@@ -317,8 +315,7 @@ and bounded file snapshots that payload can include.
 
 The service (`src/db/`) owns the schema: models `User`,
 `Project`, `ProjectMember`, `Document` (`models.py`), an async asyncpg engine
-and session factory (`session.py`), repositories (`repositories.py`) and the
-RLS-scoped agent session (`agent_scope.py`). Alembic (`alembic.ini`,
+and session factory (`session.py`) and repositories (`repositories.py`). Alembic (`alembic.ini`,
 `migrations/`) has hand-written revisions: `0001_initial` (frozen, the 2.0.0 schema: users, projects,
 project_members, connections, documents, connection_items, row-level security for the
 agent role on every project-scoped table and its column-level grant on `documents`)

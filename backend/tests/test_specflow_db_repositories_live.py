@@ -144,13 +144,12 @@ async def test_documents_insert_duplicate_find_list_and_get(session: AsyncSessio
     assert (await repo.get_document(session, b.id, in_b.id)).id == in_b.id
 
 
-async def test_parse_and_summary_transitions_are_single_flight(session: AsyncSession) -> None:
+async def test_parse_transitions_are_single_flight(session: AsyncSession) -> None:
     owner = await repo.upsert_user(session, Principal("o", "owner@x.org", "O"))
     project = await repo.create_project(session, owner.id, "A")
     doc = await add_document(session, project.id, "alpha")
     pid, did = project.id, doc.id
 
-    assert await repo.mark_summarizing(session, pid, did) is False  # not parsed yet
     assert await repo.mark_processing(session, pid, did) is True
     assert await repo.mark_processing(session, pid, did) is False  # repeated click
     assert await repo.mark_failed(session, pid, did, "pdf_parse_failed") is True
@@ -160,24 +159,6 @@ async def test_parse_and_summary_transitions_are_single_flight(session: AsyncSes
     assert await repo.mark_parsed(session, pid, did, "# md", "pymupdf") is True
     assert (doc.status, doc.markdown, doc.parser) == ("parsed", "# md", "pymupdf")
     assert await repo.mark_processing(session, pid, did) is False  # already parsed
-
-    assert await repo.mark_summarizing(session, pid, did) is True
-    assert await repo.mark_summarizing(session, pid, did) is False  # double click
-    assert await repo.save_summarization(session, pid, did, "first", "m1") is True
-    assert (doc.summarization_status, doc.summarization) == ("succeeded", "first")
-    assert doc.summarized_at is not None
-
-    assert await repo.mark_summarizing(session, pid, did) is True  # rerun (C8)
-    assert await repo.mark_summarization_failed(session, pid, did, "tool_failed") is True
-    assert (doc.summarization_status, doc.summarization_error) == ("failed", "tool_failed")
-    assert doc.summarization == "first"  # a failure keeps the old summary
-    assert await repo.mark_summarizing(session, pid, did) is True
-    assert await repo.save_summarization(session, pid, did, "second", "m2") is True
-    assert (doc.summarization, doc.summarization_model, doc.summarization_error) == (
-        "second",
-        "m2",
-        None,
-    )
     assert doc.updated_at >= doc.created_at  # refreshed by RETURNING, no lazy load
 
 

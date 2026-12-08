@@ -2,7 +2,7 @@
 
 Every function runs inside the caller's session and transaction: it flushes
 but never commits. Status transitions are single UPDATE statements; the
-"started" transitions (``mark_processing``, ``mark_summarizing``) are
+"started" transition (``mark_processing``) is
 conditional, so a repeated click changes nothing and returns ``False``. Error
 columns only ever hold one of the fixed codes below, never exception text.
 """
@@ -45,7 +45,6 @@ PARSE_ERROR_CODES: Final = frozenset(
         "internal_error",
     }
 )
-SUMMARIZATION_ERROR_CODES: Final = frozenset({"agent_failed", "tool_failed", "workflow_start_failed", "internal_error"})
 DISPLAY_NAME_MAX: Final = 200
 PDF_MEDIA_TYPE: Final = "application/pdf"
 UPLOAD_ORIGIN: Final = "upload"
@@ -489,45 +488,3 @@ async def mark_parsed(
 async def mark_failed(session: AsyncSession, project_id: uuid.UUID, document_id: uuid.UUID, code: str) -> bool:
     code = _checked(code, PARSE_ERROR_CODES)
     return await _update_document(session, project_id, document_id, {"status": "failed", "error": code})
-
-
-async def mark_summarizing(session: AsyncSession, project_id: uuid.UUID, document_id: uuid.UUID) -> bool:
-    """A parsed document's summary -> ``running``; ``False`` when already running or not parsed."""
-
-    return await _update_document(
-        session,
-        project_id,
-        document_id,
-        {"summarization_status": "running", "summarization_error": None},
-        Document.status == "parsed",
-        Document.summarization_status != "running",
-    )
-
-
-async def save_summarization(
-    session: AsyncSession,
-    project_id: uuid.UUID,
-    document_id: uuid.UUID,
-    summary: str,
-    model: str,
-) -> bool:
-    """Overwrite the summary (C8) and set ``succeeded``."""
-
-    values = {
-        "summarization": summary,
-        "summarization_model": model,
-        "summarization_status": "succeeded",
-        "summarization_error": None,
-        "summarized_at": func.now(),
-    }
-    return await _update_document(session, project_id, document_id, values)
-
-
-async def mark_summarization_failed(
-    session: AsyncSession, project_id: uuid.UUID, document_id: uuid.UUID, code: str
-) -> bool:
-    """Set ``failed`` with a fixed code; an earlier summary stays."""
-
-    code = _checked(code, SUMMARIZATION_ERROR_CODES)
-    values = {"summarization_status": "failed", "summarization_error": code}
-    return await _update_document(session, project_id, document_id, values)

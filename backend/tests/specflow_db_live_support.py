@@ -11,8 +11,7 @@ plugin, so the fixture names need no import)::
 
     async def test_x(migrated_database, agent_role):
         app_settings = migrated_database              # DatabaseSettings, app role
-        agent_settings = agent_role.settings()        # AgentDatabaseSettings
-        # build_agent_session_factory(migrated_database, agent_settings) ...
+        # build_agent_session_factory(migrated_database, agent_role) ...
 
 Rules (parallel-safe; AC-3.2b):
 - ``migrated_database`` / ``scratch_database``: a fresh database
@@ -38,7 +37,8 @@ import os
 import secrets
 import uuid
 import warnings
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
@@ -46,12 +46,14 @@ from typing import Final
 import pytest
 from alembic import command
 from alembic.config import Config
+from pydantic import SecretStr
 from sqlalchemy import text
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.exc import DBAPIError
-from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 
-from settings import AgentDatabaseSettings, DatabaseSettings
+from db.session import build_engine, build_session_factory
+from settings import DatabaseSettings
 
 ALEMBIC_INI: Final = Path(__file__).resolve().parents[1] / "alembic.ini"
 SCRATCH_PREFIX: Final = "specflow_pytest_"
@@ -68,8 +70,30 @@ class AgentRole:
     name: str
     password: str
 
-    def settings(self) -> AgentDatabaseSettings:
-        return AgentDatabaseSettings(DATABASE_AGENT_USER=self.name, DATABASE_AGENT_PASSWORD=self.password)
+
+SET_PROJECT_SCOPE: Final = text("SELECT set_config('app.project_id', :pid, true)")
+
+
+def build_agent_session_factory(db: DatabaseSettings, agent: AgentRole) -> async_sessionmaker[AsyncSession]:
+    """A session factory that logs in as the row-level-security role (no service does: only these tests)."""
+
+    login = db.model_copy(update={"user": agent.name, "password": SecretStr(agent.password)})
+    return build_session_factory(build_engine(login))
+
+
+async def dispose_agent_session_factory(factory: async_sessionmaker[AsyncSession]) -> None:
+    engine = factory.kw.get("bind")
+    if isinstance(engine, AsyncEngine):
+        await engine.dispose()
+
+
+@asynccontextmanager
+async def agent_scope(factory: async_sessionmaker[AsyncSession], project_id: uuid.UUID) -> AsyncIterator[AsyncSession]:
+    """One transaction whose first statement scopes RLS to ``project_id`` (``set_config(..., true)``)."""
+
+    async with factory() as session, session.begin():
+        await session.execute(SET_PROJECT_SCOPE, {"pid": str(project_id)})
+        yield session
 
 
 def quote(name: str) -> str:

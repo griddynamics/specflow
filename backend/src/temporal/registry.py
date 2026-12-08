@@ -1,7 +1,7 @@
 """Per-queue worker registration, imported lazily.
 
 Contract for the step that provides a queue (parse: ``documents``, agents:
-``agents``). The module ``temporal.<documents|agents>.registration``
+``github``, the clone check). The module ``temporal.<documents|github>.registration``
 defines::
 
     def register(settings: RoleSettings) -> Registration
@@ -37,7 +37,7 @@ from settings import RoleSettings
 
 REGISTRATION_MODULES: Final[dict[str, str]] = {
     "parse": "temporal.documents.registration",
-    "agents": "temporal.agents.registration",
+    "agents": "temporal.github.registration",
 }
 REGISTER_FUNCTION: Final = "register"
 

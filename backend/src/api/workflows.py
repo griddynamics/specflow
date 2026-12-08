@@ -1,4 +1,4 @@
-"""Start the parse and summarize workflows by NAME (only the workflow timeouts are imported).
+"""Start the parse workflow by NAME (only the workflow timeouts are imported).
 
 Status ownership (AN 3.3): the caller has already written the "started" state;
 here only the start call happens, with ``USE_EXISTING`` so a repeat click
@@ -19,10 +19,6 @@ from api.errors import required
 from api.runtime import Runtime
 from db.sources import DRIVE_IMPORT_EXECUTION_TIMEOUT
 from logger.logger import INFO, WARNING, get_logger, log_event
-from temporal.agents.models import SummarizeDocumentInput
-from temporal.agents.workflows import (
-    EXECUTION_TIMEOUT as SUMMARIZE_EXECUTION_TIMEOUT,
-)
 from temporal.cleanup.models import SourceCleanupInput
 from temporal.cleanup.workflows import (
     EXECUTION_TIMEOUT as CLEANUP_EXECUTION_TIMEOUT,
@@ -44,7 +40,6 @@ from temporal.ids import (
     drive_import_workflow_id,
     github_snapshot_workflow_id,
     parse_workflow_id,
-    summary_workflow_id,
 )
 from temporal.queues import queue_name
 from temporal.sources.models import DriveImportInput
@@ -53,7 +48,6 @@ from temporal.sources.workflows import WORKFLOW_NAME as DRIVE_IMPORT_WORKFLOW
 logger = get_logger("api.workflows")
 
 PARSE_WORKFLOW: Final = "ParseDocumentWorkflow"
-SUMMARIZE_WORKFLOW: Final = "SummarizeDocumentWorkflow"
 
 
 class CleanupChunkError(ValueError):
@@ -70,34 +64,6 @@ async def start_parse(runtime: Runtime, project_id: uuid.UUID, document_id: uuid
         id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
         id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE,
         execution_timeout=PARSE_EXECUTION_TIMEOUT,
-    )
-    return str(handle.id)
-
-
-async def start_summarize(
-    runtime: Runtime,
-    project_id: uuid.UUID,
-    document_id: uuid.UUID,
-    requested_by: uuid.UUID,
-) -> str:
-    """The model is always the server's ``AGENT_MODEL``; a client string never gets here."""
-
-    temporal = required(runtime.settings.temporal, "the api role requires temporal settings")
-    run = required(runtime.settings.agent_run, "summarize requires the agent run settings")
-    handle = await runtime.temporal.start_workflow(
-        SUMMARIZE_WORKFLOW,
-        SummarizeDocumentInput(
-            project_id=project_id,
-            document_id=document_id,
-            requested_by=requested_by,
-            model=run.model,
-            trace_sensitive_data=run.trace_sensitive_data,
-        ),
-        id=summary_workflow_id(document_id, prefix=runtime.id_prefix),
-        task_queue=queue_name(temporal, "agents", prefix=runtime.id_prefix),
-        id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
-        id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE,
-        execution_timeout=SUMMARIZE_EXECUTION_TIMEOUT,
     )
     return str(handle.id)
 

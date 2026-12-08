@@ -30,14 +30,13 @@ GENERATED = (
     "LOCAL_TEST_USER_ID",
 )
 IDENTITY = ("LOCAL_TEST_USER_EMAIL", "AUTH_ALLOWED_EMAIL_DOMAINS")
-INPUTS = ("AGENT_MODEL", "LLM_GATEWAY_URL", "LLM_GATEWAY_API_KEY")
+INPUTS = ("LLM_GATEWAY_URL", "LLM_GATEWAY_API_KEY")
 GRAPH_MODELS = ("GRAPH_LLM_MODEL", "GRAPH_SMALL_MODEL")
 EMBEDDING = ("GRAPH_EMBEDDING_MODEL", "GRAPH_EMBEDDING_DIM")
 ASKED = INPUTS + GRAPH_MODELS + EMBEDDING  # in the order the target asks and reports them
 COMPLETE = "".join(f"{name}=synthetic-{index}\n" for index, name in enumerate(GENERATED + INPUTS + GRAPH_MODELS))
 COMPLETE += "GRAPH_EMBEDDING_MODEL=embed-model\nGRAPH_EMBEDDING_DIM=1024\n"
-AGENT_MODEL = f"synthetic-{(GENERATED + INPUTS).index('AGENT_MODEL')}"
-# Enter at the two graph model prompts and at the embedding model prompt (no AGENT_MODEL: all three skip).
+# Enter at the two graph model prompts and at the embedding model prompt: all three skip.
 GRAPH_SKIPS = ["", "", ""]
 COMPLETE += "LOCAL_TEST_USER_EMAIL=me@corp.io\nAUTH_ALLOWED_EMAIL_DOMAINS=corp.io,example.com\n"
 UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
@@ -106,21 +105,21 @@ def test_a_new_file_gets_every_secret_private_and_unprinted_and_names_the_llm_se
 
 def test_an_existing_file_keeps_its_lines_and_gets_only_the_missing_or_empty_secrets(tmp_path):
     env_file = tmp_path / "scratch.env"
-    kept = "DATABASE_PASSWORD=keep-me\n# a comment\nCUSTOM=1\nAGENT_MODEL=model-x\n"
+    kept = "DATABASE_PASSWORD=keep-me\n# a comment\nCUSTOM=1\nGRAPH_LLM_MODEL=model-x\n"
     env_file.write_text(kept + 'KEYCLOAK_QA_PASSWORD=""\nSESSION_SECRET=')  # no newline at the end
     result = _run(env_file)
     assert result.returncode == 0, result.stderr
     text = env_file.read_text()
     assert text.startswith(kept)
     values = _values(env_file)
-    assert values["DATABASE_PASSWORD"] == ["keep-me"] and values["AGENT_MODEL"] == ["model-x"]
+    assert values["DATABASE_PASSWORD"] == ["keep-me"] and values["GRAPH_LLM_MODEL"] == ["model-x"]
     assert set(GENERATED) <= set(values)
     assert all(len(values[name]) == 1 and values[name][0] for name in GENERATED)
     appended = re.search(r"appended (.+) to ", result.stdout)
     assert appended is not None
     assert {"KEYCLOAK_QA_PASSWORD", "SESSION_SECRET"} <= set(appended.group(1).split())
     assert "DATABASE_PASSWORD" not in appended.group(1).split()
-    assert f"add LLM_GATEWAY_URL LLM_GATEWAY_API_KEY {' '.join(GRAPH_MODELS + EMBEDDING)} to" in result.stdout
+    assert f"add LLM_GATEWAY_URL LLM_GATEWAY_API_KEY GRAPH_SMALL_MODEL {' '.join(EMBEDDING)} to" in result.stdout
 
 
 def test_an_older_file_with_neo4j_password_gets_no_graph_store_password(tmp_path):
@@ -148,36 +147,36 @@ def test_a_complete_file_is_left_byte_for_byte_unchanged(tmp_path):
 
 def test_on_a_terminal_it_asks_only_for_missing_llm_settings_and_hides_the_key(tmp_path):
     env_file = tmp_path / "scratch.env"
-    missing = ("AGENT_MODEL=", "LLM_GATEWAY_API_KEY=")
+    missing = ("LLM_GATEWAY_URL=", "LLM_GATEWAY_API_KEY=")
     env_file.write_text("".join(line for line in COMPLETE.splitlines(keepends=True) if not line.startswith(missing)))
-    result = _run(env_file, answers=["model-y", "synthetic-key-value"])
+    result = _run(env_file, answers=["https://gateway.example.com/v1", "synthetic-key-value"])
     assert result.returncode == 0, result.stderr
     values = _values(env_file)
-    assert values["AGENT_MODEL"] == ["model-y"] and values["LLM_GATEWAY_API_KEY"] == ["synthetic-key-value"]
-    assert values["LLM_GATEWAY_URL"] == [f"synthetic-{(GENERATED + INPUTS).index('LLM_GATEWAY_URL')}"]
-    assert "AGENT_MODEL (" in result.stderr and "LLM_GATEWAY_API_KEY (input hidden" in result.stderr
-    assert "LLM_GATEWAY_URL (" not in result.stderr
+    assert values["LLM_GATEWAY_URL"] == ["https://gateway.example.com/v1"]
+    assert values["LLM_GATEWAY_API_KEY"] == ["synthetic-key-value"]
+    assert "LLM_GATEWAY_URL (" in result.stderr and "LLM_GATEWAY_API_KEY (input hidden" in result.stderr
+    assert "AGENT_MODEL" not in result.stdout + result.stderr
     assert "synthetic-key-value" not in result.stdout + result.stderr
-    assert "set AGENT_MODEL LLM_GATEWAY_API_KEY in" in result.stdout
+    assert "set LLM_GATEWAY_URL LLM_GATEWAY_API_KEY in" in result.stdout
 
 
 def test_an_empty_answer_skips_and_an_empty_line_is_replaced_not_duplicated(tmp_path):
     env_file = tmp_path / "scratch.env"
     base = "".join(line for line in COMPLETE.splitlines(keepends=True) if not line.startswith(INPUTS))
-    env_file.write_text(base + "AGENT_MODEL=\n")
-    result = _run(env_file, answers=["model-z", "", ""])
+    env_file.write_text(base + "LLM_GATEWAY_URL=\n")
+    result = _run(env_file, answers=["https://gateway.example.com/v1", ""])
     assert result.returncode == 0, result.stderr
     values = _values(env_file)
-    assert values["AGENT_MODEL"] == ["model-z"]
-    assert "LLM_GATEWAY_URL" not in values and "LLM_GATEWAY_API_KEY" not in values
-    assert "add LLM_GATEWAY_URL LLM_GATEWAY_API_KEY to" in result.stdout
+    assert values["LLM_GATEWAY_URL"] == ["https://gateway.example.com/v1"]
+    assert "LLM_GATEWAY_API_KEY" not in values
+    assert "add LLM_GATEWAY_API_KEY to" in result.stdout
 
 
 def test_an_answer_with_special_characters_is_single_quoted_and_a_single_quote_is_refused(tmp_path):
     env_file = tmp_path / "scratch.env"
     base = "".join(line for line in COMPLETE.splitlines(keepends=True) if not line.startswith(INPUTS))
     env_file.write_text(base)
-    result = _run(env_file, answers=["model-q", "https://gateway.example.com/v1?a=$HOME #x", "it's"])
+    result = _run(env_file, answers=["https://gateway.example.com/v1?a=$HOME #x", "it's"])
     assert result.returncode == 0, result.stderr
     values = _values(env_file)
     assert values["LLM_GATEWAY_URL"] == ["'https://gateway.example.com/v1?a=$HOME #x'"]
@@ -309,33 +308,22 @@ def _without(*names: str) -> str:
     return "".join(line for line in COMPLETE.splitlines(keepends=True) if line.partition("=")[0] not in names)
 
 
-def test_enter_at_the_graph_model_prompts_takes_agent_model_and_the_prompt_shows_it(tmp_path):
+def test_enter_at_the_graph_model_prompts_skips_and_a_typed_model_is_written(tmp_path):
     env_file = tmp_path / "scratch.env"
     env_file.write_text(_without(*GRAPH_MODELS, *EMBEDDING))
     result = _run(env_file, answers=["", "small-typed", "embed-typed", "3072"])
     assert result.returncode == 0, result.stderr
     values = _values(env_file)
 
-    assert values["GRAPH_LLM_MODEL"] == [AGENT_MODEL] and values["GRAPH_SMALL_MODEL"] == ["small-typed"]
+    assert "GRAPH_LLM_MODEL" not in values and values["GRAPH_SMALL_MODEL"] == ["small-typed"]
     assert values["GRAPH_EMBEDDING_MODEL"] == ["embed-typed"] and values["GRAPH_EMBEDDING_DIM"] == ["3072"]
-    assert f"GRAPH_LLM_MODEL (the graph build's main model; Enter = {AGENT_MODEL})" in result.stderr
-    assert f"GRAPH_SMALL_MODEL (the graph build's small model; Enter = {AGENT_MODEL})" in result.stderr
+    assert "GRAPH_LLM_MODEL (the graph build's main model; Enter = skip)" in result.stderr
+    assert "GRAPH_SMALL_MODEL (the graph build's small model; Enter = skip)" in result.stderr
+    assert "AGENT_MODEL" not in result.stdout + result.stderr
     assert "GRAPH_EMBEDDING_MODEL (" in result.stderr and "Enter skips" in result.stderr
     assert "GRAPH_EMBEDDING_DIM (required, no default: the vector size of embed-typed" in result.stderr
-    assert f"set {' '.join(GRAPH_MODELS)} GRAPH_EMBEDDING_DIM GRAPH_EMBEDDING_MODEL in" in result.stdout
-
-
-def test_the_agent_model_typed_in_the_same_run_is_the_graph_models_default(tmp_path):
-    env_file = tmp_path / "scratch.env"
-    env_file.write_text(_without("AGENT_MODEL", *GRAPH_MODELS, *EMBEDDING))
-    result = _run(env_file, answers=["agent-new", "", "", ""])
-    assert result.returncode == 0, result.stderr
-    values = _values(env_file)
-
-    assert values["AGENT_MODEL"] == values["GRAPH_LLM_MODEL"] == values["GRAPH_SMALL_MODEL"] == ["agent-new"]
-    assert "GRAPH_EMBEDDING_MODEL" not in values and "GRAPH_EMBEDDING_DIM" not in values
-    assert "add GRAPH_EMBEDDING_MODEL GRAPH_EMBEDDING_DIM to" in result.stdout
-    assert "GRAPH_EMBEDDING_DIM (" not in result.stderr  # no model entered: no dimension prompt
+    assert "set GRAPH_SMALL_MODEL GRAPH_EMBEDDING_DIM GRAPH_EMBEDDING_MODEL in" in result.stdout
+    assert "add GRAPH_LLM_MODEL to" in result.stdout
 
 
 @pytest.mark.parametrize("bad", ["", "0", "0768", "-5", "3072x", "1 5 3 6x", "4097", "99999", "1e3"])
@@ -394,7 +382,7 @@ def test_without_a_terminal_the_graph_settings_are_named_never_written(tmp_path)
     result = _run(env_file)
     assert result.returncode == 0, result.stderr
 
-    assert env_file.read_text() == text  # AGENT_MODEL is set, yet nothing is chosen without a terminal
+    assert env_file.read_text() == text  # nothing is chosen without a terminal
     assert f"add {' '.join(GRAPH_MODELS)} GRAPH_EMBEDDING_DIM to" in result.stdout
 
 

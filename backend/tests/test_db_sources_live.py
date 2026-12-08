@@ -24,11 +24,6 @@ from api.errors import ApiError
 from api.routers.documents import require_project
 from db import repositories as repo
 from db import sources
-from db.agent_scope import (
-    agent_scope,
-    build_agent_session_factory,
-    dispose_agent_session_factory,
-)
 from db.models import Connection, ConnectionItem, Document
 from db.session import build_engine, build_session_factory
 from db.sources import DocumentFile
@@ -36,6 +31,9 @@ from drive.model import DriveItem
 from settings import DatabaseSettings
 from specflow_db_live_support import (
     AgentRole,
+    agent_scope,
+    build_agent_session_factory,
+    dispose_agent_session_factory,
 )
 from specflow_live import requires_live
 from specflow_sources_live_support import add_item, make_batch
@@ -901,7 +899,7 @@ async def test_a_non_member_gets_project_not_found_through_require_project(
 async def agent_factory(
     migrated_database: DatabaseSettings, agent_role: AgentRole
 ) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
-    factory = build_agent_session_factory(migrated_database, agent_role.settings())
+    factory = build_agent_session_factory(migrated_database, agent_role)
     try:
         yield factory
     finally:

@@ -116,7 +116,6 @@ def test_a_jwks_url_on_the_issuer_host_is_accepted(valid_env):
     [
         ("api", "GRAPH_STORE_PASSWORD"),
         ("worker", "GRAPH_STORE_PASSWORD"),
-        ("worker", "LLM_GATEWAY_API_KEY"),
     ],
 )
 def test_an_empty_secret_is_refused_outside_local(role, variable, valid_env):
@@ -133,7 +132,7 @@ def test_an_empty_secret_is_accepted_locally(variable, valid_env):
     load_settings("worker", valid_env)
 
 
-@pytest.mark.parametrize("variable", ["DATABASE_PASSWORD", "DATABASE_AGENT_PASSWORD"])
+@pytest.mark.parametrize("variable", ["DATABASE_PASSWORD"])
 @pytest.mark.parametrize("app_env", ["local", "dev"])
 def test_an_empty_database_secret_is_refused_everywhere(variable, app_env, valid_env):
     env = deployed(valid_env, app_env)

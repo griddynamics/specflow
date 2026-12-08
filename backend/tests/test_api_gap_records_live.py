@@ -27,7 +27,6 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from api.gap.records import PostgresAmendments, PostgresGapRecords
 from db import gap as gap_repo
 from db import repositories as repo
-from db.agent_scope import agent_scope, build_agent_session_factory, dispose_agent_session_factory
 from db.base import Base
 from db.models import GapEvent, GapNoiseRule, GapNote, GapRun, GapSeed, GapSite, ProjectMember
 from db.session import build_engine, build_session_factory, transaction
@@ -35,7 +34,13 @@ from gap_records_contract import CASES, NOW, Backend, Case, option, run
 from graph.core.errors import ConformanceError
 from graph.gap.models import AssignmentRow, EventRow, NoiseRuleRow, NoteRow, RunRow, SeedRow, SiteRow
 from settings import DatabaseSettings
-from specflow_db_live_support import AgentRole, query_column
+from specflow_db_live_support import (
+    AgentRole,
+    agent_scope,
+    build_agent_session_factory,
+    dispose_agent_session_factory,
+    query_column,
+)
 from specflow_live import requires_live
 
 pytestmark = requires_live("POSTGRES")
@@ -157,7 +162,7 @@ def test_fr_gown_04_every_gap_table_has_the_agent_policy_and_row_level_security(
 async def test_the_agent_role_has_no_grant_on_the_gap_tables(
     migrated_database: DatabaseSettings, agent_role: AgentRole, world: World
 ) -> None:
-    factory = build_agent_session_factory(migrated_database, agent_role.settings())
+    factory = build_agent_session_factory(migrated_database, agent_role)
     try:
         for table in GAP_TABLES:
             with pytest.raises(DBAPIError) as caught:

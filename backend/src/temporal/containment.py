@@ -1,6 +1,6 @@
 """``Contain``: one audited boundary that keeps an unexpected failure from escaping.
 
-Activities, the summarizer workflow, the diagnostics thread and the worker each
+Activities, the diagnostics thread and the worker each
 have a boundary where *any* ``Exception`` must be turned into a fixed outcome:
 a sanitized ``ApplicationError`` (the Temporal SDK stores and logs the message
 of whatever leaves an activity, and database or Google errors can carry

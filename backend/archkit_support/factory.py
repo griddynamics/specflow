@@ -31,7 +31,6 @@ ENVIRONMENT: Final = {
     "GRAPH_STORE_URI": "bolt://localhost:7687",
     "GRAPH_STORE_USER": "neo4j",
     "GRAPH_STORE_PASSWORD": "archkit-hermetic-value",
-    "AGENT_MODEL": "archkit/model",
     "OIDC_ISSUER": "https://idp.archkit.invalid/realms/archkit",
     "AUTH_JWKS_URL": "https://idp.archkit.invalid/realms/archkit/certs",
     "AUTH_ALLOWED_EMAIL_DOMAINS": "example.com",

@@ -40,7 +40,7 @@ so none reaches the graph reader without it.
 |---|---|---|
 | Postgres: users, projects, members | membership predicate in the repository query | `db.repositories` (shared with REST) |
 | Neo4j: project graph | `group_id = $project_id` in every scoped query ([../graph/data-model.md](../graph/data-model.md#partition)); the executor refuses a scoped query without `$project_id` and injects the value itself | `graph.core` executor ([../graph/architecture.md](../graph/architecture.md#import-rules), rule I3) |
-| Postgres: project-scoped tables (documents, sources), when a later tool reads them | the row-level-security agent role, scoped to the project after the membership check | `db.agent_scope` |
+| Postgres: project-scoped tables (documents, sources), when a later tool reads them | the row-level-security agent role, scoped to the project after the membership check | the migrations (no service logs in as the role) |
 
 Neo4j has no per-user or per-project permissions: every graph read uses the service's own credentials, and the
 database would return any project's nodes to any query. The membership check in code (AC2) is therefore the only guard

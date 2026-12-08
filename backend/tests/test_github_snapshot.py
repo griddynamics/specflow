@@ -32,8 +32,8 @@ from github.client import SIZE_LIMIT_KB, Repository
 from github.codes import CLONE_FAILURE_CODES, GitHubCode, GitHubError
 from storage.keys import repository_snapshot
 from storage.memory import InMemoryObjectStore
-from temporal.agents import registration as agents_registration
 from temporal.github import clone as git
+from temporal.github import registration as github_registration
 from temporal.github import workflows as wf
 from temporal.github.activities import GitHubSnapshotActivities, SnapshotOptions, Target
 from temporal.github.models import (
@@ -643,23 +643,25 @@ async def test_a_failed_or_cancelled_check_still_ends_the_row_failed(monkeypatch
 
 
 class _Engine:
+    disposed = False
+
     async def dispose(self) -> None:
         self.disposed = True
 
 
-async def test_the_agents_queue_registers_the_clone_check_only_with_a_store(monkeypatch):
-    monkeypatch.setattr(agents_registration, "build_session_factory", lambda _engine: object())
-    monkeypatch.setattr(agents_registration, "dispose_agent_session_factory", lambda _s: asyncio.sleep(0))
-    without = agents_registration.build_registration(_Engine(), object())
-    assert wf.GithubSnapshotWorkflow not in without.workflows
-
+async def test_the_agents_queue_registers_the_clone_check_and_nothing_else(monkeypatch):
+    monkeypatch.setattr(github_registration, "build_session_factory", lambda _engine: object())
+    engine = _Engine()
     store = InMemoryObjectStore(app_env="local")
-    built = agents_registration.build_registration(_Engine(), object(), store=store)
-    assert wf.GithubSnapshotWorkflow in built.workflows
+
+    built = github_registration.build_registration(engine, store)
+
+    assert list(built.workflows) == [wf.GithubSnapshotWorkflow]
     names = {getattr(a, "__temporal_activity_definition").name for a in built.activities}
-    assert {wf.SNAPSHOT_ACTIVITY, wf.FAIL_ACTIVITY} <= names
+    assert names == {wf.SNAPSHOT_ACTIVITY, wf.FAIL_ACTIVITY}
     assert built.close is not None
     await built.close()
+    assert engine.disposed is True
 
 
 async def test_a_cancelled_check_kills_nothing_late_and_leaves_no_temp_dir(origin, tmp_path):

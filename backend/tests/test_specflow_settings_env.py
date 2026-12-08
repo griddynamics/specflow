@@ -15,8 +15,6 @@ import specflow_live
 from runtime_defaults_support import RUNTIME_DEFAULTS
 from settings import (
     AgentDatabaseSettings,
-    AgentRunSettings,
-    AgentSettings,
     ApiInternalSettings,
     AppSettings,
     AtlassianOAuthSettings,
@@ -46,8 +44,6 @@ SETTINGS_CLASSES = (
     AuthSettings,
     TemporalSettings,
     GraphStoreSettings,
-    AgentRunSettings,
-    AgentSettings,
     GraphBuildSettings,
     JiraSettings,
     AtlassianOAuthSettings,
@@ -63,7 +59,7 @@ SETTINGS_CLASSES = (
 ROOT = Path(__file__).resolve().parents[2]
 DOC = (ROOT / "docs" / "configuration.md").read_text()
 
-# SPL-ENV-01: the 23 required, 29 optional and 6 local-stack keys, nothing else.
+# SPL-ENV-01: the 21 required, 42 optional and 7 local-stack keys, nothing else.
 REQUIRED_KEYS = frozenset(
     {
         "APP_ENV",
@@ -72,7 +68,6 @@ REQUIRED_KEYS = frozenset(
         "DATABASE_NAME",
         "DATABASE_USER",
         "DATABASE_PASSWORD",
-        "DATABASE_AGENT_PASSWORD",
         "GRAPH_STORE_URI",
         "GRAPH_STORE_USER",
         "GRAPH_STORE_PASSWORD",
@@ -80,7 +75,6 @@ REQUIRED_KEYS = frozenset(
         "TEMPORAL_NAMESPACE",
         "LLM_GATEWAY_URL",
         "LLM_GATEWAY_API_KEY",
-        "AGENT_MODEL",
         "AUTH_ALLOWED_EMAIL_DOMAINS",
         "PUBLIC_URL",
         "API_INTERNAL_URL",
@@ -140,6 +134,7 @@ OPTIONAL_KEYS = frozenset(
 # Names only the local stack reads (`make env-local` writes them, docker-compose.yml and the Keycloak realm use them).
 STACK_KEYS = frozenset(
     {
+        "DATABASE_AGENT_PASSWORD",
         "LOCAL_TEST_USER_EMAIL",
         "LOCAL_TEST_USER_PASSWORD",
         "LOCAL_TEST_USER_ID",
@@ -196,9 +191,9 @@ def _env_names_read_in_code() -> set[str]:
 
 def test_the_env_template_has_exactly_the_documented_keys():
     assert set(example_entries()) == REQUIRED_KEYS | OPTIONAL_KEYS | STACK_KEYS
-    assert len(REQUIRED_KEYS) == 23
+    assert len(REQUIRED_KEYS) == 21
     assert len(OPTIONAL_KEYS) == 42
-    assert len(STACK_KEYS) == 6
+    assert len(STACK_KEYS) == 7
 
 
 def test_every_local_stack_key_is_used_by_the_compose_file():

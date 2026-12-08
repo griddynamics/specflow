@@ -17,16 +17,14 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from db.agent_scope import (
-    agent_scope,
-    build_agent_session_factory,
-    dispose_agent_session_factory,
-)
 from db.models import Document, Project, ProjectMember, User
 from db.session import build_engine, build_session_factory
 from settings import DatabaseSettings
 from specflow_db_live_support import (
     AgentRole,
+    agent_scope,
+    build_agent_session_factory,
+    dispose_agent_session_factory,
 )
 from specflow_live import requires_live
 
@@ -90,7 +88,7 @@ async def seed(app_factory: async_sessionmaker[AsyncSession]) -> Seed:
 async def agent_factory(
     migrated_database: DatabaseSettings, agent_role: AgentRole
 ) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
-    factory = build_agent_session_factory(migrated_database, agent_role.settings())
+    factory = build_agent_session_factory(migrated_database, agent_role)
     try:
         yield factory
     finally:

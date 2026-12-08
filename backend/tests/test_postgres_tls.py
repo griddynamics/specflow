@@ -393,15 +393,13 @@ def test_the_process_environment_never_reaches_an_explicit_mapping(
     assert load_settings("migrate", valid_env).database.sslmode is None
 
 
-def test_the_agent_role_and_the_graph_store_reuse_the_tls_settings(valid_env: dict[str, str], pki: Pki) -> None:
+def test_the_graph_store_reuses_the_tls_settings(valid_env: dict[str, str], pki: Pki) -> None:
     env = {**valid_env, "PGSSLMODE": "verify-full", "PGSSLROOTCERT": str(pki.ca), "GRAPH_STORE": "postgres"}
     for name in ("GRAPH_STORE_URI", "GRAPH_STORE_USER", "GRAPH_STORE_PASSWORD"):
         env.pop(name)
 
     worker = load_settings("worker", env)
-    assert worker.agent_database is not None
-    agent = worker.agent_database.as_database_settings(worker.database)
-    assert (agent.sslmode, agent.sslrootcert) == ("verify-full", str(pki.ca))
+    assert (worker.database.sslmode, worker.database.sslrootcert) == ("verify-full", str(pki.ca))
 
     store = load_graph_store_settings(env)
     _, args = connection_url(StoreConfig(backend="postgres", uri=store.uri, user="u", password=store.password))

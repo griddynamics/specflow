@@ -154,7 +154,6 @@ def valid_env(run_idp: Any) -> dict[str, str]:
         "GRAPH_STORE_URI": "bolt://localhost:7687",
         "GRAPH_STORE_USER": "neo4j",
         "GRAPH_STORE_PASSWORD": "neo-pass-4e8a",
-        "AGENT_MODEL": "test/model",
         "LLM_GATEWAY_URL": "https://gateway.example.test/openai",
         "LLM_GATEWAY_API_KEY": "gateway-key-3c6e",
     }

@@ -8,11 +8,7 @@ from agents import ModelProvider
 from temporalio.common import RetryPolicy
 from temporalio.openai_agents import ModelActivityParameters, OpenAIAgentsPlugin
 
-from agent_runtime.provider import (
-    CONFIGURATION_ERROR_TYPE,
-    LlmGatewayModelProvider,
-    UnconfiguredModelProvider,
-)
+from agent_runtime.provider import CONFIGURATION_ERROR_TYPE, UnconfiguredModelProvider
 from settings import RoleSettings
 
 
@@ -47,24 +43,16 @@ def build_plugin(
 
     ``otel`` defaults to ``settings.langfuse.enabled``. With it on, the plugin
     raises ``ValueError`` unless ``configure`` already installed the
-    replay-safe tracer provider. The LLM gateway provider is used when the role
-    has agent settings; ``model_provider`` overrides it (tests). A role without
-    them (the API, a parse-only worker) gets a provider that always refuses.
+    replay-safe tracer provider. No role has an LLM gateway provider now: the
+    default provider always refuses; ``model_provider`` overrides it (tests).
     """
 
     if otel is None:
         otel = settings.langfuse is not None and settings.langfuse.enabled
     if model_provider is None:
-        model_provider = _default_provider(settings)
+        model_provider = UnconfiguredModelProvider()
     return OpenAIAgentsPlugin(
         model_params=model_params(),
         model_provider=model_provider,
         use_otel_instrumentation=otel,
     )
-
-
-def _default_provider(settings: RoleSettings) -> ModelProvider:
-    if settings.agent is None:
-        return UnconfiguredModelProvider()
-    default_model = settings.agent_run.model if settings.agent_run is not None else None
-    return LlmGatewayModelProvider(settings.agent, default_model=default_model)

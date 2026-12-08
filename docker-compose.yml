@@ -388,8 +388,6 @@ services:
       GRAPH_STORE_USER: "${GRAPH_STORE_USER:-neo4j}"
       GRAPH_STORE_PASSWORD: "${GRAPH_STORE_PASSWORD:-${NEO4J_PASSWORD:-}}"   # an older .env.local with only NEO4J_PASSWORD still works; make up checks that one is set
       GRAPH_STORE_NAME: "${GRAPH_STORE_NAME:-neo4j}"
-      AGENT_MODEL: "${AGENT_MODEL:-}"
-      AGENT_TRACE_SENSITIVE_DATA: "${AGENT_TRACE_SENSITIVE_DATA:-true}"
       # POST /projects/{pid}/graph_build runs the graph build in this process: off while the
       # GRAPH_*_MODEL variables are blank. The build state (spec_id registry, build records,
       # stored extraction) must survive a restart, so it lives on the specflow-graph-state volume.
@@ -548,7 +546,7 @@ services:
       retries: 3
       start_period: 30s
 
-  # Polls the Temporal queue specflow-agents: the summary agent (LLM gateway, graph store, Langfuse).
+  # Polls the Temporal queue specflow-agents: the GitHub clone check (graph store, Langfuse).
   worker-agents:
     build:
       context: ./backend
@@ -574,7 +572,6 @@ services:
       DATABASE_USER: "specflow"
       DATABASE_PASSWORD: "${DATABASE_PASSWORD:?set DATABASE_PASSWORD in .env.local}"
       DATABASE_AGENT_USER: "specflow_agent"
-      DATABASE_AGENT_PASSWORD: "${DATABASE_AGENT_PASSWORD:?set DATABASE_AGENT_PASSWORD in .env.local}"
       TEMPORAL_ADDRESS: "${TEMPORAL_ADDRESS:-host.docker.internal:7233}"
       TEMPORAL_NAMESPACE: "${TEMPORAL_NAMESPACE:-specflow-local}"
       TEMPORAL_QUEUE_PARSE: "specflow-parse"
@@ -584,10 +581,6 @@ services:
       GRAPH_STORE_USER: "${GRAPH_STORE_USER:-neo4j}"
       GRAPH_STORE_PASSWORD: "${GRAPH_STORE_PASSWORD:-${NEO4J_PASSWORD:-}}"   # an older .env.local with only NEO4J_PASSWORD still works; make up checks that one is set
       GRAPH_STORE_NAME: "${GRAPH_STORE_NAME:-neo4j}"
-      LLM_GATEWAY_URL: "${LLM_GATEWAY_URL:-}"
-      LLM_GATEWAY_API_KEY: "${LLM_GATEWAY_API_KEY:-}"
-      AGENT_MODEL: "${AGENT_MODEL:-}"
-      AGENT_TRACE_SENSITIVE_DATA: "${AGENT_TRACE_SENSITIVE_DATA:-true}"
       LANGFUSE_BASE_URL: "${LANGFUSE_BASE_URL:-}"
       LANGFUSE_PUBLIC_KEY: "${LANGFUSE_PUBLIC_KEY:-}"
       LANGFUSE_SECRET_KEY: "${LANGFUSE_SECRET_KEY:-}"

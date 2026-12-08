@@ -280,7 +280,7 @@ def test_the_role_entrypoint_lists_are_pinned() -> None:
     assert {role: modules for role, (_service, modules) in ROLES.items()} == {
         "base": ("cli", "settings", "auth"),
         "api": ("api.server", "api.app", "db.migrate", "health"),
-        "worker-agents": ("temporal.agents.registration", "temporal.worker", "health"),
+        "worker-agents": ("temporal.github.registration", "temporal.worker", "health"),
         "worker-parse": ("temporal.documents.registration", "temporal.worker", "health"),
         "mcp": ("mcp_server.server", "mcp_server.app"),
     }

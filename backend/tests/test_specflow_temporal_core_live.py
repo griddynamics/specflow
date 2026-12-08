@@ -132,7 +132,7 @@ async def test_worker_polls_the_configured_queues_and_stops_gracefully(temporal_
     )
     assert await asyncio.wait_for(parse.result(), 20) == "echo:parse"
 
-    slow_id = ids.summary_workflow_id(uuid4(), prefix=prefix)
+    slow_id = ids.github_snapshot_workflow_id(uuid4(), prefix=prefix)
     temporal_live.track(
         await client.start_workflow(SlowWorkflow.run, 2.0, id=slow_id, task_queue=f"{temporal_live.task_queue}-agents")
     )
@@ -170,7 +170,7 @@ async def test_a_queue_option_polls_only_that_queue(temporal_live, run_worker):
         await client.start_workflow(
             EchoWorkflow.run,
             "x",
-            id=ids.summary_workflow_id(uuid4(), prefix=temporal_live.id_prefix),
+            id=ids.github_snapshot_workflow_id(uuid4(), prefix=temporal_live.id_prefix),
             task_queue=f"{temporal_live.task_queue}-agents",
         )
     )

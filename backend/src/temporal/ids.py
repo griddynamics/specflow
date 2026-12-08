@@ -20,12 +20,6 @@ def parse_workflow_id(document_id: UUID | str, *, prefix: str = "") -> str:
     return f"{prefix}doc-parse-{document_id}"
 
 
-def summary_workflow_id(document_id: UUID | str, *, prefix: str = "") -> str:
-    """``doc-summary-{document_id}``."""
-
-    return f"{prefix}doc-summary-{document_id}"
-
-
 def drive_import_workflow_id(connection_id: UUID | str, *, prefix: str = "") -> str:
     """``drive-import-{connection_id}``: one import per source (INT-GDUI-0003)."""
 

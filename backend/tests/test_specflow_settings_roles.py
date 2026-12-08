@@ -5,10 +5,10 @@ from __future__ import annotations
 import pytest
 from pydantic import SecretStr
 
+import settings as settings_module
 from graph.stores.config import StoreConfig
 from runtime_defaults_support import RUNTIME_DEFAULTS
 from settings import (
-    AgentDatabaseSettings,
     ConfigurationError,
     DatabaseSettings,
     GraphBuildSettings,
@@ -25,31 +25,24 @@ DATABASE = (
 TEMPORAL = ("TEMPORAL_ADDRESS", "TEMPORAL_NAMESPACE")
 NEO4J = ("GRAPH_STORE_URI", "GRAPH_STORE_USER", "GRAPH_STORE_PASSWORD")
 AUTH = ("OIDC_ISSUER", "AUTH_ALLOWED_EMAIL_DOMAINS")
-AGENT = ("AGENT_MODEL", "LLM_GATEWAY_URL", "LLM_GATEWAY_API_KEY")
+GATEWAY = ("LLM_GATEWAY_URL", "LLM_GATEWAY_API_KEY")  # read by the graph build of the api only
 
 REQUIRED = {
     "migrate": ("APP_ENV", *DATABASE),
-    "api": ("APP_ENV", *DATABASE, *AUTH, *TEMPORAL, *NEO4J, "AGENT_MODEL"),
-    "worker": (
-        "APP_ENV",
-        *DATABASE,
-        *TEMPORAL,
-        *NEO4J,
-        *AGENT,
-        "DATABASE_AGENT_PASSWORD",
-    ),
+    "api": ("APP_ENV", *DATABASE, *AUTH, *TEMPORAL, *NEO4J),
+    "worker": ("APP_ENV", *DATABASE, *TEMPORAL, *NEO4J),
 }
 # What a role must not need: removing it keeps the role loadable.
 NOT_NEEDED = {
-    "migrate": ("DATABASE_PORT", *AUTH, *TEMPORAL, *NEO4J, *AGENT, "DATABASE_AGENT_PASSWORD"),
+    "migrate": ("DATABASE_PORT", *AUTH, *TEMPORAL, *NEO4J, *GATEWAY, "AGENT_MODEL", "DATABASE_AGENT_PASSWORD"),
     "api": (
         "DATABASE_AGENT_PASSWORD",
-        "LLM_GATEWAY_URL",
-        "LLM_GATEWAY_API_KEY",
+        "AGENT_MODEL",
+        *GATEWAY,
         # optional: a default exists
         "DATABASE_PORT",
     ),
-    "worker": (*AUTH, "DATABASE_PORT"),
+    "worker": (*AUTH, *GATEWAY, "AGENT_MODEL", "DATABASE_AGENT_PASSWORD", "DATABASE_PORT"),
 }
 
 
@@ -68,11 +61,10 @@ def test_bindings_present_per_role(valid_env):
     worker = load_settings("worker", valid_env)
     migrate = load_settings("migrate", valid_env)
 
-    assert api.auth and api.temporal and api.graph_store and api.agent_run
-    assert api.agent is None and api.agent_database is None
-    assert worker.temporal and worker.graph_store and worker.agent
-    assert worker.agent_run and worker.agent_database and worker.auth is None
-    assert migrate.agent_database is not None and migrate.agent_database.password is None
+    assert api.auth and api.temporal and api.graph_store
+    assert api.agent_database is None
+    assert worker.temporal and worker.graph_store and worker.agent_database and worker.auth is None
+    assert migrate.agent_database is not None
     assert (migrate.auth, migrate.temporal, migrate.graph_store) == (None,) * 3
 
 
@@ -158,10 +150,8 @@ def test_secrets_are_secret_strings_and_never_render(valid_env):
 
     assert isinstance(settings.database.password, SecretStr)
     assert isinstance(settings.graph_store.password, SecretStr)
-    assert isinstance(settings.agent.llm_gateway_api_key, SecretStr)
-    assert isinstance(settings.agent_database.password, SecretStr)
     rendered = repr(settings)
-    for secret in ("db-pass-9f1c", "agent-pass-7b2d", "neo-pass-4e8a", "gateway-key-3c6e"):
+    for secret in ("db-pass-9f1c", "agent-pass-7b2d", "neo-pass-4e8a"):
         assert secret not in rendered
 
 
@@ -172,7 +162,6 @@ def test_defaults(valid_env):
     assert settings.temporal.queue_agents == "specflow-agents"
     assert settings.temporal.worker_queues == ("parse", "agents")
     assert settings.graph_store.name == "neo4j"
-    assert settings.agent_run.trace_sensitive_data is False
     api = load_settings("api", {k: v for k, v in valid_env.items() if k != "AUTH_JWKS_URL"})
     assert api.auth.api_audience == "specflow-api"
     assert api.auth.api_client_ids == ("specflow-web",)
@@ -187,7 +176,6 @@ def test_blank_optional_variables_fall_back_to_their_defaults(valid_env):
         AUTH_API_AUDIENCE="",
         AUTH_API_CLIENT_IDS="",
         GRAPH_STORE_NAME="",
-        AGENT_TRACE_SENSITIVE_DATA="",
         TEMPORAL_API_KEY="",
         DATABASE_AGENT_USER="",
     )
@@ -199,44 +187,22 @@ def test_blank_optional_variables_fall_back_to_their_defaults(valid_env):
     assert api.auth.api_audience == "specflow-api"
     assert api.auth.api_client_ids == ("specflow-web",)
     assert api.graph_store.name == "neo4j"
-    assert api.agent_run.trace_sensitive_data is False
     assert api.temporal.api_key is None
 
 
-def test_agent_model_has_one_source_of_truth(valid_env):
-    valid_env["AGENT_MODEL"] = "  "
-
-    with pytest.raises(ConfigurationError) as raised:
-        load_settings("worker", valid_env)
-
-    assert raised.value.variables.count("AGENT_MODEL") == 1
-    valid_env["AGENT_MODEL"] = " a/model "
-    worker = load_settings("worker", valid_env)
-    assert worker.agent_run.model == "a/model"
-    assert not hasattr(worker.agent, "model")
-
-
-@pytest.mark.parametrize(("raw", "expected"), [("false", False), ("true", True), ("0", False)])
-def test_trace_sensitive_data_flag(raw, expected, valid_env):
-    valid_env["AGENT_TRACE_SENSITIVE_DATA"] = raw
-
-    assert load_settings("api", valid_env).agent_run.trace_sensitive_data is expected
-
-
-def test_the_worker_without_the_agents_queue_does_not_need_agent_bindings(valid_env):
-    for name in (*NEO4J, *AGENT, "DATABASE_AGENT_PASSWORD"):
+def test_the_worker_without_the_agents_queue_does_not_need_the_graph_store(valid_env):
+    for name in NEO4J:
         del valid_env[name]
     valid_env["WORKER_QUEUES"] = "parse"
 
     worker = load_settings("worker", valid_env)
 
-    assert (worker.graph_store, worker.agent, worker.agent_run) == (None, None, None)
-    assert worker.agent_database.password is None
+    assert worker.graph_store is None
 
 
 def test_queue_options_replace_worker_queues(valid_env):
     valid_env["WORKER_QUEUES"] = "agents"
-    for name in (*NEO4J, *AGENT, "DATABASE_AGENT_PASSWORD"):
+    for name in NEO4J:
         del valid_env[name]
 
     worker = load_settings("worker", valid_env, queues=["parse"])
@@ -245,45 +211,22 @@ def test_queue_options_replace_worker_queues(valid_env):
     with pytest.raises(ConfigurationError) as raised:
         load_settings("worker", valid_env, queues=["agents"])
     assert "GRAPH_STORE_URI" in raised.value.variables
-    assert "DATABASE_AGENT_PASSWORD" in raised.value.variables
 
 
-def test_the_worker_polling_agents_needs_the_agent_password(valid_env):
-    valid_env.update({"DATABASE_AGENT_PASSWORD": "  "})
-
-    with pytest.raises(ConfigurationError) as raised:
-        load_settings("worker", valid_env)
-
-    assert raised.value.variables == ("DATABASE_AGENT_PASSWORD",)
-
-
-def test_migrate_never_carries_the_agent_password(valid_env):
-    migrate = load_settings("migrate", valid_env)
-
-    assert migrate.agent_database.user == "agent_user"
-    assert migrate.agent_database.password is None
+def test_no_role_reads_the_agent_password_or_the_removed_summariser_settings(valid_env):
+    assert not hasattr(settings_module, "AgentRunSettings")
+    assert not hasattr(settings_module, "AgentSettings")
+    assert not hasattr(settings_module.AgentDatabaseSettings, "as_database_settings")
+    assert set(settings_module.AgentDatabaseSettings.model_fields) == {"user"}
+    for role in ("api", "worker", "migrate"):
+        bindings = vars(load_settings(role, valid_env))
+        assert "agent_run" not in bindings and "agent" not in bindings
 
 
-def test_as_database_settings_swaps_user_and_password(valid_env):
-    worker = load_settings("worker", valid_env)
-
-    agent_db = worker.agent_database.as_database_settings(worker.database)
-
-    assert agent_db.user == "agent_user"
-    assert agent_db.password.get_secret_value() == "agent-pass-7b2d"
-    assert (agent_db.host, agent_db.port, agent_db.name) == ("localhost", 5433, "specgraph")
-    assert worker.database.user == "app_user"
-    assert "agent-pass-7b2d" in agent_db.url().render_as_string(hide_password=False)
-
-
-def test_as_database_settings_without_a_password_is_refused(valid_env):
-    migrate = load_settings("migrate", valid_env)
-
-    with pytest.raises(ConfigurationError) as raised:
-        migrate.agent_database.as_database_settings(migrate.database)
-
-    assert raised.value.variables == ("DATABASE_AGENT_PASSWORD",)
-    assert isinstance(migrate.agent_database, AgentDatabaseSettings)
+def test_the_agent_database_role_name_is_all_a_role_keeps(valid_env):
+    assert load_settings("migrate", valid_env).agent_database.user == "agent_user"
+    assert load_settings("worker", valid_env).agent_database.user == "agent_user"
+    assert load_settings("api", valid_env).agent_database is None
 
 
 def test_graph_store_settings_map_onto_the_store_config(valid_env):

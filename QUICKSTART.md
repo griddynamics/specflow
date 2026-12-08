@@ -21,9 +21,9 @@ Node.js 20.9 or newer.
 
 1. Write the local env file. It generates the local secrets, including the password and the id of your local
    sign-in user. Then it asks for your sign-in email (Enter takes `git config user.email`; with no terminal it uses
-   `dev@example.com`), for your LLM settings: `AGENT_MODEL`, `LLM_GATEWAY_URL` and `LLM_GATEWAY_API_KEY` (the key is
+   `dev@example.com`), for your LLM settings: `LLM_GATEWAY_URL` and `LLM_GATEWAY_API_KEY` (the key is
    not shown as you type; Enter skips a question), and for the knowledge-graph models that **Build knowledge** needs:
-   `GRAPH_LLM_MODEL` and `GRAPH_SMALL_MODEL` (Enter takes your `AGENT_MODEL`) and `GRAPH_EMBEDDING_MODEL`. When you
+   `GRAPH_LLM_MODEL` and `GRAPH_SMALL_MODEL` and `GRAPH_EMBEDDING_MODEL`. When you
    give an embedding model it also asks for `GRAPH_EMBEDDING_DIM`, the vector size of that model (required, no
    default; check it in your gateway's model list). It also sets `AUTH_ALLOWED_EMAIL_DOMAINS` to the domain of your
    email plus `example.com`. Run it again after every update: it adds any secret a release introduced, asks only for
@@ -105,8 +105,8 @@ exist any more, and nothing migrates its data. Once, on the upgrade:
 | `api` | 8000 | FastAPI: projects, sources, uploads, workflow starts, the knowledge-graph build; serves the agent routes the `mcp` service reads through; runs the database migrations on start |
 | `mcp` | 8002 | MCP endpoint for coding agents such as Claude Code: read-only project tools; sign-in through the local Keycloak. Its own small image (`specflow-mcp`); it holds no database or graph credentials and reads everything through `api`, so it starts after `api` is healthy |
 | `worker-parse` | - | Temporal worker: documents (PDF, Word, PowerPoint, Excel, HTML, Markdown, CSV) to Markdown; its own image, 3 GiB |
-| `worker-agents` | - | Temporal worker: AI summaries |
-| `postgres` | 5433 | Projects, documents, Markdown, summaries |
+| `worker-agents` | - | Temporal worker: the GitHub clone check |
+| `postgres` | 5433 | Projects, documents, Markdown |
 | `neo4j` (default graph store) | 7474 (browser), 7687 | The knowledge graph. `make up WITH=arcadedb` runs ArcadeDB instead (`arcadedb`: 2480, 7688); `make up WITH=postgres` keeps the graph in `postgres` |
 | `rustfs` | 19000 | Local S3-compatible object storage for uploaded files |
 | `temporal` (with `WITH=temporal`) | 7233, 8233 (UI) | Bundled Temporal dev server |
@@ -149,11 +149,10 @@ flowchart LR
     api --> s3[(Object storage<br/>S3 or GCS)]
     api --> tmp{{Temporal}}
     tmp --> wp[worker-parse<br/>documents to Markdown]
-    tmp --> wa[worker-agents<br/>summaries]
+    tmp --> wa[worker-agents<br/>GitHub clone check]
     wp --> s3
     wp --> pg
     wa --> pg
-    wa --> llm[[LLM gateway<br/>OpenAI-compatible]]
     api --> neo[(Graph store<br/>Neo4j, ArcadeDB or Postgres)]
     api --> llm
     wa -.-> lf[[Langfuse<br/>traces]]
@@ -166,8 +165,7 @@ How a document flows through the system:
    Excel, HTML, Markdown or CSV) into Markdown. The Markdown goes to Postgres. A file
    over a limit ends as `document_too_large`; one that cannot be read ends as
    `document_parse_failed` (or `pdf_parse_failed` for a PDF).
-3. `worker-agents` writes a summary of each document with the LLM gateway.
-4. When you build the project, the `api` reads all current documents and builds
+3. When you build the project, the `api` reads all current documents and builds
    a typed knowledge graph in the graph store: modules, features, capabilities and requirements,
    how they relate, and which lines of which documents state them. A later build
    changes only what the changed documents affect.

@@ -14,13 +14,11 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
-from pydantic import ValidationError
 from temporalio.worker.workflow_sandbox import SandboxedWorkflowRunner
 
 from agent_runtime import plugin as plugin_module
 from settings import load_settings
 from temporal import ids, queues, registry
-from temporal.agents import models as agent_models
 from temporal.documents import models as doc_models
 from temporal.registry import Registration, RegistrationUnavailableError
 
@@ -32,9 +30,7 @@ def test_workflow_ids_follow_the_spec_and_take_an_optional_prefix():
     did = uuid4()
 
     assert ids.parse_workflow_id(did) == f"doc-parse-{did}"
-    assert ids.summary_workflow_id(did) == f"doc-summary-{did}"
     assert ids.parse_workflow_id(did, prefix="pytest-1-") == f"pytest-1-doc-parse-{did}"
-    assert ids.summary_workflow_id(str(did), prefix="p-") == f"p-doc-summary-{did}"
 
 
 def test_queue_names_come_from_settings_and_take_a_prefix(valid_env):
@@ -78,7 +74,7 @@ def test_sandbox_modules_do_not_pull_sqlalchemy_google_or_neo4j():
     code = (
         "import sys\n"
         "import temporal.ids, temporal.queues\n"
-        "import temporal.documents.models, temporal.agents.models\n"
+        "import temporal.documents.models, temporal.github.models\n"
         "bad = [m for m in ('sqlalchemy', 'google', 'neo4j', 'settings') if m in sys.modules]\n"
         "assert not bad, bad\n"
     )
@@ -91,34 +87,11 @@ def test_sandbox_modules_do_not_pull_sqlalchemy_google_or_neo4j():
 
 # ---------------------------------------------------------------------- models
 def _instances() -> list:
-    pid, did, uid = uuid4(), uuid4(), uuid4()
+    pid, did = uuid4(), uuid4()
     return [
         doc_models.ParseDocumentInput(project_id=pid, document_id=did),
         doc_models.ParseDocumentResult(document_id=did, status="parsed", markdown_chars=12),
         doc_models.MarkFailedInput(project_id=pid, document_id=did, error_code="pdf_parse_failed"),
-        agent_models.SummarizeDocumentInput(
-            project_id=pid, document_id=did, requested_by=uid, model="m/x", trace_sensitive_data=True
-        ),
-        agent_models.SummarizeDocumentResult(
-            document_id=did,
-            summary_chars=5,
-            title="T",
-            model="m/x",
-            usage=agent_models.UsageSummary(requests=2, input_tokens=3, output_tokens=4),
-        ),
-        agent_models.DocumentRunContext(project_id=pid, run_id=f"doc-summary-{did}", document_id=did),
-        agent_models.ReadChunkInput(project_id=pid, document_id=did, offset=0),
-        agent_models.DocumentChunk(text="abc", offset=0, next_offset=None, total_chars=3),
-        agent_models.SaveSummarizationInput(
-            project_id=pid,
-            document_id=did,
-            summary="s",
-            title="T",
-            model="m/x",
-            workflow_id="w",
-            requested_by=uid,
-        ),
-        agent_models.SummaryOutput(title="T", summary="S"),
     ]
 
 
@@ -129,57 +102,12 @@ def test_models_round_trip_through_json(instance):
     assert again == instance
 
 
-def test_read_chunk_input_defaults_and_bounds():
-    base = {"project_id": uuid4(), "document_id": uuid4()}
-
-    assert agent_models.ReadChunkInput(**base, offset=0).limit == 16000
-    assert agent_models.CHUNK_LIMIT == 16000
-    with pytest.raises(ValidationError):
-        agent_models.ReadChunkInput(**base, offset=-1)
-    with pytest.raises(ValidationError):
-        agent_models.ReadChunkInput(**base, offset=0, limit=16001)
-
-
-def test_summarize_input_requires_a_non_empty_model():
-    base = {
-        "project_id": uuid4(),
-        "document_id": uuid4(),
-        "requested_by": uuid4(),
-        "trace_sensitive_data": False,
-    }
-
-    with pytest.raises(ValidationError):
-        agent_models.SummarizeDocumentInput(**base, model="")
-
-
-def test_summary_output_bounds_match_the_spec():
-    agent_models.SummaryOutput(title="t" * 200, summary="s" * 8000)
-    for title, summary in [("", "s"), ("t", ""), ("t" * 201, "s"), ("t", "s" * 8001)]:
-        with pytest.raises(ValidationError):
-            agent_models.SummaryOutput(title=title, summary=summary)
-
-
 def test_result_models_carry_exactly_the_spec_fields():
     assert set(doc_models.ParseDocumentResult.model_fields) == {
         "document_id",
         "status",
         "markdown_chars",
     }
-    assert set(agent_models.SummarizeDocumentResult.model_fields) == {
-        "document_id",
-        "summary_chars",
-        "title",
-        "model",
-        "usage",
-    }
-    assert set(agent_models.SummarizeDocumentInput.model_fields) == {
-        "project_id",
-        "document_id",
-        "requested_by",
-        "model",
-        "trace_sensitive_data",
-    }
-    assert agent_models.MarkFailedInput is doc_models.MarkFailedInput
 
 
 # -------------------------------------------------------------------- registry
@@ -190,7 +118,7 @@ def _registration() -> Registration:
 def test_registry_maps_queues_to_the_registration_modules():
     assert registry.REGISTRATION_MODULES == {
         "parse": "temporal.documents.registration",
-        "agents": "temporal.agents.registration",
+        "agents": "temporal.github.registration",
     }
 
 
@@ -204,7 +132,7 @@ def test_registry_imports_the_queue_module_lazily_and_calls_register(valid_env):
         return types.SimpleNamespace(register=lambda s: expected if s is settings else None)
 
     assert registry.load_registration("agents", settings, import_module=fake_import) is expected
-    assert imported == ["temporal.agents.registration"]
+    assert imported == ["temporal.github.registration"]
 
 
 def test_registry_reports_a_missing_registration_module_clearly(valid_env):

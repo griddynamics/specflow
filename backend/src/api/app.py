@@ -79,8 +79,7 @@ UNTRACED_PATHS = frozenset({"/healthz", "/readyz"})
 def untraced(scope: MutableMapping[str, Any]) -> bool:
     """FastAPI telemetry ``exclude`` hook: probes make no HTTP spans (no Langfuse noise).
 
-    Every other request keeps its HTTP span, including ``POST .../summarize``,
-    the parent of the summarize agent run in the trace.
+    Every other request keeps its HTTP span.
     """
 
     return scope.get("path") in UNTRACED_PATHS

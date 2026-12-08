@@ -378,22 +378,11 @@ class AppSettings(_MappedSettings):
 
 
 class AgentDatabaseSettings(_MappedSettings):
-    """The row-level-security role used by agent tool activities.
-
-    The password is absent for ``migrate``, which never receives it.
-    """
+    """The row-level-security role the migrations grant on (``DATABASE_AGENT_USER``); no process logs in as it."""
 
     blank_is_unset: ClassVar[tuple[str, ...]] = ("DATABASE_AGENT_USER",)
 
     user: Text = Field(default="specflow_agent", validation_alias="DATABASE_AGENT_USER")
-    password: OptionalSecret = Field(default=None, validation_alias="DATABASE_AGENT_PASSWORD")
-
-    def as_database_settings(self, db: DatabaseSettings) -> DatabaseSettings:
-        """A copy of ``db`` that connects as the agent role."""
-
-        if self.password is None:
-            raise ConfigurationError(("DATABASE_AGENT_PASSWORD",))
-        return db.model_copy(update={"user": self.user, "password": self.password})
 
 
 class AuthSettings(_MappedSettings):
@@ -732,25 +721,6 @@ class ApiInternalSettings(_MappedSettings):
     """The MCP role's one address (FR-MCP-OPS-01): where the API answers the agent routes."""
 
     url: InternalUrl = Field(validation_alias="API_INTERNAL_URL")
-
-
-class AgentRunSettings(_MappedSettings):
-    """What a summarize run needs; the one reader of ``AGENT_MODEL``."""
-
-    blank_is_unset: ClassVar[tuple[str, ...]] = ("AGENT_TRACE_SENSITIVE_DATA",)
-
-    model: Text = Field(validation_alias="AGENT_MODEL")
-    trace_sensitive_data: bool = Field(default=False, validation_alias="AGENT_TRACE_SENSITIVE_DATA")
-
-
-class AgentSettings(_MappedSettings):
-    """LLM gateway (OpenAI-compatible route). The model id is ``AgentRunSettings.model``.
-
-    The key may be empty locally, never elsewhere.
-    """
-
-    llm_gateway_url: Text = Field(validation_alias="LLM_GATEWAY_URL")
-    llm_gateway_api_key: SecretStr = Field(validation_alias="LLM_GATEWAY_API_KEY")
 
 
 GRAPH_BUILD_SWITCHES: Final = (
@@ -1126,8 +1096,6 @@ class RoleSettings:
     auth: AuthSettings | None = None
     temporal: TemporalSettings | None = None
     graph_store: GraphStoreSettings | None = None
-    agent_run: AgentRunSettings | None = None
-    agent: AgentSettings | None = None
     langfuse: LangfuseSettings | None = None
     graph_build: GraphBuildSettings | None = None  # api only; None = feature off
     mcp: McpSettings | None = None  # the mcp role; the api role when MCP_RESOURCE_URL is set (agent routes)
@@ -1228,8 +1196,6 @@ class _Bindings:
     auth: AuthSettings | None = None
     temporal: TemporalSettings | None = None
     graph_store: GraphStoreSettings | None = None
-    agent_run: AgentRunSettings | None = None
-    agent: AgentSettings | None = None
     langfuse: LangfuseSettings | None = None
     graph_build: GraphBuildSettings | None = None
     gap: Any = None  # graph.gap.GapSettings
@@ -1334,11 +1300,6 @@ def _build_bindings(role: str, source: Mapping[str, str], bad: list[str]) -> _Bi
         found.slack_app = _build_slack_app(source, bad)
     if role == "api" or (role == "worker" and "agents" in _worker_queues(source)):
         found.graph_store = _build_graph_store(source, bad, found.database)
-        found.agent_run = _build(AgentRunSettings, source, bad)
-        if role == "worker":
-            found.agent = _build(AgentSettings, source, bad)
-            if not source.get("DATABASE_AGENT_PASSWORD", "").strip():
-                _flag(bad, "DATABASE_AGENT_PASSWORD")
     return found
 
 
@@ -1496,9 +1457,7 @@ def load_settings(
         return McpRoleSettings(app=app, auth=found.auth, mcp=found.mcp, api_internal=found.api_internal)
     if bad or app is None or database is None or agent_database is None:
         raise ConfigurationError(bad, AUTH_MODE_REMOVED_HINT if "AUTH_MODE" in bad else "")
-    if role == "migrate":
-        agent_database = agent_database.model_copy(update={"password": None})
-    elif role == "api":
+    if role == "api":
         agent_database = None
     return RoleSettings(
         role=role,
@@ -1508,8 +1467,6 @@ def load_settings(
         auth=found.auth,
         temporal=found.temporal,
         graph_store=found.graph_store,
-        agent_run=found.agent_run,
-        agent=found.agent,
         langfuse=found.langfuse,
         graph_build=found.graph_build,
         mcp=found.mcp,
@@ -1555,7 +1512,7 @@ def _apply_guards(
     """
 
     database, agent_database, auth = found.database, found.agent_database, found.auth
-    graph_store, agent, langfuse, graph_build = found.graph_store, found.agent, found.langfuse, found.graph_build
+    graph_store, langfuse, graph_build = found.graph_store, found.langfuse, found.graph_build
     if (
         role == "worker"
         and database is not None
@@ -1578,7 +1535,7 @@ def _apply_guards(
     if auth is not None:
         _guard_deployed_auth(bad, auth, smoke_client=role == "api")
     _guard_deployed_mcp(bad, found.mcp)
-    _guard_deployed_secrets(bad, graph_store, agent, graph_build, env)
+    _guard_deployed_secrets(bad, graph_store, graph_build, env)
 
 
 def _guard_oidc_env(bad: list[str], env: Mapping[str, str]) -> None:
@@ -1593,7 +1550,6 @@ def _guard_oidc_env(bad: list[str], env: Mapping[str, str]) -> None:
 def _guard_deployed_secrets(
     bad: list[str],
     graph_store: GraphStoreSettings | None,
-    agent: AgentSettings | None,
     graph_build: GraphBuildSettings | None,
     env: Mapping[str, str],
 ) -> None:
@@ -1601,8 +1557,6 @@ def _guard_deployed_secrets(
 
     if graph_store is not None and not graph_store.password.get_secret_value().strip():
         _flag(bad, _graph_store_variable("GRAPH_STORE_PASSWORD", env))
-    if agent is not None and not agent.llm_gateway_api_key.get_secret_value().strip():
-        _flag(bad, "LLM_GATEWAY_API_KEY")
     if graph_build is not None and not graph_build.llm_gateway_api_key.get_secret_value().strip():
         _flag(bad, "LLM_GATEWAY_API_KEY")
 

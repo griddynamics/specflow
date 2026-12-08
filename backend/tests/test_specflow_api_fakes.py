@@ -99,8 +99,6 @@ class FakeRepo:
             "get_document_state",
             "mark_processing",
             "mark_failed",
-            "mark_summarizing",
-            "mark_summarization_failed",
         ]:
             monkeypatch.setattr(repo, name, getattr(self, name))
         # ``db.members`` functions are module attributes the API reads through ``members.<name>``.
@@ -371,22 +369,3 @@ class FakeRepo:
     async def mark_failed(self, _session, project_id, document_id, code):
         assert code in repo.PARSE_ERROR_CODES
         return self._set(project_id, document_id, lambda _: True, status="failed", error=code)
-
-    async def mark_summarizing(self, _session, project_id, document_id):
-        return self._set(
-            project_id,
-            document_id,
-            lambda d: d.status == "parsed" and d.summarization_status != "running",
-            summarization_status="running",
-            summarization_error=None,
-        )
-
-    async def mark_summarization_failed(self, _session, project_id, document_id, code):
-        assert code in repo.SUMMARIZATION_ERROR_CODES
-        return self._set(
-            project_id,
-            document_id,
-            lambda _: True,
-            summarization_status="failed",
-            summarization_error=code,
-        )

@@ -22,7 +22,7 @@ class ParseDocumentResult(BaseModel):
 
 
 class MarkFailedInput(BaseModel):
-    """Input of ``mark_document_failed`` and ``mark_summarization_failed``.
+    """Input of ``mark_document_failed``.
 
     ``error_code`` is a fixed, sanitized code (it is stored in history).
     """

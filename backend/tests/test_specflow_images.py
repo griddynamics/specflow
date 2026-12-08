@@ -289,9 +289,9 @@ def test_secret_variables_reach_only_their_roles():
     def holders(var):
         return {s for s, n in names.items() if var in n}
 
-    assert holders("DATABASE_AGENT_PASSWORD") == {"postgres", "worker-agents"}
+    assert holders("DATABASE_AGENT_PASSWORD") == {"postgres"}  # only the role script creates the role
     # The api runs the graph build in-process (POST /projects/{pid}/graph_build).
-    assert holders("LLM_GATEWAY_API_KEY") == {"api", "worker-agents"}
+    assert holders("LLM_GATEWAY_API_KEY") == {"api"}
     assert holders("GRAPH_STORE_PASSWORD") == {"api", "worker-agents"}
     assert holders("DATABASE_PASSWORD") == {"postgres", "api", "worker-parse", "worker-agents"}
     assert holders("POSTGRES_PASSWORD") == {"postgres", "langfuse-postgres"}  # the latter is its own store
@@ -595,7 +595,6 @@ DEPLOYED_BACKEND_ENV = {
     "GRAPH_STORE_URI": "bolt://neo4j.invalid:7687",
     "GRAPH_STORE_USER": "neo4j",
     "GRAPH_STORE_PASSWORD": "synthetic-neo4j-password-1",
-    "AGENT_MODEL": "synthetic/model",
     "LLM_GATEWAY_URL": "https://gateway.invalid/openai",
     "LLM_GATEWAY_API_KEY": "synthetic-gateway-key-1",
 }

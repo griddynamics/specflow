@@ -1,5 +1,5 @@
 """
-Tier 1 tests of the LLM gateway provider, the plugin and the client wiring order (AC-11.1).
+Tier 1 tests of the refusing model provider, the plugin and the client wiring order (AC-11.1).
 """
 
 from __future__ import annotations
@@ -10,77 +10,19 @@ import pytest
 from temporalio.exceptions import ApplicationError
 
 from agent_runtime import plugin as plugin_module
-from agent_runtime.provider import (
-    LlmGatewayModelProvider,
-    UnconfiguredModelProvider,
-)
+from agent_runtime.provider import UnconfiguredModelProvider
 from agent_runtime.tracing import TracingHandle
 from settings import load_settings
 from temporal import client as client_module
 
 
 # -------------------------------------------------------------------- provider
-def _agent(valid_env, **env):
-    return load_settings("worker", {**valid_env, **env}).agent
-
-
-def test_provider_builds_a_chat_completions_model_with_one_client(valid_env):
-    provider = LlmGatewayModelProvider(_agent(valid_env), default_model="fallback/m")
-
-    first = provider.get_model("explicit/m")
-    second = provider.get_model(None)
-
-    assert first.model == "explicit/m"
-    assert second.model == "fallback/m"
-    assert first._client is second._client
-    assert first._client.max_retries == 0
-    assert str(first._client.base_url).startswith("https://gateway.example.test/openai")
-    assert first._client.timeout == 110.0
-
-
-def test_provider_never_retries_in_the_sdk_and_keeps_the_key_private(valid_env):
-    model = LlmGatewayModelProvider(_agent(valid_env), default_model="m").get_model(None)
-
-    assert model._client.api_key == "gateway-key-3c6e"
-    assert "gateway-key-3c6e" not in repr(model._client.base_url)
-
-
-@pytest.mark.parametrize(
-    ("kwargs", "env", "variable"),
-    [
-        ({"default_model": None}, {}, "AGENT_MODEL"),
-        ({"default_model": "  "}, {}, "AGENT_MODEL"),
-        ({"default_model": "m"}, {"LLM_GATEWAY_API_KEY": ""}, "LLM_GATEWAY_API_KEY"),
-        ({"default_model": "m"}, {"LLM_GATEWAY_API_KEY": "   "}, "LLM_GATEWAY_API_KEY"),
-    ],
-)
-def test_empty_model_or_key_is_a_non_retryable_configuration_error(valid_env, kwargs, env, variable):
-    provider = LlmGatewayModelProvider(_agent(valid_env, **env), **kwargs)
-
-    with pytest.raises(ApplicationError) as error:
-        provider.get_model(None)
-
-    assert error.value.type == "ConfigurationError"
-    assert error.value.non_retryable is True
-    assert variable in str(error.value)
-    assert "gateway-key-3c6e" not in str(error.value)
-
-
-def test_empty_key_does_not_create_a_client(valid_env):
-    provider = LlmGatewayModelProvider(_agent(valid_env, LLM_GATEWAY_API_KEY=""), default_model="m")
-
-    with pytest.raises(ApplicationError):
-        provider.get_model(None)
-    assert provider._client is None
-
-
-def test_unconfigured_provider_refuses_and_names_the_variables():
+def test_unconfigured_provider_refuses_without_calling_out():
     with pytest.raises(ApplicationError) as error:
         UnconfiguredModelProvider().get_model("any")
 
-    assert error.value.non_retryable is True
     assert error.value.type == "ConfigurationError"
-    assert "LLM_GATEWAY_API_KEY" in str(error.value)
+    assert error.value.non_retryable is True
 
 
 # ---------------------------------------------------------------------- plugin
@@ -102,28 +44,16 @@ def test_build_plugin_works_without_llm_gateway_settings(valid_env, role):
     assert plugin_module.build_plugin(settings).name() == "OpenAIAgentsPlugin"
 
 
-def test_build_plugin_uses_the_llm_gateway_when_the_role_has_agent_settings(valid_env, monkeypatch):
-    seen = {}
-    monkeypatch.setattr(
-        plugin_module,
-        "OpenAIAgentsPlugin",
-        lambda **kwargs: seen.update(kwargs) or "plugin",
-    )
-
-    assert plugin_module.build_plugin(load_settings("worker", valid_env)) == "plugin"
-
-    assert isinstance(seen["model_provider"], LlmGatewayModelProvider)
-    assert seen["use_otel_instrumentation"] is False
-    assert seen["model_params"].start_to_close_timeout == timedelta(seconds=120)
-
-
-def test_build_plugin_gives_a_parse_only_worker_the_refusing_provider(valid_env, monkeypatch):
+@pytest.mark.parametrize("role", ["api", "migrate", "worker"])
+def test_build_plugin_gives_every_role_the_refusing_provider(valid_env, monkeypatch, role):
     seen = {}
     monkeypatch.setattr(plugin_module, "OpenAIAgentsPlugin", lambda **kwargs: seen.update(kwargs) or "plugin")
 
-    plugin_module.build_plugin(load_settings("worker", valid_env, queues=["parse"]))
+    assert plugin_module.build_plugin(load_settings(role, valid_env)) == "plugin"
 
     assert isinstance(seen["model_provider"], UnconfiguredModelProvider)
+    assert seen["use_otel_instrumentation"] is False
+    assert seen["model_params"].start_to_close_timeout == timedelta(seconds=120)
 
 
 # ---------------------------------------------------- wiring order (AC-11.1)
@@ -203,24 +133,3 @@ async def test_client_certificates_are_read_from_a_path_or_given_inline(valid_en
 async def test_connect_needs_temporal_settings(valid_env):
     with pytest.raises(ValueError, match="has no Temporal settings"):
         await client_module.open_connection(load_settings("migrate", valid_env))
-
-
-async def test_the_provider_closes_its_client_once_and_not_before_the_first_call(valid_env, monkeypatch):
-    """R-code LOW 8: ``aclose`` is idempotent and a no-op before any model was requested."""
-
-    provider = LlmGatewayModelProvider(_agent(valid_env), default_model="m")
-    await provider.aclose()  # nothing created yet
-    provider.get_model(None)
-    client = provider._client
-    closed: list[int] = []
-
-    async def fake_close():
-        closed.append(1)
-
-    monkeypatch.setattr(client, "close", fake_close)
-
-    await provider.aclose()
-    await provider.aclose()
-
-    assert closed == [1]
-    assert provider._client is None
