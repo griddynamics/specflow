@@ -531,10 +531,6 @@ async def test_register_builds_the_worker_role_gateway(monkeypatch, valid_env):
         return FakeDriveGateway(app_env="local", role=kwargs["role"])
 
     monkeypatch.setattr(registration, "build_drive_gateway", fake_build)
-    monkeypatch.setattr(
-        "storage.factory.build_object_store",
-        lambda _settings, **kw: InMemoryObjectStore(app_env=kw["app_env"]),
-    )
     loaded = registration.register(load_settings("worker", valid_env, queues=["parse"]))
     assert seen == {"app_env": "local", "role": "worker"}
     assert wf.DriveImportWorkflow in loaded.workflows

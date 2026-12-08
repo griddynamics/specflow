@@ -4,7 +4,7 @@
 #   sh scripts/env-local.sh write ENV_FILE            (make env-local)
 #   sh scripts/env-local.sh check-keycloak ENV_FILE   (make check-keycloak-env, before make up)
 #
-# write: writes ENV_FILE with random local secrets (Postgres, the graph store, session key, RustFS keys, the bundled
+# write: writes ENV_FILE with random local secrets (Postgres, the graph store, session key, the bundled
 # Keycloak's admin, QA, web-client and personal-user passwords) and a fixed id for the personal user. It asks
 # for your email (LOCAL_TEST_USER_EMAIL; Enter = git user.email; without a terminal dev@example.com), derives
 # AUTH_ALLOWED_EMAIL_DOMAINS from it (your domain and example.com, written only when missing) and asks for the
@@ -22,7 +22,7 @@
 
 # Generated secrets.
 ENV_LOCAL_NAMES="POSTGRES_ADMIN_PASSWORD DATABASE_PASSWORD DATABASE_AGENT_PASSWORD GRAPH_STORE_PASSWORD \
-SESSION_SECRET RUSTFS_ACCESS_KEY RUSTFS_SECRET_KEY \
+SESSION_SECRET \
 KEYCLOAK_ADMIN_PASSWORD KEYCLOAK_QA_PASSWORD KEYCLOAK_WEB_CLIENT_SECRET \
 LOCAL_TEST_USER_PASSWORD LOCAL_TEST_USER_ID"
 # The names `make up` needs in the env file (the Keycloak realm is imported from them).
@@ -45,7 +45,6 @@ email_ok() {
 
 gen() {
 	case $1 in
-		RUSTFS_ACCESS_KEY) openssl rand -hex 10;;
 		LOCAL_TEST_USER_ID) openssl rand -hex 16 | sed -E 's/^(.{8})(.{4})(.{4})(.{4})(.{12})$/\1-\2-\3-\4-\5/';;
 		*) openssl rand -hex 32;;
 	esac

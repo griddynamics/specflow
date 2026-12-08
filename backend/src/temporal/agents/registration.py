@@ -26,7 +26,7 @@ from db.session import build_engine, build_session_factory
 from github.connections import GitHubConnections
 from settings import GitHubSettings, RoleSettings
 from storage import ObjectStore
-from storage import factory as storage_factory
+from storage.postgres import PostgresObjectStore
 from temporal.agents.activities import SummarizeActivities
 from temporal.agents.workflows import SummarizeDocumentWorkflow
 from temporal.github.activities import GitHubSnapshotActivities, SessionSnapshotRows
@@ -80,11 +80,10 @@ def register(settings: RoleSettings) -> Registration:
 
     if settings.agent_database is None:
         raise ValueError(f"Role {settings.role!r} has no agent database settings")
-    if settings.storage is None:
-        raise ValueError(f"Role {settings.role!r} has no storage settings")
+    engine = build_engine(settings.database)
     return build_registration(
-        build_engine(settings.database),
+        engine,
         build_agent_session_factory(settings.database, settings.agent_database),
-        store=storage_factory.build_object_store(settings.storage, app_env=settings.app.app_env),
+        store=PostgresObjectStore(engine),
         github=settings.github,
     )

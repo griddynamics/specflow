@@ -365,7 +365,7 @@ async def serve_agent(
             store=InMemoryObjectStore(app_env="local"),
             temporal=FakeTemporal(),
             graph_store=executor if lazy else FakeGraphStore(),  # a lazy load builds its reader on the store
-            readiness=Readiness(dict.fromkeys(("database", "temporal", "storage", "graph"), ok), ttl=0),
+            readiness=Readiness(dict.fromkeys(("database", "temporal", "graph"), ok), ttl=0),
         )
 
     app = create_app(settings, runtime_factory=factory)

@@ -87,7 +87,6 @@ variable is `1`, and need the stack and `--env-file ../.env.local`:
 | `SPECFLOW_TEST_TEMPORAL=1` | the external Temporal stack, namespace `specflow-local` |
 | `SPECFLOW_TEST_LLM_GATEWAY=1` | spends real model calls (a few per run) |
 | `SPECFLOW_TEST_IMAGES=1` | built images (`make images` from the root runs these) |
-| `SPECFLOW_IMAGE_RSS=1` | opt-in memory test, run inside the `test` image |
 
 Run one live test, for example the project-isolation canary:
 

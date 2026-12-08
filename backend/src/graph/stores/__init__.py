@@ -1,10 +1,9 @@
 """Graph stores: one folder per backend behind the ``GraphStore`` port (``graph.core.store``).
 
 ``build_store(config)`` is the one place that turns settings into a concrete store: it routes
-``config.backend`` through ``_ADAPTERS`` and imports only the chosen adapter and its SDK (same shape as
-``storage.factory``). A backend whose adapter is not shipped yet raises
-``ConfigurationError("store_not_available")``; one whose SDK is not installed raises
-``ConfigurationError("store_sdk_missing")`` naming the extra that installs it.
+``config.backend`` through ``_ADAPTERS`` and imports only the chosen adapter and its SDK. A backend
+whose adapter is not shipped yet raises ``ConfigurationError("store_not_available")``; one whose SDK is
+not installed raises ``ConfigurationError("store_sdk_missing")`` naming the extra that installs it.
 """
 
 from __future__ import annotations

@@ -32,21 +32,6 @@ env:
       secretKeyRef:
         name: specflow-worker-parse
         key: DRIVE_IDENTITY_EMAIL
-  - name: STORAGE_BUCKET
-    valueFrom:
-      secretKeyRef:
-        name: specflow-worker-parse
-        key: STORAGE_BUCKET
-  - name: STORAGE_PREFIX
-    valueFrom:
-      secretKeyRef:
-        name: specflow-worker-parse
-        key: STORAGE_PREFIX
-  - name: GOOGLE_CLOUD_PROJECT
-    valueFrom:
-      secretKeyRef:
-        name: specflow-worker-parse
-        key: GOOGLE_CLOUD_PROJECT
   - name: TEMPORAL_ADDRESS
     valueFrom:
       secretKeyRef:

@@ -51,7 +51,6 @@ from health import (
     Readiness,
     database_probe,
     graph_probe,
-    storage_probe,
     temporal_probe,
 )
 from jira.http import HttpJiraGateway
@@ -59,7 +58,7 @@ from logger.correlation import run_in_context
 from logger.logger import INFO, WARNING, get_logger, log_event
 from notion.connections import NotionConnections
 from settings import GRAPH_BUILD_SWITCHES, AtlassianOAuthSettings, GraphBuildSettings, JiraModeSettings, RoleSettings
-from storage import factory as storage_factory
+from storage.postgres import PostgresObjectStore
 from temporal import client as temporal_client
 
 logger = get_logger("api.runtime")
@@ -237,21 +236,19 @@ RuntimeFactory = Callable[[RoleSettings], Awaitable[Runtime]]
 
 
 async def build_runtime(settings: RoleSettings) -> Runtime:
-    """Engine, ONE storage client, the Temporal client, the graph store and,
+    """Engine, the object store on it, the Temporal client, the graph store and,
     when configured, the graph build runner.
 
     A Temporal that cannot be reached fails the start (the container restarts);
-    the database, storage and graph store are lazy and show up in ``/readyz``.
+    the database and graph store are lazy and show up in ``/readyz``.
     """
 
-    storage = required(settings.storage, "the api role requires storage settings")
     required(settings.temporal, "the api role requires temporal settings")
     graph_settings = required(settings.graph_store, "the api role requires graph store settings")
     async with AsyncExitStack() as stack:
         engine = db_session.build_engine(settings.database)
         stack.push_async_callback(engine.dispose)
-        store = storage_factory.build_object_store(storage, app_env=settings.app.app_env)
-        stack.push_async_callback(store.close)
+        store = PostgresObjectStore(engine)
         graph_store = build_store(graph_settings.to_store_config())
         stack.push_async_callback(graph_store.close)
         connection = await temporal_client.open_connection(settings)
@@ -260,7 +257,6 @@ async def build_runtime(settings: RoleSettings) -> Runtime:
             {
                 "database": database_probe(engine),
                 "temporal": temporal_probe(connection.client),
-                "storage": storage_probe(store),
                 "graph": graph_probe(graph_store),
             }
         )

@@ -14,12 +14,11 @@ def refused(role, env, **kwargs) -> tuple[str, ...]:
 
 
 def deployed(env: dict[str, str], app_env: str = "dev") -> dict[str, str]:
-    """A valid non-local api/worker environment (https issuer, no local JWKS address, real prefix)."""
+    """A valid non-local api/worker environment (https issuer, no local JWKS address)."""
 
     env.update(
         APP_ENV=app_env,
         OIDC_ISSUER="https://sso.example.test/realms/app",
-        STORAGE_PREFIX="dev/",
     )
     env.pop("AUTH_JWKS_URL")
     return env
@@ -61,7 +60,7 @@ def test_a_valid_deployed_environment_passes(valid_env):
 def test_the_local_http_idp_is_refused_outside_local(app_env, valid_env):
     valid_env["APP_ENV"] = app_env
 
-    assert {"OIDC_ISSUER", "AUTH_JWKS_URL", "STORAGE_PREFIX"} <= set(refused("api", valid_env))
+    assert {"OIDC_ISSUER", "AUTH_JWKS_URL"} <= set(refused("api", valid_env))
 
 
 def test_the_loopback_idp_is_accepted_locally(valid_env):
@@ -110,33 +109,6 @@ def test_a_jwks_url_on_the_issuer_host_is_accepted(valid_env):
     env["AUTH_JWKS_URL"] = "https://sso.example.test/other/path/certs"
 
     load_settings("api", env)
-
-
-@pytest.mark.parametrize(
-    "prefix",
-    ["dev", "dev/local/", "dev/local/pytest/", "prod", "/dev/local/", "Dev/Local/", "//DEV/local/x/"],
-)
-@pytest.mark.parametrize("role", ["api", "worker"])
-def test_a_bad_storage_prefix_is_refused_outside_local(role, prefix, valid_env):
-    env = deployed(valid_env)
-    env["STORAGE_PREFIX"] = prefix
-
-    assert refused(role, env) == ("STORAGE_PREFIX",)
-
-
-@pytest.mark.parametrize("prefix", ["dev/", "prod/", "dev/localized/"])
-def test_a_good_storage_prefix_is_accepted_outside_local(prefix, valid_env):
-    env = deployed(valid_env)
-    env["STORAGE_PREFIX"] = prefix
-
-    load_settings("worker", env)
-
-
-@pytest.mark.parametrize("prefix", ["dev/local/", "dev", "x"])
-def test_any_storage_prefix_is_accepted_locally(prefix, valid_env):
-    valid_env["STORAGE_PREFIX"] = prefix
-
-    load_settings("worker", valid_env)
 
 
 @pytest.mark.parametrize(
@@ -191,7 +163,6 @@ def test_all_refusals_arrive_in_one_error(valid_env):
     env.update(
         AUTH_MODE="dev",
         OIDC_ISSUER="http://x.test",
-        STORAGE_PREFIX="dev/local/",
         GRAPH_STORE_PASSWORD="",
         AUTH_API_CLIENT_IDS="specflow-smoke",
     )
@@ -199,7 +170,6 @@ def test_all_refusals_arrive_in_one_error(valid_env):
     assert set(refused("api", env)) == {
         "AUTH_MODE",
         "OIDC_ISSUER",
-        "STORAGE_PREFIX",
         "GRAPH_STORE_PASSWORD",
         "AUTH_API_CLIENT_IDS",
     }

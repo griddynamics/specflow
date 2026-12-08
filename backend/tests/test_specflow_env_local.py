@@ -23,8 +23,6 @@ GENERATED = (
     "DATABASE_AGENT_PASSWORD",
     "GRAPH_STORE_PASSWORD",
     "SESSION_SECRET",
-    "RUSTFS_ACCESS_KEY",
-    "RUSTFS_SECRET_KEY",
     "KEYCLOAK_ADMIN_PASSWORD",
     "KEYCLOAK_QA_PASSWORD",
     "KEYCLOAK_WEB_CLIENT_SECRET",
@@ -99,7 +97,7 @@ def test_a_new_file_gets_every_secret_private_and_unprinted_and_names_the_llm_se
     assert list(values) == list(GENERATED + IDENTITY)
     for name in GENERATED:
         (value,) = values[name]
-        shape = {"RUSTFS_ACCESS_KEY": r"[0-9a-f]{20}", "LOCAL_TEST_USER_ID": UUID}.get(name, r"[0-9a-f]{64}")
+        shape = {"LOCAL_TEST_USER_ID": UUID}.get(name, r"[0-9a-f]{64}")
         assert re.fullmatch(shape, value), name
         assert value not in result.stdout + result.stderr
     assert stat.S_IMODE(env_file.stat().st_mode) == 0o600

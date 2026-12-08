@@ -63,15 +63,15 @@ text = ["docling-layout-heron", "docling-models", "CDLA Permissive 2.0"]
 # The images (roles): the extras their Dockerfiles install.
 [[roles]]
 name = "api"
-extras = ["api", "gcp", "aws"]
+extras = ["api"]
 
 [[roles]]
 name = "worker-agents"
-extras = ["worker", "gcp", "aws"]
+extras = ["worker"]
 
 [[roles]]
 name = "worker-parse"
-extras = ["worker", "parse", "gcp", "aws"]
+extras = ["worker", "parse"]
 
 [[roles]]
 name = "mcp"

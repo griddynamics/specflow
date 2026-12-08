@@ -1,6 +1,6 @@
 """Worker registration of the ``parse`` queue (``temporal.registry`` contract).
 
-One app-role engine, one object store (one ``storage.Client``), one
+One app-role engine, the object store on it (``storage.postgres``), one
 single-thread parse executor and one ``drive-io`` pool (blocking Drive calls) per
 process; ``close`` releases them. The Drive import (``DriveImportWorkflow``,
 architecture A3) and ``SourceCleanupWorkflow`` (sources-ux) run on this same
@@ -19,7 +19,7 @@ from drive.select import build_drive_gateway
 from logger.logger import INFO, WARNING, get_logger, log_event
 from settings import RoleSettings
 from storage import ObjectStore
-from storage import factory as storage_factory
+from storage.postgres import PostgresObjectStore
 from temporal.cleanup.activities import SourceCleanupActivities
 from temporal.cleanup.workflows import SourceCleanupWorkflow
 from temporal.containment import Contain
@@ -113,14 +113,9 @@ def log_gateway_selected(drive: DriveGateway, *, role: str) -> None:
 
 
 def register(settings: RoleSettings) -> Registration:
-    """Lazy engine (no connection yet), the GCS store and the Drive gateway, built once per process."""
+    """Lazy engine (no connection yet), the object store on it and the Drive gateway, built once per process."""
 
-    if settings.storage is None:
-        raise ValueError(f"Role {settings.role!r} has no storage settings")
     drive = build_drive_gateway(settings.app.app_env, role="worker")
     log_gateway_selected(drive, role="worker")
-    return build_registration(
-        build_engine(settings.database),
-        storage_factory.build_object_store(settings.storage, app_env=settings.app.app_env),
-        drive=drive,
-    )
+    engine = build_engine(settings.database)
+    return build_registration(engine, PostgresObjectStore(engine), drive=drive)

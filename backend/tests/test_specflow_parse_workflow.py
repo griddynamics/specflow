@@ -134,9 +134,6 @@ async def test_close_disposes_the_engine_and_stops_the_executor():
 
 
 async def test_the_worker_registry_loads_the_parse_registration(valid_env, monkeypatch):
-    monkeypatch.setattr(
-        "storage.factory.build_object_store", lambda _settings, **kw: InMemoryObjectStore(app_env=kw["app_env"])
-    )
     settings = load_settings("worker", valid_env, queues=["parse"])
 
     loaded = load_registration("parse", settings)

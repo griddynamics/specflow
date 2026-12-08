@@ -1,18 +1,15 @@
-"""Tier 1: R-code fixes in the API, storage and provider (audit field, close paths)."""
+"""Tier 1: R-code fixes in the API and provider (audit field, close paths)."""
 
 from __future__ import annotations
 
-import asyncio
 from types import SimpleNamespace
 
 import db.session as session_module
-import storage.gcs as gcs_module
 import temporal.client as temporal_module
 from api import runtime as runtime_module
 from logger_harness import events, fields
-from settings import StorageSettings, load_settings
+from settings import load_settings
 from specflow_api_support import PDF, bearer
-from storage.gcs import GcsObjectStore
 
 PDF_HEADERS = {"Content-Type": "application/pdf"}
 MUTATIONS = (
@@ -58,7 +55,7 @@ async def test_the_mutation_events_log_the_acting_user_and_no_email_or_token(
 
 
 def stub_runtime_services(monkeypatch) -> list[str]:
-    """Engine, Neo4j driver, store and Temporal of ``build_runtime`` as stubs; returns the close order."""
+    """Engine, graph store and Temporal of ``build_runtime`` as stubs; returns the close order."""
 
     order: list[str] = []
 
@@ -73,16 +70,6 @@ def stub_runtime_services(monkeypatch) -> list[str]:
         async def check(self):
             return None
 
-    class Store:
-        def __init__(self, settings, *, app_env):
-            pass
-
-        async def close(self):
-            order.append("store")
-
-        async def check(self):
-            return None
-
     async def open_connection(settings):
         return SimpleNamespace(
             client=SimpleNamespace(), tracing=SimpleNamespace(shutdown=lambda: order.append("tracing"))
@@ -90,15 +77,14 @@ def stub_runtime_services(monkeypatch) -> list[str]:
 
     monkeypatch.setattr(session_module, "build_engine", lambda _settings: Engine())
     monkeypatch.setattr(runtime_module, "build_store", lambda _config: GraphStore())
-    monkeypatch.setattr("storage.factory.build_object_store", Store)
     monkeypatch.setattr(temporal_module, "open_connection", open_connection)
     # The stub engine has no database: the import recovery's clock read fails at once, so skip its 3.5 s of retries.
     monkeypatch.setattr("api.imports.runner.CLOCK_BACKOFF", ())
     return order
 
 
-async def test_the_store_is_closed_when_the_api_runtime_shuts_down(monkeypatch, valid_env):
-    """R-code LOW 8: ``build_runtime`` pushes ``store.close`` on its exit stack."""
+async def test_the_services_are_closed_once_when_the_api_runtime_shuts_down(monkeypatch, valid_env):
+    """R-code LOW 8: ``build_runtime`` pushes each close on its exit stack (the object store is on the engine)."""
 
     order = stub_runtime_services(monkeypatch)
     runtime = await runtime_module.build_runtime(load_settings("api", valid_env))
@@ -106,8 +92,7 @@ async def test_the_store_is_closed_when_the_api_runtime_shuts_down(monkeypatch, 
     await runtime.aclose()
     await runtime.aclose()  # a second close changes nothing
 
-    assert sorted(order) == ["engine", "graph", "store", "tracing"]
-    assert order.index("store") < order.index("engine")
+    assert sorted(order) == ["engine", "graph", "tracing"]
 
 
 async def test_an_api_without_graph_models_logs_at_start_that_the_graph_build_is_off(monkeypatch, valid_env, caplog):
@@ -121,35 +106,3 @@ async def test_an_api_without_graph_models_logs_at_start_that_the_graph_build_is
     [disabled] = events(caplog, "api.graph_build.disabled")
     assert fields(disabled)["missing"] == ["GRAPH_LLM_MODEL", "GRAPH_SMALL_MODEL", "GRAPH_EMBEDDING_MODEL"]
     assert runtime.graph_builds is None
-
-
-class FakeBucketClient:
-    """Stands in for ``google.cloud.storage.Client``; counts how often it was closed."""
-
-    closed = 0
-
-    def __init__(self, **_options):
-        pass
-
-    def bucket(self, _name):
-        return SimpleNamespace()
-
-    def close(self):
-        FakeBucketClient.closed += 1
-
-
-async def test_the_gcs_store_closes_its_own_client_once_and_leaves_a_given_one_alone(monkeypatch):
-    monkeypatch.setattr(FakeBucketClient, "closed", 0)
-    settings = StorageSettings(
-        STORAGE_BUCKET="b", STORAGE_PREFIX="dev/local/pytest/x/", GOOGLE_CLOUD_PROJECT="synthetic"
-    )
-    given = GcsObjectStore(settings, client=FakeBucketClient())
-    await given.close()
-    assert FakeBucketClient.closed == 0  # not ours to close
-
-    monkeypatch.setattr(gcs_module.storage, "Client", FakeBucketClient)
-    store = GcsObjectStore(settings)
-    await asyncio.gather(store.close(), store.close())
-    await store.close()
-
-    assert FakeBucketClient.closed == 1

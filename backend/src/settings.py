@@ -38,7 +38,6 @@ from pydantic_settings import (
     SettingsConfigDict,
 )
 
-from cloud_profile import CLOUD_PROVIDERS, CONFIG_FILE_VARIABLE, Cloud, load_profile
 from graph.core import LLMConfig
 from graph.core.errors import ConfigurationError as GraphConfigurationError
 from graph.stores.config import BACKENDS, DEFAULT_BACKEND, StoreConfig
@@ -450,38 +449,6 @@ class AuthSettings(_MappedSettings):
 
         rule = self.token_type
         return rule == "claim"
-
-
-class StorageSettings(_MappedSettings):
-    """Object storage (GCS or S3); credentials come from ADC or the AWS chain through the SDK.
-
-    The cloud profile file (``SPECFLOW_CONFIG_FILE``) supplies defaults for these
-    fields; ``_build_storage`` merges it under the environment.
-    """
-
-    blank_is_unset: ClassVar[tuple[str, ...]] = (
-        "STORAGE_BACKEND",
-        "AWS_ENDPOINT_URL_S3",
-        "AWS_REGION",
-        "STORAGE_S3_ADDRESSING",
-    )
-
-    # From the profile file only (no env variable); None = no file.
-    cloud: Cloud | None = Field(default=None, validation_alias="cloud")
-    backend: Literal["gcs", "s3"] = Field(default="gcs", validation_alias="STORAGE_BACKEND")
-    bucket: Text = Field(validation_alias="STORAGE_BUCKET")
-    prefix: Text = Field(validation_alias="STORAGE_PREFIX")
-    # Optional: unset lets the storage client take the project from its credentials.
-    google_cloud_project: OptionalText = Field(default=None, validation_alias="GOOGLE_CLOUD_PROJECT")
-    # S3 only. Unset endpoint = the AWS endpoint; unset region = the boto3 chain.
-    s3_endpoint_url: OptionalText = Field(default=None, validation_alias="AWS_ENDPOINT_URL_S3")
-    s3_region: OptionalText = Field(default=None, validation_alias="AWS_REGION")
-    s3_addressing: Literal["auto", "path"] = Field(default="auto", validation_alias="STORAGE_S3_ADDRESSING")
-
-    @classmethod
-    @override
-    def variables(cls) -> tuple[str, ...]:
-        return tuple(name for name in super().variables() if name != "cloud")
 
 
 class TemporalSettings(_MappedSettings):
@@ -1157,7 +1124,6 @@ class RoleSettings:
     database: DatabaseSettings
     agent_database: AgentDatabaseSettings | None = None
     auth: AuthSettings | None = None
-    storage: StorageSettings | None = None
     temporal: TemporalSettings | None = None
     graph_store: GraphStoreSettings | None = None
     agent_run: AgentRunSettings | None = None
@@ -1234,19 +1200,6 @@ def _build_slack_app(env: Mapping[str, str], bad: list[str]) -> SlackAppSettings
     return _build(SlackAppSettings, env, bad)
 
 
-def _build_storage(env: Mapping[str, str], bad: list[str]) -> StorageSettings | None:
-    """Build the storage binding: init (none) > env > cloud profile file > defaults."""
-
-    profile, problems = load_profile(env.get(CONFIG_FILE_VARIABLE))
-    for name in problems:
-        _flag(bad, name)
-    if problems:
-        return None
-    if profile is None:
-        return _build(StorageSettings, env, bad)
-    return _build(StorageSettings, env, bad, cloud=profile.cloud, **profile.values)
-
-
 def _build_database(env: Mapping[str, str], bad: list[str]) -> DatabaseSettings | None:
     kwargs: dict[str, Any] = {
         name.removeprefix("DATABASE_").lower(): env[name] for name in DATABASE_ENVIRONMENT if name in env
@@ -1273,7 +1226,6 @@ class _Bindings:
     database: DatabaseSettings | None = None
     agent_database: AgentDatabaseSettings | None = None
     auth: AuthSettings | None = None
-    storage: StorageSettings | None = None
     temporal: TemporalSettings | None = None
     graph_store: GraphStoreSettings | None = None
     agent_run: AgentRunSettings | None = None
@@ -1359,10 +1311,9 @@ def _build_bindings(role: str, source: Mapping[str, str], bad: list[str]) -> _Bi
     if role != "mcp":  # the mcp role reads no DATABASE_* and no GRAPH_STORE_*: it calls the API
         found.database = _build_database(source, bad)
         found.agent_database = _build(AgentDatabaseSettings, source, bad)
-    if role not in ("migrate", "mcp"):  # the mcp role builds no Temporal, storage or Langfuse binding
+    if role not in ("migrate", "mcp"):  # the mcp role builds no Temporal or Langfuse binding
         found.temporal = _build(TemporalSettings, source, bad)
         found.langfuse = _build(LangfuseSettings, source, bad)
-        found.storage = _build_storage(source, bad)
     if role in ("api", "mcp"):
         found.auth = _build(AuthSettings, source, bad)
     if role == "mcp":
@@ -1486,17 +1437,6 @@ def _graph_store_inputs(env: Mapping[str, str], backend: str) -> tuple[dict[str,
     return resolved, used
 
 
-def load_storage_settings(env: Mapping[str, str] | None = None) -> StorageSettings:
-    """Build only the storage binding (cleanup tooling). Raises ``ConfigurationError`` naming each bad variable."""
-
-    source: Mapping[str, str] = os.environ if env is None else env
-    bad: list[str] = []
-    found = _build_storage(source, bad)
-    if bad or found is None:
-        raise ConfigurationError(bad)
-    return found
-
-
 def load_graph_store_settings(env: Mapping[str, str] | None = None) -> GraphStoreSettings:
     """Build only the graph store binding (examples, tooling). Raises ``ConfigurationError`` naming each bad variable.
 
@@ -1566,7 +1506,6 @@ def load_settings(
         database=database,
         agent_database=agent_database,
         auth=found.auth,
-        storage=found.storage,
         temporal=found.temporal,
         graph_store=found.graph_store,
         agent_run=found.agent_run,
@@ -1615,7 +1554,7 @@ def _apply_guards(
     reported; the non-local guards then wait for it to be fixed.
     """
 
-    database, agent_database, auth, storage = found.database, found.agent_database, found.auth, found.storage
+    database, agent_database, auth = found.database, found.agent_database, found.auth
     graph_store, agent, langfuse, graph_build = found.graph_store, found.agent, found.langfuse, found.graph_build
     if (
         role == "worker"
@@ -1633,14 +1572,12 @@ def _apply_guards(
         if role == "api":
             _guard_api_audience(bad, auth)
         _guard_mcp_audience(bad, auth, found.mcp)
-    _guard_storage(bad, storage)
     app_env = env.get("APP_ENV", "").strip()
     if app_env not in APP_ENVIRONMENTS or app_env == "local":
         return
     if auth is not None:
         _guard_deployed_auth(bad, auth, smoke_client=role == "api")
     _guard_deployed_mcp(bad, found.mcp)
-    _guard_deployed_storage(bad, storage)
     _guard_deployed_secrets(bad, graph_store, agent, graph_build, env)
 
 
@@ -1668,26 +1605,6 @@ def _guard_deployed_secrets(
         _flag(bad, "LLM_GATEWAY_API_KEY")
     if graph_build is not None and not graph_build.llm_gateway_api_key.get_secret_value().strip():
         _flag(bad, "LLM_GATEWAY_API_KEY")
-
-
-def _guard_deployed_storage(bad: list[str], storage: StorageSettings | None) -> None:
-    """The storage guard that applies when ``APP_ENV`` is not ``local``: a folder prefix, never ``dev/local/``."""
-
-    if storage is not None and (
-        not storage.prefix.endswith("/") or storage.prefix.lstrip("/").casefold().startswith("dev/local/")
-    ):
-        _flag(bad, "STORAGE_PREFIX")
-
-
-def _guard_storage(bad: list[str], storage: StorageSettings | None) -> None:
-    """The storage guards that hold in every environment (a profile file is in use)."""
-
-    if storage is None or storage.cloud is None:
-        return
-    if storage.backend not in CLOUD_PROVIDERS[storage.cloud]:
-        _flag(bad, "STORAGE_BACKEND")
-    if not storage.prefix.endswith("/"):
-        _flag(bad, "STORAGE_PREFIX")
 
 
 def _guard_token_type_marker(bad: list[str], auth: AuthSettings) -> None:

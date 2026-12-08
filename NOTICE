@@ -129,18 +129,6 @@ https://github.com/MagicStack/asyncpg
 ----------------------------------------------------------------------------
 
 ----------------------------------------------------------------------------
-boto3, botocore, s3transfer (optional extra "aws")
-Copyright Amazon.com, Inc. or its affiliates
-Licensed under Apache License 2.0
-https://github.com/boto/boto3
-https://github.com/boto/botocore
-https://github.com/boto/s3transfer
-botocore includes vendorized parts of requests (Apache License 2.0, Copyright Kenneth
-Reitz), urllib3 (MIT License, Copyright Andrey Petrov and contributors) and the Mozilla
-CA bundle (Mozilla Public License 2.0), as its NOTICE file states.
-----------------------------------------------------------------------------
-
-----------------------------------------------------------------------------
 Requests (requests)
 Copyright Kenneth Reitz
 Licensed under Apache License 2.0
@@ -169,12 +157,10 @@ https://github.com/fastapi/fastapi
 ----------------------------------------------------------------------------
 
 ----------------------------------------------------------------------------
-Google API Client (google-api-python-client), Google Auth (google-auth),
-Google Cloud Storage (google-cloud-storage, optional extra "gcp")
+Google API Client (google-api-python-client), Google Auth (google-auth)
 Copyright Google LLC
 Licensed under Apache License 2.0
 https://github.com/googleapis/google-api-python-client
-https://github.com/googleapis/google-cloud-python
 ----------------------------------------------------------------------------
 
 ----------------------------------------------------------------------------

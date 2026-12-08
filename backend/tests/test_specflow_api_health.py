@@ -15,16 +15,16 @@ from settings import load_settings
 from specflow_api_support import FakeTemporal
 
 
-async def test_readyz_is_200_with_all_four_checks(harness):
+async def test_readyz_is_200_with_all_three_checks(harness):
     response = await harness.client.get("/readyz")
     assert response.status_code == 200
     body = response.json()
     assert body["status"] == "ready"
-    assert set(body["checks"]) == {"database", "temporal", "storage", "graph"}
+    assert set(body["checks"]) == {"database", "temporal", "graph"}
     assert all(c["ok"] and c["detail"] == "ok" for c in body["checks"].values())
 
 
-@pytest.mark.parametrize("failing", ["database", "temporal", "storage", "graph"])
+@pytest.mark.parametrize("failing", ["database", "temporal", "graph"])
 async def test_readyz_is_503_naming_the_failing_check_without_secrets(harness, failing):
     async def broken() -> None:
         raise ConnectionError("postgres://user:hunter2@10.1.1.1/db")
@@ -43,10 +43,10 @@ async def test_a_hanging_check_times_out_without_blocking_the_others(harness):
     async def hang() -> None:
         await asyncio.Event().wait()
 
-    harness.runtime.readiness = Readiness({**harness.probes, "storage": hang}, ttl=0, timeout=0.05)
+    harness.runtime.readiness = Readiness({**harness.probes, "graph": hang}, ttl=0, timeout=0.05)
     response = await harness.client.get("/readyz")
     assert response.status_code == 503
-    assert response.json()["checks"]["storage"]["detail"] == "timeout"
+    assert response.json()["checks"]["graph"]["detail"] == "timeout"
     assert response.json()["checks"]["database"]["ok"] is True
 
 
@@ -105,7 +105,7 @@ async def test_the_graph_probe_wraps_the_raising_store_check():
     assert report["graph"].ok is False and report["graph"].detail == "unavailable"
 
 
-async def test_run_checks_for_the_worker_covers_db_temporal_storage_and_graph_only_with_agents(monkeypatch, valid_env):
+async def test_run_checks_for_the_worker_covers_db_temporal_and_graph_only_with_agents(monkeypatch, valid_env):
 
     async def ok() -> None:
         return None
@@ -122,19 +122,15 @@ async def test_run_checks_for_the_worker_covers_db_temporal_storage_and_graph_on
 
     monkeypatch.setattr("db.session.build_engine", lambda _settings: Engine())
     monkeypatch.setattr(health, "build_store", lambda _config: Store())
-    monkeypatch.setattr(
-        "storage.factory.build_object_store",
-        lambda _settings, **_kw: SimpleNamespace(check=ok),
-    )
     monkeypatch.setattr(health, "database_probe", lambda _engine: ok)
     monkeypatch.setattr(health, "_temporal_check", lambda _settings: ok)
     monkeypatch.setattr(health, "graph_probe", lambda _store: ok)
 
     both = await run_checks("worker", settings=load_settings("worker", valid_env))
-    assert set(both) == {"database", "temporal", "storage", "graph"} and int(both) == 0
+    assert set(both) == {"database", "temporal", "graph"} and int(both) == 0
     assert closed == ["engine", "graph"]
     parse_only = await run_checks("worker", settings=load_settings("worker", valid_env, queues=["parse"]))
-    assert set(parse_only) == {"database", "temporal", "storage"}
+    assert set(parse_only) == {"database", "temporal"}
 
 
 async def test_run_checks_exit_code_is_one_when_a_dependency_is_down(monkeypatch, valid_env):
@@ -146,7 +142,6 @@ async def test_run_checks_exit_code_is_one_when_a_dependency_is_down(monkeypatch
         raise ConnectionError("down")
 
     monkeypatch.setattr("db.session.build_engine", lambda _s: SimpleNamespace(dispose=ok))
-    monkeypatch.setattr("storage.factory.build_object_store", lambda _s, **_kw: SimpleNamespace(check=ok))
     monkeypatch.setattr(health, "database_probe", lambda _e: down)
     monkeypatch.setattr(health, "_temporal_check", lambda _s: ok)
     report = await run_checks("worker", settings=load_settings("worker", valid_env, queues=["parse"]))
@@ -178,7 +173,6 @@ async def test_run_checks_reports_a_store_that_cannot_be_built_as_unavailable_wi
     monkeypatch.setattr(health, "log_event", lambda _l, _level, event, **f: logged.append({"event": event, **f}))
 
     monkeypatch.setattr("db.session.build_engine", lambda _s: SimpleNamespace(dispose=ok))
-    monkeypatch.setattr("storage.factory.build_object_store", lambda _s, **_kw: SimpleNamespace(check=ok))
     monkeypatch.setattr(health, "database_probe", lambda _e: ok)
     monkeypatch.setattr(health, "_temporal_check", lambda _s: ok)
     monkeypatch.setattr(health, "build_store", refuse)

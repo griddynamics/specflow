@@ -89,7 +89,6 @@ def test_docs_are_served_only_locally(valid_env):
         "APP_ENV": "dev",
         "OIDC_ISSUER": "https://idp.example.com/realms/x",
         "AUTH_JWKS_URL": "",
-        "STORAGE_PREFIX": "dev/shared/",
     }
     deployed = create_app(load_settings("api", deployed_env))
     assert deployed.openapi_url is None and deployed.docs_url is None

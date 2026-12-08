@@ -1,10 +1,10 @@
 # Local stack: the deployed services (api, mcp, workers, frontend, Postgres, Neo4j) with the same
-# images, start commands and host names (specflow-<name>), plus RustFS (S3 storage), which
-# this file runs itself. Temporal and Langfuse are OPTIONAL: most users already run their own.
+# images, start commands and host names (specflow-<name>). An uploaded file waits in Postgres until
+# it is parsed: there is no object store. Temporal and Langfuse are OPTIONAL: most users already run their own.
 # Lines marked "local only" exist only here.
 #
 # Use it through the Makefile: `make up`, `make logs`, `make ps`, `make down`.
-# Default `make up`: postgres, neo4j, rustfs, rustfs-init, keycloak, api, mcp, worker-parse, worker-agents, frontend.
+# Default `make up`: postgres, neo4j, keycloak, api, mcp, worker-parse, worker-agents, frontend.
 # The graph store is chosen with WITH: `make up WITH=arcadedb` starts ArcadeDB (and its database) instead of
 # neo4j; `make up WITH=postgres` keeps the graph in the postgres service (no other server).
 # The services use TEMPORAL_ADDRESS (default host.docker.internal:7233) and, when set,
@@ -13,12 +13,11 @@
 # `--env-file .env.local` only fills the ${...} values below; no service reads the file.
 #
 #   Temporal  - dev server (SQLite on a volume), namespace TEMPORAL_NAMESPACE, UI on 8233
-#   RustFS    - S3-compatible store (bucket specflow-local made by rustfs-init), host port 19000
 #   Langfuse  - v3 (web, worker, clickhouse, redis, minio, own postgres), UI on port 3000;
 #               the project and its API keys are created on first start from
 #               LANGFUSE_PUBLIC_KEY / LANGFUSE_SECRET_KEY (login: LANGFUSE_INIT_USER_*)
 #
-# Start order: postgres + the graph store (neo4j, or arcadedb + arcadedb-init) + rustfs (+ temporal, langfuse-web when on) healthy, rustfs-init done -> api (runs
+# Start order: postgres + the graph store (neo4j, or arcadedb + arcadedb-init) (+ temporal, langfuse-web when on) healthy -> api (runs
 # `specflow migrate`, then serves) healthy -> mcp, worker-parse, worker-agents, frontend.
 name: specflow
 
@@ -307,50 +306,6 @@ services:
       retries: 12
       start_period: 60s
 
-  # Local only: S3-compatible object store for the cloud profile. Pinned by digest (young
-  # project: re-run the live S3 test on every bump). Both keys are required: without them
-  # RustFS falls back to a built-in default key. It does not create buckets: rustfs-init does.
-  # Host port 19000, never 9000 (Langfuse's MinIO may hold it).
-  rustfs:
-    image: rustfs/rustfs:1.0.1@sha256:1803faef57627e2d9c2e7d89d655d712ddded5389040054987163043fecb6a3c
-    container_name: specflow-rustfs
-    mem_limit: 512m
-    ports:
-      - "127.0.0.1:${RUSTFS_HOST_PORT:-19000}:9000"
-    environment:
-      RUSTFS_ACCESS_KEY: "${RUSTFS_ACCESS_KEY:?set RUSTFS_ACCESS_KEY (run make env-local)}"
-      RUSTFS_SECRET_KEY: "${RUSTFS_SECRET_KEY:?set RUSTFS_SECRET_KEY (run make env-local)}"
-    volumes:
-      - specflow-rustfs-data:/data
-    healthcheck:
-      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:9000/health >/dev/null || exit 1"]
-      interval: 5s
-      timeout: 5s
-      retries: 12
-      start_period: 10s
-
-  # Local only: one-shot. Creates the bucket of config/cloud.local.yaml, then exits 0 (also when
-  # it exists: create-bucket may fail on a second run, then head-bucket must succeed). api and workers wait for it.
-  rustfs-init:
-    image: amazon/aws-cli:2.38.0@sha256:ed3233c28ad56d6a66e9e7623a495ab2d7eb08d425f8eea0fdbdfacb12de2ba8
-    container_name: specflow-rustfs-init
-    restart: "no"
-    mem_limit: 256m
-    environment:
-      AWS_ENDPOINT_URL_S3: "http://specflow-rustfs:9000"
-      AWS_ACCESS_KEY_ID: "${RUSTFS_ACCESS_KEY:?set RUSTFS_ACCESS_KEY (run make env-local)}"
-      AWS_SECRET_ACCESS_KEY: "${RUSTFS_SECRET_KEY:?set RUSTFS_SECRET_KEY (run make env-local)}"
-      AWS_REGION: "us-east-1"
-      INIT_BUCKET: "specflow-local"
-    entrypoint:
-      - /bin/sh
-      - -c
-      - |
-        aws s3api create-bucket --bucket "$$INIT_BUCKET" || aws s3api head-bucket --bucket "$$INIT_BUCKET"
-    depends_on:
-      rustfs:
-        condition: service_healthy
-
   # Local OIDC provider for every service and test suite (docs/mcp-server/deployment.md#local-stack). Always part of
   # `make up`, pinned by digest. No data volume: start-dev keeps its H2 data inside the container, so it is not
   # read_only, and a recreate imports the realm again from the template (config/keycloak/specflow-realm.json) with the
@@ -424,9 +379,6 @@ services:
       SLACK_WORKFLOW_PROJECTS: "${SLACK_WORKFLOW_PROJECTS:-}"
       SLACK_BOT_TOKEN: "${SLACK_BOT_TOKEN:-}"   # optional: the Slack app in Socket Mode, with SLACK_APP_TOKEN
       SLACK_APP_TOKEN: "${SLACK_APP_TOKEN:-}"
-      SPECFLOW_CONFIG_FILE: "/etc/specflow/cloud.yaml"   # local only: S3 storage on RustFS (config/cloud.local.yaml)
-      AWS_ACCESS_KEY_ID: "${RUSTFS_ACCESS_KEY:?set RUSTFS_ACCESS_KEY (run make env-local)}"   # local only: the RustFS keys
-      AWS_SECRET_ACCESS_KEY: "${RUSTFS_SECRET_KEY:?set RUSTFS_SECRET_KEY (run make env-local)}"
       TEMPORAL_ADDRESS: "${TEMPORAL_ADDRESS:-host.docker.internal:7233}"
       TEMPORAL_NAMESPACE: "${TEMPORAL_NAMESPACE:-specflow-local}"
       TEMPORAL_QUEUE_PARSE: "specflow-parse"
@@ -486,10 +438,6 @@ services:
       LOGS_STDOUT_LEVEL: "INFO"
       LOGS_LEVEL: "${LOGS_LEVEL:-INFO}"
     volumes:
-      - type: bind   # local only: the cloud profile (storage on RustFS), read-only
-        source: ./config/cloud.local.yaml
-        target: /etc/specflow/cloud.yaml
-        read_only: true
       - type: volume   # graph build state (GRAPH_STATE_DIR)
         source: specflow-graph-state
         target: /var/lib/specflow/graph
@@ -510,8 +458,6 @@ services:
       langfuse-web:   # only when the langfuse profile is on
         condition: service_healthy
         required: false
-      rustfs-init:
-        condition: service_completed_successfully
     healthcheck:
       # No curl in the slim image: python is the probe. start_period covers the migration.
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=4)"]
@@ -585,27 +531,17 @@ services:
       DATABASE_USER: "specflow"
       DATABASE_PASSWORD: "${DATABASE_PASSWORD:?set DATABASE_PASSWORD in .env.local}"
       DATABASE_AGENT_USER: "specflow_agent"
-      SPECFLOW_CONFIG_FILE: "/etc/specflow/cloud.yaml"   # local only: S3 storage on RustFS (config/cloud.local.yaml)
-      AWS_ACCESS_KEY_ID: "${RUSTFS_ACCESS_KEY:?set RUSTFS_ACCESS_KEY (run make env-local)}"   # local only: the RustFS keys
-      AWS_SECRET_ACCESS_KEY: "${RUSTFS_SECRET_KEY:?set RUSTFS_SECRET_KEY (run make env-local)}"
       TEMPORAL_ADDRESS: "${TEMPORAL_ADDRESS:-host.docker.internal:7233}"
       TEMPORAL_NAMESPACE: "${TEMPORAL_NAMESPACE:-specflow-local}"
       TEMPORAL_QUEUE_PARSE: "specflow-parse"
       TEMPORAL_QUEUE_AGENTS: "specflow-agents"
       LOGS_STDOUT_LEVEL: "INFO"
       LOGS_LEVEL: "${LOGS_LEVEL:-INFO}"
-    volumes:
-      - type: bind   # local only: the cloud profile (storage on RustFS), read-only
-        source: ./config/cloud.local.yaml
-        target: /etc/specflow/cloud.yaml
-        read_only: true
     depends_on:
       api:
         condition: service_healthy
-      rustfs-init:
-        condition: service_completed_successfully
     healthcheck:
-      # Readiness: database, Temporal and storage; exit 0 = ok. Liveness is GET /healthz on 8001.
+      # Readiness: database and Temporal; exit 0 = ok. Liveness is GET /healthz on 8001.
       test: ["CMD", "specflow", "worker", "--check"]
       interval: 30s
       timeout: 25s
@@ -639,9 +575,6 @@ services:
       DATABASE_PASSWORD: "${DATABASE_PASSWORD:?set DATABASE_PASSWORD in .env.local}"
       DATABASE_AGENT_USER: "specflow_agent"
       DATABASE_AGENT_PASSWORD: "${DATABASE_AGENT_PASSWORD:?set DATABASE_AGENT_PASSWORD in .env.local}"
-      SPECFLOW_CONFIG_FILE: "/etc/specflow/cloud.yaml"   # local only: S3 storage on RustFS (config/cloud.local.yaml)
-      AWS_ACCESS_KEY_ID: "${RUSTFS_ACCESS_KEY:?set RUSTFS_ACCESS_KEY (run make env-local)}"   # local only: the RustFS keys
-      AWS_SECRET_ACCESS_KEY: "${RUSTFS_SECRET_KEY:?set RUSTFS_SECRET_KEY (run make env-local)}"
       TEMPORAL_ADDRESS: "${TEMPORAL_ADDRESS:-host.docker.internal:7233}"
       TEMPORAL_NAMESPACE: "${TEMPORAL_NAMESPACE:-specflow-local}"
       TEMPORAL_QUEUE_PARSE: "specflow-parse"
@@ -667,20 +600,14 @@ services:
       LOGS_STDOUT_LEVEL: "INFO"
       LOGS_LEVEL: "${LOGS_LEVEL:-INFO}"
     volumes:
-      - type: bind   # local only: the cloud profile (storage on RustFS), read-only
-        source: ./config/cloud.local.yaml
-        target: /etc/specflow/cloud.yaml
-        read_only: true
       - type: volume   # TMPDIR: the temporary clones and snapshot archives of the GitHub clone checks
         source: specflow-worker-agents-tmp
         target: /var/tmp/specflow
     depends_on:
       api:
         condition: service_healthy
-      rustfs-init:
-        condition: service_completed_successfully
     healthcheck:
-      # Readiness: database, Temporal, storage and the graph store; exit 0 = ok. Liveness is GET /healthz on 8001.
+      # Readiness: database, Temporal and the graph store; exit 0 = ok. Liveness is GET /healthz on 8001.
       test: ["CMD", "specflow", "worker", "--check"]
       interval: 30s
       timeout: 25s
@@ -745,8 +672,6 @@ services:
       start_period: 5s
 
 volumes:
-  specflow-rustfs-data:
-    name: specflow-rustfs-data
   specflow-temporal-data:
     name: specflow-temporal-data
   specflow-langfuse-postgres-data:

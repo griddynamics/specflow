@@ -80,21 +80,9 @@ endif
 STACK_PROFILES := $(strip $(filter $(WITH_PROFILES),$(WITH_LIST)) $(if $(STACK_STORES),,neo4j))
 
 # Local values for the backend run on the host against the local stack (HOST_TARGETS only, so
-# unit tests, validation and CI never get a cloud profile they did not ask for). Environment
-# variables already set win (`?=`). Only generated secrets live in the env file; see
-# `make env-local`. Compose and the e2e cleanup child have the same defaults of their own.
-RUSTFS_HOST_PORT ?= $(or $(call envval,RUSTFS_HOST_PORT),19000)
-RUSTFS_ACCESS_KEY ?= $(call envval,RUSTFS_ACCESS_KEY)
-RUSTFS_SECRET_KEY ?= $(call envval,RUSTFS_SECRET_KEY)
+# unit tests, validation and CI never get them). Environment variables already set win (`?=`).
+# Only generated secrets live in the env file; see `make env-local`.
 HOST_TARGETS := api worker temporal-check db-upgrade db-revision
-$(HOST_TARGETS): export SPECFLOW_CONFIG_FILE ?= $(CURDIR)/config/cloud.local.yaml
-$(HOST_TARGETS): export AWS_ENDPOINT_URL_S3 ?= http://localhost:$(RUSTFS_HOST_PORT)
-ifneq ($(RUSTFS_ACCESS_KEY),)
-$(HOST_TARGETS): export AWS_ACCESS_KEY_ID ?= $(RUSTFS_ACCESS_KEY)
-endif
-ifneq ($(RUSTFS_SECRET_KEY),)
-$(HOST_TARGETS): export AWS_SECRET_ACCESS_KEY ?= $(RUSTFS_SECRET_KEY)
-endif
 $(HOST_TARGETS): export DATABASE_HOST ?= localhost
 $(HOST_TARGETS): export DATABASE_PORT ?= 5433
 $(HOST_TARGETS): export DATABASE_NAME ?= specflow
@@ -149,7 +137,7 @@ KIT_ENV := env -u VIRTUAL_ENV
 # Python targets run in backend/ (ENV_FILE is passed down); compose is root-only.
 BACKEND_TARGETS := setup models lint unit-test check test-graph-live graph-bench \
 	db-upgrade db-revision \
-	api worker temporal-check rss-test
+	api worker temporal-check
 
 .PHONY: $(BACKEND_TARGETS) env-local check-keycloak-env check-graph-store-env up down down-volumes logs ps images \
 	frontend-setup frontend-dev frontend-lint frontend-build e2e e2e-production e2e-all site-lint site-build site-test
@@ -178,7 +166,7 @@ check-graph-store-env:
 # Needs Docker Compose 2.24 or later (`!reset` of WITH=postgres; `required: false` needs 2.20).
 # Build and start the stack and wait until all services are healthy: postgres, the graph store (neo4j;
 # `WITH=arcadedb` starts arcadedb and arcadedb-init instead, `WITH=postgres` no server: the graph lives in
-# postgres), rustfs, rustfs-init, keycloak (the realm is imported from the env file), api, mcp, worker-parse,
+# postgres), keycloak (the realm is imported from the env file), api, mcp, worker-parse,
 # worker-agents, frontend. `WITH=temporal,langfuse` adds the bundled Temporal and Langfuse; `WITH=tls` puts
 # postgres behind verified TLS. Logs are JSON on stdout only (`make logs`).
 # An env file written before GRAPH_STORE_PASSWORD existed has only NEO4J_PASSWORD. The services fall back to it in

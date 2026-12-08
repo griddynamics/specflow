@@ -13,7 +13,7 @@ six independent Helm releases to run the complete application:
 | `specflow-worker-parse` | `worker-parse` | No |
 
 The chart has no subcharts and no Argo CD or Flux assumptions. PostgreSQL,
-graph storage, Temporal, object storage, OIDC, External Secrets Operator, and
+graph storage, Temporal, OIDC, External Secrets Operator, and
 Secrets Store CSI Driver are external dependencies.
 
 ## Prerequisites
@@ -206,9 +206,6 @@ Common optional pass-through settings are grouped below. They are ordinary
 
 - Database and TLS: `DATABASE_PORT`, `DATABASE_AGENT_USER`,
   `DATABASE_AGENT_PASSWORD`, `PGSSLMODE`, `PGSSLROOTCERT`.
-- Storage and cloud access: `STORAGE_BACKEND`, `STORAGE_BUCKET`,
-  `STORAGE_PREFIX`, `SPECFLOW_CONFIG_FILE`, `GOOGLE_CLOUD_PROJECT`,
-  `AWS_ENDPOINT_URL_S3`, `AWS_REGION`, `STORAGE_S3_ADDRESSING`.
 - Temporal: `TEMPORAL_API_KEY`, `TEMPORAL_TLS_CERT`, `TEMPORAL_TLS_KEY`,
   `TEMPORAL_QUEUE_PARSE`, `TEMPORAL_QUEUE_AGENTS`.
 - Jira sync (the API only): `ATLASSIAN_SITE_URL` with either `ATLASSIAN_EMAIL` and
@@ -445,7 +442,7 @@ minor version, and fixes the patch version. `appVersion` identifies the default
 compatible Specflow image release; image tags may be overridden independently
 for controlled rollouts.
 
-The chart intentionally excludes databases, Temporal, object storage,
+The chart intentionally excludes databases, Temporal,
 Langfuse, OIDC providers, secret controllers, CSI drivers, ingress controllers,
 KEDA, oauth2-proxy, StatefulSets, Argo CD/Flux resources, and cloud-specific
 gateway objects.

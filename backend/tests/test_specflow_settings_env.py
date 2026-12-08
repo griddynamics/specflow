@@ -34,7 +34,6 @@ from settings import (
     NotionSettings,
     SlackAppSettings,
     SlackNoticeSettings,
-    StorageSettings,
     TemporalSettings,
     load_settings,
 )
@@ -45,7 +44,6 @@ SETTINGS_CLASSES = (
     AppSettings,
     AgentDatabaseSettings,
     AuthSettings,
-    StorageSettings,
     TemporalSettings,
     GraphStoreSettings,
     AgentRunSettings,
@@ -105,7 +103,6 @@ OPTIONAL_KEYS = frozenset(
         "GRAPH_LLM_MODEL",
         "GRAPH_SMALL_MODEL",
         "GRAPH_EMBEDDING_MODEL",
-        "SPECFLOW_CONFIG_FILE",
         "LANGFUSE_BASE_URL",
         "LANGFUSE_PUBLIC_KEY",
         "LANGFUSE_SECRET_KEY",
@@ -155,7 +152,6 @@ STACK_KEYS = frozenset(
 # Source files that read environment names directly (not through a settings class).
 ENV_READERS = (
     "src/settings.py",
-    "src/cloud_profile.py",
     "src/cli.py",
     "src/db/migrate.py",
     "src/logger/config.py",
@@ -164,7 +160,6 @@ ENV_READERS = (
     "src/llm/tracing/langfuse_urls.py",
     "src/drive/select.py",
     "examples/graph_build.py",
-    "examples/gcs_connectivity.py",
     "examples/temporal_hello.py",
     "examples/mcp_qa_lib.py",
     "examples/mcp_qa.py",
@@ -202,7 +197,7 @@ def _env_names_read_in_code() -> set[str]:
 def test_the_env_template_has_exactly_the_documented_keys():
     assert set(example_entries()) == REQUIRED_KEYS | OPTIONAL_KEYS | STACK_KEYS
     assert len(REQUIRED_KEYS) == 23
-    assert len(OPTIONAL_KEYS) == 43
+    assert len(OPTIONAL_KEYS) == 42
     assert len(STACK_KEYS) == 6
 
 

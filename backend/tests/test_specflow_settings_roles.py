@@ -22,7 +22,6 @@ DATABASE = (
     "DATABASE_USER",
     "DATABASE_PASSWORD",
 )
-STORAGE = ("STORAGE_BUCKET", "STORAGE_PREFIX")
 TEMPORAL = ("TEMPORAL_ADDRESS", "TEMPORAL_NAMESPACE")
 NEO4J = ("GRAPH_STORE_URI", "GRAPH_STORE_USER", "GRAPH_STORE_PASSWORD")
 AUTH = ("OIDC_ISSUER", "AUTH_ALLOWED_EMAIL_DOMAINS")
@@ -30,11 +29,10 @@ AGENT = ("AGENT_MODEL", "LLM_GATEWAY_URL", "LLM_GATEWAY_API_KEY")
 
 REQUIRED = {
     "migrate": ("APP_ENV", *DATABASE),
-    "api": ("APP_ENV", *DATABASE, *AUTH, *STORAGE, *TEMPORAL, *NEO4J, "AGENT_MODEL"),
+    "api": ("APP_ENV", *DATABASE, *AUTH, *TEMPORAL, *NEO4J, "AGENT_MODEL"),
     "worker": (
         "APP_ENV",
         *DATABASE,
-        *STORAGE,
         *TEMPORAL,
         *NEO4J,
         *AGENT,
@@ -43,16 +41,15 @@ REQUIRED = {
 }
 # What a role must not need: removing it keeps the role loadable.
 NOT_NEEDED = {
-    "migrate": ("DATABASE_PORT", *AUTH, *STORAGE, *TEMPORAL, *NEO4J, *AGENT, "DATABASE_AGENT_PASSWORD"),
+    "migrate": ("DATABASE_PORT", *AUTH, *TEMPORAL, *NEO4J, *AGENT, "DATABASE_AGENT_PASSWORD"),
     "api": (
         "DATABASE_AGENT_PASSWORD",
         "LLM_GATEWAY_URL",
         "LLM_GATEWAY_API_KEY",
         # optional: a default exists
         "DATABASE_PORT",
-        "GOOGLE_CLOUD_PROJECT",
     ),
-    "worker": (*AUTH, "DATABASE_PORT", "GOOGLE_CLOUD_PROJECT"),
+    "worker": (*AUTH, "DATABASE_PORT"),
 }
 
 
@@ -71,12 +68,12 @@ def test_bindings_present_per_role(valid_env):
     worker = load_settings("worker", valid_env)
     migrate = load_settings("migrate", valid_env)
 
-    assert api.auth and api.storage and api.temporal and api.graph_store and api.agent_run
+    assert api.auth and api.temporal and api.graph_store and api.agent_run
     assert api.agent is None and api.agent_database is None
-    assert worker.storage and worker.temporal and worker.graph_store and worker.agent
+    assert worker.temporal and worker.graph_store and worker.agent
     assert worker.agent_run and worker.agent_database and worker.auth is None
     assert migrate.agent_database is not None and migrate.agent_database.password is None
-    assert (migrate.auth, migrate.storage, migrate.temporal, migrate.graph_store) == (None,) * 4
+    assert (migrate.auth, migrate.temporal, migrate.graph_store) == (None,) * 3
 
 
 @pytest.mark.parametrize(
@@ -331,13 +328,12 @@ def test_an_unknown_role_is_a_programming_error(valid_env):
 
 
 def test_the_code_defaults_of_the_public_contract(valid_env):
-    for name in ("DATABASE_PORT", "GOOGLE_CLOUD_PROJECT", "OIDC_ISSUER"):
+    for name in ("DATABASE_PORT", "OIDC_ISSUER"):
         valid_env.pop(name)
 
     api = load_settings("api", {**valid_env, "OIDC_ISSUER": "https://idp.example.com/realms/app"})
 
     assert api.database.port == 5432
-    assert api.storage.google_cloud_project is None
     assert api.auth.issuer == "https://idp.example.com/realms/app"
 
 

@@ -108,7 +108,6 @@ _SPECFLOW_ENV_PREFIXES = (
     "AUTH_",
     "OIDC_",
     "DRIVE_",
-    "STORAGE_",
     "GOOGLE_",
     "TEMPORAL_",
     "WORKER_",
@@ -118,13 +117,9 @@ _SPECFLOW_ENV_PREFIXES = (
     "LLM_GATEWAY_",
     "LANGFUSE_",
     "KUBERNETES_",
-    "AWS_",
     "MCP_",
     "PGSSL",
 )
-# Exact names outside those prefixes. The cloud profile file: the root Makefile points host
-# targets at config/cloud.local.yaml, and a profile in the environment changes every storage check.
-_SPECFLOW_ENV_NAMES = frozenset({"SPECFLOW_CONFIG_FILE"})
 
 
 @pytest.fixture
@@ -132,7 +127,7 @@ def clean_specflow_env(monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
     """Remove every specflow setting from the process environment."""
 
     for name in list(os.environ):
-        if name.startswith(_SPECFLOW_ENV_PREFIXES) or name in _SPECFLOW_ENV_NAMES:
+        if name.startswith(_SPECFLOW_ENV_PREFIXES):
             monkeypatch.delenv(name)
     return monkeypatch
 
@@ -154,10 +149,6 @@ def valid_env(run_idp: Any) -> dict[str, str]:
         "OIDC_ISSUER": run_idp.issuer,
         "AUTH_JWKS_URL": run_idp.jwks_url,
         "AUTH_ALLOWED_EMAIL_DOMAINS": "example.com",
-        "STORAGE_BACKEND": "gcs",
-        "STORAGE_BUCKET": "test-bucket",
-        "STORAGE_PREFIX": "dev/local/",
-        "GOOGLE_CLOUD_PROJECT": "test-project",
         "TEMPORAL_ADDRESS": "localhost:7233",
         "TEMPORAL_NAMESPACE": "specflow-local",
         "GRAPH_STORE_URI": "bolt://localhost:7687",

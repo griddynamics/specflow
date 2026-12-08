@@ -126,7 +126,7 @@ def _needs(dist: metadata.Distribution, extra: str | None) -> list[tuple[str, st
 
 
 def import_roots(dist: metadata.Distribution) -> set[str]:
-    """Import roots from the RECORD at the first package level (``google.cloud.storage``, ``opentelemetry.sdk``)."""
+    """Import roots from the RECORD at the first package level (``google.auth``, ``opentelemetry.sdk``)."""
 
     files = [
         str(f).split("/")
@@ -207,7 +207,7 @@ def test_withholding_a_roles_extra_fails_the_import_so_the_check_can_fail(
 
 def test_the_role_extras_come_from_the_dockerfiles_and_cover_every_image() -> None:
     assert role_extras("mcp") == ["mcp"]
-    assert role_extras("worker-parse") == ["worker", "parse", "gcp", "aws"]
+    assert role_extras("worker-parse") == ["worker", "parse"]
     assert {service for service, _ in ROLES.values() if service} == {p.parent.name for p in DOCKER.glob("*/Dockerfile")}
 
 

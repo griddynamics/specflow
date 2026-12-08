@@ -27,10 +27,6 @@ ignore = [
 
 [lint.isort]
 required-imports = ["from __future__ import annotations"]
-# project: src/ holds local type stubs (src/google/cloud/storage/*.pyi) for
-# third-party libraries that ship no py.typed; their presence under the `src` root must not make
-# isort file the real installed packages as first-party.
-known-third-party = ["google"]
 
 [lint.flake8-tidy-imports]
 ban-relative-imports = "all"
@@ -101,6 +97,3 @@ max-returns = 6
 # graph.core.store, so a top-level import is a cycle and the import stays inside the function until
 # the deprecated driver arguments are removed (one release).
 "**/src/graph/core/store.py" = ["PLC0415"]
-# project: src/google/**/*.pyi are type stubs of google-cloud-storage (no py.typed upstream); a stub
-# must declare the library's real class names (InvalidResponse, DataCorruption), so N818 cannot apply.
-"**/src/google/**/*.pyi" = ["N818"]

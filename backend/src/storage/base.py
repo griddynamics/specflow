@@ -58,10 +58,7 @@ class ObjectStore(Protocol):
     async def delete(self, key: str) -> None: ...
 
     async def delete_by_prefix(self, prefix: str) -> int:
-        """Delete every object whose key starts with ``prefix`` (relative, ends with ``/``); returns the count.
-
-        Not ``ObjectAdmin.delete_prefix``: that one takes the full bucket prefix and is for tooling.
-        """
+        """Delete every object whose key starts with ``prefix`` (relative, ends with ``/``); returns the count."""
         ...
 
     async def check(self) -> None: ...
@@ -71,21 +68,4 @@ class ObjectStore(Protocol):
 class ManagedObjectStore(ObjectStore, Protocol):
     """An ``ObjectStore`` that also releases its client on shutdown."""
 
-    async def close(self) -> None: ...
-
-
-@runtime_checkable
-class ObjectAdmin(Protocol):
-    """Bulk operations for cleanup tooling. Not part of ``ObjectStore``: the service never holds it.
-
-    ``prefix`` is the full bucket prefix (``STORAGE_PREFIX`` is not added).
-    """
-
-    async def count_prefix(self, prefix: str) -> int: ...
-
-    async def delete_prefix(self, prefix: str) -> int: ...
-
-
-@runtime_checkable
-class ManagedObjectAdmin(ObjectAdmin, Protocol):
     async def close(self) -> None: ...

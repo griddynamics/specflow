@@ -21,7 +21,6 @@ from graph.core.errors import ConfigurationError
 from graph.stores import build_store
 from logger.logger import INFO, WARNING, get_logger, log_event
 from settings import DatabaseRole, RoleSettings, load_settings
-from storage import factory as storage_factory
 from temporal import client as temporal_client
 
 logger = get_logger("health")
@@ -32,7 +31,7 @@ CLI_TIMEOUT_SECONDS: Final = 5.0  # `worker --check` connects from scratch
 DETAIL_OK: Final = "ok"
 DETAIL_TIMEOUT: Final = "timeout"
 DETAIL_UNAVAILABLE: Final = "unavailable"
-CHECK_NAMES: Final = ("database", "temporal", "storage", "graph")
+CHECK_NAMES: Final = ("database", "temporal", "graph")
 
 Probe = Callable[[], Awaitable[None]]
 
@@ -149,11 +148,6 @@ def temporal_probe(client: Any) -> Probe:
     return probe
 
 
-def storage_probe(store: Any) -> Probe:
-    check: Probe = store.check  # a cached listing, never an object read
-    return check
-
-
 def graph_probe(store: Any) -> Probe:
     """The graph store's own reachability check (``GraphStore.check``)."""
 
@@ -188,10 +182,6 @@ async def run_checks(role: DatabaseRole, *, settings: RoleSettings | None = None
         probes["database"] = database_probe(engine)
         if settings.temporal is not None:
             probes["temporal"] = _temporal_check(settings)
-        if settings.storage is not None:
-            probes["storage"] = storage_probe(
-                storage_factory.build_object_store(settings.storage, app_env=settings.app.app_env)
-            )
         if settings.graph_store is not None:
             try:
                 graph = build_store(settings.graph_store.to_store_config())

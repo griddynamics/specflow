@@ -1,6 +1,5 @@
 // Shared helpers for the browser-level specs. Secrets are read from the env FILE here, kept in
 // memory and sent only as HTTP basic auth to the local Langfuse; nothing is printed.
-import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -68,62 +67,17 @@ function readEnvFile(keys: string[]): Record<string, string> {
 
 export const uniqueName = (prefix: string) => `${prefix}-${Date.now().toString(36)}-${randomBytes(3).toString("hex")}`;
 
-// ---------------------------------------------------------------- storage (AC-4.7, D6)
-export interface ObjectCounts {
-  project_id: string;
-  before: number;
-  deleted: number;
-  after: number;
-}
-
-// `uv` is found on PATH unless E2E_UV names its location.
-const UV_COMMAND = process.env.E2E_UV ?? "uv";
-
-/**
- * Environment of the cleanup child: the local cloud profile (S3 on RustFS) with the host endpoint and
- * the RustFS keys from the env file. Variables already set in the shell win, as in the Makefile.
- */
-function storageEnv(): NodeJS.ProcessEnv {
-  const keys = readEnvFile(["RUSTFS_ACCESS_KEY", "RUSTFS_SECRET_KEY", "RUSTFS_HOST_PORT"]);
-  const port = process.env.RUSTFS_HOST_PORT ?? ("RUSTFS_HOST_PORT" in keys ? keys.RUSTFS_HOST_PORT : "19000");
-  return {
-    ...process.env,
-    SPECFLOW_CONFIG_FILE: process.env.SPECFLOW_CONFIG_FILE ?? path.join(ROOT, "config", "cloud.local.yaml"),
-    AWS_ENDPOINT_URL_S3: process.env.AWS_ENDPOINT_URL_S3 ?? `http://localhost:${port}`,
-    AWS_ACCESS_KEY_ID: process.env.AWS_ACCESS_KEY_ID ?? process.env.RUSTFS_ACCESS_KEY ?? keys.RUSTFS_ACCESS_KEY,
-    AWS_SECRET_ACCESS_KEY: process.env.AWS_SECRET_ACCESS_KEY ?? process.env.RUSTFS_SECRET_KEY ?? keys.RUSTFS_SECRET_KEY,
-  };
-}
-
-/** Counts or deletes the objects under `{STORAGE_PREFIX}projects/{pid}/` through the backend script. */
-export function storageCleanup(projectId: string, countOnly: boolean): ObjectCounts {
-  const args = ["--directory", path.join(ROOT, "backend"), "run", "python", "examples/storage_cleanup.py", "--project-id", projectId];
-  if (countOnly) args.push("--count-only");
-  const out = execFileSync(UV_COMMAND, args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: storageEnv() });
-  return JSON.parse(out.trim().split("\n").pop() ?? "{}") as ObjectCounts;
-}
-
+// ---------------------------------------------------------------- projects (AC-4.7, D6)
 interface Fixtures {
-  /** Registers a project id; its objects are deleted (and counted) when the case ends, pass or fail. */
+  /** Registers a project id in the evidence. The app keeps no file of a project: there is no object to clean up. */
   track: (projectId: string) => void;
 }
 
 export const test = base.extend<Fixtures>({
   track: async ({}, provide, testInfo) => {
-    const ids: string[] = [];
     await provide((id) => {
-      ids.push(id);
       evidence({ test: testInfo.title, event: "project.created", project_id: id });
     });
-    for (const id of ids) {
-      const counts = storageCleanup(id, false);
-      evidence({ test: testInfo.title, event: "storage.cleanup", ...counts });
-      testInfo.annotations.push({
-        type: "objects",
-        description: `${id}: before=${String(counts.before)} deleted=${String(counts.deleted)} after=${String(counts.after)}`,
-      });
-      expect(counts.after, "objects left after cleanup").toBe(0);
-    }
   },
 });
 

@@ -161,7 +161,7 @@ async def harness(monkeypatch, valid_env):
     async def ok() -> None:
         return None
 
-    for name in ("database", "temporal", "storage", "graph"):
+    for name in ("database", "temporal", "graph"):
         probes[name] = ok
 
     async def factory(settings: RoleSettings) -> Runtime:

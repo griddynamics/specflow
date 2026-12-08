@@ -2,41 +2,23 @@
 
 - fakes for tier 1 (session factory, repository functions),
 - the history SCRUB used when recording replay fixtures from tier-2 runs, and
-  the leak scan that also guards the committed fixtures (AC-8.1, AC-8.4),
-- ``python -m specflow_parse_support``: a worker process whose parse step
-  sleeps first, so a tier-2 test can SIGKILL it mid-parse (AC-8.6).
+  the leak scan that also guards the committed fixtures (AC-8.1, AC-8.4).
 """
 
 from __future__ import annotations
 
-import asyncio
 import base64
 import json
-import os
 import re
-import sys
-import threading
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Final
 from uuid import UUID
 
-from sqlalchemy.ext.asyncio import create_async_engine
-from temporalio.client import Client
-from temporalio.contrib.pydantic import pydantic_data_converter
-from temporalio.worker import Worker
-
 from db.repositories import PARSE_ERROR_CODES
-from db.session import build_session_factory
 from file_parsers.formats import PDF_MEDIA_TYPE
-from settings import DatabaseSettings, StorageSettings
-from storage.gcs import GcsObjectStore
 from storage.keys import document_original
 from temporal.documents import activities as document_activities
-from temporal.documents.activities import ParseActivities
-from temporal.documents.conversion import convert
-from temporal.documents.workflows import ParseDocumentWorkflow
 
 FIXTURE_DIR: Final = Path(__file__).parent / "fixtures" / "temporal"
 PDF_FIXTURE: Final = Path(__file__).parent / "data" / "specs" / "extraction.pdf"
@@ -190,42 +172,3 @@ def find_leaks(text: str, *, extra: tuple[str, ...] = (), patterns: bool = True)
         )
         found.extend(f"extra value #{i}" for i, value in enumerate(extra) if value and value in chunk)
     return found
-
-
-# ------------------------------------------------- worker process killed mid-parse
-async def _run_slow_worker(sleep_seconds: float) -> None:
-    database = DatabaseSettings.from_environment().model_copy(update={"name": os.environ["PARSE_TEST_DATABASE"]})
-    storage = StorageSettings(
-        STORAGE_BUCKET=os.environ["STORAGE_BUCKET"],
-        STORAGE_PREFIX=os.environ["PARSE_TEST_PREFIX"],
-        GOOGLE_CLOUD_PROJECT=os.environ["GOOGLE_CLOUD_PROJECT"],
-    )
-
-    def slow_parse(path: Path, media_type: str, on_progress: Any):
-        Path(os.environ["PARSE_TEST_MARKER"]).write_text("parsing")
-        threading.Event().wait(sleep_seconds)
-        return convert(path, media_type, on_progress)
-
-    client = await Client.connect(
-        os.environ["TEMPORAL_ADDRESS"],
-        namespace=os.environ["TEMPORAL_NAMESPACE"],
-        data_converter=pydantic_data_converter,
-    )
-    engine = create_async_engine(database.url(), connect_args=database.connect_args())
-    activities = ParseActivities(
-        build_session_factory(engine),
-        GcsObjectStore(storage),
-        ThreadPoolExecutor(max_workers=1),
-        parse=slow_parse,
-    )
-    worker = Worker(
-        client,
-        task_queue=os.environ["PARSE_TEST_QUEUE"],
-        workflows=[ParseDocumentWorkflow],
-        activities=[activities.parse_document, activities.mark_document_failed],
-    )
-    await worker.run()
-
-
-if __name__ == "__main__":
-    asyncio.run(_run_slow_worker(float(sys.argv[1])))

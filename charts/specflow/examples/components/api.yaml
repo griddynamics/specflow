@@ -145,21 +145,6 @@ env:
       secretKeyRef:
         name: specflow-api
         key: AUTH_ALLOWED_EMAIL_DOMAINS
-  - name: STORAGE_BUCKET
-    valueFrom:
-      secretKeyRef:
-        name: specflow-api
-        key: STORAGE_BUCKET
-  - name: STORAGE_PREFIX
-    valueFrom:
-      secretKeyRef:
-        name: specflow-api
-        key: STORAGE_PREFIX
-  - name: GOOGLE_CLOUD_PROJECT
-    valueFrom:
-      secretKeyRef:
-        name: specflow-api
-        key: GOOGLE_CLOUD_PROJECT
   - name: TEMPORAL_ADDRESS
     valueFrom:
       secretKeyRef:

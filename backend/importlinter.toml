@@ -150,6 +150,8 @@ type = "forbidden"
 allow_indirect_imports = true
 source_modules = ["auth", "drive", "jira", "github", "box", "dropbox", "integrations", "linear", "notion", "llm", "storage", "file_parsers"]
 forbidden_modules = ["api", "db", "temporal", "agent_runtime", "agent_contracts", "graph", "mcp_server"]
+# The PostgreSQL object store writes the tables of its own two models (pending_originals, migration 0016).
+ignore_imports = ["storage.postgres -> db.models"]
 
 # Vendor SDKs stay in the package that owns the integration.
 [[tool.importlinter.contracts]]
@@ -191,6 +193,8 @@ type = "forbidden"
 allow_indirect_imports = true
 source_modules = ["agent_contracts", "agent_runtime", "auth", "drive", "jira", "github", "box", "dropbox", "integrations", "linear", "notion", "file_parsers", "llm", "logger", "storage"]
 forbidden_modules = ["sqlalchemy", "asyncpg", "alembic"]
+# The object store holds a file in PostgreSQL until its parse (storage.postgres, on the app's engine).
+ignore_imports = ["storage.postgres -> sqlalchemy"]
 
 # Inside graph, each graph store SDK stays in the folders of the adapters that use it (design D3). The
 # ignore lists are the allowances; a folder that does not exist yet (its adapter is not shipped) is

@@ -7,39 +7,23 @@ Static checks read the repo files and need no docker. The image tests are gated 
 the built images with synthetic, otherwise valid NON-local settings and ``AUTH_MODE=dev``
 and expect a refusal that names ``AUTH_MODE``, then a control run that passes. All
 values are synthetic; no secret is read, printed or sent anywhere.
-
-The AC-4.2 RSS test (``SPECFLOW_IMAGE_RSS=1``) needs no docker itself: ``make rss-test``
-runs it in a throwaway Linux Python container, against a local fake of the GCS
-resumable-upload endpoint, so no real object is written.
 """
 
 from __future__ import annotations
 
-import asyncio
-import base64
 import json
-import multiprocessing
 import os
 import re
-import resource
 import shlex
 import shutil
 import subprocess
-import sys
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path, PurePosixPath
 
-import google_crc32c
 import pytest
 import yaml
-from google.auth.credentials import AnonymousCredentials
-from google.cloud import storage
 
 from role_content_support import ROLE_IMAGE_CONTENT
 from runtime_defaults_support import RUNTIME_DEFAULTS
-from settings import StorageSettings
-from storage.base import CHUNK_SIZE
-from storage.gcs import GcsObjectStore
 
 ROOT = Path(__file__).resolve().parents[2]
 COMPOSE = ROOT / "docker-compose.yml"
@@ -76,8 +60,6 @@ GRAPH_STORE_PROFILES = {"neo4j": {"neo4j"}, "arcadedb": {"arcadedb", "arcadedb-i
 LOCAL_PLATFORM = {
     "temporal",
     "keycloak",
-    "rustfs",
-    "rustfs-init",
     "langfuse-postgres",
     "langfuse-clickhouse",
     "langfuse-redis",
@@ -92,9 +74,9 @@ MCP_SERVICE = "mcp"  # its own image with `specflow mcp`; no Temporal, storage o
 DOCKERFILES = ("api", "worker-agents", "worker-parse", "mcp")  # service = directory under backend/docker/
 # The extras each Dockerfile syncs, in order (the licence gate roles in backend/licence-gate.toml are the same lists).
 ROLE_EXTRAS = {
-    "api": ["api", "gcp", "aws"],
-    "worker-agents": ["worker", "gcp", "aws"],
-    "worker-parse": ["worker", "parse", "gcp", "aws"],
+    "api": ["api"],
+    "worker-agents": ["worker"],
+    "worker-parse": ["worker", "parse"],
     "mcp": ["mcp"],
 }
 
@@ -117,11 +99,6 @@ needs_docker = pytest.mark.skipif(
 needs_compose_cli = pytest.mark.skipif(
     shutil.which("docker") is None,
     reason="the docker CLI is needed (compose config needs no daemon)",
-)
-
-needs_rss = pytest.mark.skipif(
-    os.environ.get("SPECFLOW_IMAGE_RSS") != "1",
-    reason="SPECFLOW_IMAGE_RSS=1 (run by `make rss-test` in a Linux container)",
 )
 
 
@@ -187,8 +164,6 @@ def test_the_file_uses_no_anchors_merge_keys_or_extension_fields():
 DEFAULT_SERVICES = {
     "postgres",
     "keycloak",
-    "rustfs",
-    "rustfs-init",
     "api",
     "mcp",
     "worker-parse",
@@ -271,7 +246,6 @@ def test_every_published_port_is_loopback_and_never_3000_8080_or_5432():
         "site",
         "temporal",
         "langfuse-web",
-        "rustfs",
         "arcadedb",
         "keycloak",
         "mcp",
@@ -279,7 +253,6 @@ def test_every_published_port_is_loopback_and_never_3000_8080_or_5432():
     assert {name for name, _ in seen} == expected
     assert services()["frontend"]["ports"] == ["127.0.0.1:${FRONTEND_PORT:-3001}:3000"]
     assert services()["site"]["ports"] == ["127.0.0.1:3002:8080"]
-    assert services()["rustfs"]["ports"] == ["127.0.0.1:${RUSTFS_HOST_PORT:-19000}:9000"]
     assert services()["keycloak"]["ports"] == ["127.0.0.1:8180:8080"]
     assert services()["mcp"]["ports"] == ["127.0.0.1:8002:8002"]
 
@@ -365,8 +338,8 @@ def test_base_images_are_pinned_to_exact_tags():
         assert re.search(r"pip install uv==\d+\.\d+\.\d+\b", dockerfile_of(name).read_text()), name
 
 
-def test_the_cloud_profile_mount_no_adc_and_no_log_files_for_the_backend_services():
-    """The cloud profile is read-only; no ADC file, no log volume, no file-log env."""
+def test_no_adc_no_storage_and_no_log_files_for_the_backend_services():
+    """No ADC file, no object storage, no log volume, no file-log env."""
 
     text = COMPOSE.read_text()
     for forbidden in (
@@ -378,40 +351,17 @@ def test_the_cloud_profile_mount_no_adc_and_no_log_files_for_the_backend_service
         "LOGS_RETENTION_DAYS",
         "LOGS_STDOUT_FORMAT",
         "STORAGE_BUCKET",
+        "SPECFLOW_CONFIG_FILE",
+        "rustfs",
+        "AWS_",
     ):
         assert forbidden not in text, forbidden
     for name in BACKEND_SERVICES:
         svc = services()[name]
-        profile = [m for m in svc["volumes"] if m["target"] == "/etc/specflow/cloud.yaml"]
-        assert len(profile) == 1 and profile[0]["read_only"] is True, name
-        assert profile[0]["source"].endswith("config/cloud.local.yaml"), name
-        # The api also keeps the graph build state on a named volume; worker-agents its TMPDIR (GitHub clone checks).
-        expected = 2 if name in ("api", "worker-agents") else 1
-        assert len(svc["volumes"]) == expected, name
-        env = env_of(svc)
-        assert env["SPECFLOW_CONFIG_FILE"] == "/etc/specflow/cloud.yaml", name
-        assert env["AWS_ACCESS_KEY_ID"].startswith("${RUSTFS_ACCESS_KEY:?"), name
-        assert env["AWS_SECRET_ACCESS_KEY"].startswith("${RUSTFS_SECRET_KEY:?"), name
-        assert env["LOGS_STDOUT_LEVEL"] == "INFO", name
-
-
-def test_rustfs_is_pinned_needs_both_keys_and_has_a_one_shot_bucket_init():
-    svcs = services()
-    rustfs = svcs["rustfs"]
-    assert re.fullmatch(r"rustfs/rustfs:\d+\.\d+\.\d+@sha256:[0-9a-f]{64}", rustfs["image"])
-    assert env_of(rustfs)["RUSTFS_ACCESS_KEY"].startswith("${RUSTFS_ACCESS_KEY:?")
-    assert env_of(rustfs)["RUSTFS_SECRET_KEY"].startswith("${RUSTFS_SECRET_KEY:?")
-    assert "healthcheck" in rustfs and rustfs["volumes"] == ["specflow-rustfs-data:/data"]
-    init = svcs["rustfs-init"]
-    assert init["restart"] == "no"
-    assert init["depends_on"] == {"rustfs": {"condition": "service_healthy"}}
-    assert env_of(init)["INIT_BUCKET"] == "specflow-local"
-    # Off-the-shelf image pinned by tag and digest; it builds nothing and reuses no image of ours.
-    assert re.fullmatch(r"amazon/aws-cli:\d+\.\d+\.\d+@sha256:[0-9a-f]{64}", init["image"])
-    assert "build" not in init
-    script = init["entrypoint"]
-    assert script[:2] == ["/bin/sh", "-c"]
-    assert "aws s3api create-bucket" in script[2] and "|| aws s3api head-bucket" in script[2]
+        # The api keeps the graph build state on a named volume; worker-agents its TMPDIR (GitHub clone checks).
+        expected = 1 if name in ("api", "worker-agents") else 0
+        assert len(svc.get("volumes", [])) == expected, name
+        assert env_of(svc)["LOGS_STDOUT_LEVEL"] == "INFO", name
 
 
 def test_the_mcp_role_runs_its_own_image_against_the_bundled_keycloak():
@@ -436,7 +386,7 @@ def test_the_mcp_role_runs_its_own_image_against_the_bundled_keycloak():
     assert not {"AUTH_MODE", "AUTH_DEV_SIGNING_KEY"} & set(env)
     prefixes = ("TEMPORAL_", "AWS_", "LLM_", "LANGFUSE_", "GRAPH_", "AGENT_", "DATABASE_", "NEO4J_")
     unused = [key for key in env if key.startswith(prefixes)]
-    assert [*unused, *(key for key in env if key == "SPECFLOW_CONFIG_FILE")] == []
+    assert unused == []
     claims = {"AUTH_SUBJECT_CLAIM", "AUTH_CLIENT_ID_CLAIM", "AUTH_EMAIL_CLAIM", "AUTH_EMAIL_VERIFIED_CLAIM"}
     claims |= {
         "AUTH_TOKEN_TYPE",
@@ -527,13 +477,9 @@ def test_the_start_order_follows_the_blueprint():
         "arcadedb-init": {"condition": "service_completed_successfully", "required": False},
         "temporal": {"condition": "service_healthy", "required": False},
         "langfuse-web": {"condition": "service_healthy", "required": False},
-        "rustfs-init": {"condition": "service_completed_successfully"},
     }
     for name in ("worker-parse", "worker-agents"):
-        assert svcs[name]["depends_on"] == {
-            "api": {"condition": "service_healthy"},
-            "rustfs-init": {"condition": "service_completed_successfully"},
-        }, name
+        assert svcs[name]["depends_on"] == {"api": {"condition": "service_healthy"}}, name
     healthy = {"condition": "service_healthy"}  # api has migrated; keycloak holds the realm they check tokens against
     assert svcs["frontend"]["depends_on"] == {"api": healthy, "keycloak": healthy}
     assert svcs[MCP_SERVICE]["depends_on"] == {  # no database or graph store: everything goes through the api
@@ -605,7 +551,7 @@ def test_only_the_worker_parse_image_installs_the_parse_extra():
         assert "--extra parse" not in text and "--all-extras" not in text, name
     parse = dockerfile_of("worker-parse").read_text()
     assert parse.count("uv sync --frozen --no-dev") == 2
-    assert parse.count("--extra worker --extra parse --extra gcp --extra aws") == 2
+    assert parse.count("--extra worker --extra parse") == 2
 
 
 def test_the_worker_parse_image_bakes_the_pinned_models_and_runs_offline():
@@ -644,10 +590,6 @@ DEPLOYED_BACKEND_ENV = {
     "AUTH_API_AUDIENCE": "specflow-api",
     "AUTH_API_CLIENT_IDS": "specflow-web",
     "AUTH_ALLOWED_EMAIL_DOMAINS": "example.com",
-    "STORAGE_BACKEND": "gcs",
-    "STORAGE_BUCKET": "synthetic-bucket",
-    "STORAGE_PREFIX": "dev/",
-    "GOOGLE_CLOUD_PROJECT": "synthetic-project",
     "TEMPORAL_ADDRESS": "temporal.invalid:7233",
     "TEMPORAL_NAMESPACE": "synthetic",
     "GRAPH_STORE_URI": "bolt://neo4j.invalid:7687",
@@ -736,7 +678,7 @@ MCP_ONLY_ENV = {
 def test_the_mcp_role_control_run_passes_check_config_with_only_its_own_variables():
     """FR-MCP-OPS-08: the mcp image runs `specflow mcp --check-config` without Temporal, storage or LLM variables."""
 
-    assert not {"TEMPORAL_ADDRESS", "STORAGE_BACKEND", "AGENT_MODEL", "LLM_GATEWAY_URL"} & set(MCP_ONLY_ENV)
+    assert not {"TEMPORAL_ADDRESS", "AGENT_MODEL", "LLM_GATEWAY_URL"} & set(MCP_ONLY_ENV)
     result = docker_run(MCP_IMAGE, MCP_ONLY_ENV, "specflow", "mcp", "--check-config")
     assert result.returncode == 0, shown(result)[-400:]
 
@@ -874,114 +816,6 @@ def test_the_worker_parse_image_imports_the_parser_and_converts_a_pdf_offline():
         mounts=(f"{pdf}:/in/extraction.pdf:ro",),
     )
     assert result.returncode == 0 and "md-ok" in result.stdout, shown(result)[-600:]
-
-
-# --- AC-4.2 on Linux: 100 MiB through the real GCS writer, fake transport ---------------
-
-MiB = 1024 * 1024
-
-
-class _FakeGcs(BaseHTTPRequestHandler):
-    """Just enough of the resumable-upload protocol: discards the bytes, counts them."""
-
-    received = 0
-    crc = None
-
-    def log_message(self, *_args):
-        return
-
-    def _reply(self, code, headers=None, body=b""):
-        self.send_response(code)
-        for name, value in (headers or {}).items():
-            self.send_header(name, value)
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-    def do_POST(self):
-        length = int(self.headers.get("Content-Length", 0))
-        self.rfile.read(length)
-        host = self.headers["Host"]
-        self._reply(200, {"Location": f"http://{host}/session/1"})
-
-    def do_PUT(self):
-        length = int(self.headers.get("Content-Length", 0))
-        remaining = length
-        while remaining:
-            piece = self.rfile.read(min(remaining, 256 * 1024))
-            remaining -= len(piece)
-            _FakeGcs.crc.update(piece)
-        _FakeGcs.received += length
-        total = self.headers.get("Content-Range", "").rsplit("/", 1)[-1]
-        if total.isdigit():
-            body = json.dumps(
-                {
-                    "name": "x",
-                    "bucket": "b",
-                    "size": total,
-                    "generation": "1",
-                    "crc32c": base64.b64encode(_FakeGcs.crc.digest()).decode(),
-                }
-            ).encode()
-            self._reply(200, {"Content-Type": "application/json"}, body)
-        else:
-            self._reply(308, {"Range": f"bytes=0-{_FakeGcs.received - 1}"})
-
-
-def _serve(port_queue):
-    _FakeGcs.crc = google_crc32c.Checksum()
-    server = ThreadingHTTPServer(("127.0.0.1", 0), _FakeGcs)
-    port_queue.put(server.server_address[1])
-    server.serve_forever()
-
-
-def _peak_mib() -> float:
-    raw = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-    return raw / MiB if sys.platform == "darwin" else raw / 1024
-
-
-@needs_rss
-async def test_ac_4_2_rss_for_100_mib_with_four_mib_chunks_against_a_fake_transport(
-    record_property,
-):
-    """Same measurement as the live GCS test (peak RSS growth over the write loop), no real object."""
-
-    assert 4 * MiB == CHUNK_SIZE
-    queue = multiprocessing.get_context("spawn" if sys.platform == "darwin" else "fork").Queue()
-    server = multiprocessing.get_context("spawn" if sys.platform == "darwin" else "fork").Process(
-        target=_serve, args=(queue,), daemon=True
-    )
-    server.start()
-    port = queue.get(timeout=20)
-    try:
-        client = await asyncio.to_thread(
-            storage.Client,
-            project="synthetic",
-            credentials=AnonymousCredentials(),
-            client_options={"api_endpoint": f"http://127.0.0.1:{port}"},
-        )
-        store = GcsObjectStore(
-            StorageSettings(
-                STORAGE_BUCKET="b",
-                STORAGE_PREFIX="dev/local/pytest/fake/",
-                GOOGLE_CLOUD_PROJECT="synthetic",
-            ),
-            client=client,
-        )
-        writer = await store.open_writer("big/100mib.bin", content_type="application/octet-stream")
-        block = os.urandom(MiB)
-        # Warm-up: the first chunk starts the session and loads the transport modules.
-        base = _peak_mib()
-        for _ in range(100):
-            await writer.write(block)
-        stored = await writer.close()
-        growth = _peak_mib() - base
-    finally:
-        server.terminate()
-    record_property("rss_growth_mib", round(growth, 1))
-    sys.stderr.write(f"\nAC-4.2 RSS growth for 100 MiB (fake transport, {sys.platform}): {growth:.1f} MiB\n")
-    assert stored.size == 100 * MiB
-    assert growth < 64, f"RSS grew {growth:.1f} MiB for 100 MiB (limit 64)"
 
 
 def test_the_graph_store_password_falls_back_to_the_older_env_file_name():
@@ -1132,8 +966,6 @@ def test_compose_config_resolves_for_each_store_with_synthetic_values(selection:
                 "GRAPH_STORE_PASSWORD",
                 "AUTH_DEV_SIGNING_KEY",
                 "SESSION_SECRET",
-                "RUSTFS_ACCESS_KEY",
-                "RUSTFS_SECRET_KEY",
             )
         )
         + "\nGRAPH_STORE_URI=bolt://localhost:7687\n"  # a host address in the env file never reaches the containers
