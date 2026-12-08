@@ -618,7 +618,7 @@ class ReplayGateway:
         prompt: str,
     ) -> None:
         """Replay makes no request, so there is no cache to fill."""
-        return None
+        del call_class, model, messages, output_type, prompt  # the Gateway signature; nothing is read
 
     async def embed(self, texts: Sequence[str]) -> list[list[float]]:
         model = self._config.embedding_model
