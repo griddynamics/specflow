@@ -138,8 +138,7 @@ async def test_pages_stored_by_an_importer_are_the_graph_corpus_of_the_project(f
         for r in rows
     )
     assert [r.markdown for r in rows] == [PAGES[0][2], PAGES[1][2]]
-    for row in rows:
-        assert await store.exists(row.original_key)
+    assert store.objects == {}  # a text import stores no file
     corpus = await PostgresCorpusSource(factory).snapshot(str(project))
     assert [(c.path, c.title, c.markdown) for c in corpus] == [
         ("Space ORD/Order limits", "Order limits", PAGES[0][2]),
@@ -229,7 +228,7 @@ async def test_a_source_removed_while_importing_stops_the_import_at_its_next_wri
 
     assert await scalar(factory, "SELECT count(*) FROM documents WHERE project_id = :p", p=project) == 0
     assert await scalar(factory, "SELECT count(*) FROM connections WHERE project_id = :p", p=project) == 0
-    assert store.objects == {}  # the original the importer stored before it found the source gone is deleted
+    assert store.objects == {}  # a text import stores no file
 
 
 async def test_the_start_ends_interrupted_imports_of_the_imported_kinds_and_leaves_every_other_source(
@@ -441,7 +440,7 @@ async def test_a_notion_import_is_the_corpus_with_slim_originals_and_a_skipped_p
         None,
     )
     assert card.counts["done"] == 3 and sum(card.counts.values()) == 4  # the page nobody shared is a problem item
-    assert job.source_id is not None and all(b"person@example.com" not in blob for blob in store.objects.values())
+    assert job.source_id is not None and store.objects == {}  # a text import stores no file
 
 
 async def test_a_notion_import_of_an_unshared_link_fails_the_source_with_no_access(factory, runner) -> None:

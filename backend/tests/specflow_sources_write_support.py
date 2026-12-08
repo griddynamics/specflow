@@ -45,7 +45,10 @@ async def add_file(
     *,
     project_id: uuid.UUID | None = None,
     allow_ended: bool = False,
+    key: str | None = None,
 ) -> AddOutcome:
+    """Add the file ``label`` as an upload whose bytes were stored at ``key`` (a new document key by default)."""
+
     project_id = project_id or world.project_a
     document_id = uuid.uuid4()
     return await batches.add_batch_file(
@@ -57,7 +60,7 @@ async def add_file(
             content_hash=sha(label),
             filename=f"{label}.pdf",
             size_bytes=10,
-            original_key=f"projects/{project_id}/documents/{document_id}/original.pdf",
+            original_key=key or f"projects/{project_id}/documents/{document_id}/original.pdf",
         ),
         user_id=world.user_id,
         allow_ended=allow_ended,
@@ -101,7 +104,7 @@ async def source_exists(session: AsyncSession, source_id: uuid.UUID) -> bool:
 async def doc_row(session: AsyncSession, document_id: uuid.UUID) -> Any:
     found = await rows(
         session,
-        "SELECT id, status, source_id, error FROM documents WHERE id = :i",
+        "SELECT id, status, source_id, error, original_key FROM documents WHERE id = :i",
         i=document_id,
     )
     return found[0] if found else None

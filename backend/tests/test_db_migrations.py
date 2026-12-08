@@ -65,7 +65,8 @@ HEAD_0011 = "0011_linear"
 HEAD_0012 = "0012_box"
 HEAD_0013 = "0013_dropbox"
 HEAD_0014 = "0014_notion"
-HEAD = "0015_drawio_source"
+HEAD_0015 = "0015_drawio_source"
+HEAD = "0016_pending_originals"
 # SHA-256 of versions/0001_initial.py as 2.0.0 shipped it; a mismatch means a frozen revision was edited.
 FROZEN_0001_SHA256 = "ebc6d2e0f6ca8eef9bcbc5acde990ed151fe17fbc1945c75e5d6289a455948dc"
 INITIAL_TABLES = (
@@ -117,6 +118,8 @@ DROPBOX_CONNECTIONS = "dropbox_connections"
 # 0014.
 NOTION_CONNECTIONS = "notion_connections"
 NOTION_PLAN_TABLES = ("notion_plan_targets", "notion_plan_items")
+# The uploaded files that wait for their parse (the app role only: no row-level security, no grant), added by 0016.
+PENDING_TABLES = ("pending_originals", "pending_original_chunks")
 APP_TABLES = (
     *INITIAL_TABLES,
     "project_invites",
@@ -135,6 +138,7 @@ APP_TABLES = (
     DROPBOX_CONNECTIONS,
     NOTION_CONNECTIONS,
     *NOTION_PLAN_TABLES,
+    *PENDING_TABLES,
 )
 SCOPED_TABLES = (
     ("projects", "id"),
@@ -184,6 +188,7 @@ def test_the_migration_history_is_the_initial_the_collaborators_the_gap_and_the_
     assert script.get_bases() == [FIRST]
     assert [revision.revision for revision in script.walk_revisions()] == [
         HEAD,
+        HEAD_0015,
         HEAD_0014,
         HEAD_0013,
         HEAD_0012,
@@ -213,7 +218,8 @@ def test_the_migration_history_is_the_initial_the_collaborators_the_gap_and_the_
     assert script.get_revision(HEAD_0012).down_revision == HEAD_0011
     assert script.get_revision(HEAD_0013).down_revision == HEAD_0012
     assert script.get_revision(HEAD_0014).down_revision == HEAD_0013
-    assert script.get_revision(HEAD).down_revision == HEAD_0014
+    assert script.get_revision(HEAD_0015).down_revision == HEAD_0014
+    assert script.get_revision(HEAD).down_revision == HEAD_0015
 
 
 # T9 ------------------------------------------------------------------------
@@ -1211,7 +1217,7 @@ def test_the_downgrade_of_0014_drops_the_tables_removes_notion_rows_and_says_wha
 def test_0015_widens_the_source_kinds_with_drawio_and_creates_no_table() -> None:
     cfg, buffer = offline_config()
 
-    command.upgrade(cfg, f"{HEAD_0014}:{HEAD}", sql=True)
+    command.upgrade(cfg, f"{HEAD_0014}:{HEAD_0015}", sql=True)
 
     sql = buffer.getvalue()
     assert "CREATE TABLE" not in sql
@@ -1227,7 +1233,7 @@ def test_0015_widens_the_source_kinds_with_drawio_and_creates_no_table() -> None
 def test_the_downgrade_of_0015_deletes_the_drawio_sources_and_says_what_is_lost() -> None:
     cfg, buffer = offline_config()
 
-    command.downgrade(cfg, f"{HEAD}:{HEAD_0014}", sql=True)
+    command.downgrade(cfg, f"{HEAD_0015}:{HEAD_0014}", sql=True)
 
     sql = buffer.getvalue()
     assert re.findall(r"DELETE FROM (\w+)", sql) == ["connection_items", "documents", "connections"]
@@ -1238,3 +1244,37 @@ def test_the_downgrade_of_0015_deletes_the_drawio_sources_and_says_what_is_lost(
     assert "UPDATE alembic_version SET version_num='0014_notion'" in sql
     doc = (ALEMBIC_INI.parent / "migrations" / "versions" / "0015_drawio_source.py").read_text("utf-8")
     assert "DELETES every ``drawio`` row" in doc
+
+
+# The pending originals, added by revision 0016 on top of 0015 -------------------------------------------------------
+
+
+def test_0016_creates_the_pending_originals_and_fails_the_documents_whose_bytes_are_in_the_bucket() -> None:
+    cfg, buffer = offline_config()
+
+    command.upgrade(cfg, f"{HEAD_0015}:{HEAD}", sql=True)
+
+    sql = buffer.getvalue()
+    assert re.findall(r"CREATE TABLE (\w+)", sql) == list(PENDING_TABLES)
+    assert (
+        "CONSTRAINT fk_pending_original_chunks_key_pending_originals FOREIGN KEY(key) "
+        "REFERENCES pending_originals (key) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED"
+    ) in sql
+    assert (
+        "UPDATE documents SET status='failed', error='original_not_found', updated_at=now() "
+        "WHERE documents.status IN ('uploaded', 'processing')"
+    ) in sql
+    assert "ROW LEVEL SECURITY" not in sql and "GRANT" not in sql
+    assert sql.index("-- lock_timeout skipped (offline)") < sql.index("CREATE TABLE")
+    assert "UPDATE alembic_version SET version_num='0016_pending_originals'" in sql
+
+
+def test_the_downgrade_of_0016_drops_the_tables_and_leaves_the_documents_failed() -> None:
+    cfg, buffer = offline_config()
+
+    command.downgrade(cfg, f"{HEAD}:{HEAD_0015}", sql=True)
+
+    sql = buffer.getvalue()
+    assert re.findall(r"DROP TABLE (\w+)", sql) == ["pending_original_chunks", "pending_originals"]
+    assert "UPDATE documents" not in sql
+    assert "UPDATE alembic_version SET version_num='0015_drawio_source'" in sql

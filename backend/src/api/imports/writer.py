@@ -1,12 +1,13 @@
 """``ImportWriter``: how an importer stores what it read (docs/mission-control/integrations-api.md "Importer seam").
 
 For each page, issue or note the importer gives the original bytes and the Markdown it converted them to. The writer
-stores the original in object storage, then in one transaction inserts the ``documents`` row (``origin=connection``,
-``status=parsed``, ``parser=<kind>-convert``, held by the source) and finishes the source's ``connection_items`` row,
-the progress the Sources status reads. The graph build reads such a document like any other (``db.sources``
-``list_graph_corpus``); no parse workflow runs. The source row is locked ``FOR SHARE`` during the write, so a removal
-waits for it and a later write finds the source gone (``SourceGoneError``). No transaction is open across the storage
-write.
+stores no file for it (the app keeps the Markdown of a document, never its file): in one transaction it inserts the
+``documents`` row (``origin=connection``, ``status=parsed``, ``parser=<kind>-convert``, held by the source) and finishes
+the source's ``connection_items`` row, the progress the Sources status reads. The graph build reads such a document
+like any other (``db.sources`` ``list_graph_corpus``); no parse workflow runs. A binary file the parser reads
+(``add_file``) waits in the object store until its parse. The source row is locked ``FOR SHARE`` during the write, so a
+removal waits for it and a later write finds the source gone (``SourceGoneError``). No transaction is open across the
+storage write.
 """
 
 from __future__ import annotations
@@ -24,7 +25,7 @@ from api.contained import Contained
 from api.imports.model import ImportJob, OriginalTooLargeError, SourceGoneError
 from db import imports as imports_db
 from db import sources as sources_db
-from storage.base import ObjectAlreadyExistsError, ObjectStore, ObjectWriter
+from storage.base import ObjectStore, ObjectWriter
 from storage.keys import document_original, document_original_json
 
 JSON_MEDIA_TYPE = "application/json"
@@ -134,9 +135,10 @@ class ImportWriter:
         markdown: str,
         original_media_type: str = JSON_MEDIA_TYPE,
     ) -> Literal["added", "duplicate"]:
-        """Store one item: its original, its Markdown as a ``parsed`` document, its item row ``processed``. The same
-        content already in the project (any source) is ``duplicate``: its document is linked and nothing is stored.
-        ``SourceGoneError`` when the source is gone."""
+        """Store one item: its Markdown as a ``parsed`` document, its item row ``processed``. No file is stored:
+        ``original`` gives the content hash and the size, and ``documents.original_key`` gets the key string it always
+        had (the column is not null), which names no object. The same content already in the project (any source) is
+        ``duplicate``: its document is linked. ``SourceGoneError`` when the source is gone."""
 
         project_id = self._job.project_id
         document_id = uuid.uuid4()
@@ -145,21 +147,13 @@ class ImportWriter:
             if original_media_type == JSON_MEDIA_TYPE
             else document_original(str(project_id), str(document_id), original_media_type)
         )
-        await self._put(key, original, original_media_type)
-        try:
-            created = await self._insert(
-                item=(external_id, name),
-                stored=(key, document_id, original_media_type),
-                original=original,
-                markdown=markdown,
-            )
-        except SourceGoneError:
-            await self._drop(key)  # the source is gone: the object is an orphan
-            raise
-        if created:
-            return "added"
-        await self._drop(key)  # the content was in the project already: the object is an orphan
-        return "duplicate"
+        created = await self._insert(
+            item=(external_id, name),
+            stored=(key, document_id, original_media_type),
+            original=original,
+            markdown=markdown,
+        )
+        return "added" if created else "duplicate"
 
     async def add_file(
         self,
@@ -298,14 +292,3 @@ class ImportWriter:
                 mime_type=MARKDOWN_MEDIA_TYPE,
             )
             await sources_db.finish_item(session, item_id, "error", error_reason=reason, error_step=step)
-
-    async def _put(self, key: str, data: bytes, content_type: str) -> None:
-        writer = await self._store.open_writer(key, content_type=content_type)
-        try:
-            await writer.write(data)
-            await writer.close()
-        except ObjectAlreadyExistsError:
-            return
-        except BaseException:
-            await writer.abort()
-            raise

@@ -80,6 +80,8 @@ APP_TABLES = [
     "notion_connections",
     "notion_plan_items",
     "notion_plan_targets",
+    "pending_original_chunks",
+    "pending_originals",
     "project_integrations",
     "project_invites",
     "project_members",
@@ -101,7 +103,8 @@ HEAD_0011 = "0011_linear"
 HEAD_0012 = "0012_box"
 HEAD_0013 = "0013_dropbox"
 HEAD_0014 = "0014_notion"
-HEAD = "0015_drawio_source"
+HEAD_0015 = "0015_drawio_source"
+HEAD = "0016_pending_originals"
 # The member who resolves a gap, added by revision 0004.
 ASSIGNMENT = "gap_assignment"
 # The Jira target and the node-to-issue map, added by revision 0005.
@@ -1417,9 +1420,9 @@ def test_l37_0015_accepts_the_drawio_kind_and_its_downgrade_deletes_those_source
     run_app(scratch_database, "DELETE FROM connections WHERE kind = 'notion' RETURNING 1")
     before = fingerprint(scratch_database)
 
-    command.upgrade(cfg, "head")
+    command.upgrade(cfg, HEAD_0015)
 
-    assert stamped_versions(scratch_database) == [HEAD]
+    assert stamped_versions(scratch_database) == [HEAD_0015]
     drawio = insert_source(scratch_database, project, ana, "drawio", str(uuid.uuid4()))
     insert_source(scratch_database, project, ana, "upload", str(uuid.uuid4()))
     with pytest.raises(IntegrityError):  # still a closed set of kinds

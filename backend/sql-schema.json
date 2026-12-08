@@ -1350,6 +1350,36 @@
         }
       }
     },
+    "pending_original_chunks": {
+      "columns": {
+        "key": {
+          "type": "text",
+          "fk": "pending_originals.key"
+        },
+        "seq": {
+          "type": "int"
+        },
+        "data": {
+          "type": "bytes"
+        }
+      }
+    },
+    "pending_originals": {
+      "columns": {
+        "key": {
+          "type": "text"
+        },
+        "content_type": {
+          "type": "text"
+        },
+        "size": {
+          "type": "int"
+        },
+        "created_at": {
+          "type": "timestamp"
+        }
+      }
+    },
     "pg_class": {
       "columns": {
         "oid": {
@@ -1644,7 +1674,9 @@
     "gap_noise_rule",
     "gap_option",
     "gap_suppression",
-    "node"
+    "node",
+    "pending_original_chunks",
+    "pending_originals"
   ],
   "append_only_tables": [
     "gap_event",

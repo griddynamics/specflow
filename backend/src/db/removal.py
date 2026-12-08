@@ -13,7 +13,7 @@ gives ``LockTimeoutError``; a delete blocked by ``previous_revision_id`` gives
 ``RevisionChainError`` and is never retried (R14).
 
 No cascades (C11): a document that still has a lister is never deleted. It goes to the
-oldest lister (the hand-over), and is read again only when it is not Done (SD7).
+oldest lister (the hand-over), and is read again only while it is ``uploaded`` (SD7).
 """
 
 from __future__ import annotations
@@ -45,7 +45,6 @@ LOCK_TIMEOUT: Final = "20s"
 _LOCK_NOT_AVAILABLE: Final = "55P03"
 _FOREIGN_KEY_VIOLATION: Final = "23503"
 _LOCK_ROUNDS: Final = 5
-DONE_STATUSES: Final = frozenset({"parsed", "ingested", "partially_ingested"})
 # Items whose uuid5 document id may own objects (Drive sources only).
 _OBJECT_STATES: Final = ("stored", "processing")
 
@@ -81,9 +80,10 @@ def _hand_over_target(listers: Iterable[tuple[uuid.UUID, datetime]]) -> uuid.UUI
 
 
 def _needs_reread(status: str, media_type: str) -> bool:
-    """SD7: a handed-over document of a processed format is read again only when it is not Done."""
+    """SD7: a handed-over document of a processed format is read again only while it waits for its first parse
+    (``uploaded``): a parse deletes the bytes, so a ``failed`` one has nothing to read and stays ``failed``."""
 
-    return status not in DONE_STATUSES and format_for_media_type(media_type) is not None
+    return status == "uploaded" and format_for_media_type(media_type) is not None
 
 
 def _item_document_ids(
@@ -281,7 +281,7 @@ async def _remove(session: AsyncSession, project_id: uuid.UUID, source_id: uuid.
         await session.execute(
             update(Document).where(Document.project_id == project_id, _any(Document.id, ids)).values(source_id=target)
         )
-    for document_id in reparse:  # uploaded/failed -> processing; processing stays (SD7)
+    for document_id in reparse:  # uploaded -> processing (SD7)
         await repo.mark_processing(session, project_id, document_id, include_stale=True)
 
     # items -> documents -> connection (no cascades, C11)

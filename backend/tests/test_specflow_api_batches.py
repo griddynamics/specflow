@@ -241,6 +241,7 @@ async def test_a_failed_file_of_an_older_batch_is_read_again_here(harness):
     await add(harness, pid, first)
     [doc] = harness.repo.documents.values()
     doc.status, doc.error = "failed", "pdf_parse_failed"
+    old_key = doc.original_key
     await end(harness, pid, first)
     harness.temporal.calls.clear()
     second = (await start(harness, pid)).json()["source"]["id"]
@@ -251,7 +252,9 @@ async def test_a_failed_file_of_an_older_batch_is_read_again_here(harness):
     assert body["file"]["state"] == "processing"
     assert (str(doc.source_id), doc.status) == (second, "processing")
     assert [c["id"] for c in parse_calls(harness)] == [f"doc-parse-{doc.id}"]
-    assert list(harness.store.objects) == [doc.original_key]  # never the document's own object
+    assert doc.original_key != old_key  # the parse reads the new upload: the old bytes may be gone
+    assert list(harness.store.objects) == [doc.original_key]  # the old object is deleted
+    assert harness.store.objects[doc.original_key] == pdf(1)
     assert uuid.UUID(first) not in harness.batches.sources  # the emptied old batch is gone
 
 

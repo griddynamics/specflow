@@ -105,7 +105,7 @@ async def test_the_stand_in_dedupes_equal_originals_so_the_test_above_proves_som
     assert len(database.documents) == 1
 
 
-async def test_a_source_removed_during_the_import_stops_it_and_leaves_no_object_of_the_refused_write(database) -> None:
+async def test_a_source_removed_during_the_import_stops_it_and_stores_no_object(database) -> None:
     store = InMemoryObjectStore(app_env="local")
     found = diagrams.decode((FIXTURES / "structure.drawio").read_bytes(), hint="structure.drawio")
     job = ImportJob(PROJECT, SOURCE, USER, "drawio")
@@ -115,4 +115,4 @@ async def test_a_source_removed_during_the_import_stops_it_and_leaves_no_object_
         await DrawioImporter(DrawioImport(found))(job, writer_of(database, store))
 
     assert len(database.documents) == 1
-    assert len(store.objects) == 1  # the object of the refused second write was deleted
+    assert store.objects == {}  # a text import stores no file

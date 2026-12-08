@@ -241,10 +241,10 @@ async def test_the_document_goes_to_the_oldest_of_two_listers(sources_world) -> 
 @pytest.mark.parametrize(
     ("status", "media", "reread", "after"),
     [
-        ("failed", "application/pdf", True, "processing"),
+        ("failed", "application/pdf", False, "failed"),  # its bytes are gone after the parse
         ("uploaded", "application/pdf", True, "processing"),
-        ("processing", "application/pdf", True, "processing"),  # fresh: stays processing, always listed
-        ("failed", "text/markdown", True, "processing"),  # S06: every accepted format is read again
+        ("processing", "application/pdf", False, "processing"),  # its parse is open
+        ("uploaded", "text/markdown", True, "processing"),  # S06: every accepted format is read again
         ("ingested", "application/pdf", False, "ingested"),
     ],
 )
@@ -256,6 +256,30 @@ async def test_a_handed_over_file_is_read_again_only_when_not_done(sources_world
     assert result.reparse == ([doc] if reread else [])
     row = await tx(w, lambda s: doc_row(s, doc))
     assert (row.source_id, row.status) == (targets[0], after)
+
+
+async def test_a_removal_rereads_uploaded_documents_only(sources_world) -> None:
+    """Only an ``uploaded`` document has bytes no parse has read; a handed-over ``failed`` document stays failed."""
+
+    w, p = sources_world, sources_world.project_a
+
+    async def build(s):
+        src = await make_drive(s, p, w.user_id, age=60 * MIN)
+        target = await make_drive(s, p, w.user_id, age=30 * MIN)
+        docs = {}
+        for status in ("uploaded", "failed", "processing", "parsed"):
+            docs[status] = await put_drive_doc(s, p, src, status, status=status)
+            await put_item(s, p, src, status, "processed", document_id=docs[status])
+            await put_item(s, p, target, status, "duplicate", document_id=docs[status])
+        return src, docs
+
+    src, docs = await tx(w, build)
+    result = await tx(w, lambda s: remove_source(s, p, src))
+
+    assert sorted(result.handed_over) == sorted(docs.values())
+    assert result.reparse == [docs["uploaded"]]
+    statuses = {status: (await tx(w, lambda s, d=doc: doc_row(s, d))).status for status, doc in docs.items()}
+    assert statuses == {"uploaded": "processing", "failed": "failed", "processing": "processing", "parsed": "parsed"}
 
 
 async def test_r01_a_processing_item_handed_over_keeps_its_object_key(sources_world) -> None:
@@ -277,7 +301,7 @@ async def test_r01_a_processing_item_handed_over_keeps_its_object_key(sources_wo
     src, second, doc = await tx(w, build)
     result = await tx(w, lambda s: remove_source(s, p, src))
 
-    assert result.handed_over == [doc] and result.reparse == [doc]
+    assert result.handed_over == [doc] and result.reparse == []
     assert set(result.object_prefixes) == {drive_prefix(p, src, "early")}  # nothing of "busy"
     assert drive_document_id(src, "busy") in result.sweep_document_ids  # the sweep re-checks
     row = await tx(w, lambda s: doc_row(s, doc))
@@ -426,18 +450,18 @@ async def test_a_deadlock_with_another_writer_is_a_lock_conflict(sources_world) 
     assert rows_left[0].n == 2
 
 
-async def test_a_stale_processing_file_is_listed_and_its_clock_restarts(sources_world) -> None:
+async def test_a_stale_processing_file_is_handed_over_not_read_again_and_its_clock_restarts(sources_world) -> None:
     w, p = sources_world, sources_world.project_a
     src, doc, _targets = await tx(w, lambda s: build_listed(s, w, "processing", listers=1, age=61 * MIN))
     result = await tx(w, lambda s: remove_source(s, p, src))
-    assert result.reparse == [doc]
+    assert result.handed_over == [doc] and result.reparse == []
     row = await tx(
         w,
         lambda s: rows(
             s, "SELECT status, updated_at > now() - interval '5 minutes' AS fresh FROM documents WHERE id = :i", i=doc
         ),
     )
-    assert (row[0].status, row[0].fresh) == ("processing", True)
+    assert (row[0].status, row[0].fresh) == ("processing", True)  # the hand-over touches the row
 
 
 async def test_drive_import_open_is_read_with_the_source_locked(sources_world) -> None:

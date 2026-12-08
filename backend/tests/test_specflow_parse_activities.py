@@ -86,6 +86,33 @@ async def test_success_stores_markdown_and_returns_the_result(data, store, repos
     assert repository.parsed == [("# Title\n\nbody", "pymupdf4llm")]
 
 
+async def test_the_bytes_of_a_parsed_file_are_deleted(data, store, repository, executor):
+    await run_parse(build(store, executor, ok_parse), data)
+
+    assert store.objects == {}
+
+
+async def test_a_failed_delete_of_the_bytes_does_not_fail_the_parse(data, store, repository, executor, monkeypatch):
+    async def refuse(_key: str) -> None:
+        raise OSError("connection lost")
+
+    monkeypatch.setattr(store, "delete", refuse)
+
+    result = await run_parse(build(store, executor, ok_parse), data)
+
+    assert result.status == "parsed" and repository.parsed == [("# Title\n\nbody", "pymupdf4llm")]
+    assert len(store.objects) == 1  # left to the sweep
+
+
+async def test_the_bytes_of_a_failed_parse_stay(data, store, repository, executor):
+    def corrupt(_path: Path, *_args: object) -> ParsedMarkdown:
+        raise PdfParseError("bad")
+
+    await failure_of(run_parse(build(store, executor, corrupt), data))
+
+    assert len(store.objects) == 1
+
+
 async def test_the_real_parser_handles_the_fixture_pdf(data, repository, executor):
     store = InMemoryObjectStore(app_env="local")
     key = document_original(str(data.project_id), str(data.document_id))
@@ -108,13 +135,15 @@ async def test_nul_characters_are_removed_before_the_write(data, store, reposito
 
 
 async def test_rerunning_is_idempotent(data, store, repository, executor):
+    """A retry after the commit finds the bytes gone and the row parsed: the same result, no second parse."""
+
     activities = build(store, executor, ok_parse)
 
     first = await run_parse(activities, data)
     second = await run_parse(activities, data)
 
     assert first == second
-    assert len(repository.parsed) == 2
+    assert len(repository.parsed) == 1 and repository.failed == []
 
 
 @pytest.mark.parametrize(
@@ -188,7 +217,10 @@ async def test_the_temp_directory_is_removed_on_success_and_failure(data, store,
         return ParsedMarkdown(markdown="ok", parser="pymupdf4llm")
 
     activities = build(store, executor, spy)
+    original = dict(store.objects)
     await run_parse(activities, data)
+    store.objects.update(original)  # read again from a new upload
+    repository.status = "processing"
     await failure_of(run_parse(activities, data))
 
     assert len(seen) == 2

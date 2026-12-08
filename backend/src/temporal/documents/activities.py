@@ -113,7 +113,8 @@ class ParseActivities:
 
     @activity.defn(name=PARSE_ACTIVITY)
     async def parse_document(self, data: ParseDocumentInput) -> ParseDocumentResult:
-        """Original from storage -> markdown -> ``parsed``. Idempotent."""
+        """Original from storage -> markdown -> ``parsed`` -> the original is deleted. Idempotent: a retry after the
+        commit finds the original gone and the row ``parsed``, and returns the same result."""
 
         # TEMPORARY (freeze investigation): attempt, stages, previous attempt.
         info = activity.info()
@@ -156,6 +157,11 @@ class ParseActivities:
         if row is None:
             raise _fixed("document_not_found", "DocumentNotFound", expected=True)
         key, media_type = row.original_key, row.media_type
+        if row.status == PARSED and not await self._store.exists(key):
+            # a retry of an attempt that stored the Markdown and deleted the bytes
+            return ParseDocumentResult(
+                document_id=data.document_id, status=PARSED, markdown_chars=len(row.markdown or "")
+            )
         progress = Progress()
         # The heartbeat starts BEFORE waiting for the slot: a second document
         # queued behind a long parse must not hit the 60 s heartbeat timeout.
@@ -173,6 +179,7 @@ class ParseActivities:
         markdown = parsed.markdown.replace("\x00", "")  # Postgres text cannot hold NUL
         diagnostics.set_stage("store")
         await self._store_result(data, markdown, parsed.parser)
+        await self._discard_original(data, key)
         log_event(
             logger,
             INFO,
@@ -265,6 +272,21 @@ class ParseActivities:
             found = await repositories.mark_parsed(session, data.project_id, data.document_id, markdown, parser)
         if not found:
             raise _fixed("document_not_found", "DocumentNotFound", expected=True)
+
+    async def _discard_original(self, data: ParseDocumentInput, key: str) -> None:
+        """The Markdown is stored: the bytes go (no file is kept). A failed delete is logged and left to the sweep."""
+
+        with Contain() as contained:
+            await self._store.delete(key)
+        if contained.error is not None:
+            log_event(
+                logger,
+                WARNING,
+                "document.original.delete_failed",
+                project_id=str(data.project_id),
+                document_id=str(data.document_id),
+                error_type=contained.error_type,
+            )
 
     @activity.defn(name=MARK_FAILED_ACTIVITY)
     async def mark_document_failed(self, data: MarkFailedInput) -> None:

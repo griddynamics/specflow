@@ -239,7 +239,7 @@ async def test_a_reparse_start_that_fails_marks_the_document_failed_and_still_20
     pid = await project(harness)
     drive = harness.batches.add_source(uuid.UUID(pid), kind="gdrive")
     other = harness.batches.add_source(uuid.UUID(pid), kind="gdrive")
-    shared = put_doc(harness, pid, drive, "shared.pdf", status="failed")
+    shared = put_doc(harness, pid, drive, "shared.pdf", status="uploaded")
     harness.batches.add_item(other, "shared.pdf", document=shared)
     # the cleanup workflow has no ids here (the document is handed over), so the start
     # failure only hits the parse

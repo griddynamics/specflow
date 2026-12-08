@@ -1171,3 +1171,33 @@ class LinearGapIssue(Base):
     number: Mapped[int] = mapped_column(Integer, nullable=False)
     posted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     answered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class PendingOriginal(Base):
+    """An uploaded file that waits for its parse (migration ``0016_pending_originals``): the header of
+    ``storage.postgres.PostgresObjectStore``, inserted last, so a key with a header is complete. The bytes are the rows
+    of ``pending_original_chunks``; the parse deletes both when the Markdown is stored. Keys start with
+    ``projects/{project_id}/``; the app role only (no row-level security, no grant to the agent role)."""
+
+    __tablename__ = "pending_originals"
+
+    key: Mapped[str] = mapped_column(Text, primary_key=True)
+    content_type: Mapped[str] = mapped_column(Text, nullable=False)
+    size: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    created_at: Mapped[datetime] = _created_at()
+
+
+class PendingOriginalChunk(Base):
+    """One piece (``storage.base.CHUNK_SIZE`` bytes, the last one shorter) of a pending original, in ``seq`` order. The
+    key's header is inserted after its chunks, in the same transaction: the foreign key is checked at the commit."""
+
+    __tablename__ = "pending_original_chunks"
+    __table_args__ = (PrimaryKeyConstraint("key", "seq"),)
+
+    key: Mapped[str] = mapped_column(
+        Text,
+        ForeignKey("pending_originals.key", ondelete="CASCADE", deferrable=True, initially="DEFERRED"),
+        nullable=False,
+    )
+    seq: Mapped[int] = mapped_column(Integer, nullable=False)
+    data: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)

@@ -82,18 +82,23 @@ class FakeRepository:
         self.fail_with: Exception | None = None
         self.media_type = PDF_MEDIA_TYPE  # the row's type; the default original key follows it
         self.original_key: str | None = None  # a stored key that differs from the rebuilt one
+        self.status = "processing"
+        self.markdown: str | None = None
 
     async def get_document(self, _session: Any, project_id: UUID, document_id: UUID) -> object | None:
         if not self.exists:
             return None
         key = self.original_key or document_original(str(project_id), str(document_id), self.media_type)
-        return SimpleNamespace(original_key=key, media_type=self.media_type)
+        return SimpleNamespace(original_key=key, media_type=self.media_type, status=self.status, markdown=self.markdown)
 
     async def mark_parsed(self, _session, _project_id, _document_id, markdown, parser) -> bool:
         if self.fail_with is not None:
             raise self.fail_with
         self.parsed.append((markdown, parser))
-        return self.exists and not self.vanishes
+        found = self.exists and not self.vanishes
+        if found:
+            self.status, self.markdown = "parsed", markdown
+        return found
 
     async def mark_failed(self, _session, _project_id, _document_id, code) -> bool:
         if self.fail_with is not None:

@@ -322,7 +322,9 @@ class FakeBatches:
         content_hash, filename = file.content_hash, file.filename
         same = next((i for i in self.items_of(batch_id) if i.external_id == content_hash), None)
         if same is not None:
-            return AddOutcome("duplicate", same, self.repo.documents.get(same.document_id), None, None)
+            return AddOutcome(
+                "duplicate", same, self.repo.documents.get(same.document_id), None, None, file.original_key
+            )
         try:
             doc = await repo.insert_document(
                 session,
@@ -333,12 +335,13 @@ class FakeBatches:
                 media_type=media_type,
             )
         except repo.DuplicateDocumentError as duplicate:
-            return await self._existing(session, batch, duplicate.existing, filename)
+            return await self._existing(session, batch, duplicate.existing, file)
         item = self.add_item(batch, filename, document=doc, category=batches.item_category(media_type))
         await repo.mark_processing(session, project_id, doc.id)
-        return AddOutcome("added", item, doc, None, doc.id)
+        return AddOutcome("added", item, doc, None, doc.id, None)
 
-    async def _existing(self, session, batch, doc, filename) -> AddOutcome:
+    async def _existing(self, session, batch, doc, file) -> AddOutcome:
+        filename = file.filename
         holder = self.sources.get(doc.source_id) if doc.source_id else None
         stale = doc.status in ("processing", "uploaded") and now() - doc.updated_at > UPLOAD_STALE_AFTER
         outcome = (
@@ -353,18 +356,19 @@ class FakeBatches:
         )
         if outcome == "duplicate":
             item = next(i for i in self.items_of(batch.id) if i.document_id == doc.id)
-            return AddOutcome("duplicate", item, doc, None, None)
+            return AddOutcome("duplicate", item, doc, None, None, file.original_key)
         if outcome == "read_again":
             await repo.mark_processing(session, batch.project_id, doc.id, include_stale=True)
             self.items = [i for i in self.items if not (i.connection_id == holder.id and i.document_id == doc.id)]
             doc.source_id = batch.id
+            old_key, doc.original_key = doc.original_key, file.original_key
             item = self.add_item(batch, filename, document=doc)
             if not self.items_of(holder.id) and not self.is_open(holder):
                 del self.sources[holder.id]
-            return AddOutcome("read_again", item, doc, None, doc.id)
+            return AddOutcome("read_again", item, doc, None, doc.id, old_key)
         item = self.add_item(batch, filename, document=doc)
         item.state = "duplicate"
-        return AddOutcome("already_in_project", item, doc, holder, None)
+        return AddOutcome("already_in_project", item, doc, holder, None, file.original_key)
 
     # ---- removal -----------------------------------------------------------------
     async def remove_source(self, _session, project_id, source_id) -> Removal:

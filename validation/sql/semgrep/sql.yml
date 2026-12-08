@@ -20,6 +20,8 @@ rules:
         # project: src/postgres is the shared PostgreSQL access: the one connection-level transaction helper every
         # raw connection (the PostgreSQL graph store) runs its units of work through.
         - "**/src/postgres/**"
+        # project: the PostgreSQL object store holds one transaction per file write, from open_writer to close/abort.
+        - "**/src/storage/postgres.py"
     message: >-
       A SQL transaction is committed or rolled back outside the service
       layer. A request's session dependency yields a session and never

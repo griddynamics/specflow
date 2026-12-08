@@ -117,6 +117,16 @@ async def test_a_file_is_streamed_hashed_inserted_processing_without_a_parser_an
     assert rig.db.declared[0]["external_id"] == "file:1" and rig.db.declared[0]["mime_type"] == "application/pdf"
 
 
+async def test_a_text_import_stores_no_file(rig) -> None:
+    assert await rig.writer.add("ext-1", name="Page", original=b"{}", markdown="# Page") == "added"
+
+    (inserted,) = rig.db.inserted
+    assert rig.store.objects == {}
+    assert (inserted["status"], inserted["markdown"], inserted["parser"]) == ("parsed", "# Page", "box-convert")
+    assert inserted["file"].content_hash == hashlib.sha256(b"{}").hexdigest() and inserted["file"].size_bytes == 2
+    assert rig.started == []
+
+
 async def test_markdown_text_is_stored_with_the_markdown_extension(rig) -> None:
     await add(rig, data=b"# title", media="text/markdown")
 

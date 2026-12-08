@@ -68,9 +68,9 @@ def test_the_hand_over_target_is_the_oldest_lister_then_the_smallest_id() -> Non
         ("ingested", "application/pdf", False),
         ("partially_ingested", "application/pdf", False),
         ("uploaded", "application/pdf", True),
-        ("processing", "application/pdf", True),
-        ("failed", "application/pdf", True),
-        ("failed", "text/markdown", True),  # every processed format is read again
+        ("processing", "application/pdf", False),  # its parse is open
+        ("failed", "application/pdf", False),  # its bytes are gone after the parse
+        ("uploaded", "text/markdown", True),  # every processed format is read again
         (
             "uploaded",
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document",

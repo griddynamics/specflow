@@ -1,8 +1,8 @@
 """The shared upload path of the batch ``add`` route and the legacy upload (SPECS 4.4, 4.5).
 
 Stream the body to a new key, add the file to a batch in one transaction (retried once
-on ``LockConflictError``, R11), then after the commit: delete the streamed object when no row
-uses it, start the parse, log. Nothing here logs a file name.
+on ``LockConflictError``, R11), then after the commit: delete the object no row uses any more
+(``AddOutcome.discard_key``), start the parse, log. Nothing here logs a file name.
 
 Requirements: INT-SRC-0004, FR-SRC-0020, NFR-MAIN-0002, NFR-REL-0003.
 """
@@ -191,9 +191,9 @@ async def add_streamed_file[T](
     """Add the request body (a file of format ``spec``) to ``batch_id``; ``None`` = today's legacy day batch.
 
     ``build`` turns the outcome into the caller's answer while the transaction is open
-    (the rows are attached then). The streamed object is deleted unless a row uses it;
-    ``document.original_key`` is never deleted (a moved or linked document keeps its
-    own object).
+    (the rows are attached then). After the commit the outcome's ``discard_key`` is
+    deleted: the streamed object when no row uses it, or the old object of a document
+    that is read again from this upload.
     """
 
     if batch_id is not None:
@@ -203,7 +203,7 @@ async def add_streamed_file[T](
     uploaded = await stream_upload(request, runtime.store, key, spec)
     legacy = batch_id is None
 
-    async def attempt() -> tuple[Added[T], bool, uuid.UUID | None]:
+    async def attempt() -> tuple[Added[T], str | None, uuid.UUID | None]:
         async with runtime.transaction() as session:
             target = batch_id
             if target is None:
@@ -225,7 +225,6 @@ async def add_streamed_file[T](
                 media_type=spec.media_type,
             )
             document = outcome.document
-            owns_key = document is not None and document.original_key == key
             added = Added(
                 outcome=outcome.outcome,
                 built=build(outcome),
@@ -233,8 +232,7 @@ async def add_streamed_file[T](
                 document_id=document.id if document is not None else None,
                 parse_started=None,
             )
-            discard = outcome.discard_upload and not owns_key
-            return added, discard, outcome.reparse_document_id
+            return added, outcome.discard_key, outcome.reparse_document_id
 
     try:
         added, discard, reparse_id = await retry_once(attempt)
@@ -245,8 +243,8 @@ async def add_streamed_file[T](
         with suppress(Exception):
             await asyncio.shield(runtime.store.delete(key))
         raise
-    if discard:
-        await _delete_quietly(runtime, key)  # C20: the new object is not needed
+    if discard is not None:
+        await _delete_quietly(runtime, discard)  # C20: no row uses it
     log_event(
         logger,
         INFO,
