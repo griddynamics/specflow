@@ -341,6 +341,19 @@ def test_the_fulltext_term_list_is_derived_from_the_lucene_string() -> None:
     assert explicit.statements[0].params["terms"] == ["only"]
 
 
+def test_the_infer_statements_that_join_whole_sets_of_a_project_run_without_nested_loops() -> None:
+    dialect = PostgresDialect()
+    for query in (build_queries.INFER_XDOC_MEMBERS, build_queries.infer_similar_targets("PART_OF", symmetric=False)):
+        text = dialect.render(query, {})
+        params = {**dict.fromkeys(referenced_parameters(text), "x"), "project_id": "p"}
+        plan = dialect.plan(query, params)
+        setup, main = plan.statements
+        assert "set_config('enable_nestloop', 'off', TRUE)" in setup.text, query.name
+        assert setup.params == {"plan_cache_mode": "force_custom_plan"}
+        assert main.text == text
+        assert plan.reduce([[{"enable_nestloop": "off"}], [{"uuid": "u"}]]) == [{"uuid": "u"}]
+
+
 def test_a_vector_search_sets_the_plan_cache_mode_and_the_hnsw_settings_before_it() -> None:
     dialect = PostgresDialect()
     params = {
