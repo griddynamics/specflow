@@ -885,7 +885,7 @@ stays in `settlement.documents` with its codes (`document_codes`), so a fragment
 in every build costs at most one follow-up per build. An inference backlog alone starts none: every
 later build drains it. `run_build` returns the last build's result. Steps run one by one start no
 follow-up; a host that runs them finishes each build through `run_build`, which starts them
-(the host's runner does). A finished build that is the project's latest build (its process
+(`examples/graph_eval.py` does). A finished build that is the project's latest build (its process
 stopped after it finished, before its follow-up started) starts the follow-up when `run_build` resumes
 it; a resumed follow-up continues its chain. Follow-ups inside `run_build`, not in the host or a runner,
 are decided.

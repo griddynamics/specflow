@@ -26,6 +26,8 @@ from graph_store_contract import (
     EXPECTED,
     FAILURES,
     HARNESSES,
+    PERMANENT_FAILURES,
+    RETRIED_FAILURES,
     AdapterHarness,
 )
 
@@ -166,7 +168,7 @@ async def test_a_backend_failure_maps_to_a_neutral_error_carrying_the_store(
     # "too complex" is a fulltext search's failure only: any other query that fails so is a rejected query
     query = core_queries.SEARCH_NODES_FULLTEXT if kind == "too_complex" else one_query()
     # a kind the store retries as transient fails on every attempt and is mapped after the last one
-    attempts = len(RETRY_DELAYS_SECONDS) + 1 if kind in harness.retried_failures else 1
+    attempts = len(RETRY_DELAYS_SECONDS) + 1 if kind in RETRIED_FAILURES else 1
     harness.fail(*[kind] * attempts)
     with pytest.raises(GraphError) as raised:
         await (ex.write if write else ex.read)(query, PID)
@@ -240,10 +242,8 @@ async def test_a_transient_failure_after_the_last_retry_is_mapped_with_the_attem
     assert harness.sleeps == list(RETRY_DELAYS_SECONDS) and len(harness.statements) == attempts
 
 
-@pytest.mark.parametrize("kind", FAILURES)
+@pytest.mark.parametrize("kind", PERMANENT_FAILURES)
 async def test_a_permanent_failure_is_never_retried(harness: AdapterHarness, kind: str) -> None:
-    if kind in harness.retried_failures:
-        pytest.skip(f"the {harness.backend} store retries {kind} as transient")
     harness.fail(kind, None)
     with pytest.raises(GraphError):
         await executor(harness).read(one_query(), PID)

@@ -90,7 +90,7 @@ def test_a_store_config_is_frozen() -> None:
 # Routing
 
 
-def test_the_routing_table_names_all_three_backends() -> None:
+def test_the_routing_table_names_both_backends() -> None:
     assert BACKENDS == ("postgres", "tigergraph")
     assert set(stores._ADAPTERS) == set(BACKENDS)
 

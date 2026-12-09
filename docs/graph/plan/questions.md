@@ -96,6 +96,8 @@ uniqueness constraints only for spec nodes, documents and fragments.
 
 **Decision (2026-11-01): A.** Revisit as B when `graph.gap` needs the same.
 
+Superseded: the plan ships no DDL of its own; its nodes are covered by the store's schema (`backend/src/graph/stores/postgres/ddl/schema.sql`).
+
 **Implementation note (D1, 2026-11-01; please check).** Q6 is refined: `graph.plan` ships its DDL at
 `graph/plan/ddl/`, and the core `ensure_schema` discovers submodule DDL by default and therefore
 creates the plan objects. `ensure_plan_schema` remains a convenience that creates only the plan

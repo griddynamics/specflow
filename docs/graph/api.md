@@ -23,7 +23,7 @@ constants (`STEPS`, `STEP_FUNCTIONS`, `StepFunctions`, `MAX_FOLLOW_UPS`, `EXTRAC
 | `graph.stores.build_store(StoreConfig) -> GraphStore` (sync) | The store of `config.backend` (`postgres`, `tigergraph`); imports only that adapter and its SDK; no connection is opened until first use. A backend without an adapter raises `ConfigurationError("store_not_available", store=...)`, one whose SDK is missing `ConfigurationError("store_sdk_missing", store=..., install_extra=...)`. The host owns the store and calls `close()` |
 | `StoreConfig(backend, uri, user, password, name=None, pool_size=None)` | Immutable settings (`password` is a secret); `name` is the backend's schema or graph (None: the backend's default); the host builds it from its settings (`GRAPH_STORE_*`, [configuration.md](../configuration.md#graph-store)), the library reads no environment |
 | `GraphStore` | `info` (`StoreInfo`: backend name, server version once read, `capabilities.multi_statement_tx`), `executor()`, `await check()`, `await ensure_schema(ontology, embedding_dim, *, ddl=None) -> tuple[str, ...]`, `await close()` |
-| `ensure_schema(store, ontology, llm_config, *, ddl=None) -> tuple[str, ...]` | Creates the missing tables, indexes and functions of the graph schema and returns the names it created; checks the server version; idempotent (a second run returns `()`); refuses a vector index of another dimension or similarity. The objects come from the static DDL (`ddl` None: the shipped `stores/postgres/ddl/schema.sql`; a sequence of statements replaces it), which must cover the ontology (else `ConfigurationError("schema_ddl_incomplete")`) |
+| `ensure_schema(store, ontology, llm_config, *, ddl=None) -> tuple[str, ...]` | Creates the missing tables, indexes and functions of the graph schema and returns the names it created; checks the server version; idempotent (a second run returns `()`); refuses a schema created for another vector dimension (`vector_index_mismatch`). The objects come from the static DDL (`ddl` None: the shipped `stores/postgres/ddl/schema.sql`; a sequence of statements replaces it), which must cover the ontology (else `ConfigurationError("schema_ddl_incomplete")`) |
 | `check(store)` | Raises `InfrastructureUnavailableError` when the store is unreachable, `ConfigurationError` on rejected credentials, denied access or an unknown database |
 
 `Executor` and `ScopedTransaction` are protocols (project-scoped query runner and its transaction); a caller hands the
@@ -38,6 +38,7 @@ backend. Fields never hold server messages, queries' text or secrets.
 |---|---|---|
 | `store_unreachable` | `InfrastructureUnavailableError` | The store cannot be reached |
 | `store_auth_rejected` | `ConfigurationError` | The credentials are rejected |
+| `store_database_not_found` | `ConfigurationError` | PostgreSQL answered SQLSTATE 3D000 or 3F000: the database or the schema does not exist |
 | `store_access_denied` | `ConfigurationError` | The credentials may not do this (field `query`) |
 | `store_version_unsupported` | `ConfigurationError` | The server is older than the adapter's minimum (fields `found`, `minimum`) |
 | `store_version_unknown` | `ConfigurationError` | The server version could not be read |
@@ -51,7 +52,7 @@ backend. Fields never hold server messages, queries' text or secrets.
 | `query_too_complex` | `ConformanceError` | PostgreSQL refused a full-text search (`search_nodes_fulltext`, `search_fragments`) with SQLSTATE 54001 (statement too complex); the reader turns it into `ConfigurationError("query_too_long")` |
 | `store_extension_missing` | `ConfigurationError` | PostgreSQL: the `vector` extension is not installed in the database |
 | `store_schema_outdated` | `ConfigurationError` | PostgreSQL: the schema carries no or another schema version; it is not upgraded in place |
-| `vector_index_mismatch` | `ConfigurationError` | The vector index or column has another dimension or similarity than the settings |
+| `vector_index_mismatch` | `ConfigurationError` | The schema was created for another vector dimension than the settings |
 | `schema_setup_failed` | `ConfigurationError` | The server refused a schema statement (names the statement, never the server text) |
 
 `backend_code` carries the server's own error code (for PostgreSQL the SQLSTATE). Transient failures
@@ -163,7 +164,7 @@ and verdict types without changing the core.
 
 | Name | Contract |
 |---|---|
-| `BuildContext` | `project_id`, `rebuild` flag, `BuildOptions`, `BuildSettings`, ontology, `driver` (the `GraphStore`), gateway, ports, lineages to retry, `build_id` (none: a new build; set: resume that build from its first unfinished step), `database` (for a driver only; none: the driver's default), `executor` (none: the store's executor; tests may pass one) |
+| `BuildContext` | `project_id`, `rebuild` flag, `BuildOptions`, `BuildSettings`, ontology, `driver` (the `GraphStore`), gateway, ports, lineages to retry, `build_id` (none: a new build; set: resume that build from its first unfinished step), `executor` (none: the store's executor; tests may pass one) |
 | `run_build(context) -> BuildResult` | Runs every step of [build.md](build.md) and the analysis of [analysis.md](analysis.md), then at most 2 follow-up `update` builds for lineages left to retry (retryable codes only; none after a follow-up that recovered nothing), and returns the last build's result ([build.md](build.md) Follow-up builds and settlement); a follow-up that fails raises as any build |
 | Step functions | `graph.build.steps.<name>` (module names would clash with direct exports): `plan`, `extract_nodes`, `resolve`, `extract_edges`, `conform`, `diff`, `persist`, `infer`, `verify`; each reads its inputs from and writes its output to the `BuildStore`, so a host can run and resume steps one by one. `plan(context)` starts a build when `build_id` is None and returns the build id (also `graph.build.plan`); run the other steps with `context.with_build_id(id)`. Steps never finish the build: after the last step call `run_build(context.with_build_id(id))`, which finds no open step, stores the `BuildResult` and starts any follow-up builds. A resumed `infer` reuses the judgements it wrote before it stopped ([analysis.md](analysis.md) Limits and backlog) |
 | `estimate_build(context) -> BuildEstimate` | Cost estimate without model calls or writes, inference included ([build.md](build.md)) |

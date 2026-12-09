@@ -155,7 +155,7 @@ How a document flows through the system:
    the Markdown of a document, never the file. A file over a limit ends as `document_too_large`; one that cannot be
    read ends as `document_parse_failed` (or `pdf_parse_failed` for a PDF).
 3. When you build the project, the `api` reads all current documents and builds
-   a typed knowledge graph in the graph store (Postgres by default): modules, features, capabilities and requirements,
+   a typed knowledge graph in the graph store (PostgreSQL): modules, features, capabilities and requirements,
    how they relate, and which lines of which documents state them. A later build
    changes only what the changed documents affect.
 

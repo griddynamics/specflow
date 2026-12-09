@@ -223,6 +223,7 @@ def test_a_refusal_without_a_hint_logs_the_event_name_as_the_message(env, work, 
 
 
 def test_the_worker_check_config_needs_no_graph_store(env, work, spy):
+    # tigergraph: the one backend that needs a login of its own (postgres takes DATABASE_*), so it is left unset here.
     env.setenv("GRAPH_STORE", "tigergraph")  # a store whose own login (GRAPH_STORE_URI, ...) is not set
 
     assert cli.main(["worker", "--check-config"]) == 0
@@ -284,6 +285,7 @@ def test_worker_check_runs_the_health_checks(env, work, spy):
 def test_worker_check_receives_the_parsed_settings(env, work, spy):
     """R-code LOW 7: the checks get the settings the command loaded, not a reload from the env."""
 
+    # tigergraph: the one backend that needs a login of its own (postgres takes DATABASE_*), so it is left unset here.
     env.setenv("GRAPH_STORE", "tigergraph")  # a parser environment: no graph store login
     work.results["check"] = True
 

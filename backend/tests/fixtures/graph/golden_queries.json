@@ -160,11 +160,6 @@
    "name": "build_verify_spec_nodes",
    "project_scoped": true
   },
-  "const:graph.core.queries.AWAIT_INDEXES": {
-   "binds_project_id": false,
-   "name": "await_indexes",
-   "project_scoped": false
-  },
   "const:graph.core.queries.COUNT_NODES": {
    "binds_project_id": true,
    "name": "count_nodes",
@@ -298,16 +293,6 @@
   "const:graph.core.queries.SERVER_COMPONENTS": {
    "binds_project_id": false,
    "name": "server_components",
-   "project_scoped": false
-  },
-  "const:graph.core.queries.SHOW_CONSTRAINTS": {
-   "binds_project_id": false,
-   "name": "show_constraints",
-   "project_scoped": false
-  },
-  "const:graph.core.queries.SHOW_INDEXES": {
-   "binds_project_id": false,
-   "name": "show_indexes",
    "project_scoped": false
   },
   "const:graph.core.queries.SPEC_NODE_EXISTS": {

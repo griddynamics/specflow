@@ -268,7 +268,7 @@ services:
       SLACK_WORKFLOW_PROJECTS: "${SLACK_WORKFLOW_PROJECTS:-}"
       SLACK_BOT_TOKEN: "${SLACK_BOT_TOKEN:-}"   # optional: the Slack app in Socket Mode, with SLACK_APP_TOKEN
       SLACK_APP_TOKEN: "${SLACK_APP_TOKEN:-}"
-      GRAPH_STORE: "${GRAPH_STORE:-postgres}"   # PostgreSQL over the DATABASE_* login
+      GRAPH_STORE: postgres   # the stack keeps the graph in its postgres service, over the DATABASE_* login
       # POST /projects/{pid}/graph_build runs the graph build in this process: off while the
       # GRAPH_*_MODEL variables are blank. The build state (spec_id registry, build records,
       # stored extraction) must survive a restart, so it lives on the specflow-graph-state volume.

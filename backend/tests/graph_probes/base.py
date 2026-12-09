@@ -229,11 +229,6 @@ class GraphProbe(ABC):
     @abstractmethod
     async def _close(self) -> None: ...
 
-    @abstractmethod
-    async def before_session_schema(self) -> None:
-        """Called once per store before the session's schema setup; a probe notes what the setup will create
-        and the session removes at its end. Most probes have nothing to note."""
-
     # -- reads -------------------------------------------------------------------------------------
 
     @abstractmethod
@@ -309,10 +304,6 @@ class GraphProbe(ABC):
     @abstractmethod
     async def await_indexes(self, timeout_s: float = 60.0) -> None:
         """Return when every index is built and searches see everything written so far."""
-
-    @abstractmethod
-    async def server_edition(self) -> str:
-        """The server's edition label."""
 
     # -- cleanup and isolation ---------------------------------------------------------------------
 

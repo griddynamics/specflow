@@ -253,8 +253,9 @@ def test_in_network_values_use_the_deployment_host_names():
         assert env["DATABASE_NAME"] == env["DATABASE_USER"] == "specflow", name
     assert not {"DATABASE_HOST", "DATABASE_PASSWORD"} & set(env_of(services()["mcp"]))  # the router holds no database
     env = env_of(services()["api"])
-    # The graph of the stack is in PostgreSQL over the DATABASE_* login: the file holds no graph login.
-    assert env["GRAPH_STORE"] == "${GRAPH_STORE:-postgres}"
+    # The graph of the stack is in PostgreSQL over the DATABASE_* login: the file holds no graph login, and the store
+    # is a fixed value, so a GRAPH_STORE line of the env file cannot change what the containers run on.
+    assert env["GRAPH_STORE"] == "postgres"
     assert not {"GRAPH_STORE_URI", "GRAPH_STORE_USER", "GRAPH_STORE_PASSWORD", "GRAPH_STORE_NAME"} & set(env)
     assert services()["postgres"]["mem_limit"] == "2g"  # 512 MiB was killed while the graph lived in it
     assert env_of(services()["frontend"])["API_INTERNAL_URL"] == "http://specflow-api:8000"
@@ -476,7 +477,7 @@ def test_the_api_gives_its_parser_time_to_stop():
 
 
 def test_no_host_absolute_path_in_the_files_this_step_owns():
-    pattern = re.compile(r"/[U]sers/|/private/|/home/(?!specflow|arcadedb)|[A-Z]:\\\\")
+    pattern = re.compile(r"/[U]sers/|/private/|/home/(?!specflow)|[A-Z]:\\\\")
     for path in [*OWNED, Path(__file__)]:
         for number, line in enumerate(path.read_text().splitlines(), 1):
             if path == Path(__file__) and "pattern = re.compile" in line:
@@ -838,8 +839,8 @@ def test_compose_config_resolves_with_synthetic_values_and_the_graph_in_postgres
                 "SESSION_SECRET",
             )
         )
-        # a host address in the env file never reaches the containers
-        + "\nGRAPH_STORE_URI=postgresql://localhost:5433/x\n"
+        # a host address and a store of an older set-up in the env file never reach the containers
+        + "\nGRAPH_STORE_URI=postgresql://localhost:5433/x\nGRAPH_STORE=arcadedb\n"
     )
     dry_run = make_dry_run("up", WITH=selection, ENV_FILE=str(env_file)).stdout
     command = re.search(r"^(env .*docker compose .*) up", dry_run, re.MULTILINE)

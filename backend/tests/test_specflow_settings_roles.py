@@ -189,6 +189,7 @@ def test_blank_optional_variables_fall_back_to_their_defaults(valid_env):
 
 
 def test_the_worker_does_not_need_the_graph_store(valid_env):
+    # tigergraph: the one backend that needs a login of its own (postgres takes DATABASE_*), so it is left unset here.
     valid_env["GRAPH_STORE"] = "tigergraph"  # a store whose own login (GRAPH_STORE_URI, ...) is not set
     with pytest.raises(ConfigurationError) as raised:
         load_settings("api", valid_env)

@@ -3,7 +3,7 @@
 Like the core and build catalogs these are dialect-neutral: a name, a template id (``plan.<file stem>``)
 and typed semantic arguments. The statements are the ``.sql`` files of the PostgreSQL store, one per
 template (``graph/stores/postgres/queries/plan/``); its DDL (``graph/stores/postgres/ddl/``) holds the plan's
-nodes and relationships in the generic graph tables.
+nodes and relationships in the generic graph tables (see ``graph.plan.schema``).
 
 Every query binds the project id; the executor injects it and the dialect refuses one that does not.
 """

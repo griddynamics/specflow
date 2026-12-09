@@ -307,27 +307,34 @@ def factory_outputs(module: Any) -> Iterator[tuple[str, Query]]:
 RENDER_PARAMS: Final = {"vector": [0.5, 0.25], "k": 10, "query": "a b"}
 
 
-def test_nfr_sec_02_scoped_queries_bind_project_id() -> None:
-    """Every query the store can plan binds the project id; one whose sample arguments name a node shape the store
-    has no statement for (``query_arguments_invalid``) never reaches it."""
+# The factory outputs the store refuses to plan: the synthetic sample shape (``Sample``, ``Sample``) is no node
+# shape the PostgreSQL dialect has a statement for. A new refusal fails the test below.
+REFUSED_SAMPLES: Final = {
+    ("delete_keyed_node('Sample', 'Sample')", "query_arguments_invalid"),
+    ("keyed_node_relationship_types('Sample', 'Sample')", "query_arguments_invalid"),
+}
 
-    checked = refused = 0
+
+def test_nfr_sec_02_scoped_queries_bind_project_id() -> None:
+    """Every query the store can plan binds the project id; the outputs it refuses (``REFUSED_SAMPLES``) never
+    reach it."""
+
+    checked = 0
     violations = []
-    codes: set[str] = set()
+    refused: set[tuple[str, str]] = set()
     for module in query_modules():
         for name, query in factory_outputs(module):
             try:
                 text = POSTGRES_DIALECT.render(query, RENDER_PARAMS)
             except ConformanceError as error:
-                codes.add(error.code)
-                refused += 1
+                refused.add((name, error.code))
                 continue
             checked += 1
             if query.project_scoped and not binds_project_id(text):
                 violations.append(f"{module.__name__}.{name} ({query.name})")
     assert violations == []
-    assert codes <= {"query_arguments_invalid"}
-    assert checked > 20 and checked > refused
+    assert refused == REFUSED_SAMPLES, sorted(refused)
+    assert checked > 20
 
 
 UNSAFE_NAMES: Final = ("Bad name", "X) DETACH DELETE (n", "a`b", "", "1abc")

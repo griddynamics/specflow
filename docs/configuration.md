@@ -200,8 +200,9 @@ databases, privileges).
 
 Known limit of the store:
 
-- PostgreSQL: text search is BM25 computed in SQL; hits with near-tied scores can rank differently
-  (`backend/tests/test_graph_golden_live.py` explains it).
+- PostgreSQL: text search is BM25 computed in SQL; hits with near-tied scores can rank differently from the
+  recorded golden rankings inside a top five. `backend/tests/test_graph_golden_live.py` requires equal canonical snapshots
+  and the same top-5 set per query, and lists rank differences without failing.
 
 <!-- graph-store: postgres -->
 ### PostgreSQL
@@ -689,7 +690,7 @@ graph only; it does not depend on the parser.
 ### Live graph suites
 
 `make test-graph-live` runs the live graph suites (probe contract, core, reader, build,
-update, verify, infer, renamed ontology, estimate, golden parity, and the store-specific suites) against one running
+update, verify, infer, renamed ontology, estimate, golden parity, plan, gap and the PostgreSQL integration suite) against one running
 PostgreSQL. It reads `GRAPH_STORE_URI`, `GRAPH_STORE_USER`, `GRAPH_STORE_PASSWORD`,
 `GRAPH_STORE_NAME` from the shell or the env file
 (`make test-graph-live ENV_FILE=/path/to/file`); it starts no server. It leaves out the logging suite (`test_graph_logging.py`, which

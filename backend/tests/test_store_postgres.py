@@ -77,6 +77,7 @@ from graph.stores.postgres.sqlfiles import (
     split_statements,
 )
 from graph_support import load_gap_ontology, shipped_ontology
+from logger_harness import LogHarness
 
 CANARY: Final = "canary-password-value"
 CORE_FILES: Final = sorted(path.name for path in CORE_SQL_DIRECTORY.glob("*.sql"))
@@ -172,8 +173,8 @@ def test_every_template_of_the_catalog_has_a_sql_file() -> None:
 def test_the_catalog_has_core_build_plan_and_gap_templates() -> None:
     declared = {query.template for query in catalog_queries()}
     counts = [len({name for name in declared if name.startswith(f"{catalog}.")}) for catalog in FOLDERS]
-    assert counts == [42, 42, 24, 4]
-    assert len(templates()) == 42 + 42 + 24 + 4
+    assert counts == [39, 42, 24, 4]
+    assert len(templates()) == 39 + 42 + 24 + 4
 
 
 def params_for(text: str) -> dict[str, Any]:
@@ -249,7 +250,7 @@ def test_a_missing_parameter_is_named_and_extra_parameters_are_dropped() -> None
     assert plan.statements[0].params == {"project_id": "p", "n_key": "k", "n_label": "L"}
 
 
-@pytest.mark.parametrize("template", ["core.nothing_like_this", "build.nothing_like_this", "core.ddl"])
+@pytest.mark.parametrize("template", ["core.nothing_like_this", "build.nothing_like_this", "plan.no_such_template"])
 def test_an_unknown_template_is_refused(template: str) -> None:
     with pytest.raises(ConformanceError) as raised:
         PostgresDialect().plan(Query("x", template, project_scoped=False), {})
@@ -633,6 +634,23 @@ async def test_a_transient_read_failure_is_retried_with_the_shared_delays() -> N
     rows = await executor.read(core_queries.PING.__class__("ping_scoped", "core.read_documents"), "p")
     assert rows == [{"ok": 1}]
     assert waits == [0.1, 0.3] and engine.connections == 3
+
+
+async def test_each_retry_is_logged_with_its_attempt_and_sqlstate_and_never_the_server_message(
+    central_log: LogHarness,
+) -> None:
+    central_log.configure(LOGS_LEVEL="DEBUG")
+    message = "server says secret-row-text-42"
+    executor, _, _ = fake_executor(
+        [asyncpg.DeadlockDetectedError(message), asyncpg.SerializationError(message), [{"written": 1}]]
+    )
+    assert await executor.write(core_queries.UPSERT_DOCUMENT, "p", key="d", props={}) == [{"written": 1}]
+    retries = central_log.events("graph.db.retry")
+    assert [(event["attempt"], event["backend_code"]) for event in retries] == [(1, "40P01"), (2, "40001")]
+    assert {event["query"] for event in retries} == {core_queries.UPSERT_DOCUMENT.name}
+    assert {event["error_type"] for event in retries} == {"DBAPIError"}
+    assert message not in str(central_log.records())
+    assert message not in central_log.stdout() and message not in central_log.stderr()
 
 
 async def test_a_write_still_failing_after_the_last_retry_is_a_write_error_with_its_attempts() -> None:

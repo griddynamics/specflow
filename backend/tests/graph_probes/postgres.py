@@ -138,10 +138,6 @@ class PostgresProbe(GraphProbe):
     backend = "postgres"
     lucene_semantics = False
 
-    @override
-    async def before_session_schema(self) -> None:
-        """Nothing to note: the schema setup creates no database the session must remove."""
-
     def __init__(self, config: StoreConfig) -> None:
         super().__init__(config)
         self._schema = config.name or DEFAULT_SCHEMA
@@ -466,10 +462,6 @@ class PostgresProbe(GraphProbe):
     async def await_indexes(self, timeout_s: float = 60.0) -> None:
         # Indexes are built inside the statement that creates them and a read sees every committed write.
         assert timeout_s >= 0
-
-    @override
-    async def server_edition(self) -> str:
-        return "postgresql"
 
     # -- cleanup and isolation ---------------------------------------------------------------------
 

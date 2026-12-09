@@ -1,4 +1,4 @@
-"""Record and replay graph builds for the cross-store benchmark (plan M5), and export a canonical snapshot.
+"""Record and replay graph builds for the graph benchmark (plan M5), and export a canonical snapshot.
 
 Run from backend/ (record needs the LLM gateway environment, replay does not):
 

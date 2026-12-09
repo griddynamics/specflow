@@ -243,7 +243,6 @@ validate-python-arch:
 	cd backend && $(KIT_ENV) uv run --frozen --with-editable $(VALIDATION)/python/arch \
 		python -m archkit run --config archkit.toml
 
-
 validate-sql:
 	$(KIT_ENV) sh $(VALIDATION)/run-all.sh --project backend --tracks sql
 

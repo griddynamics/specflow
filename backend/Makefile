@@ -40,7 +40,7 @@ GRAPH_LIVE_TESTS := tests/test_graph_probes.py tests/test_graph_core_live.py tes
 test-graph-live:
 	SPECFLOW_TEST_GRAPH_STORE=postgres uv run --env-file $(ENV_FILE) pytest $(GRAPH_LIVE_TESTS) -q -rs
 
-# The cross-store benchmark (examples/graph_bench.py): `make graph-bench ARGS="replay --project ..."`. The script reads
+# The graph benchmark (examples/graph_bench.py): `make graph-bench ARGS="replay --project ..."`. The script reads
 # the graph through the store probes of tests/graph_probes, so tests/ is on its import path; its outputs go under
 # ../.graph-bench/ (git-ignored).
 graph-bench:

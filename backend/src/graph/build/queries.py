@@ -36,7 +36,7 @@ READ_PERSISTED_DOCUMENTS: Final = Query("build_read_persisted_documents", "build
 READ_PERSISTED_FRAGMENTS: Final = Query("build_read_persisted_fragments", "build.build_read_persisted_fragments")
 
 # Extract nodes: known terms of an ``update`` build are the names of the persisted
-# hub nodes. ``$labels`` are the ontology's hub labels.
+# hub nodes. ``labels`` are the ontology's hub labels.
 READ_PERSISTED_HUBS: Final = Query("build_read_persisted_hubs", "build.build_read_persisted_hubs")
 
 # Mode selection: whether anything of the project was persisted. An interrupted first
@@ -45,7 +45,7 @@ READ_PERSISTED_PRESENCE: Final = Query("build_read_persisted_presence", "build.b
 
 
 # Diff: the current graph. Spec nodes are found through the ``(group_id, uuid)`` unique
-# index (``uuid IS NOT NULL`` lets the planner seek on its ``group_id`` prefix); the vectors are left out.
+# index; the vectors are left out.
 READ_CURRENT_NODES: Final = Query("build_read_current_nodes", "build.build_read_current_nodes")
 
 # Each node's ``REFERENCED_BY`` (with the text of its evidence lines, cut from the fragment text whose
@@ -57,25 +57,23 @@ READ_CURRENT_FRAGMENTS: Final = Query("build_read_current_fragments", "build.bui
 
 @cache
 def read_current_edges(relation: str) -> Query:
-    """Every edge of one domain relation in the project, found through its ``(group_id, edge_key)``
-    index, with the uuid, identity key and ``spec_id`` of both ends."""
+    """Every edge of one domain relation in the project, with the uuid, identity key and ``spec_id`` of both
+    ends."""
 
     rel = safe_name(relation)
     return Query(f"build_read_current_edges_{rel}", "build.read_current_edges", Relation(rel))
 
 
-# Persist. Each query takes ``$rows`` (one map per operation of a batch) and runs
-# inside the batch's transaction. Nodes are found on their unique ``(group_id, <key>)`` keys; a domain
-# label is set only when the node is created (a dynamic label in a MATCH/MERGE pattern scans), and
-# relationship types are rendered from validated names (``relationship_query``). Every query returns
-# ``written``, the number of rows that found what they write to.
+# Persist. Each query takes ``rows`` (one map per operation of a batch) and runs inside the batch's
+# transaction. Nodes are found on their unique ``(group_id, <key>)`` keys; a domain label is set only when
+# the node is created. Every query returns ``written``, the number of rows that found what they write to.
 
 CREATE_SPEC_NODES: Final = Query("build_create_spec_nodes", "build.build_create_spec_nodes")
 
 UPDATE_SPEC_NODES: Final = Query("build_update_spec_nodes", "build.build_update_spec_nodes")
 
 # Merge: per row, every relationship of each merged node whose type build does not own
-# (``$owned_types``) moves to the survivor (same pattern as the core ``MOVE_FOREIGN_RELATIONSHIPS``: same
+# (``owned_types``) moves to the survivor (same pattern as the core ``MOVE_FOREIGN_RELATIONSHIPS``: same
 # type, direction, other end and properties; an equal one already on the survivor is not duplicated; a
 # self-loop stays a self-loop; one between the two nodes is deleted, never turned into a self-loop)
 # then the merged node is deleted with its build-owned relationships. The survivor gets its final
@@ -97,14 +95,14 @@ UPSERT_FRAGMENTS: Final = Query("build_upsert_fragments", "build.build_upsert_fr
 
 SET_FRAGMENT_STATUS: Final = Query("build_set_fragment_status", "build.build_set_fragment_status")
 
-# Domain edges of one relation: the type is rendered (a dynamic type in MATCH/MERGE scans); the caller
-# checks ``Ontology.is_declared``, the factories check the safe-name pattern. Edges are found through
-# the per-relation ``(group_id, edge_key)`` index.
+# Domain edges of one relation: the caller checks ``Ontology.is_declared``, the factories check the
+# safe-name pattern; the store binds the type as a value. Edges are found through the
+# ``(group_id, rel_type, edge_key)`` index.
 
 
 @cache
 def upsert_edges(relation: str) -> Query:
-    """MERGE edges by ``row.edge_key`` between the nodes with uuids ``row.source`` and ``row.target``."""
+    """Create or update edges by ``row.edge_key`` between the nodes with uuids ``row.source`` and ``row.target``."""
 
     rel = safe_name(relation)
     return Query(f"build_upsert_edges_{rel}", "build.upsert_edges", Relation(rel))
@@ -112,8 +110,8 @@ def upsert_edges(relation: str) -> Query:
 
 @cache
 def update_edges(relation: str) -> Query:
-    """``SET += row.props`` on the edge ``row.uuid`` stored under one of ``row.keys`` (its key before
-    the update, and the key the update gives it, so a batch applied again finds it). An edge without a
+    """Merge ``row.props`` into the properties of the edge ``row.uuid`` stored under one of ``row.keys`` (its key
+    before the update, and the key the update gives it, so a batch applied again finds it). An edge without a
     ``uuid`` is matched on its key alone."""
 
     rel = safe_name(relation)
@@ -129,8 +127,8 @@ def delete_edges(relation: str) -> Query:
 
 
 # Verification ("Verification"; ``graph.build.verify``). The reads return only what build
-# owns: spec nodes with their build-owned properties and their build-owned labels (``$labels``)
-# relationships of build-owned relations (``$relations``) and fragments; foreign labels, properties
+# owns: spec nodes with their build-owned properties and their build-owned labels (``labels``)
+# relationships of build-owned relations (``relations``) and fragments; foreign labels, properties
 # and relationship types are never read. The repairs address what the reads returned by element id
 # (a fault may have removed a node's ``uuid`` or an edge's ``edge_key``) and re-check the project and
 # the owned type, so they never touch a foreign node or relationship.
@@ -162,10 +160,11 @@ REPAIR_EDGE_EVIDENCE: Final = Query("build_repair_edge_evidence", "build.build_r
 
 
 # Infer. Subjects and candidates are read through stated and implied
-# edges only (``$bases``; an edge without ``basis`` counts as stated), so earlier inferred edges never
+# edges only (``bases``; an edge without ``basis`` counts as stated), so earlier inferred edges never
 # feed new candidates. Labels are
-# parameters (``$subject_labels``, ``$target_labels``); relation names and hop counts come from the
-# validated ontology and are rendered. A symmetric relation is matched in either direction.
+# parameters (``subject_labels``, ``target_labels``); relation names and hop counts come from the
+# validated ontology (the store binds the names and renders the hop counts). A symmetric relation is matched
+# in either direction.
 
 
 def _hops(count: object) -> int:
@@ -178,7 +177,7 @@ def _hops(count: object) -> int:
 def infer_endpoint_subjects(via: tuple[str, ...], symmetric: tuple[str, ...], *, mentions: bool) -> Query:
     """Template ``endpoints``: each subject node with the uuids of its target nodes: those it reaches over one edge of a
     ``via`` relation (those in ``symmetric`` in either direction), and with ``mentions`` those ``MENTIONED_IN`` one of
-    its evidence fragments (``REFERENCED_BY``, status in ``$statuses``); subjects without any target are left out.
+    its evidence fragments (``REFERENCED_BY``, status in ``statuses``); subjects without any target are left out.
     """
 
     if not via:
@@ -251,9 +250,9 @@ def infer_realization_subjects(
 
 
 # Spine reachability ( "Spine and inference"; ``graph.build.spine``, used by inference and
-# verification): the spec nodes with their build-owned labels (``$labels``) and the values of the
-# attributes the ontology's conditions name (``$attributes``), and the edges of the spine and owner
-# relations (``$relations``) between spec nodes of the project, with their ``basis``; the paths are
+# verification): the spec nodes with their build-owned labels (``labels``) and the values of the
+# attributes the ontology's conditions name (``attributes``), and the edges of the spine and owner
+# relations (``relations``) between spec nodes of the project, with their ``basis``; the paths are
 # walked in memory.
 READ_SPINE_NODES: Final = Query("build_read_spine_nodes", "build.build_read_spine_nodes")
 
@@ -262,8 +261,8 @@ READ_SPINE_EDGES: Final = Query("build_read_spine_edges", "build.build_read_spin
 
 @cache
 def infer_similar_targets(writes: str, *, symmetric: bool) -> Query:
-    """Template ``attach_orphan``: for each node of ``$uuids``, the ``$limit`` target nodes of the project most similar
-    to it by exact ``embedding`` cosine, leaving out the uuids of ``$excluded`` and those it already has a ``writes``
+    """Template ``attach_orphan``: for each node of ``uuids``, the ``limit`` target nodes of the project most similar
+    to it by exact ``embedding`` cosine, leaving out the uuids of ``excluded`` and those it already has a ``writes``
     edge with (stated or implied); best first, ties by ``spec_id``, then ``uuid``.
     """
 
@@ -273,15 +272,15 @@ def infer_similar_targets(writes: str, *, symmetric: bool) -> Query:
 
 @cache
 def infer_exclusive_holders(writes: str) -> Query:
-    """The nodes of ``$uuids`` that already have a stated or implied ``writes`` edge on one of the
-    exclusive pairs ``$pairs`` (``[source label, target label]``)."""
+    """The nodes of ``uuids`` that already have a stated or implied ``writes`` edge on one of the
+    exclusive pairs ``pairs`` (``[source label, target label]``)."""
 
     rel = safe_name(writes)
     return Query(f"build_infer_exclusive_holders_{rel}", "build.infer_exclusive_holders", Relation(rel))
 
 
-# The nodes a judgement shows: name, domain label (``$labels``), identity key, statements and up to
-# ``$per_node`` grounding fragments (``REFERENCED_BY`` to a fragment whose status is in ``$statuses``)
+# The nodes a judgement shows: name, domain label (``labels``), identity key, statements and up to
+# ``per_node`` grounding fragments (``REFERENCED_BY`` to a fragment whose status is in ``statuses``)
 # in document order, by id and content hash, each with its heading path and the heading and code fence
 # lines of its text up to the node's first evidence line in it (the node's section, ``terms.heading_section``)
 # their texts are read only for the judged subjects.
@@ -290,7 +289,7 @@ READ_INFER_NODES: Final = Query("build_read_infer_nodes", "build.build_read_infe
 READ_INFER_FRAGMENTS: Final = Query("build_read_infer_fragments", "build.build_read_infer_fragments")
 
 # Template ``cross_document``: the hubs with their members and each
-# member's documents (relations ``$via`` and labels are parameters), the titles of documents and the
+# member's documents (relations ``via`` and labels are parameters), the titles of documents and the
 # embeddings of members (their pair cosines are computed in Python, ``infer_xdoc.pair_cosines``).
 INFER_XDOC_MEMBERS: Final = Query("build_infer_xdoc_members", "build.infer_xdoc_members")
 
@@ -301,8 +300,9 @@ INFER_XDOC_EMBEDDINGS: Final = Query("build_infer_xdoc_embeddings", "build.infer
 
 @cache
 def infer_write_edges(relation: str) -> Query:
-    """The swap's writes: MERGE each inferred edge ``row.edge_key`` from ``row.source`` to ``row.target`` (``uuid`` and
-    ``created_at`` set on creation only) and set ``row.props``; ``refs`` are the ``row.ref`` of the rows written.
+    """The swap's writes: create or update each inferred edge ``row.edge_key`` from ``row.source`` to
+    ``row.target`` (``uuid`` and ``created_at`` set on creation only) and set ``row.props``; ``refs`` are the
+    ``row.ref`` of the rows written.
     """
 
     rel = safe_name(relation)

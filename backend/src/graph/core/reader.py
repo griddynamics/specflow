@@ -133,15 +133,13 @@ MAX_SEARCH_LIMIT: Final = 500
 EXACT_VECTOR_MAX: Final = 2000
 # The vector fetch doubles at most this many times while hits < limit, then exact cosine.
 VECTOR_DOUBLINGS: Final = 3
-# Fulltext query terms are cut so Lucene's clause limit (1024) is never reached: at most this many
-# terms and characters (an analyzer token is at least one character).
+# Fulltext query terms are cut to at most this many terms and characters.
 MAX_QUERY_TERMS: Final = 256
 MAX_QUERY_CHARS: Final = 1000
 IMPACT_DEPTHS: Final = (1, 3)
 IMPACT_MAX_NODES: Final = 500
-# Terms as Lucene's standard analyzer splits them (on non-word characters; ``.`` and apostrophes
-# inside a word kept). Terms hold no query syntax; operator words are lower-cased (the analyzer
-# lower-cases terms anyway, so they still match as words).
+# Terms are split on non-word characters (``.`` and apostrophes inside a word kept). Terms hold no query
+# syntax; operator words are lower-cased.
 _QUERY_TERM: Final = re.compile(r"\w+(?:[.'\u2019]\w+)*")
 _LUCENE_OPERATORS: Final = frozenset({"AND", "OR", "NOT", "TO"})
 # Lucene's English stop set (EnglishAnalyzer.ENGLISH_STOP_WORDS_SET, 33 words): left out of fulltext
@@ -256,7 +254,7 @@ class NodePage(_Frozen):
 
 
 class FragmentHit(_Frozen):
-    """A fulltext hit on an ``active`` fragment, with its document and Lucene score."""
+    """A fulltext hit on an ``active`` fragment, with its document and BM25 score."""
 
     fragment: GraphFragment
     document: GraphDocument | None
@@ -1480,7 +1478,7 @@ def _match_kind(kinds: set[str]) -> MatchKind:
 
 
 def _query_terms(text: str) -> tuple[list[str], int]:
-    """The terms of ``text`` as the standard analyzer splits it, cut to ``MAX_QUERY_TERMS`` terms and
+    """The terms of ``text`` split into words, cut to ``MAX_QUERY_TERMS`` terms and
     ``MAX_QUERY_CHARS`` term characters, and the end offset in ``text`` of the last term kept."""
 
     terms: list[str] = []
@@ -1496,8 +1494,9 @@ def _query_terms(text: str) -> tuple[list[str], int]:
 
 
 def _lucene_query(text: str) -> str:
-    """``text`` as a Lucene query of plain terms (any term may match): English stop words left out,
-    operator words lower-cased. Only stop words: an empty query (no fulltext hits)."""
+    """``text`` as a query string of plain terms separated by spaces (any term may match; the PostgreSQL dialect
+    splits it into its term list): English stop words left out, operator words lower-cased. Only stop words: an
+    empty query (no fulltext hits)."""
 
     terms, _ = _query_terms(text)
     return " ".join(

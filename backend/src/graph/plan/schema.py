@@ -1,8 +1,10 @@
 """Plan schema setup.
 
-The plan has no DDL of its own: the PostgreSQL store keeps plan nodes and relationships in its generic
-tables, so the store's ``ensure_schema`` creates everything. ``ensure_plan_schema`` is the convenience entry
-point of the plan for the same call.
+The plan has no DDL of its own: the PostgreSQL store keeps plan nodes as foreign nodes in its generic
+``graph.node`` table, unique on ``(group_id, label, uuid)`` (``node_foreign_uq``), and plan relationships in
+``graph.edge``, unique on ``(group_id, rel_type, edge_key, source_id, target_id)`` (``edge_key_uq``); no other
+plan key is unique in the database. The store's ``ensure_schema`` creates those tables and indexes;
+``ensure_plan_schema`` is the convenience entry point of the plan for the same call.
 """
 
 from __future__ import annotations

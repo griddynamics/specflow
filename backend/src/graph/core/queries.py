@@ -177,15 +177,6 @@ class NodeShape:
         return NodeShape(safe_name(self.label), safe_name(self.key), self.check_label)
 
 
-# Schema setup (unscoped: rule I3 exempts it; runs on the driver directly)
-
-SHOW_CONSTRAINTS: Final = Query("show_constraints", "core.show_constraints", project_scoped=False)
-
-SHOW_INDEXES: Final = Query("show_indexes", "core.show_indexes", project_scoped=False)
-
-AWAIT_INDEXES: Final = Query("await_indexes", "core.await_indexes", project_scoped=False)
-
-
 # Owned writes (graph.core.writer). Parameters: ``key`` (node key or relationship ``edge_key``)
 # ``props`` (properties to set; other properties stay), ``label`` (domain label).
 
@@ -200,9 +191,10 @@ SPEC_NODE_EXISTS: Final = Query("spec_node_exists", "core.spec_node_exists")
 MOVE_FOREIGN_RELATIONSHIPS: Final = Query("move_foreign_relationships", "core.move_foreign_relationships")
 
 
-# A node without domain label is upserted on a key a uniqueness constraint holds (graph.core.schema):
-# ``Document`` on ``(group_id, document_id)``, ``Fragment`` on ``(group_id, fragment_id)``, and each
-# foreign label (a declared label of another owner than build) on ``(group_id, uuid)``.
+# A node without domain label is upserted on a key a unique index of the store holds
+# (``graph/stores/postgres/ddl/schema.sql``): ``Document`` on ``(group_id, document_id)``, ``Fragment`` on
+# ``(group_id, fragment_id)``, and each foreign label (a declared label of another owner than build) on
+# ``(group_id, label, uuid)``.
 
 DOCUMENT: Final = "Document"
 FRAGMENT: Final = "Fragment"
@@ -280,14 +272,12 @@ READ_DOCUMENTS: Final = Query("read_documents", "core.read_documents")
 
 READ_FRAGMENTS: Final = Query("read_fragments", "core.read_fragments")
 
-# Search and traversal (graph.core.reader). The vector and fulltext indexes span the whole database:
-# hits are filtered by ``group_id``, spec label and ``$where`` after the index call (``$defaulted``: by
-# attribute, the labels whose declared default is the filter value, or for a null filter the labels with
-# any default: an absent property reads as the default; see ``GraphReader._filters``). ``$index`` names
-# the index (procedures take it as a value). An index page returns ``fetched`` (what the index gave
-# before filtering) and ``hits`` (those of the project, in the index's score order); the reader asks
-# for further pages until it has enough. Searches return keys and scores only; the reader then reads
-# the nodes it keeps with ``READ_NODES_BY_UUID``.
+# Search and traversal (graph.core.reader). Hits are filtered by project, spec label and ``where``
+# (``defaulted``: by attribute, the labels whose declared default is the filter value, or for a null filter
+# the labels with any default: an absent property reads as the default; see ``GraphReader._filters``). A
+# search page returns ``fetched`` (how many rows the page read) and ``hits`` (those of the project, in score
+# order); the reader asks for further pages until it has enough. Searches return keys and scores only; the
+# reader then reads the nodes it keeps with ``READ_NODES_BY_UUID``.
 
 READ_NODES_BY_UUID: Final = Query("read_nodes_by_uuid", "core.read_nodes_by_uuid")
 
@@ -314,7 +304,7 @@ READ_NODE_VECTORS: Final = Query("read_node_vectors", "core.read_node_vectors")
 
 # Scope: one query per declared spine path (or contiguous part of a ``sequence`` path). Every walk
 # follows each edge in its stored direction towards the root node unless the relation is in
-# ``$symmetric``, and never passes through a node with a spine-root label (``$roots``).
+# ``symmetric``, and never passes through a node with a spine-root label (``roots``).
 
 
 @cache

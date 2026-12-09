@@ -12,7 +12,7 @@ The dialect also
 
 - renames the schema: the files say ``graph.`` and the dialect writes the configured schema name,
 - converts the parameters the library passes to what the statements bind (a mapping is JSON text, a vector
-  is the pgvector text form, the Lucene search string is the term list of design D6),
+  is the pgvector text form, the search string is the term list of design D6),
 - puts the transaction-local settings of a vector query in front of it (``plan_cache_mode``, design risk
   1 of the spike: after five runs a prepared statement falls back to a generic plan that cannot use the
   partial HNSW index),
@@ -58,7 +58,7 @@ SCHEMA_PARAMETER: Final = "schema"
 SCHEMA_NAME: Final = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,62}$")
 MAX_HOPS: Final = 32
 MAX_VECTOR_DIMENSIONS: Final = 16000
-# The BM25 constants of the Lucene similarity (design D6); the files carry them as slots.
+# The BM25 constants (design D6); the files carry them as slots.
 BM25_K: Final = "1.2"
 BM25_B: Final = "0.75"
 # Settings of a vector query (transaction local). The ef_search is the page size k within these bounds.
@@ -131,7 +131,6 @@ _STATIC: Final[Mapping[str, Callable[[], str]]] = {
     "plan.plan_upsert_task_implements": lambda: load_plan_sql("plan_upsert_task_implements.sql"),
     "plan.plan_upsert_waits_for": lambda: load_plan_sql("plan_upsert_waits_for.sql"),
     "plan.plan_write_plan": lambda: load_plan_sql("plan_write_plan.sql"),
-    "core.await_indexes": lambda: load_core_sql("await_indexes.sql"),
     "core.count_nodes": lambda: load_core_sql("count_nodes.sql"),
     "core.count_search_vectors": lambda: load_core_sql("count_search_vectors.sql"),
     "core.delete_spec_node": lambda: load_core_sql("delete_spec_node.sql"),
@@ -159,8 +158,6 @@ _STATIC: Final[Mapping[str, Callable[[], str]]] = {
     "core.search_nodes_vector": lambda: load_core_sql("search_nodes_vector.sql"),
     "core.search_nodes_vector_exact": lambda: load_core_sql("search_nodes_vector_exact.sql"),
     "core.server_components": lambda: load_core_sql("server_components.sql"),
-    "core.show_constraints": lambda: load_core_sql("show_constraints.sql"),
-    "core.show_indexes": lambda: load_core_sql("show_indexes.sql"),
     "core.spec_node_exists": lambda: load_core_sql("spec_node_exists.sql"),
     "core.spec_node_relationship_types": lambda: load_core_sql("spec_node_relationship_types.sql"),
     "core.upsert_document": lambda: load_core_sql("upsert_document.sql"),
@@ -553,7 +550,7 @@ class PostgresDialect:
 
     @staticmethod
     def _fulltext(rendered: _Rendered, params: Mapping[str, Any]) -> _Rendered:
-        """The BM25 constants into the text; the term list of design D6 from the Lucene search string."""
+        """The BM25 constants into the text; the term list of design D6 from the search string."""
 
         text = render_query(rendered.text, bm25_k=BM25_K, bm25_b=BM25_B)
         extra = dict(rendered.extra)

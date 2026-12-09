@@ -52,7 +52,8 @@ complete_lists = []
 query_suffixes = [".sql"]
 migration_dirs = ["migrations"]
 orphan_roots = ["src", "migrations"]
-# The graph library's PostgreSQL adapter (src/graph/stores/postgres) holds only .sql files and is judged here.
+# All of src/graph is judged (its statements are the .sql files of the PostgreSQL store); only the
+# TigerGraph adapter folder is left out.
 exclude = [
     "src/graph/stores/tigergraph/*",
 ]

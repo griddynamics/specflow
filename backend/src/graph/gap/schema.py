@@ -1,7 +1,9 @@
 """Gap schema setup (docs/graph/gap/api.md "Setup", data-model.md "Constraints and indexes").
 
-The gap has no DDL of its own: the PostgreSQL store keeps gap nodes and relationships in its generic tables, whose keys
-its own schema covers, so the store's ``ensure_schema`` creates everything. ``ensure_gap_schema`` is the gap's entry
+The gap has no DDL of its own: the PostgreSQL store keeps gap nodes as foreign nodes in its generic ``graph.node``
+table, unique on ``(group_id, label, uuid)`` (``node_foreign_uq``), and gap relationships in ``graph.edge``, unique on
+``(group_id, rel_type, edge_key, source_id, target_id)`` (``edge_key_uq``); no other gap key is unique in the
+database. The store's ``ensure_schema`` creates those tables and indexes; ``ensure_gap_schema`` is the gap's entry
 point for the same call (FR-GONT-05). After the schema it runs the migration of first-slice findings for each project
 the host names (lifecycle.md "Migration of first-slice findings", ``graph.gap.migrate``): every gap query binds the
 project id, so there is no query across projects and the host passes its project ids.

@@ -47,7 +47,7 @@ AS $$
      WHERE jsonb_typeof(e.value) <> 'null') s
 $$;
 
--- SET += of several patches in order: the last patch naming a key decides;
+-- Merge of several patches in order: the last patch naming a key decides;
 -- a JSON null stays (props_merge removes the key where it is applied).
 CREATE OR REPLACE FUNCTION graph.props_fold(patches jsonb[]) RETURNS jsonb
 LANGUAGE sql IMMUTABLE PARALLEL SAFE

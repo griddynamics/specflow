@@ -4,7 +4,7 @@
 -- :props would set another one or remove it); on either nothing is written.
 -- The label is set on create only. `embedding` in :props goes to the vector
 -- column (a JSON array of numbers; null removes it), the other properties
--- merge as SET += does (a null removes the property). Both lookups seek
+-- merge into the stored ones (a null removes the property). Both lookups seek
 -- node_spec_uuid_uq; a spec_id another uuid holds raises 23505
 -- (node_spec_specid_uq).
 WITH p AS (

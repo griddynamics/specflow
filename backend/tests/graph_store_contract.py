@@ -75,6 +75,9 @@ EXPECTED: Final[dict[str, tuple[tuple[type, str], tuple[type, str]]]] = {
     "too_complex": ((ConformanceError, QUERY_TOO_COMPLEX), (GraphWriteError, STORE_WRITE_FAILED)),
 }
 CHECK_FAILURES: Final = ("unreachable", "auth_rejected", "database_not_found")
+# A lost connection is transient on PostgreSQL: it is retried, then mapped; every other failure is permanent.
+RETRIED_FAILURES: Final = ("unreachable",)
+PERMANENT_FAILURES: Final = tuple(kind for kind in FAILURES if kind not in RETRIED_FAILURES)
 
 
 @dataclass
@@ -93,7 +96,6 @@ class AdapterHarness(Protocol):
     statements: list[Executed]
     events: list[str]  # "begin", "statement", "commit", "rollback" in order, one set per transaction
     sleeps: list[float]  # the waits between retries
-    retried_failures: frozenset[str]  # kinds of FAILURES the store retries as transient before it maps them
 
     def store(self) -> GraphStore: ...
 
@@ -251,7 +253,6 @@ class PostgresHarness:
     statements: list[Executed] = field(default_factory=list)
     events: list[str] = field(default_factory=list)
     sleeps: list[float] = field(default_factory=list)
-    retried_failures: frozenset[str] = frozenset({"unreachable"})  # a lost connection is transient
     rows: list[dict[str, Any]] = field(default_factory=list)
     failures: list[str | None] = field(default_factory=list)
     check_failure: str | None = None
