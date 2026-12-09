@@ -190,7 +190,6 @@ Common optional pass-through settings are grouped below. They are ordinary
   `LANGFUSE_BASE_URL`, `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, and the
   compatibility fallback `LANGFUSE_HOST`.
 - Diagnostics: `LOGS_LEVEL`, `LOGS_STDOUT_LEVEL`, `LOGS_RAISE_EXCEPTIONS`,
-  `WORKER_DIAG_STATE`,
   `OPENAI_AGENTS_DISABLE_TRACING`, `OMP_NUM_THREADS`.
 - Google credential chain of the Drive import when workload identity is unavailable:
   `GOOGLE_APPLICATION_CREDENTIALS`.

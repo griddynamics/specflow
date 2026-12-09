@@ -48,7 +48,7 @@ from logger.logger import ERROR, INFO, WARNING, flush, get_logger, log_event
 from settings import RoleSettings
 from storage.leftovers import remove_leftovers
 from storage.postgres import PostgresObjectStore
-from worker import diagnostics, health_server
+from worker import health_server
 from worker.parse import ParseWorker
 
 logger = get_logger("worker.run")
@@ -214,9 +214,6 @@ async def run(settings: RoleSettings) -> int:
     _install_signal_handlers(stop)  # first: a signal during the start still runs the cleanup
     # Liveness for the platform probe; up until the loop has ended.
     health = health_server.start(settings.app.worker_health_port)
-    # TEMPORARY (parser freeze investigation): after the signal handlers,
-    # so the faulthandler SIGTERM dump chains to them.
-    diag = diagnostics.start()
     close: Close | None = None
     code = EXIT_OK
     try:
@@ -238,6 +235,4 @@ async def run(settings: RoleSettings) -> int:
         log_event(logger, INFO, "worker.stopped")
         if health is not None:
             health.close()
-        if diag is not None:
-            diag.stop()
     return code

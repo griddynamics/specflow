@@ -61,14 +61,6 @@ def pytest_configure() -> None:
 
 
 @pytest.fixture(autouse=True)
-def _worker_diagnostics_state(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """TEMPORARY (parser freeze investigation): the parser's
-    diagnostics state file goes to the test's tmp dir, never to /tmp."""
-
-    monkeypatch.setenv("WORKER_DIAG_STATE", str(tmp_path / "worker-diag-state.json"))
-
-
-@pytest.fixture(autouse=True)
 def _reset_logger_correlation() -> Iterator[None]:
     """Reset central-logger correlation state after every test."""
 

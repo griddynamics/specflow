@@ -105,9 +105,8 @@ child process in its own container, with a filtered copy of the api's environmen
 | `MCP_SERVER_NAME` | `specflow` | frontend | Name the MCP dialog registers the MCP server under in Claude Code (`claude mcp add ... <name> <url>`, `/mcp__<name>__select_project`). Letters, digits, `_` and `-`, 1 to 64 characters; empty means the default, and a value of only spaces is refused. Server-only. The local stack sets `specflow-local`. See [deployment](mcp-server/deployment.md#the-mcp-dialog-in-the-web-app). |
 | `MCP_PORT` | `8002` | mcp; api (parsed only, see below) | Listen port of the MCP role. See [architecture](mcp-server/architecture.md#settings). |
 | `ALEMBIC_CONFIG` | `/app/alembic.ini` | migration job | Path of the migration config. |
-| `WORKER_DIAG_STATE` | `<tmpdir>/specflow-worker-state.json` | parser | File for worker diagnostics. |
 | `OPENAI_AGENTS_DISABLE_TRACING` | agent SDK default | api | Standard variable of the agent SDK. |
-| `OMP_NUM_THREADS` | unset | parser | Read for diagnostics only. |
+| `OMP_NUM_THREADS` | unset | parser | Standard variable of OpenMP: the thread count of torch and the math libraries in the parser. The app does not read it. |
 | `ORT_DISABLE_TELEMETRY` | CLI sets `1` if unset | tools | Standard variable of the ONNX runtime. |
 | `KUBERNETES_SERVICE_HOST` | set by Kubernetes | api, parser, mcp, frontend | Turns on the in-cluster guards. Do not set it by hand. |
 | `GOOGLE_APPLICATION_CREDENTIALS` | library chain | api | Standard Google credential chain (key file, Workload Identity) of the Google Drive import. |

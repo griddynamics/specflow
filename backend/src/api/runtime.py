@@ -89,7 +89,6 @@ PARSER_RUNTIME_NAMES: Final = (
     "SSL_CERT_DIR",
     "REQUESTS_CA_BUNDLE",
     "VIRTUAL_ENV",
-    "WORKER_DIAG_STATE",  # worker.diagnostics.STATE_ENV: the TEMPORARY diagnostics' state file
 )
 #: ... and by prefix: locale, the interpreter, Hugging Face and Docling (the baked models, offline), the thread counts
 #: of the math libraries and torch, libpq's TLS names (the worker role refuses the unsupported ones as the api does),

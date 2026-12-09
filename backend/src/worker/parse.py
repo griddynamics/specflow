@@ -47,12 +47,10 @@ from file_parsers.limits import DocumentParseFailedError, DocumentTooLargeError
 from logger.containment import Contain
 from logger.logger import ERROR, INFO, WARNING, get_logger, log_event
 from storage import ObjectNotFoundError, ObjectStore
-from worker import diagnostics  # TEMPORARY (freeze investigation)
 from worker.conversion import ParseFunction, Progress, convert, local_name
 
 logger = get_logger("worker.parse")
 
-ACTIVITY: Final = "parse_document"  # the name the diagnostics report the running job under
 PARSED: Final = "parsed"
 INTERNAL_ERROR: Final = "internal_error"
 ORIGINAL_NOT_FOUND: Final = "original_not_found"
@@ -76,12 +74,13 @@ class _RejectedError(Exception):
 
 
 class _Attempt:
-    """What one run of a job knows: the stored key once read, and whether its lease was lost."""
+    """What one run of a job knows: the stored key once read, whether its lease was lost, and when it started."""
 
     def __init__(self, job: ParseJob) -> None:
         self.job = job
         self.key: str | None = None
         self.lease_lost = False
+        self.started = time.monotonic()
 
 
 class ParseWorker:
@@ -112,8 +111,6 @@ class ParseWorker:
         """Run the attempt to its end; never raises except on cancellation."""
 
         attempt = _Attempt(job)
-        # TEMPORARY (freeze investigation): the running job and its stage, for the diagnostics thread.
-        diagnostics.set_activity(activity=ACTIVITY, document_id=str(job.document_id), attempt=job.attempt, stage="load")
         if job.attempt > 1:
             log_event(
                 logger,
@@ -122,13 +119,10 @@ class ParseWorker:
                 document_id=str(job.document_id),
                 attempt=job.attempt,
             )
-        try:
-            with Contain() as contained:
-                await self._run(attempt)
-            if contained.error is not None:
-                await self._unexpected(attempt, contained.error_type)
-        finally:
-            diagnostics.clear_activity()
+        with Contain() as contained:
+            await self._run(attempt)
+        if contained.error is not None:
+            await self._unexpected(attempt, contained.error_type)
 
     async def refund(self, job: ParseJob) -> bool:
         """Give the job back without counting the attempt (``parse_jobs.refund``); the document stays ``processing``
@@ -204,14 +198,12 @@ class ParseWorker:
             await self._end(attempt, failed=rejected.code)
             return
         markdown = parsed.markdown.replace("\x00", "")  # Postgres text cannot hold NUL
-        diagnostics.set_stage("store")
         await self._end(attempt, markdown=markdown, parser=parsed.parser)
 
     async def _download_and_parse(
         self, attempt: _Attempt, path: Path, media_type: str, progress: Progress
     ) -> ParsedMarkdown:
         job, key = attempt.job, attempt.key
-        diagnostics.set_stage("download")
         try:
             await self._store.download_to_path(key or "", path)
         except ObjectNotFoundError:
@@ -225,9 +217,7 @@ class ParseWorker:
             attempt=job.attempt,
             media_type=media_type,
             size_bytes=size_bytes,
-            rss_mb=diagnostics.rss_mb(),
         )
-        diagnostics.set_stage("parse")
         started = time.monotonic()
         document_id = str(job.document_id)
 
@@ -322,7 +312,7 @@ class ParseWorker:
             self._log_lease_lost(job)
             return
         await self._discard([(attempt.key, job)] if attempt.key is not None else [])
-        self._log_outcome(job, markdown=markdown, failed=failed, found=found)
+        self._log_outcome(attempt, markdown=markdown, failed=failed, found=found)
 
     async def _unexpected(self, attempt: _Attempt, error_type: str | None) -> None:
         """An error no code names: another attempt while one is left, else the document fails with internal_error."""
@@ -382,7 +372,8 @@ class ParseWorker:
             attempt=job.attempt,
         )
 
-    def _log_outcome(self, job: ParseJob, *, markdown: str | None, failed: str | None, found: bool) -> None:
+    def _log_outcome(self, attempt: _Attempt, *, markdown: str | None, failed: str | None, found: bool) -> None:
+        job = attempt.job
         fields: dict[str, Any] = {
             "project_id": str(job.project_id),
             "document_id": str(job.document_id),
@@ -396,8 +387,7 @@ class ParseWorker:
                 INFO,
                 "document.parse.completed",
                 markdown_chars=len(markdown),
-                duration_s=diagnostics.activity_view().get("elapsed_s"),
-                rss_mb=diagnostics.rss_mb(),
+                duration_s=round(time.monotonic() - attempt.started, 1),
                 **fields,
             )
         else:
