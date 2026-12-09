@@ -50,12 +50,12 @@ Drive wait activity limit is larger than the Drive wait. A unit test checks the 
 
 Each service image carries only its own dependencies (decision D8): Docling, PyTorch, OpenCV and the models are
 in the worker-parse image only, and so are the `llm` libraries the parser uses (anthropic, claude-agent-sdk, langfuse,
-dotenv: the `parse` extra). The api, worker-agents and mcp images need no code change for that, because the
+dotenv: the `parse` extra). The api and mcp images need no code change for that, because the
 queue registration is imported lazily (`temporal/registry.py`). What the image contains, its variables, its
 memory limit, its filesystem and its grace period are deployment settings:
 [configuration.md](../configuration.md#the-worker-parse-image). The Dockerfiles are
-`backend/docker/<service>/Dockerfile` for `api`, `mcp`, `worker-agents` and `worker-parse`; each installs its
-role's extras (`api`, `mcp`, `worker`, `worker` + `parse`; the three backend roles add `gcp` and `aws`, `mcp` does not). The image of each is
+`backend/docker/<service>/Dockerfile` for `api`, `mcp` and `worker-parse`; each installs its
+role's extras (`api`, `mcp`, `worker`, `worker` + `parse`; the backend roles add `gcp` and `aws`, `mcp` does not). The image of each is
 `specflow-<service>:local` in compose.
 
 ## Sizing
@@ -69,7 +69,7 @@ downloaded at run time ([engines/docling.md](engines/docling.md#models)).
 
 ## Deploy order
 
-Roll out `worker-agents` and `worker-parse` before `api` whenever the parse contract changes (a new format, a new
+Roll out `worker-parse` before `api` whenever the parse contract changes (a new format, a new
 storage key, a new Drive item kind): an `api` that accepts a file the workers cannot read must not run ahead of
 them. On a rollback, revert `api` first. The first such deploy, Docling with Office and web formats, has its own
 notes in [decisions/docling-replaces-pymupdf.md](decisions/docling-replaces-pymupdf.md#deploy-order).

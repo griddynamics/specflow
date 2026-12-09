@@ -28,7 +28,6 @@ Each component expects one Kubernetes Secret:
 | API | `specflow-api` |
 | Frontend | `specflow-frontend` |
 | MCP | `specflow-mcp` |
-| Agent worker | `specflow-worker-agent` |
 | Parse worker | `specflow-worker-parse` |
 
 You can print the required keys for a component with:
@@ -55,7 +54,6 @@ The expected files are:
 $SECRET_INPUT_DIR/api.env
 $SECRET_INPUT_DIR/frontend.env
 $SECRET_INPUT_DIR/mcp.env
-$SECRET_INPUT_DIR/worker-agent.env
 $SECRET_INPUT_DIR/worker-parse.env
 ```
 
@@ -97,12 +95,6 @@ kubectl apply -f -
 
 kubectl --namespace "$NAMESPACE" create secret generic specflow-mcp \
   --from-env-file="$SECRET_INPUT_DIR/mcp.env" \
-  --dry-run=client \
-  --output yaml |
-kubectl apply -f -
-
-kubectl --namespace "$NAMESPACE" create secret generic specflow-worker-agent \
-  --from-env-file="$SECRET_INPUT_DIR/worker-agent.env" \
   --dry-run=client \
   --output yaml |
 kubectl apply -f -
@@ -236,26 +228,7 @@ routing:
 
 Do not expose MCP health endpoints publicly.
 
-## 6. Deploy the agent worker
-
-```shell
-helm upgrade --install specflow-worker-agent "$CHART" \
-  --namespace "$NAMESPACE" \
-  --values "$CHART/examples/components/worker-agent.yaml" \
-  --wait \
-  --timeout 10m
-```
-
-Its Secret must include:
-
-```dotenv
-WORKER_QUEUES=agents
-WORKER_HEALTH_PORT=8001
-```
-
-The worker has no Service or public route.
-
-## 7. Deploy the parse worker
+## 6. Deploy the parse worker
 
 ```shell
 helm upgrade --install specflow-worker-parse "$CHART" \
@@ -275,7 +248,7 @@ WORKER_HEALTH_PORT=8001
 The parse worker has higher CPU and memory requirements and uses a writable
 1 GiB `/tmp` volume. It has no Service or public route.
 
-## 8. Verify the deployment
+## 7. Verify the deployment
 
 ```shell
 helm list --namespace "$NAMESPACE"
@@ -290,9 +263,6 @@ kubectl rollout status deployment/specflow-frontend \
   --namespace "$NAMESPACE"
 
 kubectl rollout status deployment/specflow-mcp \
-  --namespace "$NAMESPACE"
-
-kubectl rollout status deployment/specflow-worker-agent \
   --namespace "$NAMESPACE"
 
 kubectl rollout status deployment/specflow-worker-parse \

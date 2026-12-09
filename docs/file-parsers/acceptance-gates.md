@@ -41,7 +41,7 @@ The container gates ran in the worker-parse image with `--network none --read-on
 | G3 | open | waits for the owner's files |
 | G4 | met | 721.5, 699.2 and 723.5 s; median 12.0 min |
 | G5 | borderline | peak RSS 2338, 2575 and 2150 MiB: the median (2.45 GB) meets 2.5 GB, one run reached 2.70 GB; no run reached the 3 GiB limit |
-| G6 | met | api 103, worker-agents 103 and worker-parse 154 packages clean; a set with pymupdf4llm fails |
+| G6 | met | api 103 and worker-parse 154 packages clean; a set with pymupdf4llm fails |
 | G7, G10 | met | the spec PDF, a 96 MB image-heavy PDF, an XLSX with 199,980 cells, a 49 MB DOCX and a 500-slide PPTX converted under the limits; no fetch, no OOM kill |
 | G9, G11 | met | CI tests pass; G11 rests on generated fixtures |
 | G12 | met | parser, upload and Drive paths in CI; not run against a live API |

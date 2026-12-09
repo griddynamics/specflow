@@ -62,7 +62,7 @@ new engine id ([Graph revision rule](#graph-revision-rule)).
 | `file_parsers/transcript/` | The transcript parser (not part of the document parse). |
 
 Import rule: `file_parsers.convert` imports Docling at module import, so only `worker-parse` code imports it.
-The API imports `file_parsers.formats` only; the api and worker-agents images carry no Docling
+The API imports `file_parsers.formats` only; the api image carries no Docling
 ([runtime.md](runtime.md#images)).
 
 ## Kept parts of the package

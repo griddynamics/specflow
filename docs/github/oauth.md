@@ -23,7 +23,7 @@ Specflow has no private key and never acts as an installation.
 
 ## Settings
 
-Read by the api and the `worker-agents` service (the worker refreshes the token before a clone). The table and the
+Read by the api only (the clone check runs in the api and refreshes the token before a clone). The table and the
 registration of the app: [../configuration.md](../configuration.md#github-integration).
 
 | Variable | Rule |
@@ -83,7 +83,7 @@ repositories the user can read only through the user's token (`GET /user/install
 |---|---|
 | The refresh token is stored encrypted (Fernet) in `github_connections`; the access token lives in the process's memory only, per user, until 60 s before `expires_in` (8 hours) | no plaintext token at rest |
 | A refresh runs under a per-user lock and `FOR UPDATE` on the row; the rotated refresh token is committed before the new access token is used; callers that waited get the same token; the token call runs in its own task that a cancelled caller does not cancel (`integrations.tokens`) | GitHub disables the old refresh token on every refresh |
-| The api and the agents worker refresh through the same `GitHubConnections` over the same rows; the row lock serializes them | no shared cache to run |
+| The routes and the clone check of the api refresh through the same `GitHubConnections` over the same rows; the row lock serializes them | one cache, one process |
 | A `401` from the REST API refreshes once and asks once more | an access token can be revoked early |
 | `bad_refresh_token` (unused for 6 months, revoked) or a refresh token that no longer decrypts (a rotated `GITHUB_TOKEN_KEY`) sets `status` `expired`: `github_reconnect_required`; an expired connection is never refreshed again until the user reconnects | no retry storm, a clear action |
 | Any other refresh failure keeps the connection `active`: `429`, `5xx`, a timeout or a transport error is `github_unreachable`; any other refusal (a wrong client secret) is `github_auth_failed` | an outage or a bad deployment setting must not log every user out |

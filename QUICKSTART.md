@@ -102,10 +102,9 @@ exist any more, and nothing migrates its data. Once, on the upgrade:
 | Service | Port on your machine | Role |
 |---|---|---|
 | `frontend` | 3001 | Next.js web app |
-| `api` | 8000 | FastAPI: projects, sources, uploads, workflow starts, the knowledge-graph build; serves the agent routes the `mcp` service reads through; runs the database migrations on start |
+| `api` | 8000 | FastAPI: projects, sources, uploads, workflow starts, the GitHub clone check, the knowledge-graph build; serves the agent routes the `mcp` service reads through; runs the database migrations on start |
 | `mcp` | 8002 | MCP endpoint for coding agents such as Claude Code: read-only project tools; sign-in through the local Keycloak. Its own small image (`specflow-mcp`); it holds no database or graph credentials and reads everything through `api`, so it starts after `api` is healthy |
 | `worker-parse` | - | Temporal worker: documents (PDF, Word, PowerPoint, Excel, HTML, Markdown, CSV) to Markdown; its own image, 3 GiB |
-| `worker-agents` | - | Temporal worker: the GitHub clone check |
 | `postgres` | 5433 | Projects, documents, Markdown |
 | `neo4j` (default graph store) | 7474 (browser), 7687 | The knowledge graph. `make up WITH=arcadedb` runs ArcadeDB instead (`arcadedb`: 2480, 7688); `make up WITH=postgres` keeps the graph in `postgres` |
 | `rustfs` | 19000 | Local S3-compatible object storage for uploaded files |
@@ -149,13 +148,11 @@ flowchart LR
     api --> s3[(Object storage<br/>S3 or GCS)]
     api --> tmp{{Temporal}}
     tmp --> wp[worker-parse<br/>documents to Markdown]
-    tmp --> wa[worker-agents<br/>GitHub clone check]
     wp --> s3
     wp --> pg
-    wa --> pg
     api --> neo[(Graph store<br/>Neo4j, ArcadeDB or Postgres)]
     api --> llm
-    wa -.-> lf[[Langfuse<br/>traces]]
+    api -.-> lf[[Langfuse<br/>traces]]
 ```
 
 How a document flows through the system:

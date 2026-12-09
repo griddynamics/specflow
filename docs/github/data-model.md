@@ -38,14 +38,14 @@ One row per GitHub repository a project member added.
 | `added_by` | uuid | foreign key `users.id` on delete set null; the user whose connection every clone check uses: the member the project's GitHub connection is bound to (`project_integrations`), kept equal to it when another member connects the project |
 | `clone_state` | text | `pending`, `cloning`, `cloned`, `failed` (check constraint); default `pending` |
 | `failure_code` | text | a clone failure code ([oauth.md](oauth.md#codes)); set exactly when `clone_state` is `failed` |
-| `default_branch`, `head_sha` | text | of the last good snapshot |
-| `file_count`, `size_bytes` | int, bigint | of the last good snapshot's working tree |
-| `snapshot_key`, `snapshot_bytes` | text, bigint | the object key and size of the last good snapshot ([clone.md](clone.md)) |
+| `default_branch`, `head_sha` | text | of the last good check |
+| `file_count`, `size_bytes` | int, bigint | of the last good check's working tree |
+| `snapshot_key`, `snapshot_bytes` | text, bigint | null: the check keeps no archive ([clone.md](clone.md)); rows written before that keep their old values, which nothing reads |
 | `checked_at` | timestamptz | the end of the last check, good or failed |
 | `cloned_at` | timestamptz | the end of the last good check; kept after a later failure |
 | `created_at`, `updated_at` | timestamptz | not null |
 
-A failed check keeps the last good snapshot and its fields. A member who is removed from the project, or leaves it,
+A failed check keeps the last good check's fields. A member who is removed from the project, or leaves it,
 stops being `added_by` of its repositories in the same transaction (`db.members`); the next check then fails with
 `github_not_connected` until a member connects the project to GitHub again (that call points every repository at them). Row-level security is on with the policy
 `agent_project_scope` of the agent role and no grant, as on every project table.
@@ -53,5 +53,4 @@ stops being `added_by` of its repositories in the same transaction (`db.members`
 ## Migration
 
 `0007_github` on top of `0006_atlassian_connections` creates both tables and their row-level security; no existing
-table changes. The downgrade drops both tables: every connection and project repository is lost (their snapshots stay
-in object storage until removed by hand).
+table changes. The downgrade drops both tables: every connection and project repository is lost.

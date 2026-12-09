@@ -164,7 +164,7 @@ export function createGitHubModel(roleOf, displayName = "dev") {
           head_sha: "3f9c2e1d4b5a69788766554433221100ffeeddcc",
           file_count: 1204,
           size_bytes: 9_437_184,
-          snapshot_bytes: 3_355_443,
+          snapshot_bytes: null, // no archive is kept: the UI shows the repository size
           checked_at: now,
           cloned_at: now,
         });

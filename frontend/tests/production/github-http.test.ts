@@ -211,5 +211,6 @@ test("the clone check a repository add starts moves it from pending to cloned wi
   const done = (await github.list(pid)).repositories[0];
   assert.equal(done.cloneState, "cloned");
   assert.equal(done.fileCount, 1204);
-  assert.ok(done.headSha !== null && done.snapshotBytes !== null && done.clonedAt !== null);
+  assert.ok(done.headSha !== null && done.clonedAt !== null);
+  assert.equal(done.snapshotBytes, null); // no archive is kept; the size shown is the repository's
 });

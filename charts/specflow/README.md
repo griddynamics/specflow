@@ -9,7 +9,6 @@ six independent Helm releases to run the complete application:
 | `specflow-frontend` | `frontend` | Optional, port 3000 |
 | `specflow-mcp` | `mcp` | Optional, port 8002 |
 | `specflow-site` | `site` | Optional, port 8080 (the public landing page, no Secret) |
-| `specflow-worker-agent` | `worker-agent` | No |
 | `specflow-worker-parse` | `worker-parse` | No |
 
 The chart has no subcharts and no Argo CD or Flux assumptions. PostgreSQL,
@@ -39,9 +38,9 @@ Langfuse is optional.
 
 | Service | Requirement | Used by |
 | --- | --- | --- |
-| PostgreSQL | Required | API, agent worker, and parse worker (not MCP) |
-| ArcadeDB | Required when `GRAPH_STORE=arcadedb` | API and agent worker (not MCP) |
-| Temporal | Required | API, agent worker, and parse worker |
+| PostgreSQL | Required | API and parse worker (not MCP) |
+| ArcadeDB | Required when `GRAPH_STORE=arcadedb` | API (not MCP) |
+| Temporal | Required | API and parse worker |
 | Langfuse | Optional | API and tracing-enabled workers |
 
 #### PostgreSQL
@@ -54,7 +53,7 @@ Langfuse is optional.
   required by the application and its row-level-security model.
 - Supply `DATABASE_HOST`, `DATABASE_NAME`, `DATABASE_USER`, and
   `DATABASE_PASSWORD` through each applicable component Secret.
-  `DATABASE_PORT` defaults to `5432`. The API and agent worker also require
+  `DATABASE_PORT` defaults to `5432`. The API also requires
   `DATABASE_AGENT_PASSWORD`.
 - For TLS, provide `PGSSLMODE` and, when required, mount a CA certificate and
   set `PGSSLROOTCERT` to its container path. See
@@ -87,9 +86,8 @@ Langfuse is optional.
 - Provide a reachable Temporal service and create `TEMPORAL_NAMESPACE` before
   installing Specflow; the application never creates the namespace.
 - Supply the same `TEMPORAL_ADDRESS` and `TEMPORAL_NAMESPACE` to the API and
-  both worker releases. Keep `TEMPORAL_QUEUE_PARSE` and
-  `TEMPORAL_QUEUE_AGENTS` consistent across producers and workers when
-  overriding their defaults.
+  the parse worker release. Keep `TEMPORAL_QUEUE_PARSE` consistent across the
+  API and the worker when overriding its default.
 - For a managed Temporal service, also provide the applicable
   `TEMPORAL_API_KEY`, `TEMPORAL_TLS_CERT`, and `TEMPORAL_TLS_KEY` through
   Secret references. Leave those settings unset when the self-hosted service
@@ -138,10 +136,6 @@ helm upgrade --install specflow-mcp ./charts/specflow \
   --namespace specflow \
   --values ./charts/specflow/examples/components/mcp.yaml
 
-helm upgrade --install specflow-worker-agent ./charts/specflow \
-  --namespace specflow \
-  --values ./charts/specflow/examples/components/worker-agent.yaml
-
 helm upgrade --install specflow-worker-parse ./charts/specflow \
   --namespace specflow \
   --values ./charts/specflow/examples/components/worker-parse.yaml
@@ -189,10 +183,9 @@ The primary settings for each component are:
 
 | Component | Required or conditional settings |
 | --- | --- |
-| API | `APP_ENV`; `DATABASE_HOST`, `DATABASE_NAME`, `DATABASE_USER`, `DATABASE_PASSWORD`; `OIDC_ISSUER`, `AUTH_ALLOWED_EMAIL_DOMAINS`; `TEMPORAL_ADDRESS`, `TEMPORAL_NAMESPACE`; storage settings; graph-store settings; `AGENT_MODEL`; `API_PORT=8000`; `GRAPH_STATE_DIR=/var/lib/specflow/graph`; `MCP_RESOURCE_URL`, `MCP_AUDIENCE` and `MCP_CLIENT_IDS` (equal to MCP's) whenever MCP is deployed: unset, the agent routes MCP reads through answer `503 agent_unavailable` and every MCP tool fails with `internal_error` |
+| API | `APP_ENV`; `DATABASE_HOST`, `DATABASE_NAME`, `DATABASE_USER`, `DATABASE_PASSWORD`; `OIDC_ISSUER`, `AUTH_ALLOWED_EMAIL_DOMAINS`; `TEMPORAL_ADDRESS`, `TEMPORAL_NAMESPACE`; storage settings; graph-store settings; `AGENT_MODEL`; `API_PORT=8000`; `GRAPH_STATE_DIR=/var/lib/specflow/graph`; `TMPDIR=/var/tmp/specflow` (the GitHub clone checks); `MCP_RESOURCE_URL`, `MCP_AUDIENCE` and `MCP_CLIENT_IDS` (equal to MCP's) whenever MCP is deployed: unset, the agent routes MCP reads through answer `503 agent_unavailable` and every MCP tool fails with `internal_error` |
 | Frontend | `APP_ENV`, `PUBLIC_URL`, `API_INTERNAL_URL`, `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `SESSION_SECRET` |
 | MCP | `APP_ENV`; `API_INTERNAL_URL`; `OIDC_ISSUER`, `AUTH_ALLOWED_EMAIL_DOMAINS`; `MCP_RESOURCE_URL`; `MCP_PORT=8002` (no database, graph-store, Temporal or storage settings) |
-| Worker agent | `APP_ENV`; database, Temporal, storage, graph-store, agent-model, and LLM gateway settings; `WORKER_QUEUES=agents`; `WORKER_HEALTH_PORT=8001` |
 | Worker parse | `APP_ENV`; database, Temporal, and storage settings; `WORKER_QUEUES=parse`; `WORKER_HEALTH_PORT=8001` |
 
 `DRIVE_IDENTITY_EMAIL` is required by the API and parse worker when Google
@@ -207,18 +200,18 @@ Common optional pass-through settings are grouped below. They are ordinary
 - Database and TLS: `DATABASE_PORT`, `DATABASE_AGENT_USER`,
   `DATABASE_AGENT_PASSWORD`, `PGSSLMODE`, `PGSSLROOTCERT`.
 - Temporal: `TEMPORAL_API_KEY`, `TEMPORAL_TLS_CERT`, `TEMPORAL_TLS_KEY`,
-  `TEMPORAL_QUEUE_PARSE`, `TEMPORAL_QUEUE_AGENTS`.
+  `TEMPORAL_QUEUE_PARSE`.
 - Jira sync (the API only): `ATLASSIAN_SITE_URL` with either `ATLASSIAN_EMAIL` and
   `ATLASSIAN_API_TOKEN` (one account), or `ATLASSIAN_OAUTH_CLIENT_ID`,
   `ATLASSIAN_OAUTH_CLIENT_SECRET`, `ATLASSIAN_TOKEN_KEY` and `PUBLIC_URL`
   (per-user OAuth, which wins when the client ID is set).
 - Notion integration (the API only): `NOTION_OAUTH_CLIENT_ID`, `NOTION_OAUTH_CLIENT_SECRET`,
   `NOTION_TOKEN_KEY` and `PUBLIC_URL`; `NOTION_REQUESTS_PER_MINUTE` is optional.
-- GitHub integration (the API and the agents worker): `GITHUB_APP_CLIENT_ID`,
+- GitHub integration (the API only; the clone check runs in the API): `GITHUB_APP_CLIENT_ID`,
   `GITHUB_APP_CLIENT_SECRET`, `GITHUB_APP_SLUG`, `GITHUB_TOKEN_KEY` and `PUBLIC_URL`.
-  The worker-agent example also sets `TMPDIR=/var/tmp/specflow` on a 4Gi disk
+  The api example also sets `TMPDIR=/var/tmp/specflow` on a 4Gi disk
   `emptyDir` (`clones`): a clone check needs room for one repository (1 GiB cap)
-  and its `tar.gz` at once, and `/tmp` stays a small volume.
+  and a retry, and `/tmp` stays a small volume.
 - Linear integration (the API only, optional): `LINEAR_OAUTH_CLIENT_ID`, `LINEAR_OAUTH_CLIENT_SECRET`,
   `LINEAR_TOKEN_KEY`, `PUBLIC_URL` and, for gap answers, `LINEAR_WEBHOOK_SECRET`.
 - Graph store: `GRAPH_STORE`, `GRAPH_STORE_NAME`, `GRAPH_STORE_ADMIN_URI`,
@@ -419,7 +412,7 @@ From this chart directory:
 jq empty values.schema.json
 helm lint --strict .
 
-for component in api frontend mcp site worker-agent worker-parse; do
+for component in api frontend mcp site worker-parse; do
   helm template "specflow-${component}" . \
     --namespace specflow \
     --values "examples/components/${component}.yaml" >/dev/null
