@@ -345,6 +345,24 @@ test.describe("Mission Control V2: header, Members, Integrations", { tag: "@prod
     expect(requests.filter((r) => r.method === "DELETE" && r.path.startsWith(`/api/backend/projects/${id}/repositories/`))).toHaveLength(1);
   });
 
+  // The add itself as such a member is the backend's (test_api_github_routes.py: a collaborator adds as the bound member).
+  test("GitHub: a member with no GitHub account of their own is offered the list of the member who connected the project", async ({
+    page,
+    requests,
+  }) => {
+    await loginV2(page);
+    const { id } = await seedMembers({ name: unique("GitHub member") });
+    await seedGitHub({ reset: true, cloneMs: null }); // the caller has no GitHub connection
+    await seedIntegrations({ pid: id, github: { by: ALEX, health: "active" } });
+    await page.goto(INTEGRATIONS(id));
+    await card(page, "GitHub").getByRole("button", { name: "Manage" }).click();
+    const repos = dialog(page, "GitHub").getByRole("group", { name: "Repositories" });
+    await expect(repos.getByRole("checkbox", { name: "acme/payments-api" })).not.toBeChecked();
+    expect(requests.some((r) => r.path === `/api/backend/projects/${id}/repositories/available`)).toBe(true);
+    expect(requests.some((r) => r.path === "/api/backend/integrations/github/repositories")).toBe(false); // never the caller's own list
+    await expect(repos.getByRole("checkbox", { name: /acme\/monorepo/ })).toBeDisabled(); // over the size cap, as for the connector
+  });
+
   test("Atlassian: with `next`, the return from the consent binds the site and sends the browser back to the canvas form that asked", async ({
     page,
     baseURL,

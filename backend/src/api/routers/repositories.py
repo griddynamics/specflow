@@ -17,10 +17,10 @@ from fastapi import APIRouter, Response
 from temporalio.exceptions import TemporalError
 
 from api.deps import MemberDep, RuntimeDep, UserDep
-from api.github import github_connections, github_error, repository_exists, repository_not_found
+from api.github import github_connections, github_error, repositories_out, repository_exists, repository_not_found
 from api.project_integrations import acting_member
 from api.runtime import Runtime
-from api.schemas import ProjectRepositoriesOut, ProjectRepositoryIn, ProjectRepositoryOut
+from api.schemas import GitHubRepositoriesOut, ProjectRepositoriesOut, ProjectRepositoryIn, ProjectRepositoryOut
 from api.workflows import start_github_snapshot
 from db import github as github_db
 from db.github import RepositoryExistsError, RepositoryRow
@@ -116,6 +116,26 @@ async def list_project_repositories(
         can_manage=True,
         repositories=[_out(row, user.id) for row in rows],
     )
+
+
+@router.get("/available", response_model=GitHubRepositoriesOut)
+async def list_available_repositories(membership: MemberDep, runtime: RuntimeDep) -> GitHubRepositoriesOut:
+    """What a member may add: the repositories the project's GitHub connection reads through the app (the list of the
+    bound member, D1), the same list the add route checks; never the caller's own."""
+
+    connections = github_connections(runtime)
+    pid = membership.project.id
+    acting = await acting_member(runtime, pid, GITHUB)
+    if acting is None:
+        raise github_error(GitHubError(GitHubCode.NOT_CONNECTED))
+    try:
+        repositories, truncated = await connections.repositories(acting)
+    except GitHubError as error:
+        if error.code is GitHubCode.REPO_NOT_ACCESSIBLE:  # a list has no single repository to miss
+            error = GitHubError(GitHubCode.AUTH_FAILED)
+        log_event(logger, INFO, "api.github.available_refused", project_id=str(pid), code=error.code.value)
+        raise github_error(error) from None
+    return repositories_out(repositories, truncated=truncated)
 
 
 @router.post("", status_code=201, response_model=ProjectRepositoryOut)

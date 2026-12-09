@@ -19308,6 +19308,49 @@
         ]
       }
     },
+    "/api/v1/projects/{pid}/repositories/available": {
+      "get": {
+        "description": "What a member may add: the repositories the project's GitHub connection reads through the app (the list of the\nbound member, D1), the same list the add route checks; never the caller's own.",
+        "operationId": "list_available_repositories_api_v1_projects__pid__repositories_available_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pid",
+            "required": true,
+            "schema": {
+              "title": "Pid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitHubRepositoriesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Available Repositories",
+        "tags": [
+          "repositories"
+        ]
+      }
+    },
     "/api/v1/projects/{pid}/repositories/{rid}": {
       "delete": {
         "description": "Remove the repository and its snapshots (a snapshot a running check stores after this is deleted by it).",

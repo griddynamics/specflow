@@ -1513,10 +1513,11 @@ export async function startStubApi({ port, verify, parseMs = 1500, summarizeMs =
     return err(res, 404, "not_found");
   }
 
-  /** `/projects/{pid}/repositories[/{rid}[/clone]]` (contract.md#api). */
+  /** `/projects/{pid}/repositories[/available|/{rid}[/clone]]` (contract.md#api). */
   async function repositoriesRoute({ req, res, pid, did, action }) {
     const m = req.method;
     if (!did && m === "GET") return json(res, 200, github.list(pid));
+    if (did === "available" && !action && m === "GET") return json(res, 200, github.addable(pid, integrations.githubActive(pid)));
     if (!did && m === "POST") return json(res, 201, github.add(pid, await readJson(req)));
     if (did && !action && m === "DELETE") {
       github.remove(pid, did);

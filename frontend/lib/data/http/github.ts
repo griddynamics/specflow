@@ -6,6 +6,7 @@ import {
   authorizeGitHub,
   getGitHubConnection,
   installGitHub,
+  listAddableRepositories,
   listGitHubRepositories,
   listProjectRepositories,
   removeProjectRepository,
@@ -143,6 +144,10 @@ export function createHttpGitHub(): GitHubPort {
     },
     available: async () => {
       const body = await guard(() => listGitHubRepositories());
+      return checked(() => toGitHubRepositoryList(body));
+    },
+    addable: async (projectId) => {
+      const body = await guard(() => listAddableRepositories(projectId));
       return checked(() => toGitHubRepositoryList(body));
     },
     list: async (projectId) => {

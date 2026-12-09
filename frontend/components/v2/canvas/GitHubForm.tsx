@@ -1,12 +1,14 @@
 "use client";
-// GitHub repository: the repositories the caller's GitHub connection can read and the project does not have yet. Each one picked is added to
+// GitHub repository: the repositories the project's GitHub connection can read (the member who connected it, D1; never the caller's own
+// list) and the project does not have yet. Each one picked is added to
 // the project (its clone check starts) and becomes its own node. The build does not read the clone (D19). Which repositories the app may see
 // is chosen on GitHub, from Integrations. What the API says about the caller decides what the form offers: a member it refuses sees one
 // read-only line (`canManage`), nothing is guessed from a role here.
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Button, Notice, PickList, PickRow } from "@graphico/ui";
-import { githubFailureOf, githubRowOf, pickRowsOf, type PickRow as Pick } from "@/components/shared/settings/github-logic";
+import { githubFailureOf, pickRowsOf, type PickRow as Pick } from "@/components/shared/settings/github-logic";
+import { isDataError } from "@/lib/domain/errors";
 import type { GitHubRepositoryList } from "@/lib/domain/github";
 import type { FormProps } from "../connector-types";
 import { HowTo } from "../HowTo";
@@ -15,6 +17,8 @@ import { V2_COPY } from "../v2-copy";
 import { CANVAS_COPY } from "./canvas-copy";
 import { ConnectFrame } from "./ConnectFrame";
 
+const NONE: GitHubRepositoryList = { repositories: [], truncated: false };
+
 export interface Offer {
   active: boolean;
   /** The caller may add repositories (`github.list`'s `canManage`). */
@@ -22,7 +26,7 @@ export interface Offer {
   rows: Pick[];
 }
 
-/** What the picker offers: the repositories the caller can read, minus those the project has; the ones over the size cap are listed but not pickable. */
+/** What the picker offers: the repositories the project's connection can read, minus those the project has; the ones over the size cap are listed but not pickable. */
 export function offerOf(active: boolean, canManage: boolean, available: GitHubRepositoryList, added: ReadonlySet<number>): Offer {
   return { active, canManage, rows: pickRowsOf(available.repositories, "", added).filter((r) => r.blocked !== "added") };
 }
@@ -42,11 +46,16 @@ export function GitHubForm({ projectId, reload, onBack, onClose }: Readonly<Form
 
   useEffect(() => {
     let alive = true;
-    Promise.all([github.connection(), github.available(), github.list(projectId)]).then(
-      ([connection, available, list]) => {
+    // The project's list (D1), not the caller's: a project nobody connected to GitHub yet answers github_not_connected.
+    const addable = github.addable(projectId).catch((e: unknown) => {
+      if (isDataError(e) && e.detail?.apiCode === "github_not_connected") return null;
+      throw e;
+    });
+    Promise.all([addable, github.list(projectId)]).then(
+      ([available, list]) => {
         if (!alive) return;
         const added = new Set(list.repositories.map((r) => r.githubRepoId));
-        setOffer(offerOf(githubRowOf(connection).kind === "connected", list.canManage, available, added));
+        setOffer(offerOf(available !== null, list.canManage, available ?? NONE, added));
       },
       () => {
         if (alive) setOffer("failed");

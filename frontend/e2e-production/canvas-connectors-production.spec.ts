@@ -73,6 +73,7 @@ const CHECK_LINK = "Check link";
 const ADD_SOURCE_BUTTON = "Add source";
 const CHECK_EPIC = "Check epic";
 const ADD_SELECTED = "Add selected";
+const PAYMENTS = "acme/payments-api";
 const FILES_TO_ADD = "Files to add";
 const SELECT_NONE = "Select none";
 const SELECT_ALL = "Select all";
@@ -260,11 +261,11 @@ test.describe("Mission Control V2: the canvas decisions and connections", { tag:
     await page.getByRole("button", { name: ADD.source }).click();
     await plus.getByRole("button", { name: /^GitHub repository/ }).click();
     const form = dialog(page, "Add repositories");
-    await expect(form.getByLabel("acme/payments-api")).toBeEnabled();
+    await expect(form.getByLabel(PAYMENTS)).toBeEnabled();
     await expect(form.getByLabel("acme/monorepo")).toBeDisabled();
     await expect(form.getByText("over 1 GB")).toBeVisible();
     await expect(form.getByRole("button", { name: ADD_SELECTED })).toBeDisabled();
-    await form.getByLabel("acme/payments-api").check();
+    await form.getByLabel(PAYMENTS).check();
     await form.getByRole("button", { name: ADD_SELECTED }).click();
     await expect(form).toBeHidden();
     const node = nodes(page).filter({ hasText: "payments-api" });
@@ -277,6 +278,25 @@ test.describe("Mission Control V2: the canvas decisions and connections", { tag:
     await node.getByRole("button").click();
     const detail = dialog(page, "payments-api");
     await expect(detail.getByText(/The build does not read repositories yet\./)).toBeVisible();
+  });
+
+  test("GitHub: a member with no GitHub account of their own is offered the list of the member who connected the project", async ({
+    page,
+    requests,
+  }) => {
+    const pid = await canvas(page, unique("GitHub member form"));
+    await seedGitHub({ connection: null }); // the caller has no GitHub connection
+    await seedIntegrations({ pid, github: { by: ALEX, health: "active" } });
+    await page.goto(`/projects/${pid}`);
+    await page.getByRole("button", { name: ADD.source }).click();
+    await dialog(page, ADD_SOURCE)
+      .getByRole("button", { name: /^GitHub repository/ })
+      .click();
+    const form = dialog(page, "Add repositories");
+    await expect(form.getByRole("group", { name: "From the project's GitHub connection" })).toBeVisible();
+    await expect(form.getByLabel(PAYMENTS)).toBeEnabled();
+    expect(requests.some((r) => r.path === `/api/backend/projects/${pid}/repositories/available`)).toBe(true);
+    expect(requests.some((r) => r.path === "/api/backend/integrations/github/repositories")).toBe(false); // never the caller's own list
   });
 
   test("GitHub: when the second add fails the first stays added and leaves the form; the second pick stays and the error is said", async ({
@@ -303,11 +323,11 @@ test.describe("Mission Control V2: the canvas decisions and connections", { tag:
       .getByRole("button", { name: /^GitHub repository/ })
       .click();
     const form = dialog(page, "Add repositories");
-    await form.getByLabel("acme/payments-api").check();
+    await form.getByLabel(PAYMENTS).check();
     await form.getByLabel("acme/web-app").check();
     await form.getByRole("button", { name: ADD_SELECTED }).click();
     await expect(form.getByRole("alert")).toBeVisible();
-    await expect(form.getByLabel("acme/payments-api")).toHaveCount(0); // it got in: no longer offered
+    await expect(form.getByLabel(PAYMENTS)).toHaveCount(0); // it got in: no longer offered
     await expect(form.getByLabel("acme/web-app")).toBeChecked(); // still picked, to try again
     await expect(form.getByRole("button", { name: ADD_SELECTED })).toBeEnabled();
     await form.getByRole("button", { name: "Close" }).click();

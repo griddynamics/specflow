@@ -134,6 +134,16 @@ export function createGitHubModel(roleOf, displayName = "dev") {
     return { repositories: state.available.map(repoOut), truncated: state.truncated };
   }
 
+  /** `GET /projects/{pid}/repositories/available`: the list of the project's GitHub binding (`bound`: it can act now), never the
+   * caller's own connection; the stub's one list stands for the bound member's. */
+  function addable(pid, bound) {
+    roleOf(pid); // throws for a non-member
+    asEnabled();
+    if (!bound) throw new StubError(409, "github_not_connected");
+    if (state.availableError !== null) throw new StubError(ROUTE_STATUS[state.availableError] ?? 409, state.availableError);
+    return { repositories: state.available.map(repoOut), truncated: state.truncated };
+  }
+
   const listOf = (pid) => {
     if (!projects.has(pid)) projects.set(pid, []);
     return projects.get(pid);
@@ -285,6 +295,7 @@ export function createGitHubModel(roleOf, displayName = "dev") {
     setup,
     disconnect,
     available,
+    addable,
     list,
     add,
     remove,

@@ -176,6 +176,21 @@ test("available: not connected and expired are conflicts; connected lists the re
   assert.equal(last().path, "/api/backend/integrations/github/repositories");
 });
 
+test("addable: the project's list from its own route, also for a caller with no GitHub; an unbound project is a conflict", async () => {
+  const pid = await ownerProject();
+  ctx.api.github.state.connection = ACTIVE; // the caller's own connection does not make the project's list
+  await rejects(github.addable(pid), "conflict", "github_not_connected");
+  ctx.api.github.state.connection = null;
+  ctx.api.integrations.seed({ pid, github: { by: { user_id: "u2", name: "Alex Kim" }, health: "active" } }); // another member's binding
+  const list = await github.addable(pid);
+  assert.deepEqual(
+    list.repositories.map((r) => r.fullName),
+    ["acme/payments-api", "acme/web-app", "acme/monorepo"],
+  );
+  assert.equal(last().path, `/api/backend/projects/${pid}/repositories/available`);
+  await rejects(github.addable("00000000-0000-4000-8000-000000000000"), "not_found", "project_not_found");
+});
+
 test("add and remove a project repository; the owner rule and the refusals carry their API codes", async () => {
   const pid = await ownerProject();
   ctx.api.github.state.connection = ACTIVE;

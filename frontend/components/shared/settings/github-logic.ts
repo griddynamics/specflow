@@ -1,19 +1,11 @@
-// docs/github/INDEX.md: the rules of the GitHub tab, free of React. The caller's connection row, who may add
+// docs/github/INDEX.md: the rules of the GitHub tab, free of React. Who may add
 // repositories, the clone status of a repository (word, tone, facts, reason), the picker's list, the `?github=` toast and what a failed
 // call means for the screen.
 import { matchesQuery } from "@/components/shared/ui/SearchField";
 import { COPY } from "@/lib/copy";
 import { isDataError } from "@/lib/domain/errors";
-import type { CloneState, GitHubConnection, GitHubRepository, ProjectRepositories, ProjectRepository } from "@/lib/domain/github";
+import type { CloneState, GitHubRepository, ProjectRepositories, ProjectRepository } from "@/lib/domain/github";
 import { SETTINGS_COPY } from "./settings-copy";
-
-/** The caller's connection row: connected (with the GitHub login), expired or none. */
-export type GitHubRow = { kind: "connected"; login: string } | { kind: "expired" } | { kind: "none" };
-
-export function githubRowOf(c: GitHubConnection): GitHubRow {
-  if (c.status === "active") return { kind: "connected", login: c.login ?? "" };
-  return c.status === "expired" ? { kind: "expired" } : { kind: "none" };
-}
 
 export type Tone = "neutral" | "pending" | "success" | "danger";
 

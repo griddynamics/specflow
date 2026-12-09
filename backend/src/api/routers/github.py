@@ -10,14 +10,13 @@ from __future__ import annotations
 from fastapi import APIRouter
 
 from api.deps import RuntimeDep, UserDep
-from api.github import github_connections, github_error
+from api.github import github_connections, github_error, repositories_out
 from api.runtime import Runtime
 from api.schemas import (
     GitHubCallbackIn,
     GitHubCallbackOut,
     GitHubConnectionOut,
     GitHubRepositoriesOut,
-    GitHubRepositoryOut,
     GitHubReturnToIn,
     GitHubSetupIn,
     GitHubSetupOut,
@@ -102,18 +101,4 @@ async def list_github_repositories(runtime: RuntimeDep, user: UserDep) -> GitHub
         if error.code is GitHubCode.REPO_NOT_ACCESSIBLE:  # a list has no single repository to miss
             error = GitHubError(GitHubCode.AUTH_FAILED)
         raise github_error(_refused(user.id, error, "repositories")) from None
-    return GitHubRepositoriesOut(
-        repositories=[
-            GitHubRepositoryOut(
-                github_repo_id=r.id,
-                full_name=r.full_name,
-                html_url=r.html_url,
-                private=r.private,
-                default_branch=r.default_branch,
-                size_kb=r.size_kb,
-                too_large=r.too_large,
-            )
-            for r in repositories
-        ],
-        truncated=truncated,
-    )
+    return repositories_out(repositories, truncated=truncated)
