@@ -208,10 +208,15 @@ def create_app(settings: RoleSettings, *, runtime_factory: RuntimeFactory = buil
         await start_slack(
             app.state.runtime, settings.slack_app, settings.graph_build.state_dir if settings.graph_build else None
         )
+        parser = app.state.runtime.parser
+        if parser is not None:  # last: nothing after it can fail the start; /readyz does not depend on it
+            await parser.start()
         log_event(logger, INFO, "api.startup.completed", port=settings.app.api_port)
         try:
             yield
         finally:
+            if parser is not None:  # first: the parser stops before the database it works on closes
+                await parser.aclose()
             await app.state.runtime.aclose()
             log_event(logger, INFO, "api.shutdown.completed")
 

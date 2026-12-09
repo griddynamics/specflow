@@ -3,6 +3,8 @@ replicaCount: 1
 
 # Create a Secret named specflow-api before installation. Remove optional env
 # entries that are not used by your deployment.
+# The api starts the parser (`specflow worker`: Docling and the models baked into the image) as its child process
+# and restarts it when it dies; on SIGTERM it stops the parser first (SIGKILL after 20 s), hence the grace period below.
 
 image:
   registry: docker.io
@@ -28,9 +30,12 @@ env:
     value: "8000"
   - name: GRAPH_STATE_DIR
     value: /var/lib/specflow/graph
-  # The GitHub clone checks write their temporary clones here (the volume below), not to the RAM-backed /tmp.
+  # The GitHub clone checks and the parse write their temporary files here (the volume below).
   - name: TMPDIR
     value: /var/tmp/specflow
+  # The parser child's liveness port: inside the Pod only (no containerPort, no Service, no probe).
+  - name: WORKER_HEALTH_PORT
+    value: "8001"
   - name: AUTH_TOKEN_TYPE
     value: keycloak
   - name: DRIVE_IDENTITY_EMAIL
@@ -271,13 +276,15 @@ env:
         optional: true
 envFrom: []
 
+# The api process and its parser child: the parse's page ranges keep its peak under 3 GiB (gate G5,
+# docs/file-parsers/acceptance-gates.md); the Drive import's downloads and Google conversions run in the api too.
 resources:
   requests:
-    cpu: 500m
-    memory: 256Mi
+    cpu: "2"
+    memory: 4Gi
   limits:
-    cpu: "1"
-    memory: 1Gi  # the Drive import's downloads and Google conversions run in the api
+    cpu: "4"
+    memory: 4Gi
 
 terminationGracePeriodSeconds: 30
 strategy:
@@ -329,7 +336,8 @@ persistence:
 
 volumes:
   - name: tmp
-    emptyDir: {}
+    emptyDir:
+      sizeLimit: 1Gi
   # TMPDIR of the GitHub clone checks: a clone (1 GiB cap) at once, plus one retry.
   - name: clones
     emptyDir:

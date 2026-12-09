@@ -190,7 +190,8 @@ def test_the_role_entrypoints_import_with_only_the_roles_extras_installed(role: 
     [
         ("mcp", [], ("mcp_server.server",), "mcp"),  # the mcp role without its extra
         ("api", [], ("api.server",), "fastapi"),  # the api role with only the base install
-        ("worker-parse", [], ("worker.run",), "sqlalchemy"),
+        ("api", [], ("worker.run",), "sqlalchemy"),
+        ("api", ["api"], ("worker.parse",), "docling"),  # the parser needs the `parse` extra of the api image
     ],
 )
 def test_withholding_a_roles_extra_fails_the_import_so_the_check_can_fail(
@@ -205,9 +206,22 @@ def test_withholding_a_roles_extra_fails_the_import_so_the_check_can_fail(
     assert missing in blocked_roots(given)
 
 
+# The modules of the api process: it starts the parser as a child process (api.parser_process) and imports none of it.
+API_PROCESS_MODULES = ("api.server", "api.app", "api.parser_process", "db.migrate", "health")
+
+
+def test_the_api_process_imports_no_parser_library() -> None:
+    """The api image carries the `parse` extra for its parser child; the api process itself imports no Docling or torch:
+    its entrypoints import with that extra blocked (the worker role, run as the child, still may import it)."""
+
+    assert "docling" in blocked_roots(["api"]) and "torch" in blocked_roots(["api"])
+    result = import_under_block(["api"], API_PROCESS_MODULES)
+    assert result.returncode == 0 and result.stdout.strip() == "OK", result.stderr[-800:]
+
+
 def test_the_role_extras_come_from_the_dockerfiles_and_cover_every_image() -> None:
     assert role_extras("mcp") == ["mcp"]
-    assert role_extras("worker-parse") == ["worker", "parse"]
+    assert role_extras("api") == ["api", "parse"]
     assert {service for service, _ in ROLES.values() if service} == {p.parent.name for p in DOCKER.glob("*/Dockerfile")}
 
 
@@ -244,8 +258,7 @@ def test_the_child_refuses_to_run_when_a_blocked_module_is_already_imported() ->
 
 # role -> the module its CLI command runs (src/cli.py), as the entrypoints each image must import
 CLI_TARGETS = {
-    "api": ("api.server", "db.migrate"),
-    "worker-parse": ("worker.run",),
+    "api": ("api.server", "db.migrate", "worker.run"),  # `specflow worker` runs in the api image, as the api's child
     "mcp": ("mcp_server.server",),
 }
 
@@ -278,7 +291,6 @@ def test_the_role_entrypoint_lists_are_pinned() -> None:
 
     assert {role: modules for role, (_service, modules) in ROLES.items()} == {
         "base": ("cli", "settings", "auth"),
-        "api": ("api.server", "api.app", "db.migrate", "health"),
-        "worker-parse": ("worker.run", "worker.parse", "health"),
+        "api": ("api.server", "api.app", "api.parser_process", "db.migrate", "health", "worker.run", "worker.parse"),
         "mcp": ("mcp_server.server", "mcp_server.app"),
     }

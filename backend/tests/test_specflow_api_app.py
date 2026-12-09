@@ -62,6 +62,45 @@ async def test_the_lifespan_builds_the_verifier_and_closes_the_runtime(valid_env
     assert closed == ["runtime"]
 
 
+class FakeParser:
+    def __init__(self, calls: list[str]) -> None:
+        self.calls = calls
+
+    async def start(self) -> None:
+        self.calls.append("parser.start")
+
+    async def aclose(self) -> None:
+        self.calls.append("parser.aclose")
+
+
+@pytest.fixture
+def app_with_fake_parser(valid_env):
+    calls: list[str] = []
+
+    async def factory(settings):
+        async def dispose_engine() -> None:
+            calls.append("engine.dispose")
+
+        return Runtime(
+            settings=settings,
+            session_factory=FakeRepo(),
+            store=None,
+            graph_store=FakeGraphStore(),
+            readiness=Readiness({}),
+            parser=FakeParser(calls),
+            cleanups=[dispose_engine],
+        )
+
+    return create_app(load_settings("api", valid_env), runtime_factory=factory), calls
+
+
+async def test_the_lifespan_starts_and_stops_the_parser(app_with_fake_parser):
+    app, calls = app_with_fake_parser
+    async with app.router.lifespan_context(app):
+        assert calls == ["parser.start"]
+    assert calls == ["parser.start", "parser.aclose", "engine.dispose"]
+
+
 async def test_a_missing_issuer_fails_the_start_before_any_resource_is_built(valid_env):
     settings = load_settings("api", valid_env)
     no_issuer = settings.auth.model_copy(update={"issuer": None})

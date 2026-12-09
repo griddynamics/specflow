@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import db.session as session_module
 from api import runtime as runtime_module
+from api.parser_process import ParserProcess
 from logger_harness import events, fields
 from settings import load_settings
 from specflow_api_support import PDF, bearer
@@ -84,6 +85,18 @@ def stub_runtime_services(monkeypatch, *, tracing: bool = True) -> list[str]:
     # The stub engine has no database: the import recovery's clock read fails at once, so skip its 3.5 s of retries.
     monkeypatch.setattr("api.imports.runner.CLOCK_BACKOFF", ())
     return order
+
+
+async def test_the_runtime_has_the_parser_built_but_not_started(monkeypatch, valid_env):
+    """The lifespan starts it (``test_specflow_api_app``); building the runtime starts no process."""
+
+    stub_runtime_services(monkeypatch)
+    runtime = await runtime_module.build_runtime(load_settings("api", valid_env))
+    try:
+        assert isinstance(runtime.parser, ParserProcess)
+        assert runtime.parser.pid is None
+    finally:
+        await runtime.aclose()
 
 
 async def test_the_services_are_closed_once_when_the_api_runtime_shuts_down(monkeypatch, valid_env):

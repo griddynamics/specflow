@@ -12,17 +12,8 @@
   {{- if ne .Values.persistence.mountPath "/var/lib/specflow/graph" -}}
     {{- fail "api requires persistence.mountPath=/var/lib/specflow/graph" -}}
   {{- end -}}
-{{- end -}}
-
-{{- if eq $component "worker-parse" -}}
-  {{- if .Values.service.enabled -}}
-    {{- fail (printf "%s must set service.enabled=false; the health port is internal to the Pod" $component) -}}
-  {{- end -}}
-  {{- if ne .Values.routing.type "none" -}}
-    {{- fail (printf "%s must set routing.type=none" $component) -}}
-  {{- end -}}
-  {{- if lt (int .Values.terminationGracePeriodSeconds) 150 -}}
-    {{- fail (printf "%s requires terminationGracePeriodSeconds of at least 150" $component) -}}
+  {{- if lt (int .Values.terminationGracePeriodSeconds) 30 -}}
+    {{- fail "api requires terminationGracePeriodSeconds of at least 30: it stops its parser child (up to 20 s) first" -}}
   {{- end -}}
 {{- end -}}
 

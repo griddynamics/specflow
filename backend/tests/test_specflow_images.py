@@ -32,19 +32,16 @@ OWNED = [
     ROOT / "Makefile",
     ROOT / "backend" / "Makefile",
     ROOT / "backend" / "docker" / "api" / "Dockerfile",
-    ROOT / "backend" / "docker" / "worker-parse" / "Dockerfile",
     ROOT / "backend" / "docker" / "mcp" / "Dockerfile",
     ROOT / "backend" / ".dockerignore",
 ]
 API_IMAGE = os.environ.get("SPECFLOW_API_IMAGE", "specflow-api:local")
-WORKER_PARSE_IMAGE = os.environ.get("SPECFLOW_WORKER_PARSE_IMAGE", "specflow-worker-parse:local")
 MCP_IMAGE = os.environ.get("SPECFLOW_MCP_IMAGE", "specflow-mcp:local")
 FRONTEND_IMAGE = os.environ.get("SPECFLOW_FRONTEND_IMAGE", "specflow-frontend:local")
 
 # App service -> (build context, Dockerfile), as in the deployment.
 BUILT = {
     "api": ("./backend", "docker/api/Dockerfile"),
-    "worker-parse": ("./backend", "docker/worker-parse/Dockerfile"),
     "mcp": ("./backend", "docker/mcp/Dockerfile"),
     "frontend": (".", "frontend/Dockerfile"),
     "site": (".", "site/Dockerfile"),
@@ -63,15 +60,14 @@ LOCAL_PLATFORM = {
     "langfuse-worker",
     "langfuse-web",
 }
-BACKEND_SERVICES = ("api", "worker-parse")
+BACKEND_SERVICES = ("api",)  # the api container runs the api process and its child, the parser
 KEYCLOAK_ISSUER = "http://localhost:8180/realms/specflow"
 KEYCLOAK_JWKS_URL = "http://specflow-keycloak:8080/realms/specflow/protocol/openid-connect/certs"
 MCP_SERVICE = "mcp"  # its own image with `specflow mcp`; no Temporal, storage or LLM variables
-DOCKERFILES = ("api", "worker-parse", "mcp")  # service = directory under backend/docker/
+DOCKERFILES = ("api", "mcp")  # service = directory under backend/docker/
 # The extras each Dockerfile syncs, in order (the licence gate roles in backend/licence-gate.toml are the same lists).
 ROLE_EXTRAS = {
-    "api": ["api"],
-    "worker-parse": ["worker", "parse"],
+    "api": ["api", "parse"],
     "mcp": ["mcp"],
 }
 
@@ -80,7 +76,7 @@ def dockerfile_of(service: str) -> Path:
     return ROOT / "backend" / "docker" / service / "Dockerfile"
 
 
-# Packages only the worker-parse image may carry (the `parse` extra and what it pulls in).
+# Packages only the api image may carry (the `parse` extra of its parser and what it pulls in).
 PARSE_ONLY_MODULES = ("docling", "torch", "pymupdf", "pymupdf4llm", "cv2", "pypdfium2")
 
 images_enabled = os.environ.get("SPECFLOW_TEST_IMAGES") == "1"
@@ -161,7 +157,6 @@ DEFAULT_SERVICES = {
     "keycloak",
     "api",
     "mcp",
-    "worker-parse",
     "frontend",
     "site",
 }
@@ -187,7 +182,6 @@ def test_the_api_reaches_an_external_langfuse_by_default_and_no_service_names_te
         env = env_of(services()[name])
         assert not [key for key in env if key.startswith("TEMPORAL_") or key == "WORKER_QUEUES"], name
     assert "host.docker.internal:host-gateway" in services()["api"]["extra_hosts"]
-    assert "extra_hosts" not in services()["worker-parse"]  # the parser reaches only the database
     env = env_of(services()["api"])  # tracing off while the keys are empty
     for key in ("LANGFUSE_BASE_URL", "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY"):
         assert env[key] == f"${{{key}:-}}", key
@@ -284,7 +278,7 @@ def test_secret_variables_reach_only_their_roles():
     # The api runs the graph build in-process (POST /projects/{pid}/graph_build).
     assert holders("LLM_GATEWAY_API_KEY") == {"api"}
     assert holders("GRAPH_STORE_PASSWORD") == {"api"}
-    assert holders("DATABASE_PASSWORD") == {"postgres", "api", "worker-parse"}
+    assert holders("DATABASE_PASSWORD") == {"postgres", "api"}
     assert holders("POSTGRES_PASSWORD") == {"postgres", "langfuse-postgres"}  # the latter is its own store
     assert holders("AUTH_DEV_SIGNING_KEY") == set()
     assert holders("AUTH_MODE") == set()
@@ -441,20 +435,19 @@ def test_keycloak_is_pinned_always_started_and_imports_the_realm_read_only():
 
 
 def test_the_backend_services_run_on_a_read_only_root_filesystem():
-    """AC-15: read_only on the backend services, mcp and the static site, as on Kubernetes; tmpfs /tmp on workers."""
+    """AC-15: read_only on the backend services, mcp and the static site, as on Kubernetes; tmpfs /tmp on the api."""
 
     svcs = services()
     readonly = {name for name, svc in svcs.items() if svc.get("read_only") is True}
     assert readonly == set(BACKEND_SERVICES) | {MCP_SERVICE, "site"}  # and the static site
-    assert svcs["worker-parse"]["tmpfs"] == [f"{PurePosixPath('/', 'tmp')}:size=1g"]
-    assert svcs["worker-parse"]["mem_limit"] == "3g"  # Docling; the 1 GB tmpfs counts against it
-    assert svcs["worker-parse"]["image"] == "specflow-worker-parse:local"
-    assert "worker-agents" not in svcs  # the GitHub clone check runs in the api
+    assert svcs["api"]["tmpfs"] == [f"{PurePosixPath('/', 'tmp')}:size=1g"]  # the parser runs in the api container
+    assert svcs["api"]["mem_limit"] == "4g"  # Docling; the 1 GB tmpfs counts against it
+    assert svcs["api"]["image"] == "specflow-api:local"
+    assert "worker-agents" not in svcs and "worker-parse" not in svcs  # the clone check and the parser run in the api
     # The clone check writes its clones under TMPDIR, a disk volume (the root filesystem is read-only).
     clones = str(PurePosixPath("/", "var", "tmp", "specflow"))
     assert env_of(svcs["api"])["TMPDIR"] == clones
     assert {"type": "volume", "source": "specflow-api-tmp", "target": clones} in svcs["api"]["volumes"]
-    assert "tmpfs" not in svcs["api"]
     assert "tmpfs" not in svcs[MCP_SERVICE]
     assert not (ROOT / "docker-compose.readonly.yml").exists()
     makefile = (ROOT / "Makefile").read_text()
@@ -472,7 +465,6 @@ def test_the_start_order_follows_the_blueprint():
         "arcadedb-init": {"condition": "service_completed_successfully", "required": False},
         "langfuse-web": {"condition": "service_healthy", "required": False},
     }
-    assert svcs["worker-parse"]["depends_on"] == {"api": {"condition": "service_healthy"}}
     healthy = {"condition": "service_healthy"}  # api has migrated; keycloak holds the realm they check tokens against
     assert svcs["frontend"]["depends_on"] == {"api": healthy, "keycloak": healthy}
     assert svcs[MCP_SERVICE]["depends_on"] == {  # no database or graph store: everything goes through the api
@@ -481,9 +473,13 @@ def test_the_start_order_follows_the_blueprint():
     }
 
 
-def test_the_worker_drains_on_stop():
-    svcs = services()
-    assert svcs["worker-parse"]["stop_grace_period"] == "150s"  # above its 130 s grace for the running parse
+def test_the_api_gives_its_parser_time_to_stop():
+    """The parser's own grace (15 s, worker.run) < the api's SIGKILL of it (20 s, api.parser_process) < this."""
+
+    api = services()["api"]
+    assert api["stop_grace_period"] == "30s"
+    assert env_of(api)["WORKER_HEALTH_PORT"] == "8001"  # inside the container: not published, not probed
+    assert "127.0.0.1:8001:8001" not in api["ports"]
 
 
 def test_no_host_absolute_path_in_the_files_this_step_owns():
@@ -505,7 +501,7 @@ def test_the_backend_dockerignore_keeps_secrets_tests_and_caches_out():
 
 
 def test_the_backend_dockerfiles_have_the_runtime_contract():
-    """AC-14.1 (static part) for the api and the two worker images."""
+    """AC-14.1 (static part) for the api and mcp images."""
 
     for name in DOCKERFILES:
         text = dockerfile_of(name).read_text()
@@ -523,27 +519,26 @@ def test_the_backend_dockerfiles_have_the_runtime_contract():
     assert (
         "git" in api and "install -d -o 10001 -g 10001 -m 0700 /var/tmp/specflow" in api
     )  # the clone check's tool and folder
-    worker = dockerfile_of("worker-parse").read_text()
-    assert 'CMD ["specflow", "worker"]' in worker and "EXPOSE 8001" in worker
+    assert "EXPOSE 8001" not in api  # the parser's liveness port stays inside the container
     mcp = dockerfile_of("mcp").read_text()
     assert 'CMD ["specflow", "mcp"]' in mcp and "EXPOSE 8002" in mcp
     code = "\n".join(line for line in mcp.splitlines() if not line.startswith("#"))
     assert not [word for word in ("alembic", "migrations", "ALEMBIC_CONFIG", "/var/lib/specflow") if word in code]
 
 
-def test_only_the_worker_parse_image_installs_the_parse_extra():
+def test_only_the_api_image_installs_the_parse_extra():
     """Per-role images: Docling, torch and PyMuPDF reach no other image through any extra."""
 
-    for name in ("api", "mcp"):
-        text = dockerfile_of(name).read_text()
-        assert "--extra parse" not in text and "--all-extras" not in text, name
-    parse = dockerfile_of("worker-parse").read_text()
+    mcp = dockerfile_of("mcp").read_text()
+    assert "--extra parse" not in mcp and "--all-extras" not in mcp
+    parse = dockerfile_of("api").read_text()
     assert parse.count("uv sync --frozen --no-dev") == 2
-    assert parse.count("--extra worker --extra parse") == 2
+    assert parse.count("--extra api --extra parse") == 2
+    assert not (ROOT / "backend" / "docker" / "worker-parse").exists()
 
 
-def test_the_worker_parse_image_bakes_the_pinned_models_and_runs_offline():
-    text = dockerfile_of("worker-parse").read_text()
+def test_the_api_image_bakes_the_pinned_models_and_runs_offline():
+    text = dockerfile_of("api").read_text()
     runtime = text[text.rindex("\nFROM ") :]
     for repo in ("docling-project/docling-layout-heron", "docling-project/docling-models"):
         assert repo in text, repo
@@ -637,7 +632,7 @@ def test_the_backend_control_runs_pass_check_config():
     env = {**DEPLOYED_BACKEND_ENV, "AUTH_MODE": "oidc"}
     result = docker_run(API_IMAGE, env, "specflow", "api", "--check-config")
     assert result.returncode == 0, shown(result)[-400:]
-    worker = docker_run(WORKER_PARSE_IMAGE, env, "specflow", "worker", "--check-config")
+    worker = docker_run(API_IMAGE, env, "specflow", "worker", "--check-config")  # the api's parser child
     assert worker.returncode == 0, shown(worker)[-400:]
 
 
@@ -677,7 +672,7 @@ def test_the_frontend_control_run_passes_check_env():
 
 
 @needs_docker
-@pytest.mark.parametrize("image", [API_IMAGE, WORKER_PARSE_IMAGE, MCP_IMAGE])
+@pytest.mark.parametrize("image", [API_IMAGE, MCP_IMAGE])
 def test_the_backend_image_layout_and_user(image):
     """AC-14: non-root 10001, no tests, no env files, no deploy/, no /app/logs, specflow importable."""
 
@@ -691,7 +686,7 @@ def test_the_backend_image_layout_and_user(image):
 
 
 @needs_docker
-@pytest.mark.parametrize("image", [API_IMAGE, WORKER_PARSE_IMAGE, MCP_IMAGE])
+@pytest.mark.parametrize("image", [API_IMAGE, MCP_IMAGE])
 def test_the_backend_image_logs_json_to_stdout_on_a_read_only_filesystem(image):
     """AC-14: --read-only, no network: bootstrap, log one event, rc 0, JSON line, no logger stderr."""
 
@@ -715,8 +710,8 @@ def test_the_api_image_carries_the_migrations_and_the_three_roles():
 
 
 @needs_docker
-@pytest.mark.parametrize("image", [API_IMAGE, MCP_IMAGE])
-def test_the_api_and_mcp_images_carry_no_parser_packages(image):
+@pytest.mark.parametrize("image", [MCP_IMAGE])
+def test_the_mcp_image_carries_no_parser_packages(image):
     """Per-role images: Docling, torch, PyMuPDF, OpenCV and pypdfium2 are not installed (and `pip list` agrees)."""
 
     code = (
@@ -732,7 +727,7 @@ def test_the_api_and_mcp_images_carry_no_parser_packages(image):
     assert not [n for n in names if n.startswith(("docling", "torch", "pymupdf", "nvidia", "opencv"))], names
 
 
-ROLE_IMAGES = {"api": API_IMAGE, "worker-parse": WORKER_PARSE_IMAGE, "mcp": MCP_IMAGE}
+ROLE_IMAGES = {"api": API_IMAGE, "mcp": MCP_IMAGE}
 ROLE_PROBE = """
 import importlib, importlib.metadata as md, json, sys
 modules, present, absent = (json.loads(arg) for arg in sys.argv[1:4])
@@ -765,7 +760,7 @@ def test_each_backend_image_imports_its_entrypoints_and_carries_only_its_roles_d
 
 
 @needs_docker
-def test_the_worker_parse_image_imports_the_parser_and_converts_a_pdf_offline():
+def test_the_api_image_imports_the_parser_and_converts_a_pdf_offline():
     """Models are baked in: no network (`--network none`), read-only root, uid 10001, HF_HUB_OFFLINE=1."""
 
     pdf = ROOT / "backend" / "tests" / "data" / "specs" / "extraction.pdf"
@@ -785,7 +780,7 @@ def test_the_worker_parse_image_imports_the_parser_and_converts_a_pdf_offline():
         "print('md-ok', len(md))"
     )
     result = docker_run(
-        WORKER_PARSE_IMAGE,
+        API_IMAGE,
         {},
         "-c",
         code,

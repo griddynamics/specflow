@@ -2,7 +2,7 @@
 
 Kept apart from ``activities`` so the activity module stays small and tests can swap the whole step
 (``ParseActivities(parse=...)``). It runs in the parse executor thread and is blocking. Importing it
-imports Docling (``file_parsers.convert``): only the worker-parse process does.
+imports Docling (``file_parsers.convert``): only the parser process (``specflow worker``) does.
 """
 
 from __future__ import annotations

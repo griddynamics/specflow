@@ -23,13 +23,14 @@ PYPROJECT = BACKEND / "pyproject.toml"
 LOCK = BACKEND / "uv.lock"
 BASE_DEPENDENCIES = {"pydantic", "pydantic-settings", "pyyaml"}
 
-# What the `worker` extra must not declare: the libraries of `llm` and of the parser, which only the `parse` extra adds
-# (the parse image installs both extras, so its own absent set cannot say this).
-WORKER_EXTRA_ABSENT = ("anthropic", "claude-agent-sdk", "langfuse", "dotenv", "docling-slim", "docling-core", "fastapi")
+# What the `api` and `worker` extras must not declare: the libraries of `llm` and of the parser, which only the `parse`
+# extra adds (the api image installs `api` and `parse`, so its own absent set cannot say this).
+PARSE_ONLY = ("anthropic", "claude-agent-sdk", "langfuse", "dotenv", "docling-slim", "docling-core")
+WORKER_EXTRA_ABSENT = (*PARSE_ONLY, "fastapi")
 
 # extra -> the distributions that extra must not declare
 ABSENT_FROM_EXTRA = {
-    "api": ROLE_IMAGE_CONTENT["api"][2],
+    "api": PARSE_ONLY,
     "worker": WORKER_EXTRA_ABSENT,
     "mcp": ROLE_IMAGE_CONTENT["mcp"][2],
 }

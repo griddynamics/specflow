@@ -8,20 +8,32 @@ from __future__ import annotations
 
 # Role -> (entrypoint modules that import, distributions that must be installed, distributions that must be absent).
 # Absence is checked by DISTRIBUTION name, not by module: `opentelemetry`, `httpx2`, `anyio` and the module `dotenv`
-# (distribution `python-dotenv`, pulled in by pydantic-settings) are legitimately present in mcp and the parse worker.
+# (distribution `python-dotenv`, pulled in by pydantic-settings) are legitimately present in mcp.
 # `dotenv` below is the separate PyPI distribution of that name, which only the parse extra installs; Docling's
 # distribution is `docling-slim`. `mcp` and `uvicorn` are not in the absent sets of the other roles: openai-agents
 # requires `mcp`, which requires `uvicorn`.
+# The api image also runs the parser (`specflow worker`, a child process of the api: api.parser_process), so it carries
+# the `parse` extra; that the api process itself imports none of it is test_specflow_role_imports.py's check.
 ROLE_IMAGE_CONTENT = {
     "api": (
-        ("api.server", "api.app", "db.migrate", "health"),
-        ("fastapi", "uvicorn", "sqlalchemy", "alembic", "asyncpg", "openai-agents", "numpy", "neo4j"),
-        ("anthropic", "claude-agent-sdk", "langfuse", "dotenv", "docling-slim", "docling-core"),
-    ),
-    "worker-parse": (
-        ("worker.run", "worker.parse", "health"),
-        ("sqlalchemy", "asyncpg", "anthropic", "claude-agent-sdk", "langfuse", "dotenv", "docling-slim"),
-        ("fastapi", "alembic", "openai-agents", "neo4j"),
+        ("api.server", "api.app", "api.parser_process", "db.migrate", "health", "worker.run", "worker.parse"),
+        (
+            "fastapi",
+            "uvicorn",
+            "sqlalchemy",
+            "alembic",
+            "asyncpg",
+            "openai-agents",
+            "numpy",
+            "neo4j",
+            "anthropic",
+            "claude-agent-sdk",
+            "langfuse",
+            "dotenv",
+            "docling-slim",
+            "docling-core",
+        ),
+        ("pytigergraph",),  # the tigergraph extra is not installed
     ),
     "mcp": (
         ("mcp_server.server", "mcp_server.app"),

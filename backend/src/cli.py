@@ -1,6 +1,6 @@
 """The ``specflow`` command: one entrypoint per deployment role.
 
-``specflow api [--check-config]`` ·
+``specflow api [--check-config]`` (also checks the settings of the worker role: the api runs the parser as its child) ·
 ``specflow worker [--check] [--check-config]`` ·
 ``specflow migrate`` · ``specflow mcp [--check-config]``. A role's work lives in a module that is imported only
 when its command runs, so ``--check-config`` and ``--help`` never depend on it.
@@ -114,7 +114,9 @@ async def _await(awaitable: Any) -> Any:
 
 def _api(args: argparse.Namespace) -> int:
     settings = _load("api")
-    if settings is None:
+    # The api starts the parser (``specflow worker``, api.parser_process) on the same environment: a setting the
+    # worker role refuses fails the api's start, not the first upload.
+    if settings is None or _load("worker") is None:
         return EXIT_CONFIGURATION
     if args.check_config:
         return EXIT_OK

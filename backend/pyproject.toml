@@ -53,7 +53,8 @@ mcp = [
 ]
 # The TigerGraph graph store (GRAPH_STORE=tigergraph), imported lazily by graph/stores/tigergraph only.
 tigergraph = ["pyTigerGraph==2.0.5"]
-# The document parser (worker-parse image and dev/CI only; never the api image).
+# The document parser (the api image, whose parser child process `specflow worker` imports it, and dev/CI; the api
+# process itself never imports it).
 # Docling pin and set of format packages: docs/file-parsers/engines/docling.md, 'Packages'.
 # opencv-python-headless: imported by docling_ibm_models (TableFormer v1) without being declared by docling-slim.
 # docling-core, pypdfium2, defusedxml: imported directly by file_parsers (docling-core is also a dependency of docling-slim;
@@ -64,7 +65,7 @@ parse = [
     "defusedxml>=0.7.1,<1",
     "opencv-python-headless<5",
     "pypdfium2",
-    # scripts/fetch_docling_models.py and docker/worker-parse/Dockerfile download the models with it (docling-slim already needs it).
+    # scripts/fetch_docling_models.py and docker/api/Dockerfile download the models with it (docling-slim already needs it).
     "huggingface-hub",
     # The `llm` package behind file_parsers (Anthropic client, Claude Agent SDK, Langfuse tracing, .env loading); the agents queue never imports it.
     "anthropic>=1.1.0",

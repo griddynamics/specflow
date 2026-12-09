@@ -47,9 +47,9 @@ licence = "Apache-2.0 AND BSD-3-Clause"
 reason = "METADATA lists 'dependency licenses'; PDFium and its bundled libraries are Apache-2.0 and BSD-3-Clause (NOTICE)"
 
 # NOTICE must name these (and every direct dependency of the extra below) and they must be in the
-# worker-parse tree. Transitive packages are covered by the pip-licenses pointer at the end of NOTICE.
+# api tree (the api image runs the parser). Transitive packages are covered by the pip-licenses pointer at the end of NOTICE.
 [notice]
-role = "worker-parse"
+role = "api"
 extra = "parse"
 packages = [
     "docling-slim", "docling-parse", "docling-core", "docling-ibm-models",
@@ -57,17 +57,13 @@ packages = [
     "python-docx", "python-pptx", "openpyxl", "et-xmlfile", "xlsxwriter",
     "beautifulsoup4", "soupsieve", "marko", "pylatexenc", "lxml", "tqdm", "certifi",
 ]
-# Not packages: the model weights baked into the image (backend/docker/worker-parse/Dockerfile).
+# Not packages: the model weights baked into the image (backend/docker/api/Dockerfile).
 text = ["docling-layout-heron", "docling-models", "CDLA Permissive 2.0"]
 
 # The images (roles): the extras their Dockerfiles install.
 [[roles]]
 name = "api"
-extras = ["api"]
-
-[[roles]]
-name = "worker-parse"
-extras = ["worker", "parse"]
+extras = ["api", "parse"]
 
 [[roles]]
 name = "mcp"

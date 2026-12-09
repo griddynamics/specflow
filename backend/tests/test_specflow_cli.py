@@ -159,6 +159,26 @@ def test_check_config_exits_2_and_logs_the_variables(role, env, work, spy):
     assert spy.closed == 1
 
 
+def test_the_api_start_fails_when_a_parser_setting_is_missing(env, work, spy):
+    """The api starts the parser (``specflow worker``) as its child: a setting the worker role alone refuses fails the
+    api's start with the error the worker gives, not the first upload."""
+
+    env.setenv("DATABASE_AGENT_USER", "app_user")  # the worker role requires an agent user other than DATABASE_USER
+
+    assert cli.main(["worker", "--check-config"]) == 2
+    worker_refusal = spy.events[-1]
+    assert cli.main(["api"]) == 2
+    assert cli.main(["api", "--check-config"]) == 2
+
+    assert spy.events[-2:] == [worker_refusal, worker_refusal]
+    assert worker_refusal == (
+        ERROR,
+        "config.validation.failed",
+        {"role": "worker", "variables": ["DATABASE_AGENT_USER"]},
+    )
+    assert work.calls == {}
+
+
 def test_the_failure_log_names_variables_never_values(env, work, spy):
     env.setenv("AUTH_MODE", "dev")
     env.setenv("APP_ENV", "prod")

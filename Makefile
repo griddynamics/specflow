@@ -160,7 +160,7 @@ check-graph-store-env:
 # Needs Docker Compose 2.24 or later (`!reset` of WITH=postgres; `required: false` needs 2.20).
 # Build and start the stack and wait until all services are healthy: postgres, the graph store (neo4j;
 # `WITH=arcadedb` starts arcadedb and arcadedb-init instead, `WITH=postgres` no server: the graph lives in
-# postgres), keycloak (the realm is imported from the env file), api, mcp, worker-parse,
+# postgres), keycloak (the realm is imported from the env file), api (with its parser child process), mcp,
 # frontend. `WITH=langfuse` adds the bundled Langfuse; `WITH=tls` puts
 # postgres behind verified TLS. Logs are JSON on stdout only (`make logs`).
 # An env file written before GRAPH_STORE_PASSWORD existed has only NEO4J_PASSWORD. The services fall back to it in
@@ -194,9 +194,9 @@ logs:
 ps:
 	$(COMPOSE_ALL) ps
 
-# Build the api, mcp, worker-parse and frontend images, then run the image tests against them.
+# Build the api, mcp and frontend images, then run the image tests against them.
 images:
-	$(COMPOSE) build api mcp worker-parse frontend
+	$(COMPOSE) build api mcp frontend
 	$(MAKE) --no-print-directory -C backend ENV_FILE=$(ENV_FILE) image-test
 
 # Frontend on the host with live reload (stop the `frontend` container first: same port).
@@ -308,7 +308,7 @@ validate-sql:
 	$(KIT_ENV) sh $(VALIDATION)/run-all.sh --project backend --tracks sql
 
 # Licence gate G6 (validation/ci/licence_gate.py, input backend/licence-gate.toml): the locked dependency set of
-# each image (api, worker-parse, mcp) is synced into a scratch environment, no Docker, and checked
+# each image (api, mcp) is synced into a scratch environment, no Docker, and checked
 # against the licence allowlist; pymupdf, pymupdf4llm and pymupdf-layout must be absent; NOTICE must name the
 # parse components. It needs uv, network access to the package indexes (or a warm uv cache); uv provides the Python 3.12 it runs on.
 validate-licences:

@@ -32,6 +32,7 @@ from api.linear import wiring as linear_wiring
 from api.linear_gaps import wiring as linear_gaps_wiring
 from api.linear_plan import wiring as linear_plan_wiring
 from api.notion_plan.runner import NotionPlanRunner
+from api.parser_process import ParserProcess
 from api.plan.runner import GraphPlanRunner
 from api.plan_destinations import PlanDestinations
 from box.connections import BoxConnections
@@ -139,6 +140,9 @@ class Runtime:
     imports: Any = None
     # api.agent_reads.AgentReads, loaded on the first agent read; independent of the graph build switches
     agent_reads: Any = None
+    # api.parser_process.ParserProcess: the parser child (``specflow worker``); built here, started and stopped by the
+    # app's lifespan. None = no parser (the tests' runtimes)
+    parser: Any = None
     cleanups: list[Callable[[], Awaitable[None]]] = field(default_factory=list)
 
     @asynccontextmanager
@@ -236,8 +240,8 @@ RuntimeFactory = Callable[[RoleSettings], Awaitable[Runtime]]
 
 
 async def build_runtime(settings: RoleSettings) -> Runtime:
-    """Tracing, the engine, the object store on its own engine, the graph store and, when configured, the graph
-    build runner.
+    """Tracing, the engine, the object store on its own engine, the graph store, the parser child (not started: the
+    app's lifespan starts it) and, when configured, the graph build runner.
 
     Tracing (``agent_runtime.tracing``) covers the in-process graph build, gap and plan runs: Langfuse when the
     ``LANGFUSE_*`` settings are set, else the agents SDK tracing is switched off; it is flushed and shut down when the
@@ -269,6 +273,7 @@ async def build_runtime(settings: RoleSettings) -> Runtime:
             store=store,
             graph_store=graph_store,
             readiness=readiness,
+            parser=ParserProcess(),
         )
         if settings.jira is not None:
             _add_jira(runtime, settings.jira, settings, stack)

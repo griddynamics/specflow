@@ -36,23 +36,12 @@ tests:
       - failedTemplate:
           errorMessage: api requires persistence.mountPath=/var/lib/specflow/graph
 
-  - it: rejects a worker Service
-    values:
-      - ../examples/components/worker-parse.yaml
+  - it: rejects an API termination grace period shorter than its parser's stop
     set:
-      service.enabled: true
+      terminationGracePeriodSeconds: 29
     asserts:
       - failedTemplate:
-          errorMessage: worker-parse must set service.enabled=false; the health port is internal to the Pod
-
-  - it: rejects a short worker termination grace period
-    values:
-      - ../examples/components/worker-parse.yaml
-    set:
-      terminationGracePeriodSeconds: 149
-    asserts:
-      - failedTemplate:
-          errorMessage: worker-parse requires terminationGracePeriodSeconds of at least 150
+          errorMessage: "api requires terminationGracePeriodSeconds of at least 30: it stops its parser child (up to 20 s) first"
 
   - it: rejects an MCP command that runs API startup (its own image has no migration)
     values:
