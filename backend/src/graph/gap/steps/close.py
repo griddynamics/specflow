@@ -15,8 +15,13 @@ The step runs after ``scope`` (which moved ``ABOUT`` and ``IMPACTS`` of rekeyed 
      when it was found) and still fires when one of its seeds has a signature the gap keeps (``seed_signatures``), is
      about a node of the detector's types the gap is ``ABOUT``, or quotes a line the gap cites; with none of these to
      compare (a project-wide checklist gap without seeds kept) it cannot tell and the gap is left as it is. A
-     detector that reads build facts (``refused_merge``, ``cycle``) still fires while two of the gap's nodes of its
-     types are left (the refused pair or the cycle is gone otherwise).
+     detector that reads build facts (``refused_merge``, ``cycle``) still fires only when one of its seeds over the
+     build's facts has a signature the gap keeps, or is about every node of its types the gap is ``ABOUT`` (``scope``
+     moved those to the keys a build rekeyed or merged them into): the gap's ``ABOUT`` is what its report named, often
+     one node of the refused pair or the cycle. A gap that keeps no signatures, or a run without the build's facts,
+     still fires while two of the gap's nodes of the detector's types are left. A gap whose kind is not the
+     detector's (the investigator reported another problem at the site the refused pair or the cycle formed) cannot
+     be judged by it: it resolves on grounding and never becomes obsolete by the detector.
      Gaps a person or a coding agent raised have no detector: they are fixed when grounded.
    - *Outcome*: grounded and fixed: the gap is ``resolved`` (resolution ``answered``, or ``ai_answered`` for an AI
      answer) and the clarification ``applied`` with ``applied_build_id``. Grounded and not fixed: the clarification is
@@ -29,7 +34,8 @@ The step runs after ``scope`` (which moved ``ABOUT`` and ``IMPACTS`` of rekeyed 
 3. **Stale witnesses.** A ``CITES`` relation whose fragment is no longer active, or no longer holds the quote, is
    deleted; the quote stays in the event log (event ``cite_removed``).
 
-A follow-up gap starts from the old gap's question, kind, severity, origin, detector and ``ABOUT``/``IMPACTS`` nodes;
+A follow-up gap starts from the old gap's question, kind, severity, origin, detector, ``seed_signatures`` (reason
+``not_fixed`` only) and ``ABOUT``/``IMPACTS`` nodes;
 its signature is derived from the old gap's (so it is a new gap with a new id), and the run's ``sites`` step gives it
 a site so it is investigated in the same run for new options (lifecycle.md "Follow-ups and history"). No model is
 called here. Held tasks of resolved gaps are released by the blocker-hold wiring of development gaps (not here yet).
@@ -38,7 +44,7 @@ Every transition is a ``gap_event`` row with the run as actor (FR-GCLS-06); logs
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Final
@@ -65,7 +71,7 @@ from graph.gap.names import (
 )
 from graph.gap.ports import Amendments, GapRecords
 from graph.gap.resolve import resolve_spec_ids
-from graph.gap.rules import GapRules
+from graph.gap.rules import DetectorRule, GapRules
 from graph.gap.steps.detect import Seed, detect
 from graph.gap.steps.reconciled import (
     ABSORBED,
@@ -159,9 +165,26 @@ def answer_text(text: str, gap: str) -> str:
     return _plain("\n".join(kept))
 
 
-def still_fires(gap: StoredGap, seeds: Sequence[Seed], snapshot: GraphSnapshot, rules: GapRules) -> bool | None:
+def answer_lines(gaps: Iterable[StoredGap]) -> frozenset[str]:
+    """The normalised lines applied answers wrote into the corpus: the text of every clarification that is ``applied``
+    or was sent to a build, and its gap's answer marker; the line detectors skip them (``detect.DetectInput``)."""
+
+    found: set[str] = set()
+    for gap in gaps:
+        for props in gap.clarifications:
+            if props.get("status") == APPLIED or (props.get("status") == PENDING and props.get(APPLY_MARK)):
+                found |= {normalise_quote(line) for line in str(props.get("text") or "").split("\n")}
+                found.add(normalise_quote(marker(gap.gap_id)))
+    found.discard("")
+    return frozenset(found)
+
+
+def still_fires(
+    gap: StoredGap, seeds: Sequence[Seed], snapshot: GraphSnapshot, rules: GapRules, *, facts: bool = True
+) -> bool | None:
     """Whether the gap's detector still fires on it (module docstring); None when the gap has no detector of the
-    rules (raised gaps, or a detector the rules dropped) or nothing to compare a seed with."""
+    rules (raised gaps, or a detector the rules dropped) or nothing to compare a seed with. ``facts``: the run has
+    the build's facts, so ``seeds`` hold the build-fact detectors' seeds."""
 
     detector = str(gap.props.get("detector") or "")
     rule = rules.detectors.get(detector)
@@ -173,10 +196,10 @@ def still_fires(gap: StoredGap, seeds: Sequence[Seed], snapshot: GraphSnapshot, 
         for spec_id in gap.about_ids
         if spec_id in snapshot.nodes and (not labels or snapshot.nodes[spec_id].label in labels)
     }
-    if rule.rule in BUILD_FACT_RULES:
-        return len(about) >= PAIR
-    quotes = {_plain(cite.quote) for cite in gap.cites if cite.quote}
     signatures = {str(item) for item in gap.props.get("seed_signatures") or ()}
+    if rule.rule in BUILD_FACT_RULES:
+        return _build_fact_fires(gap, rule, about, signatures, seeds, facts=facts)
+    quotes = {_plain(cite.quote) for cite in gap.cites if cite.quote}
     for seed in seeds:
         if seed.detector != detector:
             continue
@@ -187,6 +210,25 @@ def still_fires(gap: StoredGap, seeds: Sequence[Seed], snapshot: GraphSnapshot, 
     if not (about or quotes or signatures):
         return None  # a gap about no node of the detector's types, with no quote and no seed to compare: unknown
     return False
+
+
+def _build_fact_fires(
+    gap: StoredGap, rule: DetectorRule, about: set[str], signatures: set[str], seeds: Sequence[Seed], *, facts: bool
+) -> bool | None:
+    """The re-check of a build-fact detector (module docstring): None for a gap of another kind than the detector's
+    (the refused pair or the cycle formed its site, but the report found another problem); else a seed with a
+    signature the gap keeps, or about every node of its types the gap is; without signatures or build facts, two of
+    those nodes left."""
+
+    kind = gap.props.get("kind")
+    if kind and kind != rule.kind:
+        return None
+    if not (facts and signatures):
+        return len(about) >= PAIR
+    return any(
+        seed.detector == rule.code and (seed.signature in signatures or (bool(about) and about <= set(seed.about)))
+        for seed in seeds
+    )
 
 
 def holds(snapshot: GraphSnapshot, fragment_id: str, quote: str) -> bool:
@@ -223,9 +265,14 @@ class Closer:
                 relevance=relevance,
                 build=self.run.build,
                 project_id=self.run.project_id,
+                answers=answer_lines(self.gaps),
             )
             self._seeds = found.seeds
         return self._seeds
+
+    def _fires(self, gap: StoredGap) -> bool | None:
+        facts = self.run.build.build_id is not None
+        return still_fires(gap, self.seeds(), self.snapshot, self.run.rules, facts=facts)
 
     def _writer(self) -> OwnedWriter:
         return OwnedWriter(self.run.source, self.run.ontology, OWNER, self.run.project_id)
@@ -280,7 +327,7 @@ class Closer:
         if props.get("placement") == "amend" and await self._reconciled_on_apply(gap, props):
             return
         grounds = await self._grounds(gap, props)
-        fires = still_fires(gap, self.seeds(), self.snapshot, self.run.rules)
+        fires = self._fires(gap)
         if not grounds:
             earlier = [
                 event
@@ -386,6 +433,8 @@ class Closer:
         if spec is not None:
             props.pop("detector", None)
             props |= dict(spec.props)
+        elif gap.props.get("seed_signatures"):  # the seeds that still fire join the follow-up's site and re-check it
+            props["seed_signatures"] = list(gap.props["seed_signatures"])
         props |= {
             "gap_id": new,
             "status": OPEN,
@@ -561,7 +610,7 @@ class Closer:
 
         clr = str(props["clr_id"])
         grounds = await self._grounds(gap, props)
-        fires = still_fires(gap, self.seeds(), self.snapshot, self.run.rules) if grounds else None
+        fires = self._fires(gap) if grounds else None
         followed = any(item.direction == "continued_by" and item.reason == NOT_FIXED for item in gap.follow_ups)
         await self._clarification(clr, {RECONCILE_STATE: state}, grounds)
         self.outcome.reconciled.rechecked.append(gap.gap_id)
@@ -584,7 +633,7 @@ class Closer:
             return False
         about = [spec_id for spec_id in gap.about_ids if spec_id in self.snapshot.nodes]
         cited = [cite for cite in gap.cites if holds(self.snapshot, cite.fragment_id, cite.quote)]
-        fires = still_fires(gap, self.seeds(), self.snapshot, self.run.rules)
+        fires = self._fires(gap)
         if (about or cited) and fires is not False:
             return False
         reason = "detector_silent" if (about or cited) else "nodes_gone"

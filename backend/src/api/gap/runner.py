@@ -15,7 +15,9 @@ wait for the process's run slot. Triggers:
 - ``after_build``: a returned build queues an ``update`` run, when ``GAP_ENABLED`` and ``GAP_AUTO_RUN_AFTER_BUILD``
   are set and the build neither failed nor lists ``documents_incomplete`` in its settlement. A queued update that has
   not started is replaced by a newer one (its change reports start from the same gap run). It never raises into the
-  build.
+  build. When every document has the version it had in the build of the latest finished gap run (the builds since
+  then only applied answers; the plan artifacts of both builds say so), the run is ``answers_only``: it closes the
+  answered gaps and investigates their follow-ups, and defers every other site to the next run.
 - ``start_full``: a coding agent's ``start_gap_run`` (``POST /agent/gap-run``) queues a ``full`` run on the latest
   finished build (once: a full run queued or running is joined).
 - ``wait_idle``: the plan runner waits until the project's queue is drained before it plans, so the order after a
@@ -99,7 +101,7 @@ from graph.gap import (
     open_gap_run_store,
     run_gap,
 )
-from graph.gap.corpus import document_clarifications
+from graph.gap.corpus import clarifications_lineage, document_clarifications
 from graph.gap.gaps import read_gaps
 from graph.gap.reconcile import APPLIED_STATUSES, LineageText, ReconcileInputs, gateway_judge, reconcile_corpus
 from graph.plan.reader import PlanReader
@@ -114,6 +116,7 @@ INTERRUPTED: Final = "interrupted"  # a stored run left running by a stopped pro
 UNEXPECTED_ERROR: Final = "unexpected_error"
 DOCUMENTS_INCOMPLETE: Final = "documents_incomplete"
 FAILED: Final = "failed"  # the status of a failed build and of a failed gap run
+PLAN_STEP: Final = "plan"  # the build step whose artifact lists the documents a build read, with their versions
 RUN_ID: Final = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")  # names a folder of the run store: no separator
 
 RequestMode = Literal["update", "full", "site"]
@@ -723,6 +726,7 @@ class GapRunner:
         ontology, rules, runs = await self._prepare()
         changes = await self._changes(project_id, build_id)
         facts = await self._facts(project_id, build_id)
+        answers_only = mode == "update" and await self._answers_only(project_id, build_id)
         records, amendments = self._deps.ports(self._transaction)
         gateway = self._deps.gateway_factory(gap_llm_config(self._llm, self._gap))
         investigator = (self._deps.investigator or investigator_for(self._gap.investigator))(gateway)
@@ -749,6 +753,7 @@ class GapRunner:
                 store=runs,
                 run_id=run_id,
                 on_progress=active.report,
+                answers_only=answers_only,
             )
             log_event(
                 logger,
@@ -760,6 +765,7 @@ class GapRunner:
                 run_id=run_id,
                 resumed=run_id is not None,
                 change_reports=len(changes),
+                answers_only=answers_only,
                 refused_pairs=len(facts.refused_pairs),
                 cut_edges=len(facts.cut_edges),
             )
@@ -815,6 +821,29 @@ class GapRunner:
             missing_build_id=missing_build_id,
         )
         return ()
+
+    async def _answers_only(self, project_id: str, build_id: str | None) -> bool:
+        """Whether the builds after the build of the latest finished gap run up to ``build_id`` only applied answers:
+        every document of the project, the clarifications document left out, has the version it had in that build
+        (an answer changes no version; an upload adds one, a new document adds a lineage). False without an earlier
+        finished run or a plan artifact of either build."""
+
+        last = await self._runs().latest_run(project_id, finished_only=True)
+        if last is None or last.status == FAILED or last.build_id is None or build_id in {None, last.build_id}:
+            return False
+        before = await self._versions(project_id, last.build_id)
+        return before is not None and before == await self._versions(project_id, str(build_id))
+
+    async def _versions(self, project_id: str, build_id: str) -> frozenset[tuple[str, int, str]] | None:
+        plan = await self._builds().get_artifact(project_id, build_id, PLAN_STEP)
+        if plan is None:
+            return None
+        answers = clarifications_lineage(project_id)
+        return frozenset(
+            (str(item["document_id"]), int(item["version"]), str(item.get("status") or "active"))
+            for item in plan.get("documents") or ()
+            if item["document_id"] != answers
+        )
 
     async def _facts(self, project_id: str, build_id: str | None) -> BuildFacts:
         if build_id is None:

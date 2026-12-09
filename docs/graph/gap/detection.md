@@ -42,7 +42,9 @@ modules) is not stored; it is computed with trace when it is read.
 | `site` | At once, for one development gap or one gap a person raised ([lifecycle.md](lifecycle.md) "Development gaps") | None | Only the sites named in `site_ids` |
 
 `run_gap(ctx, *, mode, site_ids=())` takes the mode from the host; the library never picks it. A run with
-mode `update` and no persisted gap run behaves as `full`.
+mode `update` and no persisted gap run behaves as `full`. An `update` run with `GapContext.answers_only` (the host
+sets it when the builds since the last gap run only applied answers) investigates only the follow-ups of its close
+step and defers every other site to the next run ([api.md](api.md) "Host runner").
 
 **Scope** (step `scope`) reads `GapContext.changes`: the build change reports of every build since the last
 gap run, in build order, as the gap-side model `GapChangeReport`. Their classes decide what is new for the
@@ -166,6 +168,12 @@ host converts both from the build result into `GapContext.build` (`BuildFacts`),
 `graph.build`; `dangling_reference` resolves explicit ids (the id families of the merged ontology), numbered
 sections (the word section or chapter, or the section sign, before a dotted number, against headings that
 start with that number) and document names (against document paths and titles).
+
+`placeholder_markers` and `dangling_reference` read the owner's text, not the answers to gaps: they skip every line
+of the clarifications document and every line an applied answer wrote into an amended text, with its answer marker
+(the lines of the text of each clarification that is `applied` or was sent to a build, matched after whitespace and
+quote normalisation). So an answer's own words never open an OQ-TBD or MS-REF gap; the structure detectors still read
+the nodes a build extracts from them.
 
 Detectors read one in-memory snapshot of the persisted graph (spec nodes, domain edges with inferred ones,
 documents, active fragments), read once per run through the core reader, so detection time grows with the

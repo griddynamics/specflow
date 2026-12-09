@@ -15,6 +15,7 @@ from gap_close_support import (
     cancel_answered_and_built,
     update_run,
 )
+from graph.gap.models import RefusedPair
 
 
 async def test_fr_gcls_01_after_build_gap_run_check_applying_gap() -> None:
@@ -70,7 +71,11 @@ async def test_fr_gcls_04_about_impacts_follow_rekeyed_merged_nodes_change() -> 
     rig = await answer_world()
     gap = await rig.review_gap()
     survivor = "REQ::FR::REVIEW_QUEUE_DECISION"
-    rebuilt = await apply_build(rig.world, merge={Planted.REVIEW_LIMIT_ORDERS: survivor})
+    # The build still refuses to merge the survivor with the payments rule: the contradiction is still there.
+    refused = RefusedPair(
+        first_spec_id=survivor, second_spec_id=Planted.REVIEW_LIMIT_PAYMENTS, label="BusinessRule", guard="numbers"
+    )
+    rebuilt = await apply_build(rig.world, merge={Planted.REVIEW_LIMIT_ORDERS: survivor}, refused=(refused,))
 
     await update_run(rig.world, rebuilt)
 

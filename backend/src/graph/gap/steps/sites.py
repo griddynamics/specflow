@@ -17,7 +17,9 @@ corroboration", "Sites"; FR-GDET-06 to FR-GDET-09).
    its quoted lines, its ``ABOUT`` nodes) and joins the site its nodes form, so it is investigated in the same run.
 6. **Known sites**: a site whose input hash has a cached verdict is ``skipped``; the others are investigated up to
    the mode's limit (sites deferred by the last run first), in turns across their lead detectors and in rank order
-   within each detector (``interleaved``); the rest are ``deferred``.
+   within each detector (``interleaved``); the rest are ``deferred``. A run after builds that only applied answers
+   (``SiteRun.answers_only``) investigates only the sites of the follow-ups its close step opened and defers the
+   rest.
 
 The step writes every seed (with its site) and the ``skipped`` and ``deferred`` site rows, plus the info notes of
 detection; the sites to investigate are returned and written by the steps after investigation.
@@ -364,6 +366,8 @@ class SiteRun:
     persist: bool = True
     places: bool = False
     """Group seeds by section (``group_seeds``)."""
+    answers_only: bool = False
+    """Investigate only the sites of ``follow_ups``; every other site is ``deferred`` (``GapContext.answers_only``)."""
 
 
 async def form_sites(snapshot: GraphSnapshot, detection: DetectOutcome, run: SiteRun) -> SitesOutcome:
@@ -608,7 +612,7 @@ async def _states(sites: list[Site], run: SiteRun) -> list[Site]:
         verdict = await run.records.verdict(run.project_id, site.input_hash) if run.use_cache else None
         if verdict is not None:
             result.append(_with(site, "skipped", verdict))
-        elif limit is not None and taken >= limit:
+        elif (limit is not None and taken >= limit) or (run.answers_only and site.gap_id not in run.follow_ups):
             result.append(_with(site, "deferred"))
         else:
             taken += 1

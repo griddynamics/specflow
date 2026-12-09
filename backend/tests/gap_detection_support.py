@@ -354,10 +354,18 @@ class MiniGraph:
     documents: dict[str, GraphDocument] = field(default_factory=dict)
     fragments: list[GraphFragment] = field(default_factory=list)
 
-    def section(self, heading: str, *lines: str, document: str = "spec.md", title: str = "Shop specification") -> str:
-        """Add a section (one fragment) to ``document`` and return its fragment id."""
+    def section(
+        self,
+        heading: str,
+        *lines: str,
+        document: str = "spec.md",
+        title: str = "Shop specification",
+        lineage: str | None = None,
+    ) -> str:
+        """Add a section (one fragment) to ``document`` (of ``lineage``, default ``upload:<name>``) and return its
+        fragment id."""
 
-        lineage = f"upload:{document.removesuffix('.md')}"
+        lineage = lineage or f"upload:{document.removesuffix('.md')}"
         if lineage not in self.documents:
             self.documents[lineage] = GraphDocument(
                 document_id=lineage, path=document, title=title, status="active", revision_id=f"REV::{lineage}::1"

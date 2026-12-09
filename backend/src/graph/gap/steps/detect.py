@@ -7,6 +7,10 @@ relations, attributes, values), so no build label, relation or attribute is writ
 Slice 2 rules have no function yet: their entries are disabled by ``slice``, and an override that enables one is
 reported as a failure ``detector_not_shipped``.
 
+The line detectors of the ``text`` family (OQ-TBD, MS-REF) read the owner's text: they skip the lines an applied
+answer wrote (``DetectInput.answered``: every line of the clarifications document, and the lines and marker of an
+amended text), so an answer never opens a gap on its own words.
+
 The relevance filter applies to the ``structure`` family only (FR-GREL-03, FR-GREL-04): a seed whose nodes lie only
 in ``tracking`` sections is skipped and its nodes go into the noise report; a seed whose best section is ``mixed``
 stays only when one of its nodes has obligation wording, and becomes weak (FR-GREL-05). A detector that raises is
@@ -17,7 +21,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from functools import cached_property
 from typing import Final, cast
@@ -27,6 +31,7 @@ from graph.core.errors import GraphError
 from graph.core.identity import LINE_LEAD, LOCAL_FAMILY_MIN, LOCAL_ID, declared_ids, explicit_id_pattern
 from graph.core.ontology.compiled import BUILD_OWNER, USED_BY, USES
 from graph.core.reader import GraphEdge, GraphNode
+from graph.gap.corpus import clarifications_lineage
 from graph.gap.identity import gap_signature, normalise_question, normalise_quote, witness_entry
 from graph.gap.models import BuildFacts, NoteRow, Witness
 from graph.gap.names import DetectorFamily, GapKind, Relevance, SeedStrength
@@ -99,6 +104,18 @@ class DetectInput:
     rules: GapRules
     build: BuildFacts
     relevance: RelevanceOutcome
+    answers: frozenset[str] = frozenset()
+    """The normalised lines applied answers wrote into amended texts, with their markers (``close.answer_lines``)."""
+    clarifications: str = ""
+    """The lineage of the project's clarifications document."""
+
+    def answered(self, line: Line) -> bool:
+        """Whether an applied answer wrote ``line``: a line of the clarifications document or of an amended text."""
+
+        fragment = self.snapshot.fragments.get(line.fragment_id)
+        if fragment is not None and fragment.document_id == self.clarifications:
+            return True
+        return normalise_quote(line.text) in self.answers
 
     @cached_property
     def cues(self) -> re.Pattern[str] | None:
@@ -504,7 +521,7 @@ def placeholder_markers(source: DetectInput, rule: DetectorRule) -> Iterator[See
     grounded = _grounded_lines(snapshot, set(rule.labels))
     for fragment_id in snapshot.fragments:
         for line in snapshot.fragment_lines(fragment_id):
-            if not has_cue(pattern, line.text) or (fragment_id, line.line_start) in grounded:
+            if not has_cue(pattern, line.text) or (fragment_id, line.line_start) in grounded or source.answered(line):
                 continue
             yield _seed(rule, _nodes_on(snapshot, line), [line.witness()])
 
@@ -518,7 +535,7 @@ def dangling_reference(source: DetectInput, rule: DetectorRule) -> Iterator[Seed
     for fragment_id in snapshot.fragments:
         for line in snapshot.fragment_lines(fragment_id):
             missing = index.missing(line.text)
-            if missing:
+            if missing and not source.answered(line):
                 yield replace(_seed(rule, _nodes_on(snapshot, line), [line.witness()]), detail=index.finding(missing))
 
 
@@ -1031,10 +1048,19 @@ def detect(
     registry: Mapping[str, Detector] = RULES,
     slice_: int = SHIPPED_SLICE,
     project_id: str = "",
+    answers: Collection[str] = (),
 ) -> DetectOutcome:
-    """Run every detector of ``slice_`` or earlier over ``snapshot`` and filter the structural seeds by relevance."""
+    """Run every detector of ``slice_`` or earlier over ``snapshot`` and filter the structural seeds by relevance;
+    ``answers``: the lines applied answers wrote (``close.answer_lines``), which the line detectors skip."""
 
-    source = DetectInput(snapshot=snapshot, rules=rules, build=build or BuildFacts(), relevance=relevance)
+    source = DetectInput(
+        snapshot=snapshot,
+        rules=rules,
+        build=build or BuildFacts(),
+        relevance=relevance,
+        answers=frozenset(answers),
+        clarifications=clarifications_lineage(project_id) if project_id else "",
+    )
     seeds: dict[str, Seed] = {}
     notes: list[NoteRow] = []
     removed: dict[tuple[str, tuple[str, ...]], set[str]] = defaultdict(set)

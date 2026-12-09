@@ -76,6 +76,7 @@ class GapWorld:
         settings: GapSettings | None = None,
         build: BuildFacts | None = None,
         on_progress: Any = None,
+        answers_only: bool = False,
     ) -> GapContext:
         return GapContext(
             project_id=self.project_id,
@@ -94,6 +95,7 @@ class GapWorld:
             store=self.store,
             run_id=run_id,
             on_progress=on_progress,
+            answers_only=answers_only,
         )
 
     def gap_nodes(self) -> dict[str, dict[str, Any]]:

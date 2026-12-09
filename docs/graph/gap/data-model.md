@@ -103,8 +103,10 @@ recomputes nothing else; the signature keeps the old ids, and the alias table of
 A gap's signature is computed from its checked report (the investigator may name more or fewer `ABOUT` nodes than
 the detector did), while the sites step compares seed signatures (computed from each seed's detector, `ABOUT`
 candidates and witness). So that a dismissed gap stays quiet, the gap keeps the signatures of the seeds of its
-detector that formed or re-checked it (`seed_signatures`) and a dismissal suppresses them too. A follow-up gap's
-signature is SHA-256 of the canonical JSON of the old gap's id, its signature and the follow-up reason.
+detector that formed or re-checked it (`seed_signatures`) and a dismissal suppresses them too; the close step's
+detector re-check compares them with the seeds of the run. A follow-up gap's signature is SHA-256 of the canonical
+JSON of the old gap's id, its signature and the follow-up reason; a `not_fixed` follow-up keeps the old gap's
+`seed_signatures`.
 
 ## Statuses
 

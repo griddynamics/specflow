@@ -17,6 +17,7 @@ from gap_acceptance_support import Planted, corpus_text
 from gap_answer_support import MEMBER, ORDERS_LINEAGE, answer_world
 from gap_close_support import (
     PLACE_HEADING,
+    NewNode,
     answer_and_apply,
     apply_build,
     cancel_answered_and_built,
@@ -26,6 +27,7 @@ from gap_close_support import (
     seed_investigator,
     update_run,
 )
+from gap_detection_support import build_facts
 from graph.gap import run_gap
 from graph.gap.answers import marker
 from graph.gap.corpus import (
@@ -40,6 +42,7 @@ from graph.gap.corpus import (
 from graph.gap.gaps import StoredGap, read_gaps
 from graph.gap.identity import gap_id
 from graph.gap.models import AmendmentRow, AnswerInput
+from graph.gap.prompts import RELEVANCE_PROMPT
 from graph.gap.settings import GapSettings
 from graph.gap.steps.close import answer_text, follow_up_signature, still_fires
 from graph.gap.steps.detect import Seed, detect
@@ -256,7 +259,7 @@ async def test_still_fires_reads_the_detector_and_its_rules() -> None:
     gap_nodes = await rig.service.list_gaps(rig.project_id)
     stored = {gap.gap_id: gap for gap in await read_gaps(world.executor, rig.project_id, world.ontology)}
     snapshot = await read_snapshot(world.reader, rig.project_id, world.ontology)
-    seeds = detect(snapshot, rules=world.rules, relevance=RelevanceOutcome(sections={})).seeds
+    seeds = detect(snapshot, rules=world.rules, relevance=RelevanceOutcome(sections={}), build=build_facts()).seeds
     cancel = stored[(await rig.cancel_gap()).gap_id]
     raised = StoredGap(gap_id="GAP::R", props={**cancel.props, "origin": "person"}, about=cancel.about)
     unknown = StoredGap(gap_id="GAP::U", props={**cancel.props, "detector": "XX-NONE"}, about=cancel.about)
@@ -346,3 +349,74 @@ async def test_a_follow_up_keeps_its_site_in_the_next_run() -> None:
     page = await rig.service.list_gaps(rig.project_id, about=[Planted.STATED_QUESTION], status="open")
     assert [item.gap_id for item in page.gaps] == [item.gap_id for item in opened.gaps] != [gap.gap_id]
     assert again.counts["gaps_new"]["by_kind"].get("open_question", 0) == 0
+
+
+async def test_the_words_of_an_applied_answer_open_no_text_gap() -> None:
+    rig = await answer_world()
+    gap = await rig.cancel_gap()
+    text = "Support decides each cancellation of a paid order; the cancellation fee is TBD."
+    await answer_and_apply(rig, gap, own_text=text, placement="document")
+    lineage = clarifications_lineage(rig.project_id)
+    # The build extracts a requirement from the answer, as a real build does (the line has a node to be about).
+    heading = f"{gap.title} ({gap.gap_id})"
+    fee = NewNode("REQ::FR::SUPPORT_DECIDES", "FunctionalRequirement", "Support decides", lineage, heading, text)
+    rebuilt = await apply_build(rig.world, remove=[Planted.STATED_QUESTION], add=[fee])
+    spec = {"sections": [{"section": "S1", "relevance": "spec", "signal": "states behaviour"}]}
+    rig.world.gateway.handle(RELEVANCE_PROMPT, lambda _request: spec)  # the new clarifications section
+
+    run = await update_run(rig.world, rebuilt)
+
+    gaps = await read_gaps(rig.world.executor, rig.project_id, rig.world.ontology)
+    on_answer = [
+        (item.props.get("detector"), item.gap_id)
+        for item in gaps
+        for cite in item.cites
+        if rig.world.executor.fragments.get(cite.fragment_id) == lineage
+    ]
+    # The line detectors skip the answer's words; a structure detector still reads the node made from them.
+    assert [detector for detector, _ in on_answer] == ["MS-CRITERIA"]
+    assert "strong" not in run.counts["seeds_by_detector"].get("OQ-TBD", {})
+    assert run.counts["gaps_new"]["by_kind"].get("open_question", 0) == 0
+    assert (await rig.service.get_gap(rig.project_id, gap.gap_id)).resolution == "answered"
+
+
+# Runs after builds that only applied answers
+
+
+async def test_after_an_answers_only_build_the_run_investigates_only_the_follow_ups() -> None:
+    rig, gap, _, rebuilt = await cancel_answered_and_built(3)  # the build keeps the question: a follow-up
+    seed_investigator(rig.world)
+
+    run = await run_gap(rig.world.context(changes=[rebuilt.report], build=rebuilt.build, answers_only=True))
+
+    after = await rig.service.get_gap(rig.project_id, gap.gap_id)
+    assert (after.status, after.resolution) == ("resolved", "follow_up")
+    assert after.history is not None
+    (new,) = [item.gap_id for item in after.history.follow_ups if item.direction == "continued_by"]
+    assert len((await rig.service.get_gap(rig.project_id, new)).options) >= 2  # investigated in the same run
+    assert run.counts["sites"]["investigated"] == 1
+    assert run.counts["gaps_new"]["total"] == 0
+
+
+async def test_an_answers_only_run_defers_the_sites_of_the_answer_to_the_next_run() -> None:
+    rig = await answer_world()
+    gap = await rig.cancel_gap()
+    text = "Support decides each cancellation of a paid order."
+    await answer_and_apply(rig, gap, own_text=text, placement="document")
+    lineage = clarifications_lineage(rig.project_id)
+    heading = f"{gap.title} ({gap.gap_id})"
+    node = NewNode("REQ::FR::SUPPORT_DECIDES", "FunctionalRequirement", "Support decides", lineage, heading, text)
+    rebuilt = await apply_build(rig.world, remove=[Planted.STATED_QUESTION], add=[node])
+    spec = {"sections": [{"section": "S1", "relevance": "spec", "signal": "states behaviour"}]}
+    rig.world.gateway.handle(RELEVANCE_PROMPT, lambda _request: spec)
+    seed_investigator(rig.world)
+
+    quiet = await run_gap(rig.world.context(changes=[rebuilt.report], build=rebuilt.build, answers_only=True))
+    gaps_after_answer = set(rig.world.gap_nodes())
+    later = await update_run(rig.world, await apply_build(rig.world, build_id="build-3"))
+
+    assert (await rig.service.get_gap(rig.project_id, gap.gap_id)).resolution == "answered"
+    assert quiet.counts["gaps_new"]["total"] == 0 and quiet.counts["sites"]["investigated"] == 0
+    assert quiet.counts["sites"]["deferred"] >= 1
+    # The next run after a build that read more than answers investigates the deferred sites first.
+    assert later.counts["gaps_new"]["total"] >= 1 and set(rig.world.gap_nodes()) > gaps_after_answer

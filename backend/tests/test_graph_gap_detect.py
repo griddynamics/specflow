@@ -10,8 +10,12 @@ import pytest
 
 from gap_detection_support import MiniGraph
 from graph.core import load_ontology
+from graph.gap.answers import marker
+from graph.gap.corpus import clarifications_lineage
+from graph.gap.gaps import StoredGap
 from graph.gap.models import BuildFacts, CutEdge, RefusedPair, Witness
 from graph.gap.rules import GapRules, load_gap_rules
+from graph.gap.steps.close import answer_lines
 from graph.gap.steps.detect import (
     NOT_SHIPPED,
     RULES,
@@ -760,3 +764,44 @@ def test_am_measure_judges_a_quality_by_its_statement_not_the_numbers_on_its_lin
     outcome, _ = run(graph)
 
     assert [seed.about for seed in by(outcome, "AM-MEASURE")] == [("REQ::NFR::GIVE_UP",)]
+
+
+def test_text_detectors_skip_the_lines_an_applied_answer_wrote() -> None:
+    project = "shop"
+    gap = StoredGap(
+        gap_id="GAP::0123456789AB",
+        props={"gap_id": "GAP::0123456789AB"},
+        clarifications=(
+            {"clr_id": "CLR::1", "status": "applied", "placement": "amend", "text": "The fee is TBD, see FR-98."},
+        ),
+    )
+    graph = MiniGraph()
+    graph.section(
+        "Limits",
+        "The refund limit is TBD.",
+        "See FR-99.",
+        "The fee is TBD, see FR-98.",
+        "",
+        marker(gap.gap_id),
+    )
+    graph.section(
+        f"Fee ({gap.gap_id})",
+        "Answers name a TODO item, see FR-97.",
+        document="clarifications.md",
+        title="Clarifications",
+        lineage=clarifications_lineage(project),
+    )
+    snapshot = graph.snapshot()
+
+    outcome = detect(
+        snapshot,
+        rules=shipped_rules(),
+        relevance=RelevanceOutcome({}),
+        project_id=project,
+        answers=answer_lines([gap]),
+    )
+    everything = detect(snapshot, rules=shipped_rules(), relevance=RelevanceOutcome({}), project_id=project)
+
+    assert [seed.witness[0].quote for seed in by(outcome, "OQ-TBD")] == ["The refund limit is TBD."]
+    assert [seed.witness[0].quote for seed in by(outcome, "MS-REF")] == ["See FR-99."]
+    assert "The fee is TBD, see FR-98." in {seed.witness[0].quote for seed in by(everything, "OQ-TBD")}
