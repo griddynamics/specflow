@@ -43,9 +43,10 @@ from specflow_parse_support import (
 )
 from storage.keys import document_original
 from storage.memory import InMemoryObjectStore
-from temporal.documents import conversion, workflows
+from temporal.documents import workflows
 from temporal.documents.activities import ParseActivities
 from temporal.documents.models import ParseDocumentInput
+from worker import conversion
 
 DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 PRIVATE_NAME = "confidential-contract-name.pdf"

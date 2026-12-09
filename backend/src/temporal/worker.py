@@ -25,10 +25,10 @@ from agent_runtime.tracing import TracingHandle
 from logger.containment import Contain
 from logger.logger import ERROR, INFO, get_logger, log_event
 from settings import RoleSettings
-from temporal import diagnostics, health_server
 from temporal.client import open_connection
 from temporal.queues import polled_queues
 from temporal.registry import Registration, load_registration
+from worker import diagnostics, health_server
 
 logger = get_logger("temporal.worker")
 

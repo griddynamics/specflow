@@ -1,0 +1,154 @@
+"""The parser's loop: ``run(settings)`` is the work-module contract of ``specflow worker``.
+
+Until a stop signal (SIGTERM or SIGINT) it reaps the jobs no attempt is left for (``ParseWorker.reap``, which also
+sweeps the bytes no open parse needs), claims the next job and runs it, or sleeps ``POLL_SECONDS`` when the queue is
+empty. One job at a time: the next is claimed only when the running one ended. A failed poll (the database is out of
+reach) is logged with its type and tried again at the next round.
+
+On a stop signal nothing more is claimed; the running job gets up to ``GRACEFUL_SHUTDOWN`` to end, then it is
+cancelled and ``run`` returns: its lease runs out and another attempt takes the job. The conversion thread cannot be
+interrupted, so the interpreter lives until it ends; the platform kills the process at its own grace period (set
+``terminationGracePeriodSeconds`` above 130 s plus a margin).
+
+The liveness port (``health_server``) is up from the start until the loop has ended. The process entrypoint
+(``cli.main``) calls ``logger.close()`` exactly once, after ``run`` returned; this module never closes the logger.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import signal
+from collections.abc import Awaitable, Callable
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
+from datetime import timedelta
+from typing import Final
+
+from db.session import build_engine, build_session_factory
+from logger.containment import Contain
+from logger.logger import ERROR, INFO, WARNING, get_logger, log_event
+from settings import RoleSettings
+from storage.postgres import PostgresObjectStore
+from worker import diagnostics, health_server
+from worker.parse import ParseWorker
+
+logger = get_logger("worker.run")
+
+POLL_SECONDS: Final = 2.0
+GRACEFUL_SHUTDOWN: Final = timedelta(seconds=130)
+PARSE_THREAD_PREFIX: Final = "parse-cpu"
+SINGLE_THREAD: Final = 1  # one conversion at a time per process
+EXIT_OK: Final = 0
+EXIT_FAILED: Final = 1
+
+Close = Callable[[], Awaitable[None]]
+
+
+def build_worker(settings: RoleSettings) -> tuple[ParseWorker, Close]:
+    """The parse worker on a lazy engine (no connection yet), the object store on it and one conversion thread, and
+    the call that releases them."""
+
+    engine = build_engine(settings.database)
+    store = PostgresObjectStore(engine)
+    executor = ThreadPoolExecutor(max_workers=SINGLE_THREAD, thread_name_prefix=PARSE_THREAD_PREFIX)
+
+    async def close() -> None:
+        executor.shutdown(wait=False)
+        try:
+            await store.close()
+        finally:
+            await engine.dispose()
+
+    return ParseWorker(build_session_factory(engine), store, executor), close
+
+
+def _install_signal_handlers(stop: asyncio.Event) -> None:
+    loop = asyncio.get_running_loop()
+    for signum in (signal.SIGTERM, signal.SIGINT):
+        with suppress(NotImplementedError, RuntimeError):
+            loop.add_signal_handler(signum, stop.set)
+
+
+async def _sleep_or_stop(stop: asyncio.Event, seconds: float) -> None:
+    with suppress(TimeoutError):
+        await asyncio.wait_for(stop.wait(), seconds)
+
+
+async def _wait_for_job(running: asyncio.Task[None], stop: asyncio.Event) -> bool:
+    """Wait until the job ends (``True``) or a stop signal arrives (``False``)."""
+
+    stopper = asyncio.create_task(stop.wait())
+    try:
+        await asyncio.wait([running, stopper], return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        stopper.cancel()
+    return running.done()
+
+
+async def _drain(running: asyncio.Task[None]) -> None:
+    """After a stop signal: the running job gets ``GRACEFUL_SHUTDOWN``, then it is cancelled."""
+
+    done, _ = await asyncio.wait([running], timeout=GRACEFUL_SHUTDOWN.total_seconds())
+    if done:
+        await running
+        return
+    log_event(logger, WARNING, "worker.shutdown.job_left", grace_s=GRACEFUL_SHUTDOWN.total_seconds())
+    running.cancel()
+    with suppress(asyncio.CancelledError):
+        await running
+
+
+async def work(parser: ParseWorker, stop: asyncio.Event) -> None:
+    """Reap, claim and run jobs until ``stop`` is set."""
+
+    while not stop.is_set():
+        job = None
+        with Contain() as polled:
+            await parser.reap()
+            job = await parser.claim()
+        if polled.error is not None:
+            log_event(logger, WARNING, "worker.poll.failed", error_type=polled.error_type)
+        if job is None:
+            await _sleep_or_stop(stop, POLL_SECONDS)
+            continue
+        running = asyncio.create_task(parser.run_one(job))
+        if await _wait_for_job(running, stop):
+            await running
+            continue
+        await _drain(running)
+        return
+
+
+async def run(settings: RoleSettings) -> int:
+    """Work off the parse queue until SIGTERM; returns the process exit code."""
+
+    stop = asyncio.Event()
+    _install_signal_handlers(stop)  # first: a signal during the start still runs the cleanup
+    # Liveness for the platform probe; up until the loop has ended.
+    health = health_server.start(settings.app.worker_health_port)
+    # TEMPORARY (worker-parse freeze investigation): after the signal handlers,
+    # so the faulthandler SIGTERM dump chains to them.
+    diag = diagnostics.start()
+    close: Close | None = None
+    code = EXIT_OK
+    try:
+        with Contain() as contained:
+            parser, close = build_worker(settings)
+            log_event(logger, INFO, "worker.started", poll_s=POLL_SECONDS)
+            await work(parser, stop)
+        if contained.error is not None:
+            # The type only, never the message; logged before the entrypoint closes the logger.
+            code = EXIT_FAILED
+            log_event(logger, ERROR, "worker.run.failed", error_type=contained.error_type)
+    finally:
+        if close is not None:
+            with Contain() as closing:
+                await close()
+            if closing.error is not None:
+                log_event(logger, WARNING, "worker.close.failed", error_type=closing.error_type)
+        log_event(logger, INFO, "worker.stopped")
+        if health is not None:
+            health.close()
+        if diag is not None:
+            diag.stop()
+    return code

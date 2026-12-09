@@ -22,8 +22,8 @@ from specflow_parse_support import (
 from storage.keys import document_original
 from storage.memory import InMemoryObjectStore
 from temporal.documents.activities import ParseActivities
-from temporal.documents.conversion import convert
 from temporal.documents.models import MarkFailedInput, ParseDocumentInput
+from worker.conversion import convert
 
 PRIVATE_NAME = "confidential-contract-name.pdf"
 BEATS_NEEDED = 3

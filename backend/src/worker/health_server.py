@@ -16,7 +16,7 @@ from typing import Final, override
 
 from logger.logger import ERROR, INFO, get_logger, log_event
 
-logger = get_logger("temporal.health_server")
+logger = get_logger("worker.health_server")
 
 HOST: Final = str(IPv4Address(0))  # 0.0.0.0, every interface of the container (as api.server)
 PATH: Final = "/healthz"

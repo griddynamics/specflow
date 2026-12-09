@@ -11,8 +11,9 @@ import pytest
 
 from runtime_defaults_support import RUNTIME_DEFAULTS
 from settings import ConfigurationError, load_settings
-from temporal import health_server, worker
+from temporal import worker
 from test_specflow_temporal_core_worker import FakeWorker, _until
+from worker import health_server
 
 # The ``fake_workers`` and ``runner_env`` fixtures live in the core-worker test module.
 pytest_plugins = ["test_specflow_temporal_core_worker"]
@@ -74,7 +75,7 @@ def test_close_frees_the_port():
 
 
 def test_a_port_in_use_is_logged_and_not_fatal(caplog):
-    caplog.set_level("ERROR", logger="temporal.health_server")
+    caplog.set_level("ERROR", logger="worker.health_server")
     with socket.socket() as taken:
         taken.bind((LOCAL, 0))
         taken.listen()

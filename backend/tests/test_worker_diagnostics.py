@@ -1,4 +1,4 @@
-"""TEMPORARY tests of ``temporal.diagnostics`` (worker-parse freeze investigation).
+"""TEMPORARY tests of ``worker.diagnostics`` (worker-parse freeze investigation).
 
 Revert together with the module.
 """
@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from temporal import diagnostics
+from worker import diagnostics
 
 
 def _cgroup(root: Path, **files: str) -> Path:

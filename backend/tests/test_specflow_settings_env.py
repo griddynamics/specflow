@@ -150,7 +150,7 @@ ENV_READERS = (
     "src/cli.py",
     "src/db/migrate.py",
     "src/logger/config.py",
-    "src/temporal/diagnostics.py",
+    "src/worker/diagnostics.py",
     "src/agent_runtime/tracing.py",
     "src/llm/tracing/langfuse_urls.py",
     "src/drive/select.py",

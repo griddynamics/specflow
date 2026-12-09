@@ -1,0 +1,245 @@
+"""Tier 1: the parser's loop (``worker.run``): claim until stopped, SIGTERM waits for the running job, liveness.
+
+The parse worker is a fake (``worker.run.build_worker`` is replaced); a real SIGTERM is delivered to the loop.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import http.client
+import os
+import signal
+import socket
+import types
+from datetime import timedelta
+from typing import Any
+from uuid import UUID
+
+import pytest
+
+import logger.logger as central
+from db.parse_jobs import ParseJob
+from settings import load_settings
+from worker import health_server
+from worker import run as worker_run
+
+UNTIL_SECONDS = 5.0
+LOCAL = "127.0.0.1"
+_UNHANDLED = (signal.SIG_DFL, signal.SIG_IGN, None)
+REAL_HEALTH_START = health_server.start
+
+
+class _Events(list[str]):
+    """A list of event names that wakes ``_until`` on every append."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.changed = asyncio.Event()
+
+    def append(self, item: str) -> None:
+        super().append(item)
+        self.changed.set()
+
+
+async def _until(events: _Events, predicate) -> None:
+    async with asyncio.timeout(UNTIL_SECONDS):
+        while not predicate():
+            events.changed.clear()
+            await events.changed.wait()
+
+
+def _job(number: int) -> ParseJob:
+    return ParseJob(document_id=UUID(int=number), project_id=UUID(int=0), attempt=1)
+
+
+class FakeWorker:
+    """Hands out ``jobs`` one per claim; ``run_one`` waits for ``finish`` when ``hold`` is set."""
+
+    def __init__(self, events: _Events, jobs: list[ParseJob]) -> None:
+        self.events = events
+        self.jobs = list(jobs)
+        self.hold = False
+        self.finish = asyncio.Event()
+        self.claim_fails = 0
+        self.closed = False
+
+    async def reap(self) -> int:
+        self.events.append("reap")
+        return 0
+
+    async def claim(self) -> ParseJob | None:
+        if self.claim_fails:
+            self.claim_fails -= 1
+            raise ConnectionError("secret-looking-detail-7710")
+        job = self.jobs.pop(0) if self.jobs else None
+        self.events.append(f"claim:{f'd{job.document_id.int}' if job else None}")
+        return job
+
+    async def run_one(self, job: ParseJob) -> None:
+        self.events.append(f"start:d{job.document_id.int}")
+        if self.hold:
+            await self.finish.wait()
+        self.events.append(f"end:d{job.document_id.int}")
+
+
+@pytest.fixture
+def loop_env(valid_env, monkeypatch):
+    events = _Events()
+    fake = FakeWorker(events, [])
+
+    async def close() -> None:
+        fake.closed = True
+        events.append("close")
+
+    monkeypatch.setattr(worker_run, "build_worker", lambda _settings: (fake, close))
+    monkeypatch.setattr(worker_run, "POLL_SECONDS", 0.01)
+    # No real health server: it binds the fixed port 8001 (shared by parallel test workers).
+    monkeypatch.setattr(worker_run.health_server, "start", lambda *_args, **_kwargs: None)
+    return types.SimpleNamespace(events=events, worker=fake, settings=load_settings("worker", valid_env))
+
+
+def _sigterm() -> None:
+    assert signal.getsignal(signal.SIGTERM) not in _UNHANDLED, "the loop did not install its SIGTERM handler"
+    os.kill(os.getpid(), signal.SIGTERM)
+
+
+async def test_the_loop_claims_until_stopped(loop_env):
+    loop_env.worker.jobs = [_job(1), _job(2)]
+    task = asyncio.create_task(worker_run.run(loop_env.settings))
+
+    await _until(loop_env.events, lambda: loop_env.events.count("claim:None") >= 2)
+    _sigterm()
+    code = await asyncio.wait_for(task, UNTIL_SECONDS)
+
+    events = loop_env.events
+    assert code == 0
+    assert [e for e in events if e.startswith(("start:", "end:"))] == ["start:d1", "end:d1", "start:d2", "end:d2"]
+    assert events.index("reap") < events.index("claim:d1")  # every round reaps before it claims
+    assert events[-1] == "close"
+
+
+async def test_a_stop_signal_waits_for_the_running_job(loop_env, monkeypatch):
+    real_drain = worker_run._drain
+
+    async def drain(running):
+        loop_env.events.append("drain")
+        await real_drain(running)
+
+    monkeypatch.setattr(worker_run, "_drain", drain)
+    loop_env.worker.jobs, loop_env.worker.hold = [_job(1)], True
+    task = asyncio.create_task(worker_run.run(loop_env.settings))
+    await _until(loop_env.events, lambda: "start:d1" in loop_env.events)
+
+    _sigterm()
+    await _until(loop_env.events, lambda: "drain" in loop_env.events)
+    assert not task.done()  # still waiting for the job
+    loop_env.worker.finish.set()
+    code = await asyncio.wait_for(task, UNTIL_SECONDS)
+
+    assert code == 0
+    assert loop_env.events[-2:] == ["end:d1", "close"]
+
+
+async def test_nothing_is_claimed_after_the_stop_signal(loop_env):
+    loop_env.worker.jobs, loop_env.worker.hold = [_job(1), _job(2)], True
+    task = asyncio.create_task(worker_run.run(loop_env.settings))
+    await _until(loop_env.events, lambda: "start:d1" in loop_env.events)
+
+    _sigterm()
+    loop_env.worker.finish.set()
+    await asyncio.wait_for(task, UNTIL_SECONDS)
+
+    assert "claim:d2" not in loop_env.events and "start:d2" not in loop_env.events
+
+
+async def test_a_job_still_running_after_the_grace_period_is_left_to_its_lease(loop_env, monkeypatch):
+    monkeypatch.setattr(worker_run, "GRACEFUL_SHUTDOWN", timedelta(seconds=0.05))
+    loop_env.worker.jobs, loop_env.worker.hold = [_job(1)], True
+    task = asyncio.create_task(worker_run.run(loop_env.settings))
+    await _until(loop_env.events, lambda: "start:d1" in loop_env.events)
+
+    _sigterm()
+    code = await asyncio.wait_for(task, UNTIL_SECONDS)
+
+    assert code == 0
+    assert "end:d1" not in loop_env.events  # cancelled: its lease runs out and another attempt takes it
+    assert loop_env.events[-1] == "close"
+
+
+def test_graceful_shutdown_is_130_seconds_and_the_poll_2():
+    assert timedelta(seconds=130) == worker_run.GRACEFUL_SHUTDOWN
+    assert worker_run.POLL_SECONDS == 2.0
+
+
+async def test_a_failed_poll_is_logged_with_the_type_only_and_the_loop_goes_on(loop_env, caplog):
+    loop_env.worker.claim_fails, loop_env.worker.jobs = 2, [_job(1)]
+    caplog.set_level("WARNING", logger="worker.run")
+    task = asyncio.create_task(worker_run.run(loop_env.settings))
+
+    await _until(loop_env.events, lambda: "end:d1" in loop_env.events)
+    _sigterm()
+    assert await asyncio.wait_for(task, UNTIL_SECONDS) == 0
+
+    failed = [r for r in caplog.records if r.getMessage() == "worker.poll.failed"]
+    assert len(failed) == 2 and failed[0].error_type == "ConnectionError"
+    assert "secret-looking-detail-7710" not in caplog.text
+
+
+async def test_a_startup_failure_is_logged_with_the_type_only(loop_env, monkeypatch, caplog):
+    def refuse(settings: Any):
+        raise RuntimeError("secret-looking-detail-5530")
+
+    monkeypatch.setattr(worker_run, "build_worker", refuse)
+    caplog.set_level("ERROR", logger="worker.run")
+
+    code = await asyncio.wait_for(worker_run.run(loop_env.settings), UNTIL_SECONDS)
+
+    assert code == 1
+    record = next(r for r in caplog.records if r.getMessage() == "worker.run.failed")
+    assert record.error_type == "RuntimeError"
+    assert "secret-looking-detail-5530" not in caplog.text
+
+
+async def test_the_loop_never_closes_the_logger_the_entrypoint_does(loop_env, monkeypatch):
+    closed: list[str] = []
+    monkeypatch.setattr(central, "close", lambda: closed.append("close"))
+    task = asyncio.create_task(worker_run.run(loop_env.settings))
+    await _until(loop_env.events, lambda: "claim:None" in loop_env.events)
+
+    _sigterm()
+    await asyncio.wait_for(task, UNTIL_SECONDS)
+
+    assert closed == []
+
+
+def _free_port() -> int:
+    with socket.socket() as probe:
+        probe.bind((LOCAL, 0))
+        return int(probe.getsockname()[1])
+
+
+def _get(port: int) -> int:
+    connection = http.client.HTTPConnection(LOCAL, port, timeout=2)
+    try:
+        connection.request("GET", "/healthz")
+        return connection.getresponse().status
+    finally:
+        connection.close()
+
+
+async def test_the_health_port_answers_while_a_job_runs(loop_env, valid_env, monkeypatch):
+    monkeypatch.setattr(worker_run.health_server, "start", REAL_HEALTH_START)
+    port = _free_port()
+    settings = load_settings("worker", {**valid_env, "WORKER_HEALTH_PORT": str(port)})
+    loop_env.worker.jobs, loop_env.worker.hold = [_job(1)], True
+    task = asyncio.create_task(worker_run.run(settings))
+    try:
+        await _until(loop_env.events, lambda: "start:d1" in loop_env.events)
+        assert await asyncio.to_thread(_get, port) == 200
+    finally:
+        loop_env.worker.finish.set()
+        _sigterm()
+        await asyncio.wait_for(task, UNTIL_SECONDS)
+
+    with pytest.raises(ConnectionRefusedError):
+        _get(port)

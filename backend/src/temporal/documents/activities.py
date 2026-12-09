@@ -48,14 +48,14 @@ from file_parsers.limits import DocumentParseFailedError, DocumentTooLargeError
 from logger.containment import Contain
 from logger.logger import ERROR, INFO, WARNING, get_logger, log_event
 from storage import ObjectNotFoundError, ObjectStore
-from temporal import diagnostics  # TEMPORARY (freeze investigation)
-from temporal.documents.conversion import ParseFunction, Progress, convert, local_name
 from temporal.documents.models import (
     MarkFailedInput,
     ParseDocumentInput,
     ParseDocumentResult,
 )
 from temporal.documents.workflows import FAILURE_CODES, MARK_FAILED_ACTIVITY, PARSE_ACTIVITY
+from worker import diagnostics  # TEMPORARY (freeze investigation)
+from worker.conversion import ParseFunction, Progress, convert, local_name
 
 logger = get_logger("temporal.documents.activities")
 

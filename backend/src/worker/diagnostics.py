@@ -40,7 +40,7 @@ from typing import Any, Final
 from logger.containment import Contain
 from logger.logger import INFO, WARNING, get_logger, log_event
 
-logger = get_logger("temporal.diagnostics")
+logger = get_logger("worker.diagnostics")
 
 #: The live process environment (the same mapping as ``os.environ``), read only for these debug-only keys.
 _PROCESS_ENVIRON: Final[Mapping[str, str]] = os.environ
