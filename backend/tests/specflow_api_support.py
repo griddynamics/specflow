@@ -155,6 +155,7 @@ async def harness(monkeypatch, valid_env):
         FakeGraphStore(),
     )
     parses.install(monkeypatch)
+    batches.store = store
     settings = api_settings(valid_env)
     probes: dict[str, Any] = {}
 

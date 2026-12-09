@@ -46,7 +46,6 @@ def test_documents_has_the_spec_columns_plus_the_hello_stack_columns() -> None:
         "media_type",
         "size_bytes",
         "origin",
-        "original_key",
         "parser",
         "version",
         "previous_revision_id",

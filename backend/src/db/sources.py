@@ -437,13 +437,12 @@ async def fail_unfinished_items(session: AsyncSession, connection_id: uuid.UUID,
 
 @dataclass(frozen=True)
 class DocumentFile:
-    """The stored original of a new document: its id, content, name, size and object key."""
+    """A new document's id, content, name and size; a waiting file is stored under the id."""
 
     document_id: uuid.UUID
     content_hash: str
     filename: str  # the ``original_filename`` column
     size_bytes: int
-    original_key: str
 
 
 async def insert_connection_document(
@@ -478,7 +477,6 @@ async def insert_connection_document(
                 media_type=media_type,
                 size_bytes=file.size_bytes,
                 origin=CONNECTION_ORIGIN,
-                original_key=file.original_key,
                 markdown=markdown,
                 parser=parser,
                 status=status,

@@ -30,6 +30,7 @@ from __future__ import annotations
 import asyncio
 import tempfile
 import time
+import uuid
 from collections.abc import Sequence
 from concurrent.futures import Executor
 from contextlib import suppress
@@ -76,11 +77,12 @@ class _RejectedError(Exception):
 
 
 class _Attempt:
-    """What one run of a job knows: the stored key once read, and whether its lease was lost."""
+    """What one run of a job knows: the id of its stored file once the document is read, and whether its lease was
+    lost."""
 
     def __init__(self, job: ParseJob) -> None:
         self.job = job
-        self.key: str | None = None
+        self.key: uuid.UUID | None = None
         self.lease_lost = False
 
 
@@ -140,13 +142,13 @@ class ParseWorker:
     async def reap(self) -> int:
         """Fail the documents of the jobs no attempt is left for and delete their bytes; returns how many."""
 
-        stored: list[tuple[str, ParseJob]] = []
+        stored: list[tuple[uuid.UUID, ParseJob]] = []
         async with self._sessions() as session, session.begin():
             reaped = await parse_jobs.reap(session)
             for job in reaped:
                 row = await repositories.get_document(session, job.project_id, job.document_id)
                 if row is not None:
-                    stored.append((row.original_key, job))
+                    stored.append((row.id, job))
                 await repositories.mark_failed(session, job.project_id, job.document_id, INTERNAL_ERROR)
         for job in reaped:
             log_event(
@@ -185,8 +187,8 @@ class ParseWorker:
         if row is None:  # removed: its job went with it, or goes now
             await self._end(attempt)
             return
-        attempt.key, media_type = row.original_key, row.media_type
-        if row.status == PARSED and not await self._store.exists(row.original_key):
+        attempt.key, media_type = row.id, row.media_type
+        if row.status == PARSED and not await self._store.exists(row.id):
             await self._end(attempt)  # parsed already and its bytes are gone: nothing to do
             return
         progress = Progress()
@@ -210,10 +212,10 @@ class ParseWorker:
     async def _download_and_parse(
         self, attempt: _Attempt, path: Path, media_type: str, progress: Progress
     ) -> ParsedMarkdown:
-        job, key = attempt.job, attempt.key
+        job = attempt.job
         diagnostics.set_stage("download")
         try:
-            await self._store.download_to_path(key or "", path)
+            await self._store.download_to_path(job.document_id, path)
         except ObjectNotFoundError:
             raise _RejectedError(ORIGINAL_NOT_FOUND) from None
         size_bytes = await asyncio.to_thread(_size_or_none, path)
@@ -357,7 +359,7 @@ class ParseWorker:
                 error_type=contained.error_type,
             )
 
-    async def _discard(self, stored: Sequence[tuple[str, ParseJob]]) -> None:
+    async def _discard(self, stored: Sequence[tuple[uuid.UUID, ParseJob]]) -> None:
         """The parse ended: its bytes go (no file is kept). A failed delete is logged and left to the sweep."""
 
         for key, job in stored:

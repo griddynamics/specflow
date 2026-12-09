@@ -2,7 +2,7 @@
 
 ``remove_source`` is the database half of SPECS section 5. It runs in the caller's
 transaction, flushes and never commits, and logs nothing; after the commit the router
-cancels the Drive import, starts the re-reads and deletes the objects, using the
+cancels the Drive import, starts the re-reads and deletes the waiting files, using the
 ``Removal`` it returns.
 
 Lock order, the same as ``db.batches.add_batch_file`` (R11):
@@ -39,15 +39,14 @@ from db.models import Connection, ConnectionItem, Document, Project
 from db.source_repair import LOCK_PROJECT, adopt_unheld
 from drive.importer import drive_document_id
 from file_parsers.formats import format_for_media_type
-from storage import keys
 
 LOCK_TIMEOUT: Final = "20s"
 _LOCK_NOT_AVAILABLE: Final = "55P03"
 _FOREIGN_KEY_VIOLATION: Final = "23503"
 _LOCK_ROUNDS: Final = 5
-# Items whose uuid5 document id may own objects (Drive sources only): a ``processing`` item is being
+# Items whose uuid5 document id may have a waiting file (Drive sources only): a ``processing`` item is being
 # streamed to the store or waits there for its parse. A ``stored`` item (a file the app does not read)
-# writes no object.
+# writes no file.
 _OBJECT_STATES: Final = ("processing",)
 
 
@@ -63,7 +62,7 @@ class Removal:
     file_count: int
     handed_over: list[uuid.UUID]
     reparse: list[uuid.UUID]
-    object_prefixes: list[str]
+    waiting_files: list[uuid.UUID]
     drive_import_open: bool
 
 
@@ -100,34 +99,29 @@ def _item_document_ids(
     return list(seen)
 
 
-def _object_prefixes_for(
-    project_id: uuid.UUID,
+def _waiting_files_for(
     source_id: uuid.UUID,
     *,
     kind: str,
     items: Sequence[tuple[str, str]],
     deleted_ids: Iterable[uuid.UUID],
     protected: Collection[uuid.UUID],
-) -> list[str]:
-    """The object prefixes to delete after the commit (SPECS 5, key guard R01).
-
-    One ``projects/{pid}/documents/{did}/`` prefix per document, so no ``original.<ext>``
-    is orphaned, whatever the format:
+) -> list[uuid.UUID]:
+    """The document ids whose waiting file is deleted after the commit (SPECS 5, R01):
 
     - every deleted document;
     - the uuid5 document of a ``processing`` item (Drive only): its file may be in the
       store (streamed there, waiting for its parse).
 
     A uuid5 id in ``protected`` (handed over, or still with a ``documents`` row after the
-    deletes) contributes no prefix: a processing item's document may have just been handed
-    over, and its original must survive. Sorted, without duplicates.
+    deletes) is left out: a processing item's document may have just been handed
+    over, and its file must survive. Sorted, without duplicates.
     """
 
-    pid = str(project_id)
     ids: set[uuid.UUID] = set(deleted_ids)
     if kind == "gdrive":
         ids.update(d for d in _item_document_ids(source_id, items, _OBJECT_STATES) if d not in protected)
-    return sorted(keys.document_prefix(pid, str(doc_id)) for doc_id in ids)
+    return sorted(ids)
 
 
 # Queries -----------------------------------------------------------------------------
@@ -290,8 +284,7 @@ async def _remove(session: AsyncSession, project_id: uuid.UUID, source_id: uuid.
         file_count=len(items),
         handed_over=handed_over,
         reparse=reparse,
-        object_prefixes=_object_prefixes_for(
-            project_id,
+        waiting_files=_waiting_files_for(
             source_id,
             kind=kind,
             items=items,

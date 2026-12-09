@@ -30,7 +30,6 @@ from db.sources import DocumentFile
 from file_parsers.convert import ParsedMarkdown
 from settings import DatabaseSettings
 from specflow_live import requires_live
-from storage.keys import document_original
 from storage.postgres import PostgresObjectStore
 from worker.parse import ParseWorker
 
@@ -72,9 +71,7 @@ class _Principal:
         self.subject, self.email, self.name = subject, f"{subject}@x.org", None
 
 
-async def add_document(
-    sessions, project_id: uuid.UUID, *, status: str = "processing", key: str | None = None
-) -> uuid.UUID:
+async def add_document(sessions, project_id: uuid.UUID, *, status: str = "processing") -> uuid.UUID:
     did = uuid.uuid4()
     async with sessions() as session, session.begin():
         await repo.insert_document(
@@ -84,7 +81,6 @@ async def add_document(
                 content_hash=hashlib.sha256(did.bytes).hexdigest(),
                 filename="a.pdf",
                 size_bytes=3,
-                original_key=key or document_original(str(project_id), str(did)),
             ),
             project_id=project_id,
             uploaded_by=None,
@@ -116,22 +112,22 @@ async def job_rows(sessions) -> list[ParseJobRow]:
         return list((await session.scalars(select(ParseJobRow))).all())
 
 
-async def put(store: PostgresObjectStore, key: str, data: bytes = b"%PDF") -> None:
+async def put(store: PostgresObjectStore, key: uuid.UUID, data: bytes = b"%PDF") -> None:
     writer = await store.open_writer(key, content_type="application/pdf")
     await writer.write(data)
     await writer.close()
 
 
-async def age(sessions, key: str, by: timedelta) -> None:
+async def age(sessions, key: uuid.UUID, by: timedelta) -> None:
     async with sessions() as session, session.begin():
         await session.execute(
-            update(PendingOriginal).where(PendingOriginal.key == key).values(created_at=func.now() - by)
+            update(PendingOriginal).where(PendingOriginal.document_id == key).values(created_at=func.now() - by)
         )
 
 
-async def held_keys(sessions) -> set[str]:
+async def held_keys(sessions) -> set[uuid.UUID]:
     async with sessions() as session:
-        return set((await session.scalars(select(PendingOriginal.key))).all())
+        return set((await session.scalars(select(PendingOriginal.document_id))).all())
 
 
 # ------------------------------------------------------------------------------------------------------------- queue
@@ -337,9 +333,8 @@ async def test_the_sweep_deletes_bytes_without_an_open_parse(sessions, store, pr
     processing = await add_document(sessions, project_id, status="processing")
     parsed = await add_document(sessions, project_id, status="parsed")
     failed = await add_document(sessions, project_id, status="failed")
-    keys = {did: document_original(str(project_id), str(did)) for did in (processing, parsed, failed)}
-    orphan_old = f"projects/{project_id}/documents/{uuid.uuid4()}/original.pdf"
-    orphan_new = f"projects/{project_id}/documents/{uuid.uuid4()}/original.pdf"
+    keys = {did: did for did in (processing, parsed, failed)}
+    orphan_old, orphan_new = uuid.uuid4(), uuid.uuid4()
     for key in [*keys.values(), orphan_old, orphan_new]:
         await put(store, key)
     for key in [*keys.values(), orphan_old]:
@@ -349,20 +344,13 @@ async def test_the_sweep_deletes_bytes_without_an_open_parse(sessions, store, pr
     assert await held_keys(sessions) == {keys[processing], orphan_new}
 
 
-async def test_the_sweep_goes_by_the_original_key_not_by_a_prefix(sessions, store, project_id):
-    """Read again: the document's new key sits under another document id's prefix. It stays while the document waits;
-    bytes under the waiting document's own prefix that are not its key go."""
+async def test_the_sweep_keeps_the_file_of_a_waiting_document_until_it_is_removed(sessions, store, project_id):
+    waiting = await add_document(sessions, project_id, status="uploaded")
+    await put(store, waiting)
+    await age(sessions, waiting, OLD)
 
-    other_id = uuid.uuid4()
-    moved_key = document_original(str(project_id), str(other_id))
-    waiting = await add_document(sessions, project_id, status="uploaded", key=moved_key)
-    under_own_prefix = document_original(str(project_id), str(waiting))
-    for key in (moved_key, under_own_prefix):
-        await put(store, key)
-        await age(sessions, key, OLD)
-
-    assert await call(sessions, parse_jobs.sweep_originals) == 1
-    assert await held_keys(sessions) == {moved_key}
+    assert await call(sessions, parse_jobs.sweep_originals) == 0
+    assert await held_keys(sessions) == {waiting}
 
     async with sessions() as session, session.begin():
         await session.delete(await session.get(Document, waiting))  # removed before its parse
@@ -383,7 +371,7 @@ async def test_the_sweep_keeps_the_bytes_of_a_waiting_document_only_with_a_job_o
     *, sessions, store, project_id, with_job, updated_ago, kept
 ):
     did = await add_document(sessions, project_id, status="processing")
-    key = document_original(str(project_id), str(did))
+    key = did
     await put(store, key)
     await age(sessions, key, OLD)
     if with_job:
@@ -398,7 +386,7 @@ async def test_the_sweep_keeps_the_bytes_of_a_waiting_document_only_with_a_job_o
 
 async def test_the_sweep_keeps_young_bytes_of_any_document(sessions, store, project_id):
     parsed = await add_document(sessions, project_id, status="parsed")
-    await put(store, document_original(str(project_id), str(parsed)))
+    await put(store, parsed)
 
     assert await call(sessions, parse_jobs.sweep_originals) == 0
     assert await call(sessions, parse_jobs.sweep_originals, older_than=timedelta(0)) == 1
@@ -423,7 +411,7 @@ async def test_an_uploaded_document_is_parsed_through_the_queue(sessions, store,
 
     did = await add_document(sessions, project_id, status="processing")
     content = b"%PDF-1.4 read by the fake conversion"
-    await put(store, document_original(str(project_id), str(did)), content)
+    await put(store, did, content)
 
     def parse(path: Path, media_type: str, on_progress) -> ParsedMarkdown:
         assert (path.read_bytes(), media_type) == (content, "application/pdf")
@@ -452,7 +440,7 @@ async def test_an_uploaded_document_is_parsed_through_the_queue(sessions, store,
 
 async def test_a_reaped_job_fails_its_document_and_drops_its_bytes(sessions, store, project_id):
     (did,) = await queued(sessions, project_id)
-    key = document_original(str(project_id), str(did))
+    key = did
     await put(store, key)
     await claim(sessions, lease=EXPIRED)
     await claim(sessions, lease=EXPIRED)  # the last attempt's worker died
@@ -519,7 +507,7 @@ async def test_a_parsed_document_is_not_touched(sessions, project_id):
 @pytest.mark.parametrize("status", ["uploaded", "processing"])
 async def test_a_waiting_document_with_bytes_and_no_job_is_queued(sessions, store, project_id, status):
     did = await add_document(sessions, project_id, status=status)
-    await put(store, document_original(str(project_id), str(did)))
+    await put(store, did)
 
     assert await call(sessions, parse_jobs.enqueue_waiting) == 1
 
@@ -539,7 +527,7 @@ async def test_a_waiting_document_without_bytes_is_not_queued(sessions, project_
 
 async def test_a_waiting_document_with_a_job_keeps_it_unchanged(sessions, store, project_id):
     (did,) = await queued(sessions, project_id)
-    await put(store, document_original(str(project_id), str(did)))
+    await put(store, did)
     job = await claim(sessions)
     [before] = [(row.attempts, row.leased_until, row.created_at) for row in await job_rows(sessions)]
 
@@ -551,7 +539,7 @@ async def test_a_waiting_document_with_a_job_keeps_it_unchanged(sessions, store,
 
 async def test_a_parsed_document_with_bytes_is_not_queued(sessions, store, project_id):
     did = await add_document(sessions, project_id, status="parsed")
-    await put(store, document_original(str(project_id), str(did)))
+    await put(store, did)
 
     assert await call(sessions, parse_jobs.enqueue_waiting) == 0
 

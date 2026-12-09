@@ -1,6 +1,7 @@
-"""Tier 2: ``storage.postgres.PostgresObjectStore`` and revision 0016 on a migrated scratch database.
+"""Tier 2: ``storage.postgres.PostgresObjectStore`` and revisions 0016 and 0019 on a migrated scratch database.
 
-An uploaded file waits in ``pending_originals`` / ``pending_original_chunks`` until it is parsed.
+An uploaded file waits in ``pending_originals`` / ``pending_original_chunks`` until it is parsed, keyed by its
+document's id.
 ``SPECFLOW_TEST_POSTGRES=1``; see specflow_db_live_support.
 """
 
@@ -30,7 +31,7 @@ from storage.postgres import PostgresObjectStore
 
 pytestmark = requires_live("POSTGRES")
 
-KEY = "projects/p/documents/1/original.pdf"
+KEY = uuid.UUID(int=1)
 
 
 @pytest_asyncio.fixture
@@ -53,7 +54,7 @@ async def count(engine: AsyncEngine, table: str) -> int:
         return int(await connection.scalar(select(func.count()).select_from(model)) or 0)
 
 
-async def put(store: PostgresObjectStore, key: str, data: bytes) -> StoredObject:
+async def put(store: PostgresObjectStore, key: uuid.UUID, data: bytes) -> StoredObject:
     writer = await store.open_writer(key, content_type="application/pdf")
     await writer.write(data)
     return await writer.close()
@@ -74,7 +75,7 @@ async def test_a_long_write_is_stamped_at_its_close_and_not_swept_right_after_it
     await writer.close()
 
     async with engine.connect() as connection:
-        stamped = await connection.scalar(select(PendingOriginal.created_at).where(PendingOriginal.key == KEY))
+        stamped = await connection.scalar(select(PendingOriginal.created_at).where(PendingOriginal.document_id == KEY))
     assert (stamped - began).total_seconds() >= STREAM_SECONDS
     async with engine.connect() as connection, connection.begin():
         session = AsyncSession(bind=connection)
@@ -94,7 +95,7 @@ async def test_a_large_file_is_held_in_chunks(store, engine, tmp_path):
     assert (tmp_path / "out").read_bytes() == data
 
 
-async def test_a_second_write_of_a_key_is_refused_at_close_and_keeps_the_first(store, tmp_path):
+async def test_a_second_write_of_a_document_is_refused_at_close_and_keeps_the_first(store, tmp_path):
     await put(store, KEY, b"first")
     writer = await store.open_writer(KEY, content_type="application/pdf")
     await writer.write(b"second")
@@ -115,17 +116,6 @@ async def test_an_aborted_write_leaves_nothing(store, engine):
     assert not await store.exists(KEY)
     assert await count(engine, "pending_originals") == 0
     assert await count(engine, "pending_original_chunks") == 0
-
-
-async def test_a_prefix_delete_takes_its_documents_only(store):
-    one, ten = "projects/p/documents/1/original.pdf", "projects/p/documents/10/original.pdf"
-    await put(store, one, b"1")
-    await put(store, ten, b"10")
-
-    assert await store.delete_by_prefix("projects/p/documents/1/") == 1
-
-    assert not await store.exists(one)
-    assert await store.exists(ten)
 
 
 async def test_a_second_write_larger_than_a_chunk_is_refused_at_write_and_frees_its_slot(engine, tmp_path):
@@ -151,16 +141,6 @@ async def test_a_second_write_larger_than_a_chunk_is_refused_at_write_and_frees_
     assert not beyond.done()
     await again.abort()
     await (await asyncio.wait_for(beyond, timeout=5)).abort()
-
-
-async def test_wildcards_in_a_prefix_are_literal(store):
-    key = "projects/a_b/documents/1/original.pdf"
-    await put(store, key, b"x")
-
-    assert await store.delete_by_prefix("projects/a%b/documents/1/") == 0
-    assert await store.delete_by_prefix("projects/axb/documents/1/") == 0
-    assert await store.exists(key)
-    assert await store.delete_by_prefix("projects/a_b/documents/1/") == 1
 
 
 async def test_a_missing_file_is_not_found(store, tmp_path):
@@ -197,8 +177,8 @@ def two_writers(engine: AsyncEngine) -> PostgresObjectStore:
     return PostgresObjectStore(engine, max_writers=2)
 
 
-def key_of(n: int) -> str:
-    return f"projects/p/documents/{n}/original.pdf"
+def key_of(n: int) -> uuid.UUID:
+    return uuid.UUID(int=n)
 
 
 async def test_a_writer_beyond_the_limit_waits_until_one_closes(two_writers):
@@ -340,3 +320,110 @@ def test_the_downgrade_drops_the_tables_and_leaves_the_documents_failed(migrated
     assert run_app(db, "SELECT tablename FROM pg_tables WHERE tablename LIKE 'pending_original%'") == []
     rows = {document_id: (status, error) for document_id, status, error in run_app(db, DOCUMENTS)}
     assert rows[ids["uploaded"]] == ("failed", "original_not_found")
+
+
+# Revision 0019 ------------------------------------------------------------------------------------------------------
+
+BEFORE_0019 = "0018_drop_unused_columns"
+HEAD_0019 = "0019_pending_by_document"
+FILES = (
+    "SELECT p.document_id, p.content_type, p.size, string_agg(encode(c.data, 'escape'), '' ORDER BY c.seq) "
+    "FROM pending_originals p JOIN pending_original_chunks c USING (document_id) GROUP BY 1, 2, 3"
+)
+
+
+def test_0019_keys_the_waiting_files_by_document_and_its_downgrade_brings_the_keys_back(
+    scratch_database: DatabaseSettings, agent_role: AgentRole
+):
+    """Rows present: a waiting upload, a document read again from an upload streamed under another id, a parsed
+    document with no file, a converted answer and a file no document names."""
+
+    db, cfg = scratch_database, alembic_config(scratch_database, agent_role.name)
+    command.upgrade(cfg, BEFORE_0019)
+    user, project = uuid.uuid4(), uuid.uuid4()
+    run_app(
+        db,
+        "INSERT INTO users (id, actor_id, display_name, email) VALUES (:id, :a, 'n', 'n@example.com')",
+        id=user,
+        a=str(user),
+    )
+    run_app(db, "INSERT INTO projects (id, name, created_by) VALUES (:id, 'P', :u)", id=project, u=user)
+    waiting, again, parsed, answer, other, orphan = (uuid.uuid4() for _ in range(6))
+
+    def key(document_id: uuid.UUID, suffix: str = ".pdf") -> str:
+        return f"projects/{project}/documents/{document_id}/original{suffix}"
+
+    for index, (document_id, status, media, original_key) in enumerate(
+        (
+            (waiting, "processing", "application/pdf", key(waiting)),
+            (again, "processing", "text/markdown", key(other, ".md")),  # read again from the upload of ``other``
+            (parsed, "parsed", "application/pdf", key(parsed)),
+            (answer, "parsed", "application/json", key(answer, ".json")),
+        )
+    ):
+        run_app(
+            db,
+            "INSERT INTO documents (id, project_id, content_hash, original_filename, media_type, size_bytes, origin, "
+            "original_key, status) VALUES (:d, :p, :h, 'f', :m, 1, 'upload', :k, :s)",
+            d=document_id,
+            p=project,
+            h=f"{index}" * 64,
+            m=media,
+            k=original_key,
+            s=status,
+        )
+    for file_key, media, chunks in (
+        (key(waiting), "application/pdf", (b"%PDF-", b"one")),
+        (key(other, ".md"), "text/markdown", (b"# again",)),
+        (key(orphan), "application/pdf", (b"lost",)),
+    ):
+        run_app(
+            db,
+            "INSERT INTO pending_originals (key, content_type, size) VALUES (:k, :m, :n)",
+            k=file_key,
+            m=media,
+            n=sum(map(len, chunks)),
+        )
+        for seq, data in enumerate(chunks):
+            run_app(
+                db,
+                "INSERT INTO pending_original_chunks (key, seq, data) VALUES (:k, :s, :d)",
+                k=file_key,
+                s=seq,
+                d=data,
+            )
+
+    command.upgrade(cfg, HEAD_0019)
+
+    assert sorted(run_app(db, FILES)) == sorted(
+        [(waiting, "application/pdf", 8, "%PDF-one"), (again, "text/markdown", 7, "# again")]
+    )  # the orphan is gone
+    assert run_app(db, "SELECT count(*) FROM pending_original_chunks") == [(3,)]
+    assert run_app(
+        db,
+        "SELECT count(*) FROM information_schema.columns WHERE table_name = 'documents' "
+        "AND column_name = 'original_key'",
+    ) == [(0,)]
+    moved = uuid.uuid4()  # a new id of the header moves its chunks (ON UPDATE CASCADE)
+    run_app(db, "UPDATE pending_originals SET document_id = :n WHERE document_id = :o", n=moved, o=waiting)
+    assert run_app(db, "SELECT DISTINCT document_id FROM pending_original_chunks WHERE seq = 1") == [(moved,)]
+    run_app(db, "UPDATE pending_originals SET document_id = :n WHERE document_id = :o", n=waiting, o=moved)
+    with pytest.raises(Exception, match="foreign key"):  # chunks still need their header at the commit
+        run_app(db, "INSERT INTO pending_original_chunks (document_id, seq, data) VALUES (:d, 0, 'x')", d=uuid.uuid4())
+
+    run_app(db, "INSERT INTO pending_originals (document_id, content_type, size) VALUES (:d, 'text/csv', 0)", d=orphan)
+    command.downgrade(cfg, BEFORE_0019)
+
+    keys = dict(run_app(db, "SELECT id, original_key FROM documents"))
+    assert keys == {waiting: key(waiting), again: key(again, ".md"), parsed: key(parsed), answer: key(answer, ".json")}
+    assert sorted(
+        run_app(
+            db,
+            "SELECT p.key, string_agg(encode(c.data, 'escape'), '' ORDER BY c.seq) FROM pending_originals p "
+            "JOIN pending_original_chunks c USING (key) GROUP BY 1",
+        )
+    ) == sorted([(key(waiting), "%PDF-one"), (key(again, ".md"), "# again")])  # the file with no document is gone
+    assert run_app(db, "SELECT count(*) FROM pending_originals") == [(2,)]
+
+    command.upgrade(cfg, HEAD_0019)
+    assert sorted(document_id for document_id, *_ in run_app(db, FILES)) == sorted([waiting, again])

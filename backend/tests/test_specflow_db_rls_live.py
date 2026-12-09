@@ -51,7 +51,6 @@ def document(project_id: uuid.UUID, label: str, **extra: object) -> Document:
         media_type="application/pdf",
         size_bytes=10,
         origin="upload",
-        original_key=f"projects/{project_id}/documents/x/original.pdf",
         markdown=f"markdown of {label}",
         **extra,
     )

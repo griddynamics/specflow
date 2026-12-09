@@ -1,16 +1,17 @@
 """The object store on PostgreSQL: an uploaded file waits in ``pending_originals`` until it is parsed.
 
-A file is a header row (``pending_originals``: key, content type, size) and its bytes in chunk rows
+A file is a header row (``pending_originals``: its document's id, content type, size) and its bytes in chunk rows
 (``pending_original_chunks``, ``CHUNK_SIZE`` each, the last one shorter, in ``seq`` order). One writer holds one
 connection and one transaction from ``open_writer`` to ``close()``/``abort()``: the chunks are inserted as the buffer
-fills, the header last, and the commit makes the file visible whole. A second file of the same key is refused with
-``ObjectAlreadyExistsError`` (the primary keys); a dropped connection rolls back by itself, so no half file stays.
+fills, the header last, and the commit makes the file visible whole. A second file of the same document is refused
+with ``ObjectAlreadyExistsError`` (the primary keys); a dropped connection rolls back by itself, so no half file stays.
 The engine belongs to the caller: ``close()`` releases nothing.
 """
 
 from __future__ import annotations
 
 import asyncio
+import uuid
 from pathlib import Path
 from typing import Any, BinaryIO, Final
 
@@ -20,7 +21,6 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncTransactio
 
 from db.models import PendingOriginal, PendingOriginalChunk
 from storage.base import CHUNK_SIZE, ObjectAlreadyExistsError, ObjectNotFoundError, ObjectStoreError, StoredObject
-from storage.keys import validate_key, validate_prefix
 
 _UNIQUE_VIOLATION: Final = "23505"
 #: Writers open at once; each holds a connection and a transaction, so the store's pool needs this many (plus reads).
@@ -46,13 +46,13 @@ class PostgresObjectWriter:
         self,
         connection: AsyncConnection,
         transaction: AsyncTransaction,
-        key: str,
+        document_id: uuid.UUID,
         content_type: str,
         slot: asyncio.Semaphore,
     ) -> None:
         self._connection, self._transaction, self._slot = connection, transaction, slot
         self._slot_held = True
-        self._key, self._content_type = key, content_type
+        self._id, self._content_type = document_id, content_type
         self._buffer = bytearray()
         self._seq = 0
         self._size = 0
@@ -83,7 +83,7 @@ class PostgresObjectWriter:
             # longer than the sweep's ORPHAN_AFTER must not look old when it commits (db.parse_jobs.sweep_originals).
             await self._run(
                 insert(PendingOriginal).values(
-                    key=self._key,
+                    document_id=self._id,
                     content_type=self._content_type,
                     size=self._size,
                     created_at=func.clock_timestamp(),
@@ -98,7 +98,7 @@ class PostgresObjectWriter:
             await self._connection.close()
         finally:
             self._free_slot()
-        return StoredObject(self._key, self._size)
+        return StoredObject(self._id, self._size)
 
     async def abort(self) -> None:
         """Roll back: nothing of this write stays. Safe to call repeatedly; shielded from a cancelled caller."""
@@ -124,7 +124,7 @@ class PostgresObjectWriter:
             self._slot.release()
 
     async def _insert_chunk(self, data: bytes) -> None:
-        await self._run(insert(PendingOriginalChunk).values(key=self._key, seq=self._seq, data=data))
+        await self._run(insert(PendingOriginalChunk).values(document_id=self._id, seq=self._seq, data=data))
         self._seq += 1
 
     async def _run(self, statement: Any) -> None:
@@ -132,7 +132,7 @@ class PostgresObjectWriter:
             await self._connection.execute(statement)
         except IntegrityError as error:
             if _is_unique_violation(error):
-                raise ObjectAlreadyExistsError(self._key) from None
+                raise ObjectAlreadyExistsError(str(self._id)) from None
             raise
 
 
@@ -147,8 +147,7 @@ class PostgresObjectStore:
         self._engine = engine
         self._writers = asyncio.Semaphore(max_writers)
 
-    async def open_writer(self, key: str, *, content_type: str) -> PostgresObjectWriter:
-        key = validate_key(key)
+    async def open_writer(self, document_id: uuid.UUID, *, content_type: str) -> PostgresObjectWriter:
         await self._writers.acquire()
         try:
             connection = await self._engine.connect()
@@ -160,26 +159,27 @@ class PostgresObjectStore:
         except BaseException:
             self._writers.release()
             raise
-        return PostgresObjectWriter(connection, transaction, key, content_type, self._writers)
+        return PostgresObjectWriter(connection, transaction, document_id, content_type, self._writers)
 
-    async def download_to_path(self, key: str, path: Path) -> int:
+    async def download_to_path(self, document_id: uuid.UUID, path: Path) -> int:
         """Stream the chunks to ``path`` in ``seq`` order (never the whole file in memory); the size written."""
 
-        key = validate_key(key)
         try:
-            return await self._download(key, path)
+            return await self._download(document_id, path)
         except BaseException:
             await asyncio.to_thread(path.unlink, missing_ok=True)
             raise
 
-    async def _download(self, key: str, path: Path) -> int:
+    async def _download(self, document_id: uuid.UUID, path: Path) -> int:
         async with self._engine.connect() as connection:
-            size = await connection.scalar(select(PendingOriginal.size).where(PendingOriginal.key == key))
+            size = await connection.scalar(
+                select(PendingOriginal.size).where(PendingOriginal.document_id == document_id)
+            )
             if size is None:
-                raise ObjectNotFoundError(key)
+                raise ObjectNotFoundError(str(document_id))
             result = await connection.stream(
                 select(PendingOriginalChunk.data)
-                .where(PendingOriginalChunk.key == key)
+                .where(PendingOriginalChunk.document_id == document_id)
                 .order_by(PendingOriginalChunk.seq)
             )
             written = 0
@@ -191,30 +191,21 @@ class PostgresObjectStore:
             finally:
                 await asyncio.to_thread(out.close)
         if written != size:  # deleted while it was read
-            raise ObjectNotFoundError(key)
+            raise ObjectNotFoundError(str(document_id))
         return written
 
-    async def exists(self, key: str) -> bool:
-        key = validate_key(key)
+    async def exists(self, document_id: uuid.UUID) -> bool:
         async with self._engine.connect() as connection:
-            found = await connection.scalar(select(PendingOriginal.key).where(PendingOriginal.key == key))
+            found = await connection.scalar(
+                select(PendingOriginal.document_id).where(PendingOriginal.document_id == document_id)
+            )
         return found is not None
 
-    async def delete(self, key: str) -> None:
-        """Delete the file and its chunks; a missing key counts as success (idempotent)."""
+    async def delete(self, document_id: uuid.UUID) -> None:
+        """Delete the file and its chunks; a document with no file counts as success (idempotent)."""
 
-        key = validate_key(key)
         async with self._engine.begin() as connection:
-            await connection.execute(delete(PendingOriginal).where(PendingOriginal.key == key))
-
-    async def delete_by_prefix(self, prefix: str) -> int:
-        """Delete every file whose key starts with ``prefix`` (``_`` and ``%`` match themselves); the count."""
-
-        prefix = validate_prefix(prefix)
-        async with self._engine.begin() as connection:
-            statement = delete(PendingOriginal).where(PendingOriginal.key.startswith(prefix, autoescape=True))
-            result = await connection.execute(statement)
-        return int(getattr(result, "rowcount", 0) or 0)
+            await connection.execute(delete(PendingOriginal).where(PendingOriginal.document_id == document_id))
 
     async def check(self) -> None:
         async with self._engine.connect() as connection:

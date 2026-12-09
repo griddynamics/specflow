@@ -26,7 +26,6 @@ from api.imports.model import ImportJob, OriginalTooLargeError, SourceGoneError
 from db import imports as imports_db
 from db import sources as sources_db
 from storage.base import ObjectStore, ObjectWriter
-from storage.keys import document_original, document_original_json
 
 JSON_MEDIA_TYPE = "application/json"
 MARKDOWN_MEDIA_TYPE = "text/markdown"
@@ -136,20 +135,12 @@ class ImportWriter:
         original_media_type: str = JSON_MEDIA_TYPE,
     ) -> Literal["added", "duplicate"]:
         """Store one item: its Markdown as a ``parsed`` document, its item row ``processed``. No file is stored:
-        ``original`` gives the content hash and the size, and ``documents.original_key`` gets the key string it always
-        had (the column is not null), which names no object. The same content already in the project (any source) is
+        ``original`` gives the content hash and the size. The same content already in the project (any source) is
         ``duplicate``: its document is linked. ``SourceGoneError`` when the source is gone."""
 
-        project_id = self._job.project_id
-        document_id = uuid.uuid4()
-        key = (
-            document_original_json(str(project_id), str(document_id))
-            if original_media_type == JSON_MEDIA_TYPE
-            else document_original(str(project_id), str(document_id), original_media_type)
-        )
         created = await self._insert(
             item=(external_id, name),
-            stored=(key, document_id, original_media_type),
+            stored=(uuid.uuid4(), original_media_type),
             original=original,
             markdown=markdown,
         )
@@ -164,8 +155,8 @@ class ImportWriter:
         media_type: str,
         max_bytes: int,
     ) -> Literal["added", "duplicate"]:
-        """Store one binary original that the parser reads (decision B12): stream ``chunks`` to the originals
-        (``storage.keys.document_original``) while hashing them (SHA-256), insert the document ``processing`` with no
+        """Store one binary original that the parser reads (decision B12): stream ``chunks`` as the file of a new
+        document id while hashing them (SHA-256), insert the document ``processing`` with no
         parser and no Markdown, finish the item ``processed``, then start the parse (``ParseStarter``; the parser
         gets the bytes, never a token). The same bytes already in the project (any source) are ``duplicate``: the
         object is dropped, the item links the other document and no parse starts. ``OriginalTooLargeError`` when
@@ -173,8 +164,7 @@ class ImportWriter:
         is gone, or any other failure of the insert (the object is dropped)."""
 
         project_id, document_id = self._job.project_id, uuid.uuid4()
-        key = document_original(str(project_id), str(document_id), media_type)
-        writer = await self._store.open_writer(key, content_type=media_type)
+        writer = await self._store.open_writer(document_id, content_type=media_type)
         try:
             digest, size = await _stream(chunks, writer, max_bytes)
             await writer.close()
@@ -184,15 +174,15 @@ class ImportWriter:
         try:
             created = await self._insert_document(
                 item=(external_id, name),
-                stored=(key, document_id, media_type),
+                stored=(document_id, media_type),
                 content=(digest, size),
                 parsed=None,
             )
         except BaseException:
-            await self._drop(key)  # nothing was inserted: the stored object is an orphan, whatever the failure
+            await self._drop(document_id)  # nothing was inserted: the stored file is an orphan, whatever the failure
             raise
         if not created:
-            await self._drop(key)  # the bytes were in the project already: the object is an orphan
+            await self._drop(document_id)  # the bytes were in the project already: the file is an orphan
             return "duplicate"
         if self._start_parse is not None:
             await self._start_parse(project_id, document_id)
@@ -218,7 +208,7 @@ class ImportWriter:
         self,
         *,
         item: tuple[str, str],
-        stored: tuple[str, uuid.UUID, str],
+        stored: tuple[uuid.UUID, str],
         original: bytes,
         markdown: str,
     ) -> bool:
@@ -235,7 +225,7 @@ class ImportWriter:
         self,
         *,
         item: tuple[str, str],
-        stored: tuple[str, uuid.UUID, str],
+        stored: tuple[uuid.UUID, str],
         content: tuple[str, int],
         parsed: str | None,
     ) -> bool:
@@ -244,7 +234,7 @@ class ImportWriter:
         yet to read (document ``processing``, no parser)."""
 
         project_id, source_id = self._job.project_id, self._job.source_id
-        (external_id, name), (key, document_id, media_type) = item, stored
+        (external_id, name), (document_id, media_type) = item, stored
         content_hash, size = content
         async with self._transaction() as session:
             if await sources_db.lock_importing_connection(session, project_id, source_id) is None:
@@ -260,7 +250,6 @@ class ImportWriter:
                     content_hash=content_hash,
                     filename=name,
                     size_bytes=size,
-                    original_key=key,
                 ),
                 media_type=media_type,
                 markdown=parsed,
@@ -273,9 +262,9 @@ class ImportWriter:
             )
         return created
 
-    async def _drop(self, key: str) -> None:
-        with Contained():  # a leftover object is harmless
-            await self._store.delete(key)
+    async def _drop(self, document_id: uuid.UUID) -> None:
+        with Contained():  # a leftover file is harmless: the sweep takes it
+            await self._store.delete(document_id)
 
     async def fail(self, external_id: str, name: str, *, reason: str, step: str) -> None:
         """End one item as ``error`` with a closed reason and step (the import goes on with the next item)."""

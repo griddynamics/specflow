@@ -184,7 +184,7 @@ async def test_add_streams_a_pdf_into_the_batch_and_starts_the_parse(harness, ca
     )
     [doc] = harness.repo.documents.values()
     assert str(doc.source_id) == sid and doc.status == "processing"
-    assert harness.store.objects[doc.original_key] == pdf(1)
+    assert harness.store.objects[doc.id] == pdf(1)
     assert parse_calls(harness) == [doc.id]
     [uploaded] = events(caplog, "api.document.uploaded")
     logged = fields(uploaded)
@@ -229,7 +229,7 @@ async def test_content_held_by_another_source_is_already_in_project_with_its_hol
     assert body["file"]["state"] == "already_in_project"
     assert body["file"]["reason"] == "already_in_project"
     assert body["file"]["holder"] == body["holder"]
-    assert list(harness.store.objects) == [doc.original_key]  # the new object is deleted
+    assert list(harness.store.objects) == [doc.id]  # the new file is deleted
     assert len(parse_calls(harness)) == 1
 
 
@@ -239,7 +239,7 @@ async def test_a_failed_file_of_an_older_batch_is_read_again_here(harness):
     await add(harness, pid, first)
     [doc] = harness.repo.documents.values()
     doc.status, doc.error = "failed", "pdf_parse_failed"
-    old_key = doc.original_key
+    del harness.store.objects[doc.id]  # the failed parse deleted its bytes
     await end(harness, pid, first)
     harness.parses.calls.clear()
     second = (await start(harness, pid)).json()["source"]["id"]
@@ -250,10 +250,22 @@ async def test_a_failed_file_of_an_older_batch_is_read_again_here(harness):
     assert body["file"]["state"] == "processing"
     assert (str(doc.source_id), doc.status) == (second, "processing")
     assert parse_calls(harness) == [doc.id]
-    assert doc.original_key != old_key  # the parse reads the new upload: the old bytes may be gone
-    assert list(harness.store.objects) == [doc.original_key]  # the old object is deleted
-    assert harness.store.objects[doc.original_key] == pdf(1)
+    assert list(harness.store.objects) == [doc.id]  # the parse reads the new upload, moved to the document's id
+    assert harness.store.objects[doc.id] == pdf(1)
     assert uuid.UUID(first) not in harness.batches.sources  # the emptied old batch is gone
+
+
+async def test_a_document_read_again_while_its_own_file_still_waits_keeps_that_file(harness):
+    pid = await project(harness)
+    first = (await start(harness, pid, 1)).json()["source"]["id"]
+    await add(harness, pid, first)
+    [doc] = harness.repo.documents.values()
+    doc.status, doc.error = "failed", "pdf_parse_failed"  # its bytes are still kept (a delete that failed)
+    await end(harness, pid, first)
+    second = (await start(harness, pid)).json()["source"]["id"]
+    response = await add(harness, pid, second, name="again.pdf")
+    assert response.json()["outcome"] == "read_again"
+    assert list(harness.store.objects) == [doc.id]  # the same content: the upload is discarded
 
 
 async def test_a_parse_start_that_fails_marks_the_file_failed_and_stays_201(harness):
@@ -266,7 +278,7 @@ async def test_a_parse_start_that_fails_marks_the_file_failed_and_stays_201(harn
     assert response.json()["file"]["reason"] == "unknown"
     [doc] = harness.repo.documents.values()
     assert (doc.status, doc.error) == ("failed", "workflow_start_failed")
-    assert doc.original_key in harness.store.objects
+    assert doc.id in harness.store.objects
 
 
 async def test_the_parse_is_queued_once_and_a_queued_parse_counts_as_started(harness, caplog):
@@ -632,14 +644,9 @@ async def test_a_chunked_file_is_stored_whole_with_its_hash_and_content_type(har
 
     assert response.status_code == 201
     [doc] = harness.repo.documents.values()
-    key = f"projects/{pid}/documents/{doc.id}/original.pdf"
-    assert harness.store.objects[key] == data
-    assert harness.store.content_types[key] == "application/pdf"
-    assert (doc.size_bytes, doc.content_hash, doc.original_key) == (
-        len(data),
-        hashlib.sha256(data).hexdigest(),
-        key,
-    )
+    assert harness.store.objects[doc.id] == data
+    assert harness.store.content_types[doc.id] == "application/pdf"
+    assert (doc.size_bytes, doc.content_hash) == (len(data), hashlib.sha256(data).hexdigest())
 
 
 async def test_the_writer_receives_chunks_of_at_most_a_small_multiple_of_4_mib(harness, monkeypatch):

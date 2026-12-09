@@ -41,7 +41,6 @@ from db.source_files import (
     state_rank,
 )
 from db.sources import UPLOAD_STALE_AFTER
-from storage import keys as storage_keys
 
 OPEN_FOR = timedelta(minutes=15)
 
@@ -77,6 +76,7 @@ class FakeBatches:
         self.raises: dict[str, list[Exception]] = {}  # function name -> exceptions, in order
         self.calls: list[str] = []
         self.write_lock = asyncio.Lock()  # a removal and a second one queue, like the row lock
+        self.store: Any = None  # the harness's in-memory store: ``read_again`` moves an upload to the document's id
 
     def install(self, monkeypatch: pytest.MonkeyPatch) -> None:
         for module, names in (
@@ -323,7 +323,7 @@ class FakeBatches:
         same = next((i for i in self.items_of(batch_id) if i.external_id == content_hash), None)
         if same is not None:
             return AddOutcome(
-                "duplicate", same, self.repo.documents.get(same.document_id), None, None, file.original_key
+                "duplicate", same, self.repo.documents.get(same.document_id), None, None, file.document_id
             )
         try:
             doc = await repo.insert_document(
@@ -356,19 +356,22 @@ class FakeBatches:
         )
         if outcome == "duplicate":
             item = next(i for i in self.items_of(batch.id) if i.document_id == doc.id)
-            return AddOutcome("duplicate", item, doc, None, None, file.original_key)
+            return AddOutcome("duplicate", item, doc, None, None, file.document_id)
         if outcome == "read_again":
             await repo.mark_processing(session, batch.project_id, doc.id, include_stale=True)
             self.items = [i for i in self.items if not (i.connection_id == holder.id and i.document_id == doc.id)]
             doc.source_id = batch.id
-            old_key, doc.original_key = doc.original_key, file.original_key
+            discard = file.document_id  # the document's own file still waits: the upload goes
+            if self.store is not None and doc.id not in self.store.objects and file.document_id in self.store.objects:
+                self.store.objects[doc.id] = self.store.objects.pop(file.document_id)
+                discard = None
             item = self.add_item(batch, filename, document=doc)
             if not self.items_of(holder.id) and not self.is_open(holder):
                 del self.sources[holder.id]
-            return AddOutcome("read_again", item, doc, None, doc.id, old_key)
+            return AddOutcome("read_again", item, doc, None, doc.id, discard)
         item = self.add_item(batch, filename, document=doc)
         item.state = "duplicate"
-        return AddOutcome("already_in_project", item, doc, holder, None, file.original_key)
+        return AddOutcome("already_in_project", item, doc, holder, None, file.document_id)
 
     # ---- removal -----------------------------------------------------------------
     async def remove_source(self, _session, project_id, source_id) -> Removal:
@@ -383,7 +386,7 @@ class FakeBatches:
     def _remove(self, source: SimpleNamespace) -> Removal:
         mine = self.items_of(source.id)
         held = [d for d in self.repo.documents.values() if d.source_id == source.id]
-        handed, reparse, deleted, keys = [], [], [], []
+        handed, reparse, deleted = [], [], []
         for doc in held:
             listers = [
                 (i.connection_id, self.sources[i.connection_id].created_at)
@@ -393,7 +396,6 @@ class FakeBatches:
             target = _hand_over_target(listers)
             if target is None:
                 deleted.append(doc.id)
-                keys.append(storage_keys.document_prefix(str(source.project_id), str(doc.id)))
                 continue
             doc.source_id = target
             handed.append(doc.id)
@@ -410,6 +412,6 @@ class FakeBatches:
             file_count=len(mine),
             handed_over=handed,
             reparse=reparse,
-            object_prefixes=sorted(keys),
+            waiting_files=sorted(deleted),
             drive_import_open=source.kind == "gdrive",
         )

@@ -35,19 +35,14 @@ from specflow_sources_write_support import (
     tx,
     wait_until_blocked,
 )
-from storage import keys
 
 pytestmark = requires_live("POSTGRES")
 
 MIN = timedelta(minutes=1)
 
 
-def prefix(project, document_id) -> str:
-    return keys.document_prefix(str(project), str(document_id))
-
-
-def drive_prefix(project, source, ext) -> str:
-    return prefix(project, drive_document_id(source, ext))
+def drive_file(source, ext) -> uuid.UUID:
+    return drive_document_id(source, ext)
 
 
 async def removed_files(session, project) -> int:
@@ -87,9 +82,9 @@ async def test_a_drive_source_of_11_files_goes_with_its_rows_and_counts_them(sou
 
     assert (result.kind, result.file_count, result.drive_import_open) == ("gdrive", 11, True)
     assert result.handed_over == [] and result.reparse == []
-    # a stored-only file ("s1") writes no object: only the processing items and the deleted documents give prefixes
-    want = {drive_prefix(p, src, e) for e in ("w2", "w3")} | {prefix(p, d) for d in held}
-    assert set(result.object_prefixes) == want
+    # a stored-only file ("s1") writes no file: only the processing items and the deleted documents have one
+    want = {drive_file(src, e) for e in ("w2", "w3")} | set(held)
+    assert set(result.waiting_files) == want
 
     async def check(s):
         assert not await source_exists(s, src) and await source_exists(s, other)
@@ -169,7 +164,7 @@ async def test_an_upload_batch_is_removed_with_its_documents(sources_world) -> N
     batch, docs = await tx(w, build)
     result = await tx(w, lambda s: remove_source(s, p, batch))
     assert (result.kind, result.file_count, result.drive_import_open) == ("upload", 2, False)
-    assert result.object_prefixes == sorted(prefix(p, d) for d in docs)
+    assert result.waiting_files == sorted(docs)
 
     async def check(s):
         assert not await source_exists(s, batch) and await documents(s, p) == 0
@@ -231,7 +226,7 @@ async def test_the_document_goes_to_the_oldest_of_two_listers(sources_world) -> 
     result = await tx(w, lambda s: remove_source(s, p, src))
 
     assert result.handed_over == [doc] and result.reparse == []
-    assert result.object_prefixes == []
+    assert result.waiting_files == []
     row = await tx(w, lambda s: doc_row(s, doc))
     assert (row.source_id, row.status) == (oldest, "parsed")  # a Done file stays Done (SD7)
     assert await tx(w, lambda s: item_count(s, oldest)) == 1  # the listers keep their items
@@ -301,7 +296,7 @@ async def test_r01_a_processing_item_handed_over_keeps_its_object_key(sources_wo
     result = await tx(w, lambda s: remove_source(s, p, src))
 
     assert result.handed_over == [doc] and result.reparse == []
-    assert set(result.object_prefixes) == {drive_prefix(p, src, "early")}  # nothing of "busy"
+    assert set(result.waiting_files) == {drive_file(src, "early")}  # nothing of "busy"
     row = await tx(w, lambda s: doc_row(s, doc))
     assert (row.source_id, row.status) == (second, "processing")
 
@@ -318,7 +313,7 @@ async def test_r01_an_id_that_still_has_a_document_row_contributes_no_key(source
 
     src, doc = await tx(w, build)
     result = await tx(w, lambda s: remove_source(s, p, src))
-    assert result.object_prefixes == [] and await tx(w, lambda s: doc_row(s, doc)) is not None
+    assert result.waiting_files == [] and await tx(w, lambda s: doc_row(s, doc)) is not None
 
 
 async def test_a_listed_document_is_never_deleted_without_a_lister(sources_world) -> None:

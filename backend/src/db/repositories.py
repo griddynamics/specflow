@@ -348,7 +348,6 @@ async def insert_document(
         media_type=media_type,
         size_bytes=file.size_bytes,
         origin=UPLOAD_ORIGIN,
-        original_key=file.original_key,
         uploaded_by=uploaded_by,
         source_id=source_id,
     )

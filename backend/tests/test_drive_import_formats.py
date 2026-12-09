@@ -4,10 +4,10 @@ Scenario (one file of each type, through the fake Drive and the real parse job):
 
     Drive listing --categorize--> item row (category, class)
     step ``drive_import_item`` --_kind--> "pdf" | "document" | "google" | "stored"
-    fake Drive --bytes--> object store ``original.<ext>`` (canonical media type) --> document row
-    parse job (real ``conversion.convert`` + Docling) <-- the stored key and media type of that row
+    fake Drive --bytes--> object store, the file of the document id (canonical media type) --> document row
+    parse job (real ``conversion.convert`` + Docling) <-- the file of that id and the media type of that row
 
-Sequence:  api -> Drive: iter_download(id) -> store: original.<ext> -> db: insert(media_type)
+Sequence:  api -> Drive: iter_download(id) -> store: file of the document id -> db: insert(media_type)
            worker -> ParseWorker.run_one -> store: download -> Docling -> db: mark_parsed
 
 The hostile files of G12 are in ``test_drive_import_hostile.py``; the time limits are at the end of this file.
@@ -40,7 +40,6 @@ from drive_import_offline_support import (
     row_of,
 )
 from file_parsers.engines.docling import engine_id
-from storage.keys import document_original
 from storage.memory import InMemoryObjectStore
 from worker.parse import ParseWorker
 from worker_parse_support import FakeQueue, FakeRows, FakeSessions, install_queue, install_rows
@@ -51,7 +50,7 @@ PPTX = OFFICE + "presentationml.presentation"
 XLSX = OFFICE + "spreadsheetml.sheet"
 G = "application/vnd.google-apps."
 
-#: (Drive MIME type, file name on Drive, key extension): the six types that become documents.
+#: (Drive MIME type, file name on Drive, extension): the six types that become documents.
 NEW_TYPES = [
     (DOCX, "Spec.docx", ".docx"),
     (PPTX, "Deck.pptx", ".pptx"),
@@ -128,15 +127,13 @@ async def test_a_file_of_each_new_type_becomes_a_parsed_document(
 
     document_id = drive_document_id(CID, item.external_id)
     assert (result.action, result.document_id) == ("parse", document_id)
-    key = document_original(str(PID), str(document_id), mime)
-    assert key.endswith(f"original{extension}")
-    assert store.content_types[key] == mime  # the canonical type, never the generic "octet-stream"
+    assert store.content_types[document_id] == mime  # the canonical type, never the generic "octet-stream"
     [inserted] = repo.inserted
-    assert (inserted["media_type"], inserted["original_key"], inserted["status"]) == (mime, key, "processing")
+    assert (inserted["media_type"], inserted["status"]) == (mime, "processing")
     assert repo.finished == []  # the runner finishes the file after the parse
 
     # The parse job reads that row and that object.
-    rows = install_rows(monkeypatch, FakeRows(original_key=inserted["original_key"], media_type=inserted["media_type"]))
+    rows = install_rows(monkeypatch, FakeRows(media_type=inserted["media_type"]))
     install_queue(monkeypatch, FakeQueue())
     await ParseWorker(FakeSessions(), store, pool).run_one(parse_jobs.ParseJob(document_id, PID, 1))
 
@@ -167,9 +164,7 @@ async def test_a_drawio_file_is_stored_with_its_canonical_type(
 
     document_id = drive_document_id(CID, item.external_id)
     assert (result.action, result.document_id) == ("parse", document_id)
-    key = document_original(str(PID), str(document_id), media_type)
-    assert key.endswith(f"original{extension}")
-    assert store.content_types[key] == media_type
+    assert store.content_types[document_id] == media_type
     [inserted] = repo.inserted
     assert (inserted["media_type"], inserted.get("filename", name)) == (media_type, name)
 
@@ -272,7 +267,7 @@ async def test_the_same_docx_in_two_folders_is_one_document_and_one_object(
         first_id if action == "wait" else None,
     )
     assert len(repo.by_hash) == 1
-    assert list(store.objects) == [document_original(str(PID), str(first_id), DOCX)]  # no second copy
+    assert list(store.objects) == [first_id]  # no second copy
     assert [f["state"] for f in repo.finished] == ([state] if state else [])
 
 

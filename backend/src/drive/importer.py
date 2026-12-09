@@ -7,8 +7,7 @@ Rules kept here:
 
 - No writable disk: a file the parser reads (PDF, Office, web, text) is streamed Drive -> object store chunk by chunk
   (create-only write) and waits there for its parse; nothing is spooled to a temp file. Nothing else is stored: a
-  Google file keeps only its Markdown (``documents.original_key`` gets the key string it always had, which names no
-  object), a stored-only file only its item row.
+  Google file keeps only its Markdown, a stored-only file only its item row.
 - Idempotent per file: ``document_id = drive_document_id(connection_id, file_id)`` names the row and the object, so
   a repeated attempt reuses both. The item row is the mark of a repeat: a file that is not ``pending`` is never taken
   again (``next_pending_items``), and a repeated attempt of a claimed file finds its own document row and ends
@@ -68,7 +67,6 @@ from drive.reasons import FileErrorReason, Reason
 from logger.containment import Contain
 from logger.logger import ERROR, INFO, WARNING, get_logger, log_event
 from storage import ObjectAlreadyExistsError, ObjectStore, ObjectStoreError
-from storage.keys import document_original, document_original_json
 
 logger = get_logger("drive.importer")
 
@@ -76,7 +74,7 @@ logger = get_logger("drive.importer")
 BATCH_SIZE: Final = 50
 #: Attempts of one file; the last attempt records the error itself.
 ITEM_MAX_ATTEMPTS: Final = 3
-#: A download whose key already exists is retried once after the orphan object is deleted.
+#: A download whose document already has a file is retried once after the orphan file is deleted.
 STREAM_ATTEMPTS: Final = 2
 #: The listing of a whole folder tree must end inside this (real ``too_slow`` after it).
 LIST_DEADLINE_SECONDS: Final = 15 * 60.0
@@ -373,8 +371,7 @@ class DriveImporter:
             existing = await repositories.get_document_state(session, data.project_id, document_id)
         if existing is not None:  # the row and object are there
             return await self._existing_file(data, item, document_id, existing)
-        key = document_original(str(data.project_id), str(document_id), media_type)
-        digest, size = await self._stream(item.external_id, key, media_type)
+        digest, size = await self._stream(item.external_id, document_id, media_type)
         async with self._sessions() as session, session.begin():
             # The fence (NFR-REL-0003): the source row stays locked FOR SHARE until the
             # insert commits, so a removal waits for it or finds this row (SPECS 5, 6.1).
@@ -387,7 +384,6 @@ class DriveImporter:
                         content_hash=digest,
                         filename=item.name,
                         size_bytes=size,
-                        original_key=key,
                     ),
                     media_type=media_type,
                     status="processing",
@@ -396,12 +392,12 @@ class DriveImporter:
             else:
                 document, created = None, False
         if document is None:
-            return await self._fenced(data, document_id, key)
+            return await self._fenced(data, document_id)
         if created:
             return ImportItemResult(action="parse", document_id=document_id)
         if document.id != document_id:
             # The same bytes are already a document of the project: no second copy.
-            await self._drop_own_object(data, document_id, key)
+            await self._drop_own_object(data, document_id)
         elif document.source_id == data.connection_id:  # another attempt raced its own insert
             return ImportItemResult(action="parse", document_id=document_id)
         return await self._link(item, document)
@@ -422,13 +418,13 @@ class DriveImporter:
         # is theirs, never streamed over or deleted here.
         return await self._link(item, existing)
 
-    async def _fenced(self, data: ImportItemInput, document_id: uuid.UUID, key: str) -> ImportItemResult:
+    async def _fenced(self, data: ImportItemInput, document_id: uuid.UUID) -> ImportItemResult:
         """The source is gone: late writes are dropped (fence)."""
 
-        await self._drop_own_object(data, document_id, key)
+        await self._drop_own_object(data, document_id)
         return ImportItemResult(action="done")
 
-    async def _drop_own_object(self, data: ImportItemInput, document_id: uuid.UUID, key: str) -> None:
+    async def _drop_own_object(self, data: ImportItemInput, document_id: uuid.UUID) -> None:
         """Delete this file's own object, unless a document row owns that id (a
         handed-over document keeps its object, R01). Used by the fence and by every
         content-duplicate branch."""
@@ -436,7 +432,7 @@ class DriveImporter:
         async with self._sessions() as session:
             row = await repositories.get_document_state(session, data.project_id, document_id)
         if row is None:
-            await self._store.delete(key)
+            await self._store.delete(document_id)
 
     async def _link(self, item: ConnectionItem, document: Any) -> ImportItemResult:
         """Link a file to an existing document.
@@ -496,7 +492,6 @@ class DriveImporter:
                         content_hash=hashlib.sha256(raw).hexdigest(),
                         filename=item.name,
                         size_bytes=len(raw),
-                        original_key=document_original_json(str(data.project_id), str(document_id)),
                     ),
                     media_type="application/json",
                     markdown=markdown,
@@ -515,7 +510,7 @@ class DriveImporter:
         return ImportItemResult(action="done")
 
     # -- storage ---------------------------------------------------------------
-    async def _stream(self, file_id: str, key: str, content_type: str) -> tuple[str, int]:
+    async def _stream(self, file_id: str, document_id: uuid.UUID, content_type: str) -> tuple[str, int]:
         """Drive -> object, chunk by chunk, hashing on the way; ``(sha256, size)``.
 
         An existing object is an orphan of an attempt that died before the row was written, so it is deleted and
@@ -524,19 +519,19 @@ class DriveImporter:
 
         for attempt in range(1, STREAM_ATTEMPTS + 1):
             try:
-                return await self._stream_once(file_id, key, content_type)
+                return await self._stream_once(file_id, document_id, content_type)
             except ObjectAlreadyExistsError:
                 if attempt == STREAM_ATTEMPTS:
                     raise _ItemError(FileErrorReason.STORE_FAILED, "store", transient=True) from None
-                await self._store.delete(key)
+                await self._store.delete(document_id)
         raise AssertionError("unreachable")
 
-    async def _stream_once(self, file_id: str, key: str, content_type: str) -> tuple[str, int]:
+    async def _stream_once(self, file_id: str, document_id: uuid.UUID, content_type: str) -> tuple[str, int]:
         try:
             chunks = await self._blocking(self._drive.iter_download, file_id)
         except DriveError as error:
             raise _drive_failure(error, "download") from None
-        writer = await self._store.open_writer(key, content_type=content_type)
+        writer = await self._store.open_writer(document_id, content_type=content_type)
         digest, size = hashlib.sha256(), 0
         iterator = iter(chunks)
         try:

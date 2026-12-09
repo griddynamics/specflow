@@ -75,23 +75,20 @@ class FakeQueue:
 class FakeRows:
     """Stand-ins for the ``repositories`` functions the worker calls."""
 
-    def __init__(self, *, original_key: str, media_type: str = formats.PDF_MEDIA_TYPE) -> None:
+    def __init__(self, *, media_type: str = formats.PDF_MEDIA_TYPE) -> None:
         self.exists = True
         self.vanishes = False  # the row is there when read, gone at the write
         self.media_type = media_type
-        self.original_key = original_key
         self.status = "processing"
         self.markdown: str | None = None
         self.parsed: tuple[UUID, UUID, str, str] | None = None
         self.failed: str | None = None
         self.fail_with: Exception | None = None
 
-    async def get_document(self, _session: Any, _project_id: UUID, _document_id: UUID) -> object | None:
+    async def get_document(self, _session: Any, _project_id: UUID, document_id: UUID) -> object | None:
         if not self.exists:
             return None
-        return SimpleNamespace(
-            original_key=self.original_key, media_type=self.media_type, status=self.status, markdown=self.markdown
-        )
+        return SimpleNamespace(id=document_id, media_type=self.media_type, status=self.status, markdown=self.markdown)
 
     async def mark_parsed(self, _session, project_id, document_id, markdown, parser) -> bool:
         if self.fail_with is not None:

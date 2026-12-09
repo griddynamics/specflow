@@ -20,7 +20,7 @@ from db.removal import (
     RevisionChainError,
     _hand_over_target,
     _needs_reread,
-    _object_prefixes_for,
+    _waiting_files_for,
     drive_document_id,
     remove_source,
 )
@@ -30,17 +30,12 @@ SID = uuid.UUID("22222222-2222-2222-2222-222222222222")
 T0 = datetime(2026, 10, 21, 10, 0, tzinfo=UTC)
 
 
-def doc(ext: str) -> str:
-    return str(drive_document_id(SID, ext))
+def doc(ext: str) -> uuid.UUID:
+    return drive_document_id(SID, ext)
 
 
-def prefix(doc_id: str) -> str:
-    return f"projects/{PID}/documents/{doc_id}/"
-
-
-def prefixes_for(items, *, deleted=(), protected=(), kind="gdrive") -> list[str]:
-    return _object_prefixes_for(
-        PID,
+def files_for(items, *, deleted=(), protected=(), kind="gdrive") -> list[uuid.UUID]:
+    return _waiting_files_for(
         SID,
         kind=kind,
         items=items,
@@ -87,46 +82,38 @@ def test_a_handed_over_document_is_read_again_only_when_not_done(status, media, 
     assert _needs_reread(status, media) is expected
 
 
-# Object prefixes per item state (SPECS 5) ---------------------------------------------
+# Waiting files per item state (SPECS 5) ---------------------------------------------
 
 
-def test_a_processing_item_has_its_document_prefix() -> None:
-    assert prefixes_for([("f1", "processing")]) == [prefix(doc("f1"))]
+def test_a_processing_item_has_its_document_file() -> None:
+    assert files_for([("f1", "processing")]) == [doc("f1")]
 
 
 @pytest.mark.parametrize("state", ["pending", "processed", "stored", "skipped", "error", "duplicate"])
-def test_other_item_states_have_no_uuid5_prefix(state) -> None:  # a stored-only file writes no object
-    assert prefixes_for([("f1", state)]) == []
+def test_other_item_states_have_no_uuid5_file(state) -> None:  # a stored-only file writes no file
+    assert files_for([("f1", state)]) == []
 
 
-def test_a_deleted_document_gives_its_prefix_once_whatever_its_extension() -> None:
+def test_a_deleted_document_gives_its_file_once() -> None:
     own = drive_document_id(SID, "f1")
     plain = uuid.uuid4()
-    assert prefixes_for([("f1", "processing")], deleted=[own, plain, plain]) == sorted(
-        [prefix(str(own)), prefix(str(plain))]
-    )
+    assert files_for([("f1", "processing")], deleted=[own, plain, plain]) == sorted([own, plain])
 
 
-def test_a_prefix_ends_with_a_slash_so_one_id_never_matches_another() -> None:
-    (only,) = prefixes_for([], deleted=[uuid.UUID(int=1)])
-    assert only.endswith("/")
-    assert not f"projects/{PID}/documents/{uuid.UUID(int=10)}/original.pdf".startswith(only)
-
-
-def test_r01_a_handed_over_or_still_present_id_contributes_no_prefix() -> None:
+def test_r01_a_handed_over_or_still_present_id_contributes_no_file() -> None:
     items = [("f1", "processing"), ("f2", "processing"), ("f3", "processing")]
     protected = {drive_document_id(SID, "f1"), drive_document_id(SID, "f2")}
-    assert prefixes_for(items, protected=protected) == [prefix(doc("f3"))]
+    assert files_for(items, protected=protected) == [doc("f3")]
 
 
-def test_r01_the_guard_does_not_hide_the_prefix_of_an_unprotected_item() -> None:
-    assert prefixes_for([("f1", "processing")], protected={uuid.uuid4()}) == [prefix(doc("f1"))]
+def test_r01_the_guard_does_not_hide_the_file_of_an_unprotected_item() -> None:
+    assert files_for([("f1", "processing")], protected={uuid.uuid4()}) == [doc("f1")]
 
 
-def test_an_upload_batch_never_derives_uuid5_prefixes() -> None:
+def test_an_upload_batch_never_derives_uuid5_files() -> None:
     items = [("hash1", "processing"), ("hash2", "stored")]
     gone = uuid.uuid4()
-    assert prefixes_for(items, kind="upload", deleted=[gone]) == [prefix(str(gone))]
+    assert files_for(items, kind="upload", deleted=[gone]) == [gone]
 
 
 # The id list bind and the errors ----------------------------------------------------

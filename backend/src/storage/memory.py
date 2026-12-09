@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import uuid
 from pathlib import Path
 
 from storage.base import (
@@ -12,7 +13,6 @@ from storage.base import (
     ObjectWriter,
     StoredObject,
 )
-from storage.keys import validate_key, validate_prefix
 
 
 class InMemoryObjectStore:
@@ -21,30 +21,23 @@ class InMemoryObjectStore:
     def __init__(self, *, app_env: str) -> None:
         if app_env != "local":
             raise ObjectStoreError("the in-memory object store is allowed only when APP_ENV=local")
-        self.objects: dict[str, bytes] = {}
-        self.content_types: dict[str, str] = {}
+        self.objects: dict[uuid.UUID, bytes] = {}
+        self.content_types: dict[uuid.UUID, str] = {}
 
-    async def open_writer(self, key: str, *, content_type: str) -> ObjectWriter:
-        return _MemoryWriter(self, validate_key(key), content_type)
+    async def open_writer(self, document_id: uuid.UUID, *, content_type: str) -> ObjectWriter:
+        return _MemoryWriter(self, document_id, content_type)
 
-    async def download_to_path(self, key: str, path: Path) -> int:
-        data = self._get(key)
+    async def download_to_path(self, document_id: uuid.UUID, path: Path) -> int:
+        data = self._get(document_id)
         await asyncio.to_thread(path.write_bytes, data)
         return len(data)
 
-    async def exists(self, key: str) -> bool:
-        return validate_key(key) in self.objects
+    async def exists(self, document_id: uuid.UUID) -> bool:
+        return document_id in self.objects
 
-    async def delete(self, key: str) -> None:
-        self.objects.pop(validate_key(key), None)
-
-    async def delete_by_prefix(self, prefix: str) -> int:
-        prefix = validate_prefix(prefix)
-        doomed = [key for key in self.objects if key.startswith(prefix)]
-        for key in doomed:
-            del self.objects[key]
-            self.content_types.pop(key, None)
-        return len(doomed)
+    async def delete(self, document_id: uuid.UUID) -> None:
+        self.objects.pop(document_id, None)
+        self.content_types.pop(document_id, None)
 
     async def check(self) -> None:
         return None
@@ -52,16 +45,16 @@ class InMemoryObjectStore:
     async def close(self) -> None:
         """No client to release."""
 
-    def _get(self, key: str) -> bytes:
+    def _get(self, document_id: uuid.UUID) -> bytes:
         try:
-            return self.objects[validate_key(key)]
+            return self.objects[document_id]
         except KeyError:
-            raise ObjectNotFoundError(key) from None
+            raise ObjectNotFoundError(str(document_id)) from None
 
 
 class _MemoryWriter:
-    def __init__(self, store: InMemoryObjectStore, key: str, content_type: str) -> None:
-        self._store, self._key, self._content_type = store, key, content_type
+    def __init__(self, store: InMemoryObjectStore, document_id: uuid.UUID, content_type: str) -> None:
+        self._store, self._id, self._content_type = store, document_id, content_type
         self._buffer = bytearray()
         self._done = False
 
@@ -74,11 +67,11 @@ class _MemoryWriter:
         if self._done:
             raise ObjectStoreError("writer is closed")
         self._done = True
-        if self._key in self._store.objects:
-            raise ObjectAlreadyExistsError(self._key)
-        self._store.objects[self._key] = bytes(self._buffer)
-        self._store.content_types[self._key] = self._content_type
-        return StoredObject(self._key, len(self._buffer))
+        if self._id in self._store.objects:
+            raise ObjectAlreadyExistsError(str(self._id))
+        self._store.objects[self._id] = bytes(self._buffer)
+        self._store.content_types[self._id] = self._content_type
+        return StoredObject(self._id, len(self._buffer))
 
     async def abort(self) -> None:
         self._done = True

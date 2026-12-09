@@ -31,22 +31,16 @@ async def delete(harness, pid, sid, email=ALICE):
     return await harness.client.delete(url(pid, f"/{sid}"), headers=bearer(email))
 
 
-def prefix_of(pid, document):
-    return f"projects/{pid}/documents/{document.id}/"
-
-
 def put_doc(harness, pid, source, name, *, status="parsed", content=None):
     """A document held by ``source`` with its object in the store and an item for it."""
 
     did = uuid.uuid4()
-    key = f"projects/{pid}/documents/{did}/original.pdf"
     doc = harness.repo.documents[did] = SimpleNamespace(
         id=did,
         project_id=uuid.UUID(pid),
         content_hash=content or str(did),
         original_filename=name,
         size_bytes=5,
-        original_key=key,
         uploaded_by=None,
         status=status,
         error=None,
@@ -56,7 +50,7 @@ def put_doc(harness, pid, source, name, *, status="parsed", content=None):
         source_id=source.id,
         updated_at=datetime.now(UTC),
     )
-    harness.store.objects[key] = PDF
+    harness.store.objects[did] = PDF
     harness.batches.add_item(source, name, document=doc)
     return doc
 
@@ -96,7 +90,7 @@ def trace(harness, monkeypatch):
     enqueue, cancel, delete_object = (
         parses.enqueue,
         imports.cancel,
-        store.delete_by_prefix,
+        store.delete,
     )
 
     async def started(session, project_id, document_id):
@@ -107,9 +101,9 @@ def trace(harness, monkeypatch):
         order.append("terminate")
         return await cancel(connection_id)
 
-    async def deleted(prefix):
+    async def deleted(document_id):
         order.append("delete")
-        return await delete_object(prefix)
+        return await delete_object(document_id)
 
     remove_source = harness.batches.remove_source
 
@@ -121,7 +115,7 @@ def trace(harness, monkeypatch):
     monkeypatch.setattr(runtime, "transaction", tx)
     monkeypatch.setattr(parses, "enqueue", started)
     monkeypatch.setattr(imports, "cancel", cancelled)
-    monkeypatch.setattr(store, "delete_by_prefix", deleted)
+    monkeypatch.setattr(store, "delete", deleted)
 
     monkeypatch.setattr(removal, "remove_source", removing)
     return order
@@ -133,7 +127,7 @@ def trace(harness, monkeypatch):
 async def test_removing_a_batch_is_204_and_leaves_no_row_or_object(harness, caplog):
     pid = await project(harness)
     source = await batch_of(harness, pid, 3)
-    keys = {d.original_key for d in harness.repo.documents.values()}
+    keys = {d.id for d in harness.repo.documents.values()}
     assert keys <= set(harness.store.objects)
     with caplog.at_level("INFO"):
         response = await delete(harness, pid, source.id)
@@ -170,20 +164,20 @@ async def test_the_drive_import_is_cancelled_before_the_objects_are_deleted(harn
         put_doc(harness, pid, drive, f"f{n}.pdf")
     harness.runtime.drive_imports.running.add(drive.id)
     seen: list[str] = []
-    cancel, delete_object = harness.runtime.drive_imports.cancel, harness.store.delete_by_prefix
+    cancel, delete_object = harness.runtime.drive_imports.cancel, harness.store.delete
 
     async def cancelled(connection_id):
         seen.append("drive.cancel")
         return await cancel(connection_id)
 
-    async def deleted(prefix):
-        seen.append("store.delete_by_prefix")
-        return await delete_object(prefix)
+    async def deleted(document_id):
+        seen.append("store.delete")
+        return await delete_object(document_id)
 
     monkeypatch.setattr(harness.runtime.drive_imports, "cancel", cancelled)
-    monkeypatch.setattr(harness.store, "delete_by_prefix", deleted)
+    monkeypatch.setattr(harness.store, "delete", deleted)
     assert (await delete(harness, pid, drive.id)).status_code == 204
-    assert seen == ["drive.cancel", *["store.delete_by_prefix"] * 3]
+    assert seen == ["drive.cancel", *["store.delete"] * 3]
     assert not harness.store.objects
 
 
@@ -209,8 +203,8 @@ async def test_the_after_commit_steps_run_in_the_spec_order(harness, monkeypatch
         "delete",
     ]
     assert harness.runtime.drive_imports.cancelled == [drive.id]
-    assert gone.original_key not in harness.store.objects
-    assert shared.original_key in harness.store.objects  # handed over: its object survives
+    assert gone.id not in harness.store.objects
+    assert shared.id in harness.store.objects  # handed over: its file survives
     assert (shared.source_id, shared.status) == (other.id, "processing")
     assert harness.parses.calls == [shared.id]
 
@@ -262,10 +256,10 @@ async def test_the_waiting_files_are_deleted_before_the_answer(harness, monkeypa
     pid = await project(harness)
     source = await batch_of(harness, pid, 3)
     order: list[str] = []
-    real = harness.store.delete_by_prefix
+    real = harness.store.delete
 
-    async def delete_object(prefix):
-        await real(prefix)
+    async def delete_object(document_id):
+        await real(document_id)
         order.append("deleted")
 
     async def watched(scope, receive, send):
@@ -276,7 +270,7 @@ async def test_the_waiting_files_are_deleted_before_the_answer(harness, monkeypa
 
         await harness.app(scope, receive, sending)
 
-    monkeypatch.setattr(harness.store, "delete_by_prefix", delete_object)
+    monkeypatch.setattr(harness.store, "delete", delete_object)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=watched), base_url="http://test") as client:
         response = await client.delete(url(pid, f"/{source.id}"), headers=bearer(ALICE))
     assert response.status_code == 204
@@ -287,23 +281,22 @@ async def test_the_waiting_files_are_deleted_before_the_answer(harness, monkeypa
 async def test_a_delete_that_fails_is_logged_with_counts_only_and_the_answer_stays_204(harness, monkeypatch, caplog):
     pid = await project(harness)
     source = await batch_of(harness, pid, 3)
-    real = harness.store.delete_by_prefix
-    first = min(prefix_of(pid, d) for d in harness.repo.documents.values())
+    real = harness.store.delete
+    first = min(d.id for d in harness.repo.documents.values())
 
-    async def delete_object(prefix):
-        if prefix == first:
+    async def delete_object(document_id):
+        if document_id == first:
             raise OSError("store 503")
-        return await real(prefix)
+        return await real(document_id)
 
-    monkeypatch.setattr(harness.store, "delete_by_prefix", delete_object)
+    monkeypatch.setattr(harness.store, "delete", delete_object)
     with caplog.at_level("INFO"):
         assert (await delete(harness, pid, source.id)).status_code == 204
     [failed] = events(caplog, "api.source.delete_failed")
     assert (fields(failed)["failed_count"], fields(failed)["error_type"]) == (1, "OSError")
     assert fields(failed)["source_id"] == str(source.id) and fields(failed)["project_id"] == pid
-    assert "store 503" not in caplog.text and first not in caplog.text
-    [left_over] = harness.store.objects  # the others were deleted; the sweep takes this one
-    assert left_over.startswith(first)
+    assert "store 503" not in caplog.text and str(first) not in caplog.text
+    assert list(harness.store.objects) == [first]  # the others were deleted; the sweep takes this one
     assert len(events(caplog, "api.source.removed")) == 1
 
 

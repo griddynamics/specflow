@@ -74,7 +74,7 @@ async def enqueue_waiting(session: AsyncSession) -> int:
     statement, ``ON CONFLICT DO NOTHING``); returns how many were queued."""
 
     has_job = exists().where(ParseJobRow.document_id == Document.id)
-    stored = exists().where(PendingOriginal.key == Document.original_key)
+    stored = exists().where(PendingOriginal.document_id == Document.id)
     waiting = select(Document.id, Document.project_id).where(Document.status.in_(WAITING), ~has_job, stored)
     statement = (
         pg_insert(ParseJobRow)
@@ -201,23 +201,21 @@ async def reap(session: AsyncSession, *, max_attempts: int = MAX_ATTEMPTS) -> li
 async def sweep_originals(session: AsyncSession, *, older_than: timedelta = ORPHAN_AFTER) -> int:
     """Delete the stored bytes no open parse needs; returns how many files went.
 
-    A file goes when it is older than ``older_than`` and its key is not the ``original_key`` of a document in
-    ``uploaded`` or ``processing`` that either has a parse job or was updated within ``UPLOAD_STALE_AFTER``. That
+    A file goes when it is older than ``older_than`` and it is not the file of a document in ``uploaded`` or
+    ``processing`` that either has a parse job or was updated within ``UPLOAD_STALE_AFTER``. That
     removes what a crash between a write and its document row, a failed delete, a restart or a removal left, and the
     bytes of a document stuck without a job (the api stopped between its status and its enqueue), which the product
-    already reads as failed after ``UPLOAD_STALE_AFTER`` and lets be uploaded again. It goes by the documents' keys, not
-    by a key prefix, so a document read again from another upload (whose key names another document id) keeps its
-    bytes while it waits.
+    already reads as failed after ``UPLOAD_STALE_AFTER`` and lets be uploaded again.
     """
 
     has_job = exists().where(ParseJobRow.document_id == Document.id)
     recent = Document.updated_at >= func.now() - UPLOAD_STALE_AFTER
     needed = exists().where(
-        Document.original_key == PendingOriginal.key, Document.status.in_(WAITING), or_(has_job, recent)
+        Document.id == PendingOriginal.document_id, Document.status.in_(WAITING), or_(has_job, recent)
     )
     statement = (
         delete(PendingOriginal)
         .where(PendingOriginal.created_at < func.now() - older_than, ~needed)
-        .returning(PendingOriginal.key)
+        .returning(PendingOriginal.document_id)
     )
     return len((await session.scalars(statement)).all())

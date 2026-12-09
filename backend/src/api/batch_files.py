@@ -1,8 +1,8 @@
 """The shared upload path of the batch ``add`` route and the legacy upload (SPECS 4.4, 4.5).
 
-Stream the body to a new key, add the file to a batch in one transaction (retried once
-on ``LockConflictError``, R11), then after the commit: delete the object no row uses any more
-(``AddOutcome.discard_key``), start the parse, log. Nothing here logs a file name.
+Stream the body as the file of a new document id, add the file to a batch in one transaction (retried once
+on ``LockConflictError``, R11), then after the commit: delete the file no document uses
+(``AddOutcome.discard``), start the parse, log. Nothing here logs a file name.
 
 Requirements: INT-SRC-0004, FR-SRC-0020, NFR-MAIN-0002, NFR-REL-0003.
 """
@@ -45,7 +45,6 @@ from db.removal import RevisionChainError
 from db.sources import DocumentFile
 from file_parsers.formats import FormatSpec
 from logger.logger import INFO, WARNING, get_logger, log_event
-from storage import keys
 
 logger = get_logger("api.batch_files")
 
@@ -192,19 +191,17 @@ async def add_streamed_file[T](
     """Add the request body (a file of format ``spec``) to ``batch_id``; ``None`` = today's legacy day batch.
 
     ``build`` turns the outcome into the caller's answer while the transaction is open
-    (the rows are attached then). After the commit the outcome's ``discard_key`` is
-    deleted: the streamed object when no row uses it, or the old object of a document
-    that is read again from this upload.
+    (the rows are attached then). After the commit the outcome's ``discard`` is
+    deleted: the streamed file when no document uses it.
     """
 
     if batch_id is not None:
         await check_batch_accepts(runtime, project_id, batch_id)
     document_id = uuid.uuid4()
-    key = keys.document_original(str(project_id), str(document_id), spec.media_type)
-    uploaded = await stream_upload(request, runtime.store, key, spec)
+    uploaded = await stream_upload(request, runtime.store, document_id, spec)
     legacy = batch_id is None
 
-    async def attempt() -> tuple[Added[T], str | None, uuid.UUID | None]:
+    async def attempt() -> tuple[Added[T], uuid.UUID | None, uuid.UUID | None]:
         async with runtime.transaction() as session:
             target = batch_id
             if target is None:
@@ -219,7 +216,6 @@ async def add_streamed_file[T](
                     content_hash=uploaded.content_hash,
                     filename=filename,
                     size_bytes=uploaded.size,
-                    original_key=key,
                 ),
                 user_id=user_id,
                 allow_ended=legacy,
@@ -233,16 +229,16 @@ async def add_streamed_file[T](
                 document_id=document.id if document is not None else None,
                 parse_started=None,
             )
-            return added, outcome.discard_key, outcome.reparse_document_id
+            return added, outcome.discard, outcome.reparse_document_id
 
     try:
         added, discard, reparse_id = await retry_once(attempt)
     except (SourceNotFoundError, BatchEndedError, LockTimeoutError, LockConflictError) as error:
-        await _delete_quietly(runtime, key)
+        await _delete_quietly(runtime, document_id)
         raise translate(error) from None
     except BaseException:
         with suppress(Exception):
-            await asyncio.shield(runtime.store.delete(key))
+            await asyncio.shield(runtime.store.delete(document_id))
         raise
     if discard is not None:
         await _delete_quietly(runtime, discard)  # C20: no row uses it
@@ -269,9 +265,9 @@ async def add_streamed_file[T](
     )
 
 
-async def _delete_quietly(runtime: Runtime, key: str) -> None:
-    with Contained() as delete:  # an unreferenced object is harmless; the answer stands
-        await asyncio.shield(runtime.store.delete(key))
+async def _delete_quietly(runtime: Runtime, document_id: uuid.UUID) -> None:
+    with Contained() as delete:  # an unreferenced file is harmless (the sweep takes it); the answer stands
+        await asyncio.shield(runtime.store.delete(document_id))
     if delete.failed:
         log_event(
             logger,

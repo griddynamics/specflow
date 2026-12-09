@@ -34,7 +34,14 @@ from storage.memory import InMemoryObjectStore
 pytestmark = requires_live("POSTGRES")
 
 FOLDER = "fake-synthetic-30"
-PARSED_KINDS = ("original.pdf", "original.docx", "original.pptx", "original.xlsx", "original.html", "original.md")
+PARSED_KINDS = (
+    "application/pdf",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "text/html",
+    "text/markdown",
+)
 
 
 class WatchedImporter(DriveImporter):
@@ -147,8 +154,8 @@ def assert_one_import(items: list[ConnectionItem], documents: list[Document], st
     assert len({d.content_hash for d in documents}) == len(documents)  # one document per content
     linked = Counter(item.document_id for item in items if item.state == "processed")
     assert set(linked) <= {d.id for d in documents}
-    assert all(key.endswith(PARSED_KINDS) for key in store.objects), sorted(store.objects)
-    assert not [key for key in store.objects if key.endswith(("original.json", "original.bin"))]
+    assert all(store.content_types[key] in PARSED_KINDS for key in store.objects), sorted(store.content_types.values())
+    assert set(store.objects) <= {d.id for d in documents}  # a converted or stored-only file keeps no bytes
 
 
 async def test_a_whole_folder_is_imported_once(world):

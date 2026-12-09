@@ -107,7 +107,8 @@ HEAD_0014 = "0014_notion"
 HEAD_0015 = "0015_drawio_source"
 HEAD_0016 = "0016_pending_originals"
 HEAD_0017 = "0017_parse_jobs"
-HEAD = "0018_drop_unused_columns"
+HEAD_0018 = "0018_drop_unused_columns"
+HEAD = "0019_pending_by_document"
 # The member who resolves a gap, added by revision 0004.
 ASSIGNMENT = "gap_assignment"
 # The Jira target and the node-to-issue map, added by revision 0005.
@@ -1510,9 +1511,9 @@ def test_l38_0018_drops_the_unused_columns_with_rows_present_and_its_downgrade_b
     before = set(run_app(scratch_database, COLUMNS_SQL))
     assert before >= DROPPED_0018
 
-    command.upgrade(cfg, HEAD)
+    command.upgrade(cfg, HEAD_0018)
 
-    assert stamped_versions(scratch_database) == [HEAD]
+    assert stamped_versions(scratch_database) == [HEAD_0018]
     assert set(run_app(scratch_database, COLUMNS_SQL)) == before - DROPPED_0018
     assert run_app(scratch_database, "SELECT markdown || ' ' || status FROM documents") == ["# A parsed"]
     assert run_app(
@@ -1542,5 +1543,5 @@ def test_l38_0018_drops_the_unused_columns_with_rows_present_and_its_downgrade_b
     ) == ["none - -"]
     assert run_app(scratch_database, "SELECT count(*) FROM project_repositories WHERE snapshot_key IS NOT NULL") == [0]
     run_app(scratch_database, repository, p=project, r=5, state="failed", code="storage_failed", key=None, bytes=None)
-    command.upgrade(cfg, HEAD)
-    assert stamped_versions(scratch_database) == [HEAD]
+    command.upgrade(cfg, HEAD_0018)
+    assert stamped_versions(scratch_database) == [HEAD_0018]

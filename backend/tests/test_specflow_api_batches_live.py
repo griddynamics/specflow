@@ -119,8 +119,7 @@ async def test_add_outcomes_on_the_real_database(live):
     assert moved["outcome"] == "read_again" and moved["file"]["state"] == "processing"
     [doc] = await select_all(live, select(Document))
     assert str(doc.source_id) == three and doc.status == "processing"
-    assert doc.original_key in live.store.objects  # the moved document keeps its own object
-    assert set(live.store.objects) == {doc.original_key}  # every new object was deleted
+    assert set(live.store.objects) == {doc.id}  # the document keeps its own file; every new upload was deleted
     assert uuid.UUID(one) not in {c.id for c in await select_all(live, select(Connection))}
 
 

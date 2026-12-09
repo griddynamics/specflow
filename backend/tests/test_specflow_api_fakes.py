@@ -309,7 +309,6 @@ class FakeRepo:
             content_hash=content_hash,
             original_filename=file.filename,
             size_bytes=file.size_bytes,
-            original_key=file.original_key,
             uploaded_by=fields["uploaded_by"],
             status="uploaded",
             media_type=fields.get("media_type", "application/pdf"),

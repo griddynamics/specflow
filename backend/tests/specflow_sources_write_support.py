@@ -45,12 +45,12 @@ async def add_file(
     *,
     project_id: uuid.UUID | None = None,
     allow_ended: bool = False,
-    key: str | None = None,
+    document_id: uuid.UUID | None = None,
 ) -> AddOutcome:
-    """Add the file ``label`` as an upload whose bytes were stored at ``key`` (a new document key by default)."""
+    """Add the file ``label`` as an upload whose bytes were streamed under ``document_id`` (a new id by default)."""
 
     project_id = project_id or world.project_a
-    document_id = uuid.uuid4()
+    document_id = document_id or uuid.uuid4()
     return await batches.add_batch_file(
         session,
         project_id,
@@ -60,7 +60,6 @@ async def add_file(
             content_hash=sha(label),
             filename=f"{label}.pdf",
             size_bytes=10,
-            original_key=key or f"projects/{project_id}/documents/{document_id}/original.pdf",
         ),
         user_id=world.user_id,
         allow_ended=allow_ended,
@@ -104,7 +103,7 @@ async def source_exists(session: AsyncSession, source_id: uuid.UUID) -> bool:
 async def doc_row(session: AsyncSession, document_id: uuid.UUID) -> Any:
     found = await rows(
         session,
-        "SELECT id, status, source_id, error, original_key FROM documents WHERE id = :i",
+        "SELECT id, status, source_id, error FROM documents WHERE id = :i",
         i=document_id,
     )
     return found[0] if found else None
@@ -132,8 +131,8 @@ async def put_drive_doc(
     await session.execute(
         text(
             "INSERT INTO documents (id, project_id, content_hash, original_filename, media_type, "
-            "size_bytes, origin, original_key, status, created_at, updated_at, source_id) "
-            "VALUES (:i, :p, :h, :n, :m, 5, 'connection', :k, :s, now(), "
+            "size_bytes, origin, status, created_at, updated_at, source_id) "
+            "VALUES (:i, :p, :h, :n, :m, 5, 'connection', :s, now(), "
             "now() - make_interval(secs => :ua), :src)"
         ),
         {
@@ -144,7 +143,6 @@ async def put_drive_doc(
             "m": media_type,
             "s": status,
             "ua": secs(updated_ago),
-            "k": f"projects/{project_id}/documents/{document_id}/original.pdf",
             "src": holder or source_id,
         },
     )

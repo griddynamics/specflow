@@ -68,7 +68,8 @@ HEAD_0014 = "0014_notion"
 HEAD_0015 = "0015_drawio_source"
 HEAD_0016 = "0016_pending_originals"
 HEAD_0017 = "0017_parse_jobs"
-HEAD = "0018_drop_unused_columns"
+HEAD_0018 = "0018_drop_unused_columns"
+HEAD = "0019_pending_by_document"
 # SHA-256 of versions/0001_initial.py as 2.0.0 shipped it; a mismatch means a frozen revision was edited.
 FROZEN_0001_SHA256 = "ebc6d2e0f6ca8eef9bcbc5acde990ed151fe17fbc1945c75e5d6289a455948dc"
 INITIAL_TABLES = (
@@ -193,6 +194,7 @@ def test_the_migration_history_is_the_initial_the_collaborators_the_gap_and_the_
     assert script.get_bases() == [FIRST]
     assert [revision.revision for revision in script.walk_revisions()] == [
         HEAD,
+        HEAD_0018,
         HEAD_0017,
         HEAD_0016,
         HEAD_0015,
@@ -228,7 +230,8 @@ def test_the_migration_history_is_the_initial_the_collaborators_the_gap_and_the_
     assert script.get_revision(HEAD_0015).down_revision == HEAD_0014
     assert script.get_revision(HEAD_0016).down_revision == HEAD_0015
     assert script.get_revision(HEAD_0017).down_revision == HEAD_0016
-    assert script.get_revision(HEAD).down_revision == HEAD_0017
+    assert script.get_revision(HEAD_0018).down_revision == HEAD_0017
+    assert script.get_revision(HEAD).down_revision == HEAD_0018
 
 
 # T9 ------------------------------------------------------------------------
@@ -1326,7 +1329,7 @@ def test_the_downgrade_of_0017_drops_the_queue() -> None:
 def test_0018_drops_the_unused_columns_and_moves_storage_failed_to_the_clone_failure() -> None:
     cfg, buffer = offline_config()
 
-    command.upgrade(cfg, f"{HEAD_0017}:{HEAD}", sql=True)
+    command.upgrade(cfg, f"{HEAD_0017}:{HEAD_0018}", sql=True)
 
     sql = buffer.getvalue()
     assert re.findall(r"ALTER TABLE (\w+) DROP COLUMN (\w+)", sql) == [
@@ -1355,7 +1358,7 @@ def test_0018_drops_the_unused_columns_and_moves_storage_failed_to_the_clone_fai
 def test_the_downgrade_of_0018_brings_the_columns_back_empty_and_allows_storage_failed_again() -> None:
     cfg, buffer = offline_config()
 
-    command.downgrade(cfg, f"{HEAD}:{HEAD_0017}", sql=True)
+    command.downgrade(cfg, f"{HEAD_0018}:{HEAD_0017}", sql=True)
 
     sql = buffer.getvalue()
     assert re.findall(r"ALTER TABLE (\w+) ADD COLUMN (\w+)", sql) == [
@@ -1375,3 +1378,51 @@ def test_the_downgrade_of_0018_brings_the_columns_back_empty_and_allows_storage_
     assert "UPDATE alembic_version SET version_num='0017_parse_jobs'" in sql
     doc = (ALEMBIC_INI.parent / "migrations" / "versions" / "0018_drop_unused_columns.py").read_text("utf-8")
     assert "the columns come back EMPTY" in doc
+
+
+# The waiting files keyed by their document, revision 0019 on top of 0018 --------------------------------------------
+
+
+def test_0019_keys_the_waiting_files_by_document_and_drops_the_original_key() -> None:
+    cfg, buffer = offline_config()
+
+    command.upgrade(cfg, f"{HEAD_0018}:{HEAD}", sql=True)
+
+    sql = buffer.getvalue()
+    carried = (
+        "UPDATE pending_originals SET document_id=documents.id FROM documents "
+        "WHERE documents.original_key = pending_originals.key"
+    )
+    orphans = "DELETE FROM pending_originals WHERE pending_originals.document_id IS NULL"
+    assert carried in sql and orphans in sql and sql.index(carried) < sql.index(orphans)
+    assert "ALTER TABLE pending_original_chunks DROP COLUMN key" in sql
+    assert "ALTER TABLE pending_originals ADD CONSTRAINT pk_pending_originals PRIMARY KEY (document_id)" in sql
+    assert (
+        "ALTER TABLE pending_original_chunks ADD CONSTRAINT pk_pending_original_chunks PRIMARY KEY (document_id, seq)"
+    ) in sql
+    assert (
+        "ALTER TABLE pending_original_chunks ADD CONSTRAINT fk_pending_original_chunks_document_id_pending_originals "
+        "FOREIGN KEY(document_id) REFERENCES pending_originals (document_id) ON DELETE CASCADE ON UPDATE CASCADE "
+        "DEFERRABLE INITIALLY DEFERRED"
+    ) in sql
+    assert "ALTER TABLE documents DROP COLUMN original_key" in sql
+    assert "REFERENCES documents" not in sql and "GRANT" not in sql and "POLICY" not in sql
+    assert sql.index("-- lock_timeout skipped (offline)") < sql.index("ALTER TABLE")
+    assert "UPDATE alembic_version SET version_num='0019_pending_by_document'" in sql
+
+
+def test_the_downgrade_of_0019_rebuilds_the_keys_from_the_documents() -> None:
+    cfg, buffer = offline_config()
+
+    command.downgrade(cfg, f"{HEAD}:{HEAD_0018}", sql=True)
+
+    sql = buffer.getvalue()
+    assert "ALTER TABLE documents ADD COLUMN original_key TEXT" in sql
+    assert "'/original', CASE documents.media_type WHEN 'application/pdf' THEN '.pdf'" in sql
+    assert "WHEN 'application/json' THEN '.json' ELSE '' END" in sql
+    assert "ALTER TABLE documents ALTER COLUMN original_key SET NOT NULL" in sql
+    assert "DELETE FROM pending_originals WHERE pending_originals.key IS NULL" in sql
+    assert (
+        "FOREIGN KEY(key) REFERENCES pending_originals (key) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED"
+    ) in sql
+    assert "UPDATE alembic_version SET version_num='0018_drop_unused_columns'" in sql

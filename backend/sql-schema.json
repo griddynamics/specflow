@@ -260,9 +260,6 @@
         "origin": {
           "type": "text"
         },
-        "original_key": {
-          "type": "text"
-        },
         "parser": {
           "type": "text"
         },
@@ -1360,9 +1357,9 @@
     },
     "pending_original_chunks": {
       "columns": {
-        "key": {
-          "type": "text",
-          "fk": "pending_originals.key"
+        "document_id": {
+          "type": "uuid",
+          "fk": "pending_originals.document_id"
         },
         "seq": {
           "type": "int"
@@ -1374,8 +1371,8 @@
     },
     "pending_originals": {
       "columns": {
-        "key": {
-          "type": "text"
+        "document_id": {
+          "type": "uuid"
         },
         "content_type": {
           "type": "text"

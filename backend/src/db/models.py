@@ -243,7 +243,6 @@ class Document(Base):
     media_type: Mapped[str] = mapped_column(Text, nullable=False)
     size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
     origin: Mapped[str] = mapped_column(Text, nullable=False)
-    original_key: Mapped[str] = mapped_column(Text, nullable=False)
     parser: Mapped[str | None] = mapped_column(Text, nullable=True)
     version: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("1"))
     previous_revision_id: Mapped[uuid.UUID | None] = mapped_column(
@@ -1159,14 +1158,16 @@ class LinearGapIssue(Base):
 
 
 class PendingOriginal(Base):
-    """An uploaded file that waits for its parse (migration ``0016_pending_originals``): the header of
-    ``storage.postgres.PostgresObjectStore``, inserted last, so a key with a header is complete. The bytes are the rows
-    of ``pending_original_chunks``; the parse deletes both when the Markdown is stored. Keys start with
-    ``projects/{project_id}/``; the app role only (no row-level security, no grant to the agent role)."""
+    """An uploaded file that waits for its parse (migrations ``0016_pending_originals`` and
+    ``0019_pending_by_document``): the header of ``storage.postgres.PostgresObjectStore``, inserted last, so
+    a file with a header is complete. Keyed by the id of its document (at most one waiting file per document); no
+    foreign key to ``documents``, as the file is stored before its document row. The bytes are the rows of
+    ``pending_original_chunks``; the parse deletes both when the Markdown is stored. The app role only (no row-level
+    security, no grant to the agent role)."""
 
     __tablename__ = "pending_originals"
 
-    key: Mapped[str] = mapped_column(Text, primary_key=True)
+    document_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
     content_type: Mapped[str] = mapped_column(Text, nullable=False)
     size: Mapped[int] = mapped_column(BigInteger, nullable=False)
     created_at: Mapped[datetime] = _created_at()
@@ -1174,14 +1175,21 @@ class PendingOriginal(Base):
 
 class PendingOriginalChunk(Base):
     """One piece (``storage.base.CHUNK_SIZE`` bytes, the last one shorter) of a pending original, in ``seq`` order. The
-    key's header is inserted after its chunks, in the same transaction: the foreign key is checked at the commit."""
+    header is inserted after its chunks, in the same transaction: the foreign key is checked at the commit. A new id of
+    the header (an upload that reads a failed document again) moves the chunks with it."""
 
     __tablename__ = "pending_original_chunks"
-    __table_args__ = (PrimaryKeyConstraint("key", "seq"),)
+    __table_args__ = (PrimaryKeyConstraint("document_id", "seq"),)
 
-    key: Mapped[str] = mapped_column(
-        Text,
-        ForeignKey("pending_originals.key", ondelete="CASCADE", deferrable=True, initially="DEFERRED"),
+    document_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey(
+            "pending_originals.document_id",
+            ondelete="CASCADE",
+            onupdate="CASCADE",
+            deferrable=True,
+            initially="DEFERRED",
+        ),
         nullable=False,
     )
     seq: Mapped[int] = mapped_column(Integer, nullable=False)

@@ -191,9 +191,9 @@ async def test_the_reparse_starts_run_concurrently_at_most_sixteen_at_once(harne
 
 async def test_hanging_reparse_starts_stop_at_the_budget_are_logged_and_the_answer_is_204(harness, monkeypatch, caplog):
     pid = await project(harness)
-    key = "projects/p/documents/d/original.pdf"
+    key = uuid.uuid4()
     harness.store.objects[key] = PDF
-    ids = reparse_removal(monkeypatch, 5, keys=["projects/p/documents/d/"])
+    ids = reparse_removal(monkeypatch, 5, keys=[key])
     monkeypatch.setattr(source_removal, "REPARSE_BUDGET_SECONDS", 0.2)
 
     async def hanging(session, project_id, document_id):

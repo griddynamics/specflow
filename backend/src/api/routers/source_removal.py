@@ -127,9 +127,9 @@ async def _after_commit(runtime: Runtime, user_id: uuid.UUID, pid: uuid.UUID, si
         )
     failed = 0
     error_type = None
-    for prefix in done.object_prefixes:
+    for document_id in done.waiting_files:
         with Contained() as delete:
-            await runtime.store.delete_by_prefix(prefix)
+            await runtime.store.delete(document_id)
         if delete.failed:
             failed, error_type = failed + 1, delete.error_type
     if failed:

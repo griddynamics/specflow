@@ -24,7 +24,7 @@ Rules shared by every importer:
   folder or file link of the resolved item, for Dropbox the `https://www.dropbox.com/home<path>` address of the resolved item (a
   shared link is never stored).
   A Notion source holds the pages and databases ticked together: `link` is the first of them ([../notion/source.md](../notion/source.md)).
-- **Originals and Markdown.** Each item becomes one Markdown document; the API's answer as JSON is not stored as a file (`documents.original_key` names no object, see [../mission-control/integrations-api.md](../mission-control/integrations-api.md)), the document has `origin = connection`, `status = parsed`, `parser = <kind>-convert`. It starts with the
+- **Originals and Markdown.** Each item becomes one Markdown document; the API's answer as JSON is not stored as a file (see [../mission-control/integrations-api.md](../mission-control/integrations-api.md)), the document has `origin = connection`, `status = parsed`, `parser = <kind>-convert`. It starts with the
   title as its heading; the graph reads it like any other (`doc:<document id>` lineage, path `<source name>/<item name>`).
 - **Import once** (D7). There is no sync. Adding a changed page again creates a new source; its documents differ by
   content hash, so the graph holds the old and the new version until the old source is removed (removing a source removes

@@ -59,11 +59,12 @@ real format.
 ## Pending originals
 
 - An uploaded file waits in PostgreSQL (`pending_originals` for the header, `pending_original_chunks` for the bytes)
-  under the key `projects/<project>/documents/<document>/original.<extension>` until its parse ends; then its rows are
-  deleted. Code that has the document row reads `documents.original_key`. After a parse the column names nothing.
-- Removal of a document or a source deletes the rows under the document prefix
-  `projects/<project>/documents/<document>/`. `delete_by_prefix` accepts no other prefix shape, so a mistake
-  cannot delete a project. The sweep of the parser (once a minute, [runtime.md](runtime.md#the-parser-loop)) deletes
+  under the id of its document until its parse ends; then its rows are deleted. A document has at most one waiting
+  file. The file is written before its document row (under the id the new document gets); an upload that reads a
+  failed document again moves its file to that document's id in the same transaction. The media type of the file is
+  `documents.media_type`; the file name of an upload never reaches the store.
+- Removal of a source deletes the waiting files of its deleted documents after the removal commits, one short
+  transaction each. The sweep of the parser (once a minute, [runtime.md](runtime.md#the-parser-loop)) deletes
   bytes that no waiting document needs any more.
 
 ## Drive import

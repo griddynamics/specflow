@@ -94,7 +94,6 @@ async def test_add_start_and_legacy_map_a_lock_wait_timeout() -> None:
                 content_hash="h",
                 filename="f",
                 size_bytes=1,
-                original_key="k",
             ),
             user_id=pid,
         )

@@ -60,7 +60,7 @@ async def test_start_add_end_makes_a_card_with_the_files(sources_world) -> None:
 
     outcomes = await tx(w, add)
     assert [o.outcome for o in outcomes] == ["added"] * 3
-    assert all(o.reparse_document_id == o.document.id and o.discard_key is None for o in outcomes)
+    assert all(o.reparse_document_id == o.document.id and o.discard is None for o in outcomes)
 
     async def check(s):
         for o in outcomes:
@@ -250,7 +250,7 @@ async def test_the_same_content_twice_in_one_pick_is_added_once(sources_world) -
     first = await tx(w, lambda s: add_file(s, w, batch, "same"))
     second = await tx(w, lambda s: add_file(s, w, batch, "same"))
     assert (first.outcome, second.outcome) == ("added", "duplicate")
-    assert second.discard_key is not None and second.reparse_document_id is None
+    assert second.discard is not None and second.reparse_document_id is None
     assert second.document.id == first.document.id
     assert await tx(w, lambda s: item_count(s, batch)) == 1
     assert await tx(w, lambda s: scalar(s, "SELECT count(*) FROM documents WHERE project_id = :p", p=w.project_a)) == 1
@@ -268,7 +268,7 @@ async def test_held_elsewhere_is_already_in_project_and_twice_in_a_pick_is_one_i
     other, doc = await tx(w, build)
     batch = (await tx(w, lambda s: batches.start_batch(s, w.project_a, w.user_id, 2))).id
     first = await tx(w, lambda s: add_file(s, w, batch, "shared"))
-    assert first.outcome == "already_in_project" and first.holder.id == other and first.discard_key is not None
+    assert first.outcome == "already_in_project" and first.holder.id == other and first.discard is not None
     assert (first.item.state, first.item.document_id) == ("duplicate", doc)
     second = await tx(w, lambda s: add_file(s, w, batch, "shared"))
     assert second.outcome == "duplicate"
@@ -343,7 +343,7 @@ async def test_a_failed_upload_moves_to_the_new_batch_and_the_empty_old_batch_go
         row = await doc_row(s, doc)
         if moved:
             assert outcome.outcome == "read_again" and outcome.holder is None
-            assert outcome.reparse_document_id == doc and outcome.discard_key is not None
+            assert outcome.reparse_document_id == doc and outcome.discard is not None
             assert (row.status, row.source_id, row.error) == ("processing", batch, None)
             assert await item_count(s, batch) == 1
             assert not await source_exists(s, old)  # empty and not open: deleted
@@ -378,51 +378,89 @@ async def test_a_move_keeps_the_old_batch_while_it_has_files_or_is_open(sources_
     assert await tx(w, lambda s: source_exists(s, opened))  # open, though empty now
 
 
-def new_key(w) -> str:
-    return f"projects/{w.project_a}/documents/{uuid.uuid4()}/original.pdf"
+async def put_pending(s, document_id: uuid.UUID, data: bytes) -> None:
+    """A waiting file of ``document_id`` (its chunk first, its header last, as the store writes them)."""
+
+    await s.execute(
+        text("INSERT INTO pending_original_chunks (document_id, seq, data) VALUES (:d, 0, :b)"),
+        {"d": document_id, "b": data},
+    )
+    await s.execute(
+        text("INSERT INTO pending_originals (document_id, content_type, size) VALUES (:d, 'application/pdf', :n)"),
+        {"d": document_id, "n": len(data)},
+    )
 
 
-async def test_read_again_takes_the_new_upload(sources_world) -> None:
-    """The bytes of a Failed file may be gone: the document moves to the key just uploaded; the old key is discarded."""
+async def pending(s) -> dict[uuid.UUID, bytes]:
+    """Every waiting file: its id and its bytes (read through the chunks, so a moved header took its chunks along)."""
 
-    w = sources_world
+    rows = await s.execute(
+        text(
+            "SELECT p.document_id, c.data FROM pending_originals p "
+            "JOIN pending_original_chunks c ON c.document_id = p.document_id"
+        )
+    )
+    return {document_id: bytes(data) for document_id, data in rows}
 
+
+async def failed_upload(w, label: str):
     async def build(s):
         old = await make_batch(s, w.project_a, w.user_id, ended=True)
-        doc = await add_doc(s, w.project_a, "again", status="failed", source_id=old, error="pdf_parse_failed")
-        await add_item(s, old, w.project_a, "again", "pending", document_id=doc)
-        return doc, (await doc_row(s, doc)).original_key
+        doc = await add_doc(s, w.project_a, label, status="failed", source_id=old, error="pdf_parse_failed")
+        await add_item(s, old, w.project_a, label, "pending", document_id=doc)
+        return doc
 
-    doc, old_key = await tx(w, build)
+    doc = await tx(w, build)
     batch = (await tx(w, lambda s: batches.start_batch(s, w.project_a, w.user_id, 1))).id
-    key = new_key(w)
-
-    outcome = await tx(w, lambda s: add_file(s, w, batch, "again", key=key))
-
-    assert (outcome.outcome, outcome.reparse_document_id) == ("read_again", doc)
-    assert outcome.discard_key == old_key
-    assert (await tx(w, lambda s: doc_row(s, doc))).original_key == key
+    return doc, batch
 
 
-async def test_a_duplicate_upload_discards_the_new_key(sources_world) -> None:
+async def test_read_again_moves_the_new_upload_to_the_document(sources_world) -> None:
+    """The bytes of a Failed file are gone: the upload just streamed becomes the file of the document's id."""
+
+    w = sources_world
+    doc, batch = await failed_upload(w, "again")
+    upload = uuid.uuid4()
+    await tx(w, lambda s: put_pending(s, upload, b"%PDF-new"))
+
+    outcome = await tx(w, lambda s: add_file(s, w, batch, "again", document_id=upload))
+
+    assert (outcome.outcome, outcome.reparse_document_id, outcome.discard) == ("read_again", doc, None)
+    assert await tx(w, pending) == {doc: b"%PDF-new"}  # the header and its chunks moved together
+
+
+async def test_read_again_keeps_the_documents_own_waiting_file_and_discards_the_upload(sources_world) -> None:
+    w = sources_world
+    doc, batch = await failed_upload(w, "kept")
+    upload = uuid.uuid4()
+    await tx(w, lambda s: put_pending(s, doc, b"%PDF-own"))
+    await tx(w, lambda s: put_pending(s, upload, b"%PDF-new"))
+
+    outcome = await tx(w, lambda s: add_file(s, w, batch, "kept", document_id=upload))
+
+    assert (outcome.outcome, outcome.discard) == ("read_again", upload)
+    assert await tx(w, pending) == {doc: b"%PDF-own", upload: b"%PDF-new"}  # the router deletes the upload
+
+
+async def test_a_duplicate_upload_discards_the_new_file(sources_world) -> None:
     w = sources_world
 
     async def build(s):
         other = await make_batch(s, w.project_a, w.user_id, ended=True)
         doc = await add_doc(s, w.project_a, "shared", status="parsed", source_id=other)
         await add_item(s, other, w.project_a, "shared", "pending", document_id=doc)
-        return doc, (await doc_row(s, doc)).original_key
+        return doc
 
-    doc, old_key = await tx(w, build)
+    doc = await tx(w, build)
     batch = (await tx(w, lambda s: batches.start_batch(s, w.project_a, w.user_id, 2))).id
-    first, second = new_key(w), new_key(w)
+    first, second = uuid.uuid4(), uuid.uuid4()
 
-    linked = await tx(w, lambda s: add_file(s, w, batch, "shared", key=first))
-    again = await tx(w, lambda s: add_file(s, w, batch, "shared", key=second))
+    linked = await tx(w, lambda s: add_file(s, w, batch, "shared", document_id=first))
+    again = await tx(w, lambda s: add_file(s, w, batch, "shared", document_id=second))
 
-    assert (linked.outcome, linked.discard_key) == ("already_in_project", first)
-    assert (again.outcome, again.discard_key) == ("duplicate", second)
-    assert (await tx(w, lambda s: doc_row(s, doc))).original_key == old_key
+    assert (linked.outcome, linked.discard) == ("already_in_project", first)
+    assert (again.outcome, again.discard) == ("duplicate", second)
+    assert (linked.document.id, again.document.id) == (doc, doc)
 
 
 async def test_an_orphan_document_is_adopted_on_add(sources_world) -> None:

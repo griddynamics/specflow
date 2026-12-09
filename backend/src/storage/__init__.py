@@ -1,9 +1,8 @@
-"""Object storage: Protocol, the PostgreSQL store (``storage.postgres``), test-only memory adapter, key rules."""
+"""Object storage: Protocol, the PostgreSQL store (``storage.postgres``), test-only memory adapter."""
 
 from __future__ import annotations
 
 from storage.base import (
-    InvalidObjectKeyError,
     ManagedObjectStore,
     ObjectAlreadyExistsError,
     ObjectNotFoundError,
@@ -15,7 +14,6 @@ from storage.base import (
 )
 
 __all__ = [
-    "InvalidObjectKeyError",
     "ManagedObjectStore",
     "ObjectAlreadyExistsError",
     "ObjectNotFoundError",

@@ -370,7 +370,6 @@ async def test_insert_connection_document_writes_the_holder() -> None:
             content_hash="0" * 64,
             filename="a",
             size_bytes=1,
-            original_key="k",
         ),
         project_id=ID,
         media_type="x",

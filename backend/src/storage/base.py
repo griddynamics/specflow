@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol, runtime_checkable
@@ -17,15 +18,11 @@ class ObjectStoreError(Exception):
 
 
 class ObjectAlreadyExistsError(ObjectStoreError):
-    """A create-only write hit an existing key."""
+    """A create-only write hit a document that has a file already."""
 
 
 class ObjectNotFoundError(ObjectStoreError):
-    """The key does not exist."""
-
-
-class InvalidObjectKeyError(ObjectStoreError, ValueError):
-    """The key is absolute, empty-segmented or contains traversal."""
+    """The document has no file."""
 
 
 class StorageUnavailableError(ObjectStoreError):
@@ -34,7 +31,7 @@ class StorageUnavailableError(ObjectStoreError):
 
 @dataclass(frozen=True, slots=True)
 class StoredObject:
-    key: str
+    document_id: uuid.UUID
     size: int
 
 
@@ -49,17 +46,15 @@ class ObjectWriter(Protocol):
 
 @runtime_checkable
 class ObjectStore(Protocol):
-    async def open_writer(self, key: str, *, content_type: str) -> ObjectWriter: ...
+    """The file of a document while it waits for its parse, keyed by the document's id."""
 
-    async def download_to_path(self, key: str, path: Path) -> int: ...
+    async def open_writer(self, document_id: uuid.UUID, *, content_type: str) -> ObjectWriter: ...
 
-    async def exists(self, key: str) -> bool: ...
+    async def download_to_path(self, document_id: uuid.UUID, path: Path) -> int: ...
 
-    async def delete(self, key: str) -> None: ...
+    async def exists(self, document_id: uuid.UUID) -> bool: ...
 
-    async def delete_by_prefix(self, prefix: str) -> int:
-        """Delete every object whose key starts with ``prefix`` (relative, ends with ``/``); returns the count."""
-        ...
+    async def delete(self, document_id: uuid.UUID) -> None: ...
 
     async def check(self) -> None: ...
 

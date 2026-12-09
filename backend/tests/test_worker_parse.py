@@ -30,7 +30,6 @@ from file_parsers.engines.docling import engine_id
 from file_parsers.engines.port import UnsupportedFormatError
 from file_parsers.limits import MAX_PDF_PAGES, DocumentParseFailedError, DocumentTooLargeError
 from pdf_builder_support import build_pdf
-from storage.keys import document_original
 from storage.memory import InMemoryObjectStore
 from worker import conversion
 from worker import parse as worker_parse
@@ -39,9 +38,8 @@ from worker_parse_support import FakeQueue, FakeRows, FakeSessions, install_queu
 
 PID = UUID("00000000-0000-4000-8000-0000000000a1")
 DOC = UUID("00000000-0000-4000-8000-0000000000d1")
-KEY = document_original(str(PID), str(DOC))
+KEY = DOC  # a waiting file is kept under its document's id
 DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-STORED_KEY = "projects/p/documents/d/original.bin"  # not what a key builder would give for the media type
 PRIVATE_NAME = "confidential-contract-name.pdf"
 UNTIL_SECONDS = 10
 TICK_SECONDS = 0.01
@@ -55,7 +53,7 @@ def queue(monkeypatch) -> FakeQueue:
 
 @pytest.fixture
 def rows(monkeypatch) -> FakeRows:
-    return install_rows(monkeypatch, FakeRows(original_key=KEY))
+    return install_rows(monkeypatch, FakeRows())
 
 
 @pytest.fixture
@@ -308,7 +306,7 @@ async def test_a_released_job_keeps_its_bytes(queue, rows, store, executor):
 
 
 async def test_a_failed_delete_does_not_change_the_outcome(*, queue, rows, store, executor, monkeypatch, caplog):
-    async def refuse(_key: str) -> None:
+    async def refuse(_key: UUID) -> None:
         raise OSError("connection lost")
 
     monkeypatch.setattr(store, "delete", refuse)
@@ -319,16 +317,6 @@ async def test_a_failed_delete_does_not_change_the_outcome(*, queue, rows, store
     assert rows.parsed == (PID, DOC, "# text", "docling") and queue.completed == [job()]
     assert queue.released == []
     assert any(record.getMessage() == "document.original.delete_failed" for record in caplog.records)
-
-
-async def test_the_bytes_of_the_stored_key_are_deleted_not_a_rebuilt_one(queue, rows, executor):
-    rows.original_key = STORED_KEY
-    store = InMemoryObjectStore(app_env="local")
-    store.objects[STORED_KEY] = b"x"
-
-    await build(store, executor).run_one(job())
-
-    assert store.objects == {}
 
 
 # ------------------------------------------------------------------------------------------------------------- logs
@@ -475,7 +463,7 @@ def recorder(monkeypatch) -> Recorder:
     return recorder
 
 
-def store_with(key: str, content: bytes) -> InMemoryObjectStore:
+def store_with(key: UUID, content: bytes) -> InMemoryObjectStore:
     store = InMemoryObjectStore(app_env="local")
     store.objects[key] = content
     return store
@@ -485,18 +473,16 @@ def real(store, executor, **options) -> ParseWorker:
     return ParseWorker(FakeSessions(), store, executor, **options)
 
 
-async def test_the_stored_original_key_is_downloaded_not_a_rebuilt_one(queue, rows, executor, recorder):
-    rows.original_key, rows.media_type = STORED_KEY, DOCX
+async def test_the_file_of_the_document_is_downloaded_under_the_name_of_its_type(queue, rows, executor, recorder):
+    rows.media_type = DOCX
 
-    await real(store_with(STORED_KEY, b"PK\x03\x04docx"), executor).run_one(job())
+    await real(store_with(KEY, b"PK\x03\x04docx"), executor).run_one(job())
 
     assert rows.parsed is not None
     assert recorder.calls == [("original.docx", DOCX)]
 
 
 async def test_a_missing_stored_original_is_original_not_found(queue, rows, executor, recorder):
-    rows.original_key = STORED_KEY
-
     await real(InMemoryObjectStore(app_env="local"), executor).run_one(job())
 
     assert rows.failed == "original_not_found"
@@ -507,21 +493,21 @@ async def test_a_missing_stored_original_is_original_not_found(queue, rows, exec
 async def test_every_media_type_is_routed_to_the_facade_with_its_own_type_and_extension(
     spec, queue, rows, executor, recorder
 ):
-    rows.media_type, rows.original_key = spec.media_type, STORED_KEY
+    rows.media_type = spec.media_type
 
     def no_limits(path: Path, media_type: str, on_progress) -> ParsedMarkdown:
         return recorder(path, media_type, on_progress=on_progress)  # the page-tree check needs a real PDF
 
     content = b"%PDF-" if spec.media_type == formats.PDF_MEDIA_TYPE else b"x"
-    await real(store_with(STORED_KEY, content), executor, parse=no_limits).run_one(job())
+    await real(store_with(KEY, content), executor, parse=no_limits).run_one(job())
 
     assert recorder.calls == [(f"original{spec.extension}", spec.media_type)]
 
 
 async def test_an_unknown_media_type_is_a_parse_failure_not_an_internal_error(queue, rows, executor):
-    rows.media_type, rows.original_key = "application/x-unknown", STORED_KEY
+    rows.media_type = "application/x-unknown"
 
-    await real(store_with(STORED_KEY, b"x"), executor).run_one(job())
+    await real(store_with(KEY, b"x"), executor).run_one(job())
 
     assert rows.failed == "document_parse_failed" and queue.released == []
 
@@ -530,9 +516,9 @@ async def test_an_office_type_is_document_parse_failed_while_the_engine_does_not
     queue, rows, executor, monkeypatch
 ):
     monkeypatch.setattr(conversion, "file_to_markdown", Recorder(raises=UnsupportedFormatError(DOCX)))
-    rows.media_type, rows.original_key = DOCX, STORED_KEY
+    rows.media_type = DOCX
 
-    await real(store_with(STORED_KEY, b"PK"), executor).run_one(job())
+    await real(store_with(KEY, b"PK"), executor).run_one(job())
 
     assert rows.failed == "document_parse_failed"
 

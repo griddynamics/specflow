@@ -1,7 +1,7 @@
 """Tier 1: the steps of a Drive import (``drive.importer``) without Postgres.
 
-The order of the steps (the runner) is covered by ``test_api_drive_import_runner.py``. Here: constants, the key and
-id builders, and the importer's branches over fake repositories and the in-memory store. Requirements: INT-GDUI-0004,
+The order of the steps (the runner) is covered by ``test_api_drive_import_runner.py``. Here: constants, the id
+builder, and the importer's branches over fake repositories and the in-memory store. Requirements: INT-GDUI-0004,
 FR-GDUI-0017/0018, NFR-MAIN-0001.
 """
 
@@ -39,7 +39,6 @@ from drive_import_offline_support import (
 )
 from logger_harness import events, fields
 from storage import ObjectStoreError
-from storage.keys import document_original, document_original_json
 from storage.memory import InMemoryObjectStore
 
 
@@ -48,15 +47,11 @@ def test_a_file_is_tried_three_times():
     assert imp.ITEM_MAX_ATTEMPTS == 3
 
 
-def test_ids_and_keys_are_deterministic():
+def test_ids_are_deterministic():
     one = drive_document_id(CID, "fileid12345")
     assert one == drive_document_id(CID, "fileid12345")
     assert one != drive_document_id(CID, "fileid12346")
     assert one != drive_document_id(uuid.uuid4(), "fileid12345")
-    assert document_original("p", "d") == "projects/p/documents/d/original.pdf"
-    assert document_original_json("p", "d") == "projects/p/documents/d/original.json"
-    with pytest.raises(ValueError, match="single non-empty path segment"):
-        document_original_json("p", "../d")
 
 
 # ------------------------------------------------------------ importer branches
@@ -82,8 +77,7 @@ async def test_a_pdf_streams_to_the_store_hashed_and_asks_for_the_parse(monkeypa
 
     doc_id = drive_document_id(CID, pdf.id)
     assert (result.action, result.document_id) == ("parse", doc_id)
-    key = document_original(str(PID), str(doc_id))
-    assert store.objects[key] == TINY_PDF and store.content_types[key] == "application/pdf"
+    assert store.objects[doc_id] == TINY_PDF and store.content_types[doc_id] == "application/pdf"
     [inserted] = repo.inserted
     assert inserted["content_hash"] == hashlib.sha256(TINY_PDF).hexdigest()
     assert (inserted["status"], inserted["size_bytes"]) == ("processing", len(TINY_PDF))
@@ -168,7 +162,7 @@ async def test_an_orphan_pdf_object_without_a_row_is_replaced(monkeypatch, store
     pdf = fake_item_of(drive, "application/pdf")
     item = make_item(file_id=pdf.id)
     repo = Repo(monkeypatch, item)
-    key = document_original(str(PID), str(drive_document_id(CID, pdf.id)))
+    key = drive_document_id(CID, pdf.id)
     store.objects[key] = b"left by a killed attempt"
 
     result = await importer.drive_import_item(data(item, "pdf"), attempt=1)
@@ -208,7 +202,7 @@ async def test_a_google_file_stores_markdown_and_links_duplicates(monkeypatch, s
     [inserted] = repo.inserted
     assert inserted["markdown"].startswith("# ") and inserted["status"] == "parsed"
     assert inserted["content_hash"] == hashlib.sha256(raw).hexdigest()
-    assert inserted["original_key"] == document_original_json(str(PID), str(doc_id))  # names no object
+    assert store.objects == {}  # a converted answer keeps no file
     assert "\x00" not in inserted["markdown"]
     assert "contentUri" not in raw.decode() and "googleusercontent" not in inserted["markdown"]
 
@@ -658,7 +652,7 @@ async def test_an_own_id_row_held_by_another_source_is_linked_and_its_object_kep
         item,
         existing_doc=SimpleNamespace(id=own, status="parsed", source_id=OTHER),
     )
-    key = document_original(str(PID), str(own))
+    key = own
     store.objects[key] = b"the holder's object"
 
     result = await importer.drive_import_item(data(item, "pdf"), attempt=1)

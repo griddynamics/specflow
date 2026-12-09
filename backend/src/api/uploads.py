@@ -19,6 +19,7 @@ from __future__ import annotations
 import asyncio
 import codecs
 import hashlib
+import uuid
 from dataclasses import dataclass
 from typing import Final
 
@@ -60,7 +61,7 @@ _MAGIC: Final[dict[DocumentFormat, bytes]] = {
 
 @dataclass(frozen=True, slots=True)
 class Uploaded:
-    key: str
+    document_id: uuid.UUID
     size: int
     content_hash: str
 
@@ -102,9 +103,9 @@ def _declared_length(request: Request) -> int | None:
 class _Stream:
     """The state of one upload: hash, size, the first bytes until they are checked, one buffer."""
 
-    def __init__(self, store: ObjectStore, key: str, spec: FormatSpec) -> None:
+    def __init__(self, store: ObjectStore, document_id: uuid.UUID, spec: FormatSpec) -> None:
         self._store = store
-        self._key = key
+        self._document_id = document_id
         self._spec = spec
         self._magic = _MAGIC.get(spec.format)
         self._need = len(self._magic) if self._magic else TEXT_HEAD_BYTES
@@ -136,7 +137,7 @@ class _Stream:
 
     async def _open(self, *, complete: bool) -> ObjectWriter:
         self._check_head(complete=complete)
-        writer = await self._store.open_writer(self._key, content_type=self._spec.media_type)
+        writer = await self._store.open_writer(self._document_id, content_type=self._spec.media_type)
         self._writer = writer
         self._buffer += self._head
         self._head.clear()
@@ -181,8 +182,8 @@ class _Stream:
             await asyncio.shield(self._writer.abort())
 
 
-async def stream_upload(request: Request, store: ObjectStore, key: str, spec: FormatSpec) -> Uploaded:
-    """Write the body to ``key``; on any failure (also a disconnect) the writer is aborted.
+async def stream_upload(request: Request, store: ObjectStore, document_id: uuid.UUID, spec: FormatSpec) -> Uploaded:
+    """Write the body as the file of ``document_id``; on any failure (also a disconnect) the writer is aborted.
 
     Raises ``ApiError`` 413 when the body passes the byte cap of the format (a larger declared
     ``Content-Length`` is refused before the first byte is read), 415 when the first bytes do
@@ -193,7 +194,7 @@ async def stream_upload(request: Request, store: ObjectStore, key: str, spec: Fo
     declared = _declared_length(request)
     if declared is not None and declared > MAX_BYTES[spec.format]:
         raise too_large(MAX_BYTES[spec.format])
-    upload = _Stream(store, key, spec)
+    upload = _Stream(store, document_id, spec)
     try:
         async for piece in request.stream():
             await upload.feed(piece)
@@ -201,4 +202,4 @@ async def stream_upload(request: Request, store: ObjectStore, key: str, spec: Fo
     except BaseException:
         await upload.abort()
         raise
-    return Uploaded(stored.key, stored.size, upload.content_hash)
+    return Uploaded(stored.document_id, stored.size, upload.content_hash)

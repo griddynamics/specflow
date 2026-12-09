@@ -43,7 +43,6 @@ from notion.links import NotionLink
 from notion_support import FakeNotionConnections
 from settings import DatabaseSettings
 from specflow_live import requires_live
-from storage.keys import document_prefix
 from storage.memory import InMemoryObjectStore
 from test_api_import_notion import FAKE_CONVERTER, ONBOARDING
 
@@ -123,7 +122,7 @@ async def test_pages_stored_by_an_importer_are_the_graph_corpus_of_the_project(f
         rows = (
             await session.execute(
                 text(
-                    "SELECT d.original_filename, d.origin, d.status, d.parser, d.source_id, d.markdown, d.original_key,"
+                    "SELECT d.original_filename, d.origin, d.status, d.parser, d.source_id, d.markdown,"
                     " i.state, i.external_id, i.document_id = d.id AS linked "
                     "FROM documents d JOIN connection_items i ON i.document_id = d.id "
                     "WHERE d.project_id = :p ORDER BY d.original_filename"
@@ -201,7 +200,7 @@ async def test_removing_the_source_deletes_its_documents_and_items_as_an_upload_
         done = await removal.remove_source(session, project, job.source_id)
 
     assert done.kind == "confluence" and not done.handed_over and not done.drive_import_open
-    assert sorted(done.object_prefixes) == sorted(document_prefix(str(project), str(d)) for d in documents)
+    assert done.waiting_files == sorted(documents)
     assert await scalar(factory, "SELECT count(*) FROM documents WHERE project_id = :p", p=project) == 0
     assert await scalar(factory, "SELECT count(*) FROM connection_items WHERE project_id = :p", p=project) == 0
     assert await scalar(factory, "SELECT count(*) FROM connections WHERE project_id = :p", p=project) == 0

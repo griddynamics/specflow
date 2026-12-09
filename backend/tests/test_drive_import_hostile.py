@@ -86,7 +86,7 @@ async def through_drive(tmp_path, monkeypatch, store, pool, *, mime: str, conten
     assert result.action == "parse"  # the import does not look inside the file
     [inserted] = repo.inserted
 
-    rows = install_rows(monkeypatch, FakeRows(original_key=inserted["original_key"], media_type=inserted["media_type"]))
+    rows = install_rows(monkeypatch, FakeRows(media_type=inserted["media_type"]))
     queue = install_queue(monkeypatch, FakeQueue())
     job = ParseJob(document_id=drive_document_id(CID, item.external_id), project_id=PID, attempt=1)
     await ParseWorker(FakeSessions(), store, pool).run_one(job)
