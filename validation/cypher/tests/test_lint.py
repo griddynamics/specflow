@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from cypher_checks import cyver_check, explain, lint, no_inline_queries, param_names, parity
+from cypher_checks import lint, no_inline_queries, param_names, parity
 from cypher_checks.findings import Finding
 from cypher_checks.schema import GraphSchema
 from tests.conftest import EXAMPLES, KIT
@@ -400,7 +400,7 @@ def test_every_cited_doc_anchor_exists() -> None:
     """Every `doc:` a finding renders names a heading of the kit's RULES.md."""
     rules = (KIT / "RULES.md").read_text(encoding="utf-8")
     slugs = {_slug(line) for line in rules.splitlines() if line.startswith("#")}
-    cited = {*lint.DOCS, explain.DOC_ANCHOR, explain.CAP_DOC_ANCHOR, cyver_check.DOC_ANCHOR}
+    cited = {*lint.DOCS}
     cited |= {no_inline_queries.DOC, param_names.DOC, parity.DOC}
     assert {doc.split("#", 1)[0] for doc in cited} == {"RULES.md"}
     missing = sorted(doc for doc in cited if doc.split("#", 1)[1] not in slugs)

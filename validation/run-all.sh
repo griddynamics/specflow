@@ -13,7 +13,6 @@
 #                            typescript-lint, typescript-scripts, cypher, sql
 #   --skip LIST       Comma-separated tracks to leave out.
 #   --install         Install each track's tools first (uv sync / npm install).
-#   --static-only     Cypher: skip the steps that need Docker.
 #   --selftest        Run each track's own self-test instead of checking a project.
 #   --list            Print the track names and exit.
 #   -h, --help        Print this help and exit.
@@ -36,7 +35,6 @@ PROJECT=""
 TRACKS=""
 SKIP=""
 INSTALL=0
-STATIC_ONLY=0
 SELFTEST=0
 
 usage() {
@@ -49,7 +47,6 @@ while [ $# -gt 0 ]; do
     --tracks) [ $# -ge 2 ] || { echo "--tracks needs a value" >&2; exit 2; }; TRACKS=$(echo "$2" | tr ',' ' '); shift 2 ;;
     --skip) [ $# -ge 2 ] || { echo "--skip needs a value" >&2; exit 2; }; SKIP=$(echo "$2" | tr ',' ' '); shift 2 ;;
     --install) INSTALL=1; shift ;;
-    --static-only) STATIC_ONLY=1; shift ;;
     --selftest) SELFTEST=1; shift ;;
     --list) for t in $ALL; do echo "$t"; done; exit 0 ;;
     -h|--help) usage; exit 0 ;;
@@ -139,13 +136,9 @@ track_typescript_scripts() {
 
 track_cypher() {
   [ "$INSTALL" -eq 0 ] || install_track uv || return 1
-  if [ "$SELFTEST" -eq 1 ]; then run uv run pytest -m "not integration"; return; fi
+  if [ "$SELFTEST" -eq 1 ]; then run uv run pytest; return; fi
   if [ ! -f "$PROJECT/cypher-checks.toml" ]; then echo "skip cypher: $PROJECT/cypher-checks.toml not found"; return 0; fi
-  if [ "$STATIC_ONLY" -eq 1 ]; then
-    run uv run cypher-checks all --config "$PROJECT/cypher-checks.toml" --static-only
-  else
-    run uv run cypher-checks all --config "$PROJECT/cypher-checks.toml"
-  fi
+  run uv run cypher-checks all --config "$PROJECT/cypher-checks.toml"
 }
 
 track_sql() {

@@ -39,8 +39,8 @@ RUN_ALL_CYPHER = """\
 == lint
 == parity
 skipped: no `ddl` configured
-== cyver
-skipped: [live] enabled = false
+== param-names
+skipped: no [python] loaders configured
 == cypher: ok
 == all selected tracks passed
 """
@@ -189,9 +189,9 @@ def test_runner_total_is_read_only_from_bracket_logs() -> None:
 
 def test_run_all_banners_are_not_tools() -> None:
     rows = _by_tool(ci_report.parse_substeps(RUN_ALL_CYPHER, "cypher"))
-    assert list(rows) == ["lint", "parity", "cyver"]
+    assert list(rows) == ["lint", "parity", "param-names"]
     assert rows["parity"]["detail"] == "skipped: no `ddl` configured"
-    assert rows["cyver"]["detail"] == "skipped: [live] enabled = false"
+    assert rows["param-names"]["detail"] == "skipped: no [python] loaders configured"
 
 
 def test_summary_only_steps_are_listed() -> None:

@@ -40,30 +40,6 @@ jobs:
           cache-dependency-path: validation/typescript/scripts/package-lock.json
       - if: matrix.track == 'python-scripts'
         run: make validate-install-python-clones
-      # The live cypher steps (cyver, explain) start a throwaway Neo4j testcontainer on the runner's
-      # Docker daemon. Pull the image they will start (resolved exactly as the kit does: [live] image,
-      # CYPHER_CHECKS_NEO4J_IMAGE, the kit's pin) in its own step, so a slow or failing pull is
-      # reported here and not as a check timeout. When backend/cypher-checks.toml turns the live
-      # steps off, the step says so and the checks report cyver/explain as skipped with that reason.
-      - if: matrix.track == 'cypher'
-        name: Docker and the Neo4j image for the live cypher steps
-        timeout-minutes: 10
-        working-directory: validation/cypher
-        run: |
-          docker version --format 'docker server {{.Server.Version}}'
-          image=$(env -u VIRTUAL_ENV uv run python - <<'PY'
-          from pathlib import Path
-          from cypher_checks.container import neo4j_image
-          from cypher_checks.run_all import load_config
-          config = load_config(Path("../../backend/cypher-checks.toml"))
-          print(neo4j_image(config.image) if config.live else "")
-          PY
-          )
-          if [ -z "$image" ]; then
-            echo "::warning title=cypher live steps off::backend/cypher-checks.toml sets [live] enabled = false: cyver and explain will not run"
-          else
-            docker pull --quiet "$image"
-          fi
       # make exits 2 when a recipe fails, so 1 and 2 both mean "the checks found something".
       - if: matrix.track != 'python-arch'
         run: >-

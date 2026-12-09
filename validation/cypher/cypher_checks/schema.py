@@ -82,7 +82,6 @@ class Policy:
     ddl_globs: tuple[str, ...] = ()
     write_globs: tuple[str, ...] = ()
     scan_shaped_queries: tuple[str, ...] = ()
-    banned_scan_labels: frozenset[str] = frozenset()
     capped_traversals: tuple[CappedTraversal, ...] = ()
     create_allowed_globs: tuple[str, ...] = ()
     node_removals: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
@@ -280,9 +279,6 @@ def _policy(raw: object) -> Policy:
         ddl_globs=_strings(raw.get("ddl_globs"), "policy.ddl_globs"),
         write_globs=_strings(raw.get("write_globs"), "policy.write_globs"),
         scan_shaped_queries=_strings(raw.get("scan_shaped_queries"), "policy.scan_shaped_queries"),
-        banned_scan_labels=frozenset(
-            _strings(raw.get("banned_scan_labels"), "policy.banned_scan_labels")
-        ),
         capped_traversals=tuple(capped),
         create_allowed_globs=_strings(
             raw.get("create_allowed_globs"), "policy.create_allowed_globs"

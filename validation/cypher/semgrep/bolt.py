@@ -1,4 +1,4 @@
-"""Fixtures for neo4j.yml: positive and negative cases per rule, one section per rule id."""
+"""Fixtures for bolt.yml: positive and negative cases per rule, one section per rule id."""
 
 
 # --- neo4j.autocommit-session-run ---

@@ -103,8 +103,8 @@ def split_statements(text: str) -> tuple[str, ...]:
 def statements_in(path: Path, ddl_globs: Sequence[str]) -> list[str]:
     """Every statement in one `.cypher` file, as the server must receive them.
 
-    A query file is one statement; a DDL file is split, since Neo4j takes one statement per
-    call.
+    A query file is one statement; a DDL file is split, since the Cypher store takes one
+    statement per call.
     """
     text = path.read_text(encoding="utf-8")
     if not matches_any(path, ddl_globs):

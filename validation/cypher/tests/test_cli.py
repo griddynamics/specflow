@@ -1,4 +1,4 @@
-"""The `python -m cypher_checks` entry point: exit codes and dispatch, static commands only."""
+"""The `python -m cypher_checks` entry point: exit codes and dispatch."""
 
 from __future__ import annotations
 
@@ -51,24 +51,3 @@ def test_parity_without_ddl_files_is_a_finding(
 ) -> None:
     assert main(["parity", "--schema", SCHEMA, str(tmp_path)]) == 1
     assert "parity-no-ddl-files" in capsys.readouterr().out
-
-
-def test_a_non_neo4j_image_is_a_tool_error_before_any_container(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    argv = ["explain", "--image", "postgres:17", "--schema", SCHEMA, str(EXAMPLES / "queries")]
-    assert main(argv) == 2
-    assert "expected a 'neo4j:<tag>' image" in capsys.readouterr().err
-
-
-def test_all_with_a_non_neo4j_image_exits_two(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
-) -> None:
-    config = tmp_path / "cypher-checks.toml"
-    text = (EXAMPLES / "cypher-checks.toml").read_text(encoding="utf-8")
-    text = text.replace('# image = "neo4j:', 'image = "postgres:17" # ', 1)
-    config.write_text(text.replace('paths = ["app"]', "paths = []", 1), encoding="utf-8")
-    for name in ("queries", "schema", "schema.yaml", "app"):
-        (tmp_path / name).symlink_to(EXAMPLES / name)
-    assert main(["all", "--config", str(config)]) == 2
-    assert "the live checks could not run" in caplog.text

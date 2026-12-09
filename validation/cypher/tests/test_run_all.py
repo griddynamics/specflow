@@ -11,7 +11,7 @@ from cypher_checks.__main__ import main
 from tests.conftest import EXAMPLES
 
 CONFIG = EXAMPLES / "cypher-checks.toml"
-_STEPS = ("lint", "parity", "no-inline-queries", "param-names", "semgrep", "cyver", "explain")
+_STEPS = ("lint", "parity", "no-inline-queries", "param-names", "semgrep")
 
 
 def test_the_example_config_resolves_against_its_directory() -> None:
@@ -28,7 +28,7 @@ def test_the_example_config_resolves_against_its_directory() -> None:
 
 
 def test_the_examples_pass_every_static_step(capsys: pytest.CaptureFixture[str]) -> None:
-    assert main(["all", "--config", str(CONFIG), "--static-only"]) == 0
+    assert main(["all", "--config", str(CONFIG)]) == 0
     out = capsys.readouterr().out
     for step in _STEPS:
         assert f"== {step}\n" in out
@@ -50,7 +50,7 @@ def test_a_finding_in_any_step_exits_one(
     )
     schema = (EXAMPLES / "schema.yaml").as_posix()
     config = _config(tmp_path, f'schema = "{schema}"\nqueries = ["queries"]\n')
-    assert main(["all", "--config", config, "--static-only"]) == 1
+    assert main(["all", "--config", config]) == 1
     out = capsys.readouterr().out
     assert "cypher-lint-not-anchored" in out
     assert "== parity\nskipped:" in out
@@ -63,7 +63,6 @@ def test_a_finding_in_any_step_exits_one(
         'queries = ["queries"]\n',
         'schema = "schema.yaml"\nqueries = "not-a-list"\n',
         'schema = "schema.yaml"\n[python]\nroot = "src"\nloaders = ["not", "a", "table"]\n',
-        'schema = "schema.yaml"\nlive = "not-a-table"\n',
         "schema = [unclosed\n",
     ],
 )
@@ -74,9 +73,4 @@ def test_a_malformed_config_exits_two(tmp_path: Path, text: str) -> None:
 def test_a_missing_config_or_schema_exits_two(tmp_path: Path) -> None:
     assert main(["all", "--config", str(tmp_path / "absent.toml")]) == 2
     config = _config(tmp_path, 'schema = "absent.yaml"\n')
-    assert main(["all", "--config", config, "--static-only"]) == 2
-
-
-@pytest.mark.integration
-def test_the_examples_pass_the_live_steps() -> None:
-    assert main(["all", "--config", str(CONFIG)]) == 0
+    assert main(["all", "--config", config]) == 2

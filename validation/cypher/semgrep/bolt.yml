@@ -56,7 +56,7 @@ rules:
         # The one module allowed to build the driver; adapt to your layout.
         - "**/graph/**"
     message: >-
-      A Neo4j driver constructed outside the graph module. The driver is one
+      A `neo4j` driver constructed outside the graph module. The driver is one
       instance, built once in the graph module and shared; a service or route
       never opens its own.
     patterns:

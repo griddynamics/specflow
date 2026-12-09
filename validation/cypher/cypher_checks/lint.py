@@ -824,7 +824,7 @@ def _where_seeks_anchorable_property(code: str, start: int, end: int, var: str) 
 def _clause_seeks_anchorable_property(code: str, start: int, end: int) -> bool:
     """True when any node in the first clause's pattern keys on an anchorable property.
 
-    `(p)-[:ACTED_IN]->(m {id: $id})` seeks through `m` and Neo4j plans the seek first, so
+    `(p)-[:ACTED_IN]->(m {id: $id})` seeks through `m` and the planner starts at the seek, so
     where the seek is written does not decide.
     """
     boundary = _NEXT_CLAUSE_RE.search(code, start, end)
@@ -872,8 +872,8 @@ def _labelled_clause_is_anchored(code: str, clause_end: int, end: int, node: re.
     propmap = node.group("propmap")
     if propmap and _PROP_KEY_RE.search(propmap):
         return True
-    # A later node in the same pattern may carry the seek -- Neo4j plans it
-    # first whichever end of the pattern it is written from.
+    # A later node in the same pattern may carry the seek -- the planner starts
+    # there whichever end of the pattern it is written from.
     if _clause_seeks_anchorable_property(code, clause_end, end):
         return True
     var = node.group("var")
@@ -959,8 +959,8 @@ def _named_relationship_types(code: str) -> list[tuple[int, int, str]]:
 def _relationship_type_findings(rel: str, code: str) -> list[Finding]:
     """Every relationship type named in a pattern is one the schema declares.
 
-    An unknown type is a typo or a retired name that changes an edge's meaning; the live
-    validator catches it only against a database, this static twin runs without one."""
+    An unknown type is a typo or a retired name that changes an edge's meaning; this
+    check needs no database."""
     vocabulary = set(_schema().relationships)
     if not vocabulary:
         return []
@@ -1233,7 +1233,7 @@ def _set_clause_property_findings(
 ) -> list[Finding]:
     """`SET var.prop = ...` / `+=`, and `SET var += {...}` map merges.
 
-    Neither the live validator nor the plan check catches this shape; maps are read by the balanced
+    Maps are read by the balanced
     `_map_span_at`/`_top_level_prop_keys` scan."""
     findings: list[Finding] = []
     for set_match in _SET_CLAUSE_START_RE.finditer(code):
@@ -1886,8 +1886,8 @@ def _documented_binding_findings(rel: str, path: Path, code: str) -> list[Findin
 def _one_statement_findings(rel: str, path: Path, code: str) -> list[Finding]:
     """A query file holds exactly one statement.
 
-    DDL files (`policy.ddl_globs`) are exempt: Neo4j takes one DDL statement per call, and
-    the checks split such a file statement by statement.
+    DDL files (`policy.ddl_globs`) are exempt: the Cypher store takes one DDL statement per call,
+    and the checks split such a file statement by statement.
     """
     if _is_ddl_file(path):
         return []

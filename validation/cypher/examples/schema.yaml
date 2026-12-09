@@ -49,7 +49,7 @@ relationships:
     properties: [since]
 
 constraints:
-  # Uniqueness constraints Neo4j enforces, `Label.property`.
+  # Uniqueness constraints the store enforces, `Label.property`.
   unique: [Entity.id, Genre.name]
   # Range indexes, `Label.property`. Vector-typed properties are ignored here.
   indexes: [Person.name, Movie.title]
@@ -59,10 +59,8 @@ policy:
   ddl_globs: ["**/schema/*.cypher"]
   # Files allowed to write; a write clause anywhere else is a finding. Empty disables it.
   write_globs: ["**/write/*.cypher"]
-  # Queries (by file stem) that scan on purpose: exempt from the anchor rule and plan scans.
+  # Queries (by file stem) that scan on purpose: exempt from the anchor rule.
   scan_shaped_queries: ["All genres", "All movies"]
-  # Labels whose unindexed label scan is a plan finding outside the scan-shaped register.
-  banned_scan_labels: [Person, Movie]
   # Variable-length walks: the file stem, its hard cap and the config key its
   # `length(p) <= $key` filter must use.
   capped_traversals:

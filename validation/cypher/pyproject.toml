@@ -1,15 +1,11 @@
 [project]
 name = "cypher-checks"
 version = "0.1.0"
-description = "Static and live validation of Cypher query files against a declared graph schema."
+description = "Static validation of Cypher query files against a declared graph schema, and of the Python code that runs them over Bolt."
 requires-python = ">=3.12"
 dependencies = [
-    "cyver==2.0.2",
-    "docker==7.2.0",
-    "neo4j==6.3.0",
     "pyyaml==6.0.3",
     "semgrep==1.177.0",
-    "testcontainers==4.15.0",
 ]
 
 [project.scripts]
@@ -34,7 +30,7 @@ build-backend = "hatchling.build"
 packages = ["cypher_checks"]
 
 [tool.hatch.build.targets.wheel.force-include]
-"semgrep/neo4j.yml" = "cypher_checks/semgrep/neo4j.yml"
+"semgrep/bolt.yml" = "cypher_checks/semgrep/bolt.yml"
 
 [tool.pytest.ini_options]
 addopts = ["--strict-markers", "--strict-config", "-ra"]
@@ -42,17 +38,14 @@ pythonpath = ["."]
 testpaths = ["tests"]
 xfail_strict = true
 filterwarnings = ["error"]
-# Covers a cold Neo4j container start inside the first live test's setup.
 timeout = 600
-markers = ["integration: needs Docker; starts a throwaway Neo4j testcontainer"]
 
 [tool.coverage.run]
 branch = true
 source = ["cypher_checks"]
 
 [tool.coverage.report]
-# Measured over the whole suite (`pytest --cov`, Docker running): a static-only run leaves
-# the live modules unexercised.
+# Measured over the whole suite (`pytest --cov`).
 fail_under = 85
 show_missing = true
 skip_covered = true
@@ -94,8 +87,3 @@ python_version = "3.12"
 strict = true
 files = ["cypher_checks", "tests"]
 exclude = ["^tests/fixtures/", "^semgrep/", "^examples/"]
-
-[[tool.mypy.overrides]]
-# CyVer 2.0.2 and docker ship no type stubs.
-module = ["CyVer", "docker", "docker.*"]
-ignore_missing_imports = true

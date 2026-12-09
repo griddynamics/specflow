@@ -1,7 +1,8 @@
 # cypher-checks
 
-Static and live validation of Cypher query files against a declared graph schema, plus the
-Python-side checks that keep query text out of application code. Project-agnostic: every
+Static checks of Cypher query files against a declared graph schema, plus the Python-side checks
+that keep query text out of application code and the semgrep rules for the Python code that runs
+the queries over Bolt with the `neo4j` driver (Apache 2.0). No step starts a database. Project-agnostic: every
 project fact (labels, relationships, constraints, allowances) comes from a schema file and a run
 configuration that you supply. The rule catalogue with rationale and examples is in
 [RULES.md](RULES.md); every finding ends in `doc: RULES.md#<heading>`.
@@ -10,21 +11,18 @@ configuration that you supply. The rule catalogue with rationale and examples is
 
 | Path | Content |
 |---|---|
-| `cypher_checks/` | The checks: `lint`, `parity`, `cyver_check`, `explain`, `no_inline_queries`, `param_names`, `derive_schema`, `run_all`, plus `schema`, `query_files`, `fixture_graph`, `container`, `neo4j_container`, `findings`. |
-| `semgrep/neo4j.yml` | Semgrep rules for Neo4j driver use in Python; `semgrep/neo4j.py` holds the paired test cases. |
+| `cypher_checks/` | The checks: `lint`, `parity`, `no_inline_queries`, `param_names`, `run_all`, plus `schema`, `query_files`, `findings`. |
+| `semgrep/bolt.yml` | Semgrep rules for the use of the `neo4j` Bolt driver in Python; `semgrep/bolt.py` holds the paired test cases. |
 | `examples/` | A neutral Person/Movie/Genre example: `cypher-checks.toml`, `schema.yaml`, `queries/`, `schema/constraints.cypher`, `app/`. |
 | `schema-specific/` | Specs of checks that need your schema as input and are not shipped as code. |
-| `tests/` | Self-tests and fixtures (CyVer, EXPLAIN, inline-query fixtures). |
+| `tests/` | Self-tests and fixtures (inline-query fixtures). |
 | `pyproject.toml` | Tool manifest and configuration: ruff, mypy (strict), pytest (strict), coverage. |
 | `RULES.md` | The rules, why they exist, and every finding id. |
 
 ## Requirements
 
 - Python 3.12 or newer and [uv](https://docs.astral.sh/uv/).
-- Docker daemon, only for the live steps (`cyver`, `explain`) and the integration tests. They
-  start a throwaway Neo4j container (default image `neo4j:2026.08.1-community`).
-- Runtime dependencies (pinned in `pyproject.toml`): `cyver 2.0.2`, `docker 7.2.0`, `neo4j 6.3.0`,
-  `pyyaml 6.0.3`, `semgrep 1.177.0`, `testcontainers 4.15.0`.
+- Runtime dependencies (pinned in `pyproject.toml`): `pyyaml 6.0.3`, `semgrep 1.177.0`.
 - Dev tools (pinned): `ruff 0.16.7`, `mypy 2.3.1` (+ `types-pyyaml`), `pytest 9.1.1`,
   `pytest-timeout 2.4.0`, `pytest-cov 7.1.0`, `coverage 7.16.0`; build
   backend `hatchling 1.32.4`.
@@ -34,27 +32,27 @@ configuration that you supply. The rule catalogue with rationale and examples is
 1. Copy the whole `cypher/` folder into your repository (or keep it as a tool folder) and run
    `uv sync` inside it.
 2. Create your inputs from the examples, then edit both:
-   - `cypher-checks.toml`: the run configuration (paths, live settings, Python scan, semgrep).
+   - `cypher-checks.toml`: the run configuration (paths, Python scan, semgrep).
    - `graph-schema.yaml`: the graph schema and `policy` registers.
 3. Build the schema input from a development database instead of typing it, then add
    `common_label`, `enums` and `policy` by hand (see below).
-4. Run `all --static-only` first; add the live steps once Docker is available.
-5. Adapt `semgrep/neo4j.yml` to your layout: the `**/graph/**` exclude globs name the one module
+4. Run `all`.
+5. Adapt `semgrep/bolt.yml` to your layout: the `**/graph/**` exclude globs name the one module
    allowed to build drivers and sessions, and the loader regex `^load_\w*(?:query|cypher)\w*$`
    names your loader functions. Point `[semgrep] rules` at the edited copy. Without `rules`, `all` uses the kit's own file: the
-   wheel ships it as `cypher_checks/semgrep/neo4j.yml`, a source checkout reads `semgrep/neo4j.yml`.
+   wheel ships it as `cypher_checks/semgrep/bolt.yml`, a source checkout reads `semgrep/bolt.yml`.
 
 ### Inputs to set
 
 | Input | Keys |
 |---|---|
-| `cypher-checks.toml` | `schema`, `root`, `queries`, `ddl`; `[live] enabled`, `image`; `[python] root`, `loaders`, `query_dirs`, `orphan_exempt`, `exclude`, `migrations`; `[semgrep] enabled`, `paths`, `rules`. A step whose input is missing prints `skipped: <reason>`. |
-| schema `nodes`, `relationships` | Labels with typed properties; relationship types with `from`, `to`, `properties`. Feed unknown-type, unknown-property, vector and fixture-graph logic. |
+| `cypher-checks.toml` | `schema`, `root`, `queries`, `ddl`; `[python] root`, `loaders`, `query_dirs`, `orphan_exempt`, `exclude`, `migrations`; `[semgrep] enabled`, `paths`, `rules`. A step whose input is missing prints `skipped: <reason>`. |
+| schema `nodes`, `relationships` | Labels with typed properties; relationship types with `from`, `to`, `properties`. Feed unknown-type, unknown-property and vector logic. |
 | schema `common_label`, `common_properties` | A label and properties every node carries. |
 | schema `constraints.unique`, `constraints.indexes` | `Label.property` lists: `MERGE` keys, anchor rule, total order, DDL parity. |
 | schema `policy.ddl_globs` | DDL files: many statements, `CREATE` allowed. |
 | schema `policy.write_globs`, `write_allowed_globs` | Where write files may exist; empty disables the rule. |
-| schema `policy.scan_shaped_queries`, `banned_scan_labels` | Intentional scans, and labels whose scan is a plan finding. |
+| schema `policy.scan_shaped_queries` | Intentional scans: the anchor rule skips these files. |
 | schema `policy.capped_traversals` | Per variable-length query: `query` (file stem), `hard_cap`, `key`. |
 | schema `policy.create_allowed_globs`, `node_removals` | Files allowed to re-point edges, and files with the labels/types they may `DELETE`. |
 | schema `policy.merge_scope_keys` | Properties every uniqueness constraint is composite with (a tenant key): a node `MERGE` may name them beside its one key, each a `$parameter`. |
@@ -68,9 +66,7 @@ A register entry is a query file stem; case is ignored and `_`, `-` and spaces a
 ### Building the inputs
 
 - Config and schema: copy `examples/cypher-checks.toml` and `examples/schema.yaml`.
-- Schema from a live database (labels, properties, relationship endpoints, unique, range and
-  vector indexes): the `derive-schema` command below. It drafts only; add `common_label`,
-  enums and `policy` yourself.
+- The schema file is written by hand.
 - DDL: one `CREATE CONSTRAINT ... IF NOT EXISTS` / `CREATE INDEX ... IF NOT EXISTS` per
   statement in files matching `policy.ddl_globs`; `parity` keeps them equal to the schema file.
 
@@ -81,33 +77,22 @@ Exit codes: 0 clean, 1 findings, 2 tool or configuration error.
 ```sh
 uv sync
 cp examples/cypher-checks.toml <your-project>/cypher-checks.toml && cp examples/schema.yaml <your-project>/graph-schema.yaml   # then edit both
-NEO4J_PASSWORD=<pw> uv run cypher-checks derive-schema --uri bolt://localhost:7687 [--user neo4j] [--database <db>] > <your-project>/graph-schema.yaml   # build step: draft the schema from a dev database, then add common_label/enums/policy by hand
 
-uv run cypher-checks all --config <your-project>/cypher-checks.toml   # every step; cyver/explain need Docker
-uv run cypher-checks all --config <your-project>/cypher-checks.toml --static-only   # no Docker
+uv run cypher-checks all --config <your-project>/cypher-checks.toml   # every step
 
 uv run cypher-checks lint --schema <schema.yaml> --root <your-project> <queries-dir-or-files>...
 uv run cypher-checks parity --schema <schema.yaml> --root <your-project> <ddl-dir-or-files>...
-uv run cypher-checks cyver --schema <schema.yaml> [--image neo4j:<tag>] <queries-dir>...
-uv run cypher-checks explain --schema <schema.yaml> [--image neo4j:<tag>] <queries-dir>...
 uv run cypher-checks no-inline-queries <src-root> --loader load_query=<queries-dir-under-root> [--query-dir <dir>] [--orphan-exempt <glob>] [--exclude <glob>] [--migrations <glob>]
 uv run cypher-checks param-names <src-root> --loader load_query=<queries-dir-under-root> [--exclude <glob>]
-uv run semgrep scan --config semgrep/neo4j.yml --error --metrics off <src-root>
-
-CYPHER_CHECKS_NEO4J_IMAGE=neo4j:<tag> uv run cypher-checks all --config <your-project>/cypher-checks.toml   # pin the server image per run
+uv run semgrep scan --config semgrep/bolt.yml --error --metrics off <src-root>
 ```
-
-The server image resolves from `--image`, then `CYPHER_CHECKS_NEO4J_IMAGE`, then `[live] image`,
-then the pinned default; only `neo4j:` images are accepted.
 
 ## CI and pre-commit
 
-- CI: run `uv sync` once, then `uv run cypher-checks all --config cypher-checks.toml` on a runner
-  with Docker. Without Docker use `--static-only`; the job fails on any non-zero exit.
-- Pre-commit: a local hook running `uv run cypher-checks all --config cypher-checks.toml
-  --static-only` with `pass_filenames: false`, triggered on `\.(cypher|py|ya?ml|toml)$`. The live
-  steps are slow, so keep them in CI.
-- Pin the server version with `CYPHER_CHECKS_NEO4J_IMAGE` to the one you deploy.
+- CI: run `uv sync` once, then `uv run cypher-checks all --config cypher-checks.toml`; the job
+  fails on any non-zero exit.
+- Pre-commit: a local hook running `uv run cypher-checks all --config cypher-checks.toml` with
+  `pass_filenames: false`, triggered on `\.(cypher|py|ya?ml|toml)$`.
 
 ## Self-tests
 
@@ -117,10 +102,9 @@ uv run ruff format --check .
 uv run ruff check .
 uv run mypy
 uv run semgrep --test semgrep/
-uv run pytest -m "not integration"
-uv run cypher-checks all --config examples/cypher-checks.toml --static-only
-uv run pytest -m integration   # needs a running Docker daemon
-uv run pytest --cov   # full suite with Docker; coverage gate fail_under=85
+uv run pytest
+uv run cypher-checks all --config examples/cypher-checks.toml
+uv run pytest --cov   # coverage gate fail_under=85
 ```
 
 Pytest runs strict (strict markers and config, `xfail_strict`, warnings are errors, 600 s
@@ -131,7 +115,7 @@ timeout). Mypy runs in strict mode and Ruff with a broad rule selection; both ar
 
 Full text, rationale and examples for each id: [RULES.md](RULES.md).
 
-### `lint` (static, no database)
+### `lint` (no database)
 
 | Group | Ids |
 |---|---|
@@ -149,13 +133,10 @@ Full text, rationale and examples for each id: [RULES.md](RULES.md).
 |---|---|
 | `parity` | `parity-unique-missing-in-ddl`, `parity-unique-undeclared`, `parity-index-missing-in-ddl`, `parity-index-undeclared`, `parity-ddl-not-idempotent`, `parity-no-ddl-files` |
 | `no-inline-queries` | `no-inline-queries-cypher`, `no-inline-queries-sql`, `no-inline-queries-missing-file`, `no-inline-queries-orphan-file` |
-| `cyver` | `cyver-schema-score`, `cyver-properties-score`, CyVer metadata codes (syntax, schema, properties) |
-| `explain` | server notifications (GQLSTATUS), `AllNodesScan`, `NodeByLabelScan`, `cap-mismatch`, planning errors |
 | `param-names` | `cypher-lint-param-mismatch` |
-| `derive-schema` | Build step, no findings: drafts the schema file from a live database. |
-| `all` | Runs lint, parity, no-inline-queries, param-names, semgrep, cyver and explain; exits with the worst code. |
+| `all` | Runs lint, parity, no-inline-queries, param-names and semgrep; exits with the worst code. |
 
-### Semgrep (`semgrep/neo4j.yml`)
+### Semgrep (`semgrep/bolt.yml`)
 
 | Id | Enforces |
 |---|---|

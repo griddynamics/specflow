@@ -3,9 +3,8 @@
 The config file (TOML, every path relative to the file) names the graph schema file, the
 `.cypher` query files, the DDL files, the Python tree that loads the queries and the paths
 semgrep scans; see `examples/cypher-checks.toml`. Steps run in a fixed order -- `lint`,
-`parity`, `no-inline-queries`, `param-names`, `semgrep`, then `cyver` and `explain` on one
-throwaway Neo4j container -- and each prints `== <step>` and its findings. A step whose input
-is not configured prints `skipped: <reason>`.
+`parity`, `no-inline-queries`, `param-names`, `semgrep` -- and each prints `== <step>` and its
+findings. A step whose input is not configured prints `skipped: <reason>`.
 
 Exit codes: 0 when every step is clean or skipped, 1 on any finding, 2 on a tool or
 configuration error.
@@ -14,7 +13,6 @@ configuration error.
 from __future__ import annotations
 
 import argparse
-import logging
 import shutil
 import subprocess
 import sys
@@ -24,15 +22,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from cypher_checks import (
-    container,
-    cyver_check,
-    explain,
-    lint,
-    no_inline_queries,
-    param_names,
-    parity,
-)
+from cypher_checks import lint, no_inline_queries, param_names, parity
 from cypher_checks.findings import EXIT_ERROR, EXIT_FINDINGS, EXIT_OK, Finding, report
 from cypher_checks.query_files import expand_targets
 from cypher_checks.schema import GraphSchema, SchemaError, load_schema
@@ -48,16 +38,14 @@ __all__ = [
     "run",
 ]
 
-_LOG = logging.getLogger(__name__)
-
 DEFAULT_CONFIG = Path("cypher-checks.toml")
 #: The kit's own semgrep rules; `[semgrep].rules` names a replacement file.
 #: An installed wheel carries the file inside the package; a source checkout keeps it beside it.
-_PACKAGED_RULES = Path(__file__).resolve().parent / "semgrep" / "neo4j.yml"
+_PACKAGED_RULES = Path(__file__).resolve().parent / "semgrep" / "bolt.yml"
 DEFAULT_SEMGREP_RULES = (
     _PACKAGED_RULES
     if _PACKAGED_RULES.is_file()
-    else Path(__file__).resolve().parents[1] / "semgrep" / "neo4j.yml"
+    else Path(__file__).resolve().parents[1] / "semgrep" / "bolt.yml"
 )
 
 
@@ -88,8 +76,6 @@ class RunConfig:
     root: Path
     queries: tuple[Path, ...] = ()
     ddl: tuple[Path, ...] | None = None
-    live: bool = True
-    image: str | None = None
     python: PythonSources | None = None
     semgrep_paths: tuple[Path, ...] = ()
     semgrep_rules: Path = DEFAULT_SEMGREP_RULES
@@ -147,17 +133,13 @@ def load_config(path: Path) -> RunConfig:
     if not isinstance(schema, str) or not schema:
         message = f"{path}: `schema` must name the graph schema file"
         raise ConfigError(message)
-    live = _table(data, "live")
     semgrep = _table(data, "semgrep")
-    image = live.get("image")
     rules = semgrep.get("rules")
     return RunConfig(
         schema=base / schema,
         root=base / str(data.get("root", ".")),
         queries=_paths(base, data.get("queries"), "queries"),
         ddl=_paths(base, data["ddl"], "ddl") if "ddl" in data else None,
-        live=bool(live.get("enabled", True)),
-        image=str(image) if image else None,
         python=_python_sources(base, _table(data, "python")),
         semgrep_paths=(
             _paths(base, semgrep.get("paths"), "[semgrep].paths")
@@ -242,20 +224,7 @@ def _semgrep(cfg: RunConfig) -> int:
     return code if code in {EXIT_OK, EXIT_FINDINGS} else EXIT_ERROR
 
 
-def _live(cfg: RunConfig, schema: GraphSchema, files: list[Path]) -> int:
-    """`cyver` and `explain` on one throwaway container, started and stopped here."""
-    logging.getLogger("neo4j.notifications").setLevel(logging.ERROR)
-    try:
-        with container.seeded_driver(schema, cfg.image) as driver:
-            cyver = cyver_check.check_files(driver, files, schema.policy.ddl_globs, cfg.root)
-            plans = explain.check_files(driver, files, schema, cfg.root)
-    except container.LIVE_ERRORS:
-        _LOG.exception("the live checks could not run; is Docker running?")
-        return EXIT_ERROR
-    return max(_emit("cyver", cyver), _emit("explain", plans))
-
-
-def run(cfg: RunConfig, *, static_only: bool = False) -> int:
+def run(cfg: RunConfig) -> int:
     """Every step in order; the exit code is the worst step's."""
     try:
         schema = load_schema(cfg.schema)
@@ -270,16 +239,6 @@ def run(cfg: RunConfig, *, static_only: bool = False) -> int:
         _emit("param-names", _param_names(cfg)),
         _semgrep(cfg),
     ]
-    if static_only or not cfg.live or not files:
-        if not files:
-            reason = "no .cypher files"
-        elif static_only:
-            reason = "--static-only"
-        else:
-            reason = "[live] enabled = false"
-        codes += [_emit("cyver", reason), _emit("explain", reason)]
-    else:
-        codes.append(_live(cfg, schema, files))
     return max(codes)
 
 
@@ -291,15 +250,10 @@ def main(argv: Sequence[str]) -> int:
         default=DEFAULT_CONFIG,
         help=f"the run configuration (default: ./{DEFAULT_CONFIG})",
     )
-    parser.add_argument(
-        "--static-only",
-        action="store_true",
-        help="skip the live steps (cyver, explain), which need Docker",
-    )
     args = parser.parse_args(argv)
     try:
         cfg = load_config(args.config)
     except ConfigError as exc:
         sys.stderr.write(f"error: {exc}\n")
         return EXIT_ERROR
-    return run(cfg, static_only=args.static_only)
+    return run(cfg)

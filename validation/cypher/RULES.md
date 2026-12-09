@@ -4,8 +4,8 @@ How to write Cypher that the checks in this kit accept, and why each rule exists
 the kit prints ends in `doc: RULES.md#<heading>`, which points to a section of this file.
 
 Graph queries are the part of a system most likely to be quietly wrong. A wrong Cypher query
-rarely fails. It returns a plausible, incomplete answer, so reviewing the query text and reading
-the query plan are both required.
+rarely fails. It returns a plausible, incomplete answer, so the query text is checked statically
+and the plan of a slow query is read by the reviewer.
 
 The examples use the kit's example graph (`examples/schema.yaml`). It has `Person`, `Movie` and
 `Genre` nodes, all carrying the common label `Entity`, linked by `ACTED_IN`, `DIRECTED`,
@@ -58,7 +58,7 @@ modules need the same read, they both load the single file; they never keep copi
 of one statement bind the same register entries twice and disagree as soon as one is fixed.
 
 DDL files (`policy.ddl_globs`) are the exception: they hold several statements separated by `;`,
-and the checks split them because Neo4j takes one DDL statement per call.
+and the checks split them because the Cypher store takes one DDL statement per call.
 
 Every file starts with a header comment that states the query's purpose. For a bounded path, the
 header also names the configuration key of its cap.
@@ -85,7 +85,7 @@ Docstrings are exempt. Test code and fixtures are skipped by default. In a migra
 only raw text passed to `op.execute(...)` or `sa.text(...)` counts. Loaders are declared as
 `--loader NAME=BASE_DIR`, so any loader function name and folder layout works.
 
-The semgrep rule `neo4j.loaded-query-mutated` covers the other half: a loaded query that is
+The semgrep rule `neo4j.loaded-query-mutated` (about code that calls the `neo4j` driver) covers the other half: a loaded query that is
 concatenated, `%`-formatted, `.format`ted, `.replace`d or put in an f-string before it runs.
 
 ### Parameter names match call sites
@@ -148,13 +148,12 @@ pattern without that label, or with a different label, cannot use it:
 ```cypher
 MATCH (n:Entity {id: $id})              // unique index seek (the constraint is on Entity.id)
 MATCH (p:Person:Entity {id: $id})       // seek, then the second label filters one row
-MATCH (p:Person {id: $id})              // plan check: NodeByLabelScan when Person is in policy.banned_scan_labels
-MATCH (n {id: $id})                     // plan check: AllNodesScan
+MATCH (p:Person {id: $id})              // a label scan unless Person is indexed on id
+MATCH (n {id: $id})                     // a scan of every node
 ```
 
-The static rule is looser than the plan check. It accepts any inline key on a labelled node, and
-any anchorable inline key on an unlabelled node, so the two shapes above pass `lint` and are
-caught by the live `explain` step, which reads the plan the database chose.
+The static rule is loose. It accepts any inline key on a labelled node, and
+any anchorable inline key on an unlabelled node, so the two shapes above pass `lint`; no step of the kit reads the plan the database chooses.
 
 A second label costs nothing and narrows what the anchor can be. Name it whenever the query
 depends on the node's kind, because a shared id space does not stop a traversal from starting at
@@ -178,7 +177,7 @@ anywhere else is a defect, and so is a register entry whose scan an index would 
 
 | Rule | Finding |
 |---|---|
-| `cypher-lint-not-anchored` | The first `MATCH`/`MERGE` of a query part has neither a labelled node with an inline key or a `WHERE` `=`/`IN` seek on its variable, nor an unlabelled node seeking an anchorable property by `$parameter`, and the file is not in `policy.scan_shaped_queries`. Unindexed or literal keys on a labelled node are left to the `explain` plan check. |
+| `cypher-lint-not-anchored` | The first `MATCH`/`MERGE` of a query part has neither a labelled node with an inline key or a `WHERE` `=`/`IN` seek on its variable, nor an unlabelled node seeking an anchorable property by `$parameter`, and the file is not in `policy.scan_shaped_queries`. Unindexed or literal keys on a labelled node are not checked. |
 
 ### Bound every variable-length path
 
@@ -211,7 +210,6 @@ matches `$follow_max_depth`.
 | `cypher-lint-hard-cap-exceeded` | The literal upper bound is larger than the registered hard cap. |
 | `cypher-lint-wrong-config-key` | The `length()` filter uses a parameter other than the registered key. |
 | `cypher-lint-unregistered-capped-query` | A file with a variable-length path whose stem names no `policy.capped_traversals` entry, so its cap is never checked. |
-| `cap-mismatch` (explain) | The plan does not expand to exactly the registered cap. |
 
 ### Prune inside the pattern, not after
 
@@ -266,8 +264,7 @@ plausible empty answer.
 | `cypher-lint-unknown-relationship-type` | A relationship type (including each member of an `A\|B` alternation) that the schema's `relationships` does not declare. |
 | `cypher-lint-set-unknown-property` | A `SET`, `MERGE` or `CREATE` map that writes a property the label or type does not declare. |
 
-The live checks ([live schema validation](#live-schema-validation)) also catch unknown labels,
-properties and wrong directions against the seeded database.
+Unknown labels, unknown node properties and wrong directions are not checked by any step.
 
 ### Write only where allowed
 
@@ -335,7 +332,7 @@ relationship types it lists. Deleting a relationship is always allowed.
 
 **One allowance: re-pointing an edge.** When two duplicate nodes are merged, an edge may need to
 move to the surviving node and keep its identity: two edges of one type between one pair of nodes
-stay two. Neo4j has no operation that moves a relationship endpoint, and a `MERGE` onto the
+stay two. Cypher has no operation that moves a relationship endpoint, and a `MERGE` onto the
 survivor would fold parallel edges into one. A re-point therefore matches the edge by
 `elementId` (or matches every edge of the merged node by a relationship pattern),
 `CREATE`s its copy on the survivor with the properties it read, and `DELETE`s the original by
@@ -398,7 +395,8 @@ map projection cannot omit a key, so a `.*` projection nulls each vector propert
 
 ## Reading the plan
 
-A performance claim about a Cypher query that is not backed by a plan is a guess.
+A performance claim about a Cypher query that is not backed by a plan is a guess. The kit does
+not read plans; this section is guidance for the reviewer.
 
 - `EXPLAIN` shows the plan the planner chose. `PROFILE` runs the query and reports what it
   touched: rows and database hits per operator.
@@ -407,35 +405,6 @@ A performance claim about a Cypher query that is not backed by a plan is a guess
 - A full scan of a label the query traverses means the anchor or the index is missing.
 - Two `MATCH` clauses with no variable in common produce a cartesian product. The plan names it;
   the result set hides it.
-
-The `explain` command runs `EXPLAIN` on every statement against a throwaway Neo4j seeded with a
-fixture graph built from the schema file. Parameters get dummy values; when the server reports a
-type mismatch, the parameter is retyped from the type the server names and planned again.
-
-| Rule | Finding |
-|---|---|
-| a GQLSTATUS code, e.g. `01N01`, `03N90` | Any server notification: a deprecation, a cartesian product, an unknown label, an exhaustive shortest path and so on. |
-| `AllNodesScan` | A scan of every node, outside `policy.scan_shaped_queries`. |
-| `NodeByLabelScan` | A label scan (including the multi-label intersection and union variants) of a `policy.banned_scan_labels` label, outside `policy.scan_shaped_queries`. |
-| `cap-mismatch` | A registered capped walk not planned to its registered cap. |
-| a server error code, or `cypher-explain-error` | The statement could not be planned. |
-
-## Live schema validation
-
-The `cyver` command runs the CyVer validators against the same seeded throwaway database:
-
-- **syntax**: the statement parses;
-- **schema**: every label, relationship type and path direction exists in the database;
-- **properties**: every property a pattern reads or writes exists on its label or type.
-
-| Rule | Finding |
-|---|---|
-| `cyver-schema-score`, `cyver-properties-score` | A validator score below 1.0. |
-| a CyVer metadata code | The problem the validator found, with its description. |
-
-The database is seeded from the schema file, so the schema file must describe the real graph.
-`derive-schema` drafts it from a development database, and [schema parity](#schema-parity) holds
-it to the DDL.
 
 ## Schema parity
 
@@ -495,7 +464,7 @@ Cypher fails with a quiet wrong answer, so these traps deserve as much attention
 
 ## Testing
 
-Graph tests run against a real Neo4j instance, never a mock. A mock answers what the test author
+Graph tests run against a real graph store, never a mock. A mock answers what the test author
 believes the database does, which is exactly the belief the test should check. Cover the empty,
 single and many cases for each read, and assert row counts.
 
