@@ -1,10 +1,10 @@
-// Shared helpers for the browser-level specs. Secrets are read from the env FILE here, kept in
-// memory and sent only as HTTP basic auth to the local Langfuse; nothing is printed.
+// Shared helpers for the browser-level specs. Secrets are read from the env FILE here and kept in
+// memory; nothing is printed.
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { request, test as base, expect, type BrowserContext, type Locator, type Page, type Request } from "@playwright/test";
+import { test as base, expect, type BrowserContext, type Locator, type Page, type Request } from "@playwright/test";
 
 export { expect };
 
@@ -173,106 +173,6 @@ export function fileBodyStream(file: string): ReadableStream<Uint8Array> {
       controller.enqueue(buf.subarray(0, bytesRead));
     },
   });
-}
-
-// ---------------------------------------------------------------- Langfuse (AC-11.3, exact v2 queries)
-type Row = Record<string, unknown> & {
-  name?: string;
-  type?: string;
-  sessionId?: string;
-  traceId?: string;
-  usageDetails?: { input?: number };
-};
-
-export interface TraceFacts {
-  traceId: string;
-  agentIsRoot: boolean;
-  generations: number;
-  toolNames: string[];
-  agentNames: string[];
-  secretInIo: boolean;
-  rows: number;
-}
-
-export class Langfuse {
-  private readonly base: string;
-  private readonly auth: string;
-  private readonly secrets: string[];
-
-  constructor() {
-    const keys = [
-      "LANGFUSE_BASE_URL",
-      "LANGFUSE_PUBLIC_KEY",
-      "LANGFUSE_SECRET_KEY",
-      "LLM_GATEWAY_API_KEY",
-      "KEYCLOAK_QA_PASSWORD",
-      "KEYCLOAK_WEB_CLIENT_SECRET",
-      "LOCAL_TEST_USER_PASSWORD",
-      "SESSION_SECRET",
-      "DATABASE_PASSWORD",
-      "GRAPH_STORE_PASSWORD",
-      "NEO4J_PASSWORD", // an older .env.local
-    ];
-    const env = readEnvFile(keys);
-    this.base = env.LANGFUSE_BASE_URL.replace(/\/$/, "");
-    this.auth = "Basic " + Buffer.from(`${env.LANGFUSE_PUBLIC_KEY}:${env.LANGFUSE_SECRET_KEY}`).toString("base64");
-    this.secrets = keys
-      .slice(1)
-      .map((k) => env[k])
-      .filter((v): v is string => !!v && v.length >= 8);
-  }
-
-  private async get(params: Record<string, string>): Promise<{ data: Row[] }> {
-    const client = await request.newContext();
-    try {
-      const res = await client.get(`${this.base}/api/public/v2/observations`, { params, headers: { authorization: this.auth } });
-      expect(res.status(), "Langfuse v2 observations status").toBe(200);
-      return (await res.json()) as { data: Row[] };
-    } finally {
-      await client.dispose();
-    }
-  }
-
-  /**
-   * The AGENT `summarize-document` of this workflow within 60 s: first with the exact AC-11.3 root
-   * query; if that finds nothing, with the same query without `isRootObservation`, because in the
-   * live stack the API's own HTTP span is the trace root and the agent is its descendant.
-   */
-  async traceFor(workflowId: string, startedAt: Date): Promise<TraceFacts> {
-    const since = new Date(startedAt.getTime() - 5_000).toISOString();
-    const startedPolling = Date.now();
-    const result: { row?: Row } = {};
-    let agentIsRoot = true;
-    await expect
-      .poll(
-        async () => {
-          const base = { fromStartTime: since, fields: "core,basic,trace_context", limit: "1000" };
-          const isAgent = (r: Row) => r.sessionId === workflowId && r.name === "summarize-document" && r.type === "AGENT";
-          result.row = (await this.get({ isRootObservation: "true", ...base })).data.find(isAgent);
-          if (result.row === undefined && Date.now() - startedPolling > 6_000) {
-            result.row = (await this.get(base)).data.find(isAgent);
-            agentIsRoot = false;
-          }
-          return result.row !== undefined;
-        },
-        { message: "no summarize-document observation in Langfuse within 60 s", timeout: 60_000, intervals: [3_000] },
-      )
-      .toBe(true);
-    const root = result.row;
-    if (root === undefined) throw new Error("no summarize-document observation in Langfuse");
-    const traceId = String(root.traceId);
-    const rows = (await this.get({ traceId, fromStartTime: since, fields: "core,basic,model,usage", limit: "200" })).data;
-    const withIo = JSON.stringify(await this.get({ traceId, fromStartTime: since, fields: "core,basic,model,usage,io", limit: "200" }));
-    return {
-      traceId,
-      agentIsRoot,
-      rows: rows.length,
-      generations: rows.filter((r) => r.type === "GENERATION" && (r.usageDetails?.input ?? 0) > 0).length,
-      toolNames: [...new Set(rows.filter((r) => r.type === "TOOL").map((r) => String(r.name)))].toSorted((a, b) => a.localeCompare(b)),
-      agentNames: [...new Set(rows.filter((r) => r.type === "AGENT").map((r) => String(r.name)))].toSorted((a, b) => a.localeCompare(b)),
-      secretInIo: this.secrets.some((s) => withIo.includes(s)),
-    };
-  }
 }
 
 /** Returns `value` once it is known to be present; fails the scenario with `what` otherwise. */
