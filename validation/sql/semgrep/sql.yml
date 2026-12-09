@@ -11,13 +11,13 @@ rules:
       include:
         - "**/src/**"
       exclude:
-        # project: units of work live in the parse job (worker/parse.py: one per queue step), the Drive importer (the
+        # project: units of work live in the parse job (parser/parse.py: one per queue step), the Drive importer (the
         # import task's steps), the API runtime's session scope and the db package (session scope, agent scope); there
         # is no services/.
         - "**/src/db/**"
         - "**/src/api/runtime.py"
         - "**/src/api/graph_build/corpus.py"
-        - "**/src/worker/parse.py"
+        - "**/src/parser/parse.py"
         - "**/src/drive/importer.py"
         # project: src/postgres is the shared PostgreSQL access: the one connection-level transaction helper every
         # raw connection (the PostgreSQL graph store) runs its units of work through.

@@ -29,13 +29,13 @@ from file_parsers.convert import ParsedMarkdown, PdfParseError
 from file_parsers.engines.docling import engine_id
 from file_parsers.engines.port import UnsupportedFormatError
 from file_parsers.limits import MAX_PDF_PAGES, DocumentParseFailedError, DocumentTooLargeError
+from parser import conversion
+from parser import parse as parser_parse
+from parser.parse import ParseWorker
+from parser_parse_support import FakeQueue, FakeRows, FakeSessions, install_queue, install_rows
 from pdf_builder_support import build_pdf
 from storage.keys import document_original
 from storage.memory import InMemoryObjectStore
-from worker import conversion
-from worker import parse as worker_parse
-from worker.parse import ParseWorker
-from worker_parse_support import FakeQueue, FakeRows, FakeSessions, install_queue, install_rows
 
 PID = UUID("00000000-0000-4000-8000-0000000000a1")
 DOC = UUID("00000000-0000-4000-8000-0000000000d1")
@@ -162,7 +162,7 @@ async def test_a_database_error_on_the_write_is_an_unexpected_error(queue, rows,
 
 async def test_a_result_after_a_lost_lease_is_not_written(monkeypatch, rows, store, executor):
     queue = FakeQueue(complete_returns=False)
-    monkeypatch.setattr(worker_parse, "parse_jobs", queue)
+    monkeypatch.setattr(parser_parse, "parse_jobs", queue)
 
     await build(store, executor).run_one(job())
 
@@ -171,7 +171,7 @@ async def test_a_result_after_a_lost_lease_is_not_written(monkeypatch, rows, sto
 
 
 async def test_an_expected_failure_after_a_lost_lease_is_not_written(monkeypatch, rows, store, executor):
-    monkeypatch.setattr(worker_parse, "parse_jobs", FakeQueue(complete_returns=False))
+    monkeypatch.setattr(parser_parse, "parse_jobs", FakeQueue(complete_returns=False))
 
     await build(store, executor, raises(PdfParseError("x"))).run_one(job())
 
@@ -211,7 +211,7 @@ async def test_the_heartbeat_extends_the_lease_with_the_pages_done(queue, rows, 
 
 
 async def test_the_heartbeat_stops_extending_after_the_attempt_limit(queue, rows, store, executor, monkeypatch):
-    monkeypatch.setattr(worker_parse, "ATTEMPT_LIMIT", timedelta(0))
+    monkeypatch.setattr(parser_parse, "ATTEMPT_LIMIT", timedelta(0))
     release = threading.Event()
 
     def slow(_path: Path, *_args: object) -> ParsedMarkdown:
@@ -259,7 +259,7 @@ async def test_a_parsed_row_without_bytes_completes_without_a_second_parse(queue
 
 async def test_reaped_jobs_fail_their_documents(monkeypatch, rows, store, executor):
     queue = FakeQueue(reaped=[job(attempt=2)])
-    monkeypatch.setattr(worker_parse, "parse_jobs", queue)
+    monkeypatch.setattr(parser_parse, "parse_jobs", queue)
 
     assert await build(store, executor).reap() == 1
 
@@ -283,7 +283,7 @@ async def test_the_sweep_runs_the_queue_sweep_and_returns_its_count(queue, rows,
 @pytest.mark.parametrize("ending", ["parsed", "expected_failure", "last_attempt_error", "vanished", "reaped"])
 async def test_the_bytes_are_deleted_when_the_parse_ends(ending, monkeypatch, rows, store, executor):
     queue = FakeQueue(reaped=[job(attempt=2)] if ending == "reaped" else None)
-    monkeypatch.setattr(worker_parse, "parse_jobs", queue)
+    monkeypatch.setattr(parser_parse, "parse_jobs", queue)
     attempt, parse = 1, returns("# text")
     if ending == "expected_failure":
         parse = raises(PdfParseError("x"))

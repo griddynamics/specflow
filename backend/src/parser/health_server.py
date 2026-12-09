@@ -1,9 +1,8 @@
-"""Liveness endpoint of a worker process: ``GET /healthz`` answers 200 while it runs.
+"""Liveness endpoint of the parser process: ``GET /healthz`` answers 200 while it runs.
 
-A worker has no HTTP API, but a platform that needs a port and an HTTP probe
-(for example Kubernetes) can probe this one. It checks no dependency on purpose: a
-database outage must not restart every worker (readiness stays
-``specflow worker --check``). The server runs in a daemon thread from the
+The parser has no HTTP API; the api that starts it polls this port (``api.parser_process``). It checks no dependency
+on purpose: a database outage must not restart the parser (readiness stays
+``specflow parser --check``). The server runs in a daemon thread from the
 standard library, so it needs no event loop and no extra dependency.
 """
 
@@ -16,7 +15,7 @@ from typing import Final, override
 
 from logger.logger import ERROR, INFO, get_logger, log_event
 
-logger = get_logger("worker.health_server")
+logger = get_logger("parser.health_server")
 
 HOST: Final = str(IPv4Address(0))  # 0.0.0.0, every interface of the container (as api.server)
 PATH: Final = "/healthz"
@@ -52,7 +51,7 @@ class HealthServer:
 
     def __init__(self, server: ThreadingHTTPServer) -> None:
         self._server = server
-        self._thread = threading.Thread(target=server.serve_forever, name="worker-health", daemon=True)
+        self._thread = threading.Thread(target=server.serve_forever, name="parser-health", daemon=True)
         self._thread.start()
 
     @property
@@ -74,12 +73,12 @@ def start(port: int, host: str = HOST) -> HealthServer | None:
         log_event(
             logger,
             ERROR,
-            "worker.health.unavailable",
+            "parser.health.unavailable",
             port=port,
             error_type=type(error).__name__,
         )
         return None
     server.daemon_threads = True
     health = HealthServer(server)
-    log_event(logger, INFO, "worker.health.started", port=health.port, path=PATH)
+    log_event(logger, INFO, "parser.health.started", port=health.port, path=PATH)
     return health

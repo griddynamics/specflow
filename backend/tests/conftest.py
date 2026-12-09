@@ -95,7 +95,7 @@ _SPECFLOW_ENV_PREFIXES = (
     "OIDC_",
     "DRIVE_",
     "GOOGLE_",
-    "WORKER_",
+    "PARSER_",
     "GRAPH_STORE",
     "LLM_GATEWAY_",
     "LANGFUSE_",

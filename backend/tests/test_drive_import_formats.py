@@ -40,10 +40,10 @@ from drive_import_offline_support import (
     row_of,
 )
 from file_parsers.engines.docling import engine_id
+from parser.parse import ParseWorker
+from parser_parse_support import FakeQueue, FakeRows, FakeSessions, install_queue, install_rows
 from storage.keys import document_original
 from storage.memory import InMemoryObjectStore
-from worker.parse import ParseWorker
-from worker_parse_support import FakeQueue, FakeRows, FakeSessions, install_queue, install_rows
 
 OFFICE = "application/vnd.openxmlformats-officedocument."
 DOCX = OFFICE + "wordprocessingml.document"

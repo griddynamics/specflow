@@ -200,5 +200,5 @@ def test_a_blank_store_password_is_accepted_locally(valid_env):
 def test_a_store_that_needs_its_own_login_is_required_by_the_store_roles_only(valid_env):
     valid_env["GRAPH_STORE"] = "tigergraph"
     assert set(refused("api", valid_env)) == {"GRAPH_STORE_URI", "GRAPH_STORE_USER", "GRAPH_STORE_PASSWORD"}
-    assert load_settings("worker", valid_env).graph_store is None
+    assert load_settings("parser", valid_env).graph_store is None
     assert load_settings("migrate", valid_env).graph_store is None

@@ -61,7 +61,7 @@ new engine id ([Graph revision rule](#graph-revision-rule)).
 | `file_parsers/office/` | The guard (`guard.py`, `kind.py`), the content model and `OfficeStructure`. |
 | `file_parsers/transcript/` | The transcript parser (not part of the document parse). |
 
-Import rule: `file_parsers.convert` imports Docling at module import, so only the parser process (`worker/`) imports
+Import rule: `file_parsers.convert` imports Docling at module import, so only the parser process (`parser/`) imports
 it. The api process imports `file_parsers.formats` only; the Docling files are in the api image because the api starts
 the parser ([runtime.md](runtime.md#images)).
 

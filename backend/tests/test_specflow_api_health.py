@@ -102,7 +102,7 @@ async def test_the_graph_probe_wraps_the_raising_store_check():
     assert report["graph"].ok is False and report["graph"].detail == "unavailable"
 
 
-async def test_run_checks_for_the_worker_covers_the_database(monkeypatch, valid_env):
+async def test_run_checks_for_the_parser_covers_the_database(monkeypatch, valid_env):
 
     async def ok() -> None:
         return None
@@ -116,7 +116,7 @@ async def test_run_checks_for_the_worker_covers_the_database(monkeypatch, valid_
     monkeypatch.setattr("db.session.build_engine", lambda _settings: Engine())
     monkeypatch.setattr(health, "database_probe", lambda _engine: ok)
 
-    report = await run_checks("worker", settings=load_settings("worker", valid_env))
+    report = await run_checks("parser", settings=load_settings("parser", valid_env))
     assert set(report) == {"database"} and int(report) == 0
     assert closed == ["engine"]
 
@@ -131,7 +131,7 @@ async def test_run_checks_exit_code_is_one_when_a_dependency_is_down(monkeypatch
 
     monkeypatch.setattr("db.session.build_engine", lambda _s: SimpleNamespace(dispose=ok))
     monkeypatch.setattr(health, "database_probe", lambda _e: down)
-    report = await run_checks("worker", settings=load_settings("worker", valid_env))
+    report = await run_checks("parser", settings=load_settings("parser", valid_env))
     assert int(report) == 1 and report["database"].ok is False
 
 

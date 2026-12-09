@@ -277,7 +277,7 @@ async def _compensate(runtime: Runtime, pid: uuid.UUID, connection_id: uuid.UUID
     """The import never started: remove the source, else it would lock Build knowledge for ever.
 
     If the delete itself fails, the source is marked ``failed`` / ``unknown_error``
-    so it never stays ``listing`` without a worker; if that fails too, only the
+    so it never stays ``listing`` without an import; if that fails too, only the
     ids are logged.
     """
 

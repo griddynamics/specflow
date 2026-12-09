@@ -6,7 +6,7 @@ real 404 does.
 
 Roles: the requests and the Drive import (``api.app.start_drive_imports``) each
 build their own gateway, so ``fake-import-fails`` cannot count calls. The fake
-knows its ``role`` instead: only the ``worker`` role (the import's) fails the
+knows its ``role`` instead: only the ``import`` role (the import's) fails the
 listing of that folder (FR-GDUI-0018.AC4); in the ``api`` role Test connection
 and Save succeed.
 """
@@ -38,7 +38,7 @@ FORMS_ONLY: Final = "fake-forms-only"
 IMPORT_FAILS: Final = "fake-import-fails"
 IMPORT_FAILS_LOOKS_LIKE: Final = "fake-synthetic-23"
 ROLE_API: Final = "api"
-ROLE_WORKER: Final = "worker"
+ROLE_IMPORT: Final = "import"
 REASON_PREFIX: Final = "fake-reason-"
 _REASONS: Final = {
     r.value: r
@@ -112,7 +112,7 @@ class FakeDriveGateway:
     ) -> None:
         if app_env != "local":
             raise ConfigurationError(("APP_ENV",))
-        if role not in (ROLE_API, ROLE_WORKER):
+        if role not in (ROLE_API, ROLE_IMPORT):
             raise ValueError(f"unknown fake Drive role {role!r}")
         self._role = role
         self._fixtures = recordings.as_traversable(fixtures)
@@ -147,7 +147,7 @@ class FakeDriveGateway:
             if deadline is not None:
                 self._sleep(max(0.0, deadline - time.monotonic()))
             raise DriveError(Reason.TOO_SLOW)
-        if folder_id == IMPORT_FAILS and self._role == ROLE_WORKER:
+        if folder_id == IMPORT_FAILS and self._role == ROLE_IMPORT:
             # Test and Save (api role) pass; only the import's listing fails.
             raise DriveError(Reason.NO_ACCESS)
         root = self.check_folder(folder_id)

@@ -1,6 +1,6 @@
 """Tier 2 (``SPECFLOW_TEST_POSTGRES=1``): a whole Drive import in the API process, on a scratch database.
 
-The real runner and importer over the fake Drive (``worker`` role) and the in-memory object store; the parse is a
+The real runner and importer over the fake Drive (``import`` role) and the in-memory object store; the parse is a
 stand-in that marks the document ``parsed``. Covered: a whole folder ends ``done`` with one final state per file and
 one document per content; an import stopped in the middle (a restart) is resumed by the next process's recovery and
 loses or duplicates nothing; a source a restart finds ``listing`` is failed; the removal's cancel writes nothing.
@@ -81,7 +81,7 @@ class World:
         return "parsed"
 
     def runner(self, *, delay: float = 0.0) -> tuple[DriveImportRunner, WatchedImporter]:
-        drive = FakeDriveGateway(app_env="local", file_delay_s=delay, role="worker")
+        drive = FakeDriveGateway(app_env="local", file_delay_s=delay, role="import")
         importer = WatchedImporter(self.sessions, self.store, drive, self.pool, wait_interval=0.01)
         return DriveImportRunner(importer, self.parse, transaction=self.transaction), importer
 
@@ -152,7 +152,7 @@ def assert_one_import(items: list[ConnectionItem], documents: list[Document], st
 
 
 async def test_a_whole_folder_is_imported_once(world):
-    listed = FakeDriveGateway(app_env="local", role="worker").list_all(FOLDER)
+    listed = FakeDriveGateway(app_env="local", role="import").list_all(FOLDER)
     connection_id = await world.connect()
     runner, _ = world.runner()
 
@@ -172,7 +172,7 @@ async def test_a_whole_folder_is_imported_once(world):
 
 
 async def test_an_import_stopped_by_a_restart_is_resumed_and_loses_or_duplicates_nothing(world):
-    listed = FakeDriveGateway(app_env="local", role="worker").list_all(FOLDER)
+    listed = FakeDriveGateway(app_env="local", role="import").list_all(FOLDER)
     connection_id = await world.connect()
     first, watched = world.runner(delay=0.05)
     first.start(world.project_id, connection_id)

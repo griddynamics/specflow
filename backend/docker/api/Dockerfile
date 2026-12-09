@@ -1,9 +1,9 @@
 # API image. On every start: `specflow migrate` (Alembic upgrade to head; a no-op when
 # the schema is current), then the API on port 8000. A failed migration stops the start.
-# The API starts the parser (`specflow worker`, the parse queue in PostgreSQL) as its child process
+# The API starts the parser (`specflow parser`, the parse queue in PostgreSQL) as its child process
 # (src/api/parser_process.py), so this is the only image that installs the `parse` extra (Docling, torch CPU,
 # OpenCV, PDFium) and carries the Docling models; the api process itself imports none of them.
-# The parser's liveness port (WORKER_HEALTH_PORT, 8001) stays inside the container: the api probes it.
+# The parser's liveness port (PARSER_HEALTH_PORT, 8001) stays inside the container: the api probes it.
 # Build context: backend/ (the last stage is the image; no --target needed):
 #   docker build -f backend/docker/api/Dockerfile -t <registry>/specflow-api:<tag> backend
 # Run ONE replica: the migration takes no lock.

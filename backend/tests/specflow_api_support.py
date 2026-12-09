@@ -54,8 +54,9 @@ def bearer(email: str = "alice@example.com", **claims: Any) -> dict[str, str]:
 
 @dataclass
 class FakeParses:
-    """The parse queue of the API tests (``db.parse_jobs.enqueue`` as ``api.runtime.queue_parse`` calls it): ``calls`` holds the
-    queued documents in order, one per job; ``attempts`` counts every enqueue; ``fail`` makes the next ones raise.
+    """The parse queue of the API tests (``db.parse_jobs.enqueue`` as ``api.runtime.queue_parse`` calls it): ``calls``
+    holds the queued documents in order, one per job; ``attempts`` counts every enqueue; ``fail`` makes the next ones
+    raise.
 
     Like the table, a document whose job exists already is not queued again (``enqueue`` answers ``False``).
     """

@@ -137,7 +137,7 @@ class Flaky(FakeDriveGateway):
 
 
 def build(store, pool, drive=None, **kw):
-    drive = drive or Flaky(app_env="local", file_delay_s=0, role="worker")
+    drive = drive or Flaky(app_env="local", file_delay_s=0, role="import")
     return imp.DriveImporter(Sessions(), store, drive, pool, **kw), drive
 
 
@@ -174,7 +174,7 @@ def mixed_drive(tmp_path: Path, mimes: list[str], cls: type[Flaky] = Flaky) -> F
         ],
     }
     (folder / "mixed.json").write_text(json.dumps(listing), encoding="utf-8")
-    return cls(app_env="local", file_delay_s=0, role="worker", fixtures=tmp_path)
+    return cls(app_env="local", file_delay_s=0, role="import", fixtures=tmp_path)
 
 
 def row_of(index: int, mime: str, name: str | None = None):

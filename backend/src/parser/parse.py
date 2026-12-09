@@ -46,10 +46,10 @@ from file_parsers.engines.port import UnsupportedFormatError
 from file_parsers.limits import DocumentParseFailedError, DocumentTooLargeError
 from logger.containment import Contain
 from logger.logger import ERROR, INFO, WARNING, get_logger, log_event
+from parser.conversion import ParseFunction, Progress, convert, local_name
 from storage import ObjectNotFoundError, ObjectStore
-from worker.conversion import ParseFunction, Progress, convert, local_name
 
-logger = get_logger("worker.parse")
+logger = get_logger("parser.parse")
 
 PARSED: Final = "parsed"
 INTERNAL_ERROR: Final = "internal_error"

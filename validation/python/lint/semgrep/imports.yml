@@ -153,7 +153,7 @@ rules:
     paths:
       exclude:
         # project: src/cli.py is the `specflow` entrypoint and its contract is that a role's
-        # work module (constants `_API_MODULE`, `_WORKER_MODULE`, `_MIGRATE_MODULE`,
+        # work module (constants `_API_MODULE`, `_PARSER_MODULE`, `_MIGRATE_MODULE`,
         # `_HEALTH_MODULE`, all first-party src/ modules of the same lockfile) is imported only
         # when that role's command runs, so `--help`, `--check-config` and a refused
         # configuration never load it, and a module missing from a build is the logged
@@ -179,7 +179,7 @@ rules:
         - "**/src/graph/plan/__init__.py"
         # project: src/settings.py is loaded by every role, and the database helpers (`DatabaseSettings.url`,
         # `connect_args`, the TLS validators, the PostgreSQL graph-store URI) need SQLAlchemy and `postgres`, which only
-        # the api, worker and migrate images install. `_postgres()` / `_sqlalchemy()` import them on first use inside a
+        # the api (which runs the parser) and migrate roles install. `_postgres()` / `_sqlalchemy()` import them on first use inside a
         # role that has a database binding, so `specflow mcp` never loads them. Same premise as src/graph/stores/__init__.py.
         - "**/src/settings.py"
     patterns:

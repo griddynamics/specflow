@@ -9,7 +9,7 @@ tags: [mcp]
 
 ## Process
 
-The MCP server is a fourth backend role next to `api`, `worker` and `migrate`: `specflow mcp [--check-config]`. It is the
+The MCP server is a fourth backend role next to `api`, `parser` and `migrate`: `specflow mcp [--check-config]`. It is the
 agent-facing backend-for-frontend, as the web app's server side is the browser's: it runs in its own container (compose
 service `mcp`) from its own image `specflow-mcp` (`backend/docker/mcp/Dockerfile`, which installs only the `mcp`
 dependency extra, [Package layout](#package-layout)), listens on `MCP_PORT` ([Settings](#settings)), and needs only the
@@ -155,7 +155,6 @@ only, and shared modules import only base libraries at module level.
 |---|---|---|
 | base `[project] dependencies` | what every role imports at startup (settings, logger, auth basics) | every image |
 | extra `api` | FastAPI, uvicorn, Alembic, SQLAlchemy and asyncpg, the graph store drivers, Drive, the LLM SDKs (in-process graph build and plan), tracing | api image (which also runs `migrate`) |
-| extra `worker` | SQLAlchemy and asyncpg: the parser's database access | dev and CI (the api image takes them from `api`) |
 | extra `mcp` | the `mcp` SDK, Starlette, uvicorn, httpx, PyJWT | mcp image |
 | extra `parse` | Docling, torch, OpenCV, PDFium, and the `llm` libraries the parser uses (anthropic, claude-agent-sdk, langfuse, dotenv) | api image (the parser is its child process) |
 | extra `tigergraph` | the TigerGraph driver | opt-in |

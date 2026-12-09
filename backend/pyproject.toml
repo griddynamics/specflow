@@ -36,12 +36,6 @@ api = [
     "sqlalchemy[asyncio]>=2.1.6",
     "uvicorn>=0.54.0",
 ]
-# The worker role (the parser: `specflow worker` works off the parse queue in PostgreSQL): the database only.
-# anthropic, claude-agent-sdk, langfuse and dotenv serve `llm`, which only the parser's file_parsers use: see `parse`.
-worker = [
-    "asyncpg>=0.32.0",
-    "sqlalchemy[asyncio]>=2.1.6",
-]
 # The mcp role is an HTTP router over the API: no database, graph or storage library.
 mcp = [
     "httpx>=0.28.1",
@@ -52,7 +46,7 @@ mcp = [
 ]
 # The TigerGraph graph store (GRAPH_STORE=tigergraph), imported lazily by graph/stores/tigergraph only.
 tigergraph = ["pyTigerGraph==2.0.5"]
-# The document parser (the api image, whose parser child process `specflow worker` imports it, and dev/CI; the api
+# The document parser (the api image, whose parser child process `specflow parser` imports it, and dev/CI; the api
 # process itself never imports it).
 # Docling pin and set of format packages: docs/file-parsers/engines/docling.md, 'Packages'.
 # opencv-python-headless: imported by docling_ibm_models (TableFormer v1) without being declared by docling-slim.
@@ -124,7 +118,7 @@ dev = [
 known_first_party = [
     "agent_contracts", "agent_runtime", "api", "auth", "box", "db", "dropbox", "drive", "file_parsers", "github", "graph", "integrations", "jira", "linear", "llm",
     "logger", "mcp_server", "notion", "postgres", "storage",
-    "worker", "cli", "health", "settings",
+    "parser", "cli", "health", "settings",
     "example_lib", "gap_detect_bench", "graph_build", "mcp_qa_lib",  # examples/
     "graph_probes",  # tests/graph_probes: the store probes examples/graph_bench.py reads the graph through
     "gap_port_fakes",  # tests/gap_port_fakes: the relational fakes examples/gap_detect_bench.py runs detection on

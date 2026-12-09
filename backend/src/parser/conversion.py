@@ -1,8 +1,8 @@
 """The conversion step of ``parse_document``: limits first, then ``file_to_markdown``.
 
-Kept apart from ``worker.parse`` so that module stays small and tests can swap the whole step
+Kept apart from ``parser.parse`` so that module stays small and tests can swap the whole step
 (``ParseWorker(parse=...)``). It runs in the parse executor thread and is blocking. Importing it
-imports Docling (``file_parsers.convert``): only the parser process (``specflow worker``) does.
+imports Docling (``file_parsers.convert``): only the parser process (``specflow parser``) does.
 """
 
 from __future__ import annotations

@@ -3369,10 +3369,6 @@ parse = [
 tigergraph = [
     { name = "pytigergraph" },
 ]
-worker = [
-    { name = "asyncpg" },
-    { name = "sqlalchemy", extra = ["asyncio"] },
-]
 
 [package.dev-dependencies]
 dev = [
@@ -3393,7 +3389,6 @@ requires-dist = [
     { name = "alembic", marker = "extra == 'api'", specifier = ">=1.20.1" },
     { name = "anthropic", marker = "extra == 'parse'", specifier = ">=1.1.0" },
     { name = "asyncpg", marker = "extra == 'api'", specifier = ">=0.32.0" },
-    { name = "asyncpg", marker = "extra == 'worker'", specifier = ">=0.32.0" },
     { name = "claude-agent-sdk", marker = "extra == 'parse'", specifier = "==0.2.174" },
     { name = "cryptography", marker = "extra == 'api'", specifier = ">=50.0.1" },
     { name = "defusedxml", marker = "extra == 'parse'", specifier = ">=0.7.1,<1" },
@@ -3423,7 +3418,6 @@ requires-dist = [
     { name = "pyyaml", specifier = ">=6" },
     { name = "slack-bolt", marker = "extra == 'api'", specifier = ">=1.30.0" },
     { name = "sqlalchemy", extras = ["asyncio"], marker = "extra == 'api'", specifier = ">=2.1.6" },
-    { name = "sqlalchemy", extras = ["asyncio"], marker = "extra == 'worker'", specifier = ">=2.1.6" },
     { name = "starlette", marker = "extra == 'api'", specifier = ">=1.10.0" },
     { name = "starlette", marker = "extra == 'mcp'", specifier = ">=1.10.0" },
     { name = "torch", marker = "sys_platform == 'linux' and extra == 'parse'", specifier = "==2.15.0", index = "https://download.pytorch.org/whl/cpu" },
@@ -3433,7 +3427,7 @@ requires-dist = [
     { name = "uvicorn", marker = "extra == 'api'", specifier = ">=0.54.0" },
     { name = "uvicorn", marker = "extra == 'mcp'", specifier = ">=0.54.0" },
 ]
-provides-extras = ["api", "worker", "mcp", "tigergraph", "parse"]
+provides-extras = ["api", "mcp", "tigergraph", "parse"]
 
 [package.metadata.requires-dev]
 dev = [

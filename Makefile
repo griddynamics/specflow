@@ -44,7 +44,7 @@ STACK_PROFILES := $(strip $(filter $(WITH_PROFILES),$(WITH_LIST)))
 # Local values for the backend run on the host against the local stack (HOST_TARGETS only, so
 # unit tests, validation and CI never get them). Environment variables already set win (`?=`).
 # Only generated secrets live in the env file; see `make env-local`.
-HOST_TARGETS := api worker db-upgrade db-revision
+HOST_TARGETS := api parser db-upgrade db-revision
 $(HOST_TARGETS): export DATABASE_HOST ?= localhost
 $(HOST_TARGETS): export DATABASE_PORT ?= 5433
 $(HOST_TARGETS): export DATABASE_NAME ?= specflow
@@ -86,7 +86,7 @@ KIT_ENV := env -u VIRTUAL_ENV
 # Python targets run in backend/ (ENV_FILE is passed down); compose is root-only.
 BACKEND_TARGETS := setup models lint unit-test check test-graph-live graph-bench \
 	db-upgrade db-revision \
-	api worker
+	api parser
 
 .PHONY: $(BACKEND_TARGETS) env-local check-keycloak-env up down down-volumes logs ps images \
 	frontend-setup frontend-dev frontend-lint frontend-build e2e e2e-production e2e-all site-lint site-build site-test

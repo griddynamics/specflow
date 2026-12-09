@@ -14,9 +14,9 @@ make unit-test
 
 ## The service (`src/`)
 
-`src/` holds the deployable service (the top-level packages below): one code base, four roles (`api`, `worker`,
+`src/` holds the deployable service (the top-level packages below): one code base, four roles (`api`, `parser`,
 `migrate`, `mcp`) and two images (`docker/api` and `docker/mcp`, each with a `Dockerfile` that installs its role's
-extras). The `api` image also runs the `worker` role: the api starts it as its child process, the parser. It also holds the libraries the service reuses (`llm`, `file_parsers`,
+extras). The `api` image also runs the `parser` role: the api starts it as its child process. It also holds the libraries the service reuses (`llm`, `file_parsers`,
 `logger`; `file_parsers` for document parsing, `logger` for logging).
 
 | Module | What it holds |
@@ -30,9 +30,9 @@ extras). The `api` image also runs the `worker` role: the api starts it as its c
 | `db/` | Models, repositories, async engine, `migrate` |
 | `storage/` | `ObjectStore` protocol, the PostgreSQL store that holds an uploaded file until it is parsed (`pending_originals`), in-memory store (tests only) |
 | `graph/` | The graph library (`docs/graph/`); the host builds the graph store (`graph.stores.build_store`: PostgreSQL) and uses it for readiness |
-| `worker/` | The parser (`specflow worker`): the loop that works off the parse queue (`run.py`), one parse job (`parse.py`), the liveness port |
+| `parser/` | The parser (`specflow parser`): the loop that works off the parse queue (`run.py`), one parse job (`parse.py`), the liveness port |
 | `agent_runtime/` | Gap investigator, Langfuse tracing |
-| `health.py` | The checks behind `/readyz`, `worker --check` and `specflow preflight` (database, graph; the preflight adds identity and the models) |
+| `health.py` | The checks behind `/readyz`, `parser --check` and `specflow preflight` (database, graph; the preflight adds identity and the models) |
 
 The document entry point of the service, `file_parsers.convert`
 (`file_to_markdown`, `PdfParseError`, no LLM), lives in the `file_parsers`
@@ -42,27 +42,27 @@ library.
 
 ```shell
 uv run --env-file ../.env.local specflow api                  # uvicorn on 0.0.0.0:$API_PORT
-uv run --env-file ../.env.local specflow worker               # the parser: works off the parse queue in PostgreSQL
+uv run --env-file ../.env.local specflow parser               # the parser: works off the parse queue in PostgreSQL
 uv run --env-file ../.env.local specflow migrate              # alembic upgrade head; a second run is a no-op
 uv run --env-file ../.env.local specflow mcp                  # MCP endpoint on 0.0.0.0:$MCP_PORT (default 8002)
 uv run --env-file ../.env.local specflow mcp --check-config   # settings and guards only: exit 0, or 2
-uv run --env-file ../.env.local specflow api --check-config   # settings and guards only, no network: exit 0, or 2 (also checks the worker role's settings)
-uv run --env-file ../.env.local specflow worker --check       # live probes: exit 0 or 1
+uv run --env-file ../.env.local specflow api --check-config   # settings and guards only, no network: exit 0, or 2 (also checks the parser role's settings)
+uv run --env-file ../.env.local specflow parser --check       # live probes: exit 0 or 1
 uv run --env-file ../.env.local specflow preflight            # every dependency: database, graph, identity, models; exit 0, 1 or 2
 ```
 
-`make api` and `make worker` do the first two. `specflow api` starts the parser itself, so `make worker` is needed only
+`make api` and `make parser` do the first two. `specflow api` starts the parser itself, so `make parser` is needed only
 to run the parser alone. A bad configuration exits with
 code 2 after one ERROR log line `config.validation.failed` that names the
 variables, never their values.
 
 ### Settings and guards
 
-Each role requires only its own variables (`api`, `worker`, `migrate`, `mcp`). The api starts the worker role as its
-child process, so it checks the worker's settings at start too. `mcp` needs `MCP_RESOURCE_URL` (https outside local),
+Each role requires only its own variables (`api`, `parser`, `migrate`, `mcp`). The api starts the parser role as its
+child process, so it checks the parser's settings at start too. `mcp` needs `MCP_RESOURCE_URL` (https outside local),
 `API_INTERNAL_URL` and the auth variables, never a database, graph store or LLM gateway setting: it reads through the API.
 Outside `APP_ENV=local` startup is refused for: a non-https issuer, a JWKS URL on
-another host, an empty secret, or `specflow-smoke` in `AUTH_API_CLIENT_IDS`. Always: the worker
+another host, an empty secret, or `specflow-smoke` in `AUTH_API_CLIENT_IDS`. Always: the parser
 refuses `DATABASE_AGENT_USER` equal to `DATABASE_USER`; `api` and `mcp` refuse a
 missing `OIDC_ISSUER` and `AUTH_MODE=dev`. There is one sign-in mode, OIDC: `AUTH_MODE`
 is not a setting, the value `dev` stops startup with a hint to delete it, and

@@ -667,7 +667,7 @@ async def test_a_failed_delete_marks_the_source_failed(sources, monkeypatch, cap
     with caplog.at_level("DEBUG"):
         response = await sources.save(SYNTHETIC)
     assert response.status_code == 502 and code(response) == "unknown_error"
-    [row] = sources.repo.rows.values()  # never left in "listing" without a worker
+    [row] = sources.repo.rows.values()  # never left in "listing" without an import
     assert (row.state, row.failure_reason) == ("failed", "unknown_error")
     assert not events(caplog, "api.drive.compensation_failed")
 

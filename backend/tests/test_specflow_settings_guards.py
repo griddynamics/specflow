@@ -18,7 +18,7 @@ OWN_GRAPH_STORE_URI = "postgresql://graph.example.test:5432/graphs"
 
 
 def deployed(env: dict[str, str], app_env: str = "dev") -> dict[str, str]:
-    """A valid non-local api/worker environment (https issuer, no local JWKS address)."""
+    """A valid non-local api/parser environment (https issuer, no local JWKS address)."""
 
     env.update(
         APP_ENV=app_env,
@@ -32,18 +32,18 @@ def deployed(env: dict[str, str], app_env: str = "dev") -> dict[str, str]:
 
 
 @pytest.mark.parametrize("app_env", ["local", "dev", "prod"])
-def test_the_worker_refuses_the_agent_user_equal_to_the_database_user(app_env, valid_env):
+def test_the_parser_refuses_the_agent_user_equal_to_the_database_user(app_env, valid_env):
     valid_env = deployed(valid_env, app_env)
     valid_env["DATABASE_AGENT_USER"] = "APP_user"
 
-    assert refused("worker", valid_env) == ("DATABASE_AGENT_USER",)
+    assert refused("parser", valid_env) == ("DATABASE_AGENT_USER",)
 
 
-def test_the_worker_accepts_distinct_database_users(valid_env):
-    load_settings("worker", deployed(valid_env))
+def test_the_parser_accepts_distinct_database_users(valid_env):
+    load_settings("parser", deployed(valid_env))
 
 
-def test_the_agent_user_guard_is_a_worker_guard(valid_env):
+def test_the_agent_user_guard_is_a_parser_guard(valid_env):
     valid_env["DATABASE_AGENT_USER"] = "app_user"
 
     load_settings("api", valid_env)
@@ -53,7 +53,7 @@ def test_the_agent_user_guard_is_a_worker_guard(valid_env):
 
 
 def test_a_valid_deployed_environment_passes(valid_env):
-    for role in ("api", "worker", "migrate"):
+    for role in ("api", "parser", "migrate"):
         load_settings(role, deployed(dict(valid_env)))
     prod = deployed(dict(valid_env), "prod")
     prod["AUTH_JWKS_URL"] = "https://SSO.example.test/realms/app/certs"
@@ -133,7 +133,7 @@ def test_an_empty_secret_is_refused_outside_local(role, variable, valid_env):
 def test_an_empty_secret_is_accepted_locally(variable, valid_env):
     valid_env[variable] = ""
 
-    load_settings("worker", valid_env)
+    load_settings("parser", valid_env)
 
 
 @pytest.mark.parametrize("variable", ["DATABASE_PASSWORD"])
@@ -142,7 +142,7 @@ def test_an_empty_database_secret_is_refused_everywhere(variable, app_env, valid
     env = deployed(valid_env, app_env)
     env[variable] = ""
 
-    assert refused("worker", env) == (variable,)
+    assert refused("parser", env) == (variable,)
 
 
 def test_the_smoke_client_is_refused_outside_local(valid_env):
@@ -202,7 +202,7 @@ def test_the_removed_dev_auth_mode_is_refused_with_a_fix_hint(role, value, app_e
     assert "delete AUTH_MODE and AUTH_DEV_SIGNING_KEY" in str(raised.value)
 
 
-@pytest.mark.parametrize("role", ["worker", "migrate"])
+@pytest.mark.parametrize("role", ["parser", "migrate"])
 def test_the_roles_that_read_no_auth_ignore_the_removed_auth_mode(role, valid_env):
     valid_env["AUTH_MODE"] = "dev"
 
@@ -251,7 +251,7 @@ def test_the_removed_worker_queues_and_temporal_variables_are_ignored(valid_env)
 
     valid_env.update(WORKER_QUEUES="agents", TEMPORAL_ADDRESS="", TEMPORAL_QUEUE_PARSE="x")
 
-    assert load_settings("worker", valid_env).role == "worker"
+    assert load_settings("parser", valid_env).role == "parser"
     assert not hasattr(load_settings("api", valid_env), "temporal")
 
 
@@ -342,12 +342,12 @@ def test_both_api_audience_guards_fire_at_once(valid_env):
     }
 
 
-def test_the_api_audience_guards_do_not_apply_to_the_worker(valid_env):
+def test_the_api_audience_guards_do_not_apply_to_the_parser(valid_env):
     """FR-MCP-AUTH-12: an api-role guard."""
 
     valid_env["AUTH_API_AUDIENCE"] = "specflow-web"
 
-    load_settings("worker", valid_env)
+    load_settings("parser", valid_env)
 
 
 @pytest.mark.parametrize(

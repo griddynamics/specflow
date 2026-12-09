@@ -68,7 +68,7 @@ def work(monkeypatch):
         monkeypatch.setitem(sys.modules, module_name, module)
 
     install("api.server", "api")
-    install("worker.run", "worker")
+    install("parser.run", "parser")
     install("db.migrate", "migrate")
     install("mcp_server.server", "mcp")
     health = types.ModuleType("health")
@@ -98,7 +98,7 @@ def test_help_lists_exactly_the_five_roles(capsys, spy):
 
     assert raised.value.code == 0
     out = capsys.readouterr().out
-    assert "{api,worker,migrate,mcp,preflight}" in out
+    assert "{api,parser,migrate,mcp,preflight}" in out
     for other in ("check", "frontend", "all"):
         assert f"\n    {other} " not in out
     assert spy.closed == 1
@@ -110,7 +110,8 @@ def test_help_lists_exactly_the_five_roles(capsys, spy):
         [],
         ["check"],
         ["bogus"],
-        ["worker", "--queue", "parse"],
+        ["parser", "--queue", "parse"],
+        ["worker"],  # the command of the removed worker containers
         ["migrate", "--check-config"],
     ],
 )
@@ -121,8 +122,8 @@ def test_bad_command_lines_exit_2(argv, spy, capsys):
     assert raised.value.code == 2
 
 
-def test_worker_accepts_the_check_flags_only(env, work, spy):
-    parsed = cli._parser().parse_args(["worker", "--check", "--check-config"])
+def test_parser_accepts_the_check_flags_only(env, work, spy):
+    parsed = cli._parser().parse_args(["parser", "--check", "--check-config"])
 
     assert (parsed.check, parsed.check_config) == (True, True)
     assert not hasattr(parsed, "queue")
@@ -131,7 +132,7 @@ def test_worker_accepts_the_check_flags_only(env, work, spy):
 # --- --check-config (AC-2.6, AC-1.6) --------------------------------------
 
 
-@pytest.mark.parametrize("role", ["api", "worker"])
+@pytest.mark.parametrize("role", ["api", "parser"])
 def test_check_config_exits_0_for_a_valid_environment(role, env, work, spy):
     assert cli.main([role, "--check-config"]) == 0
 
@@ -139,7 +140,7 @@ def test_check_config_exits_0_for_a_valid_environment(role, env, work, spy):
     assert spy.events == []
 
 
-@pytest.mark.parametrize("role", ["api", "worker"])
+@pytest.mark.parametrize("role", ["api", "parser"])
 def test_check_config_makes_no_network_connection(role, env, work, spy, monkeypatch):
     def refuse(*args, **kwargs):
         raise AssertionError("network access during --check-config")
@@ -151,7 +152,7 @@ def test_check_config_makes_no_network_connection(role, env, work, spy, monkeypa
     assert cli.main([role, "--check-config"]) == 0
 
 
-@pytest.mark.parametrize("role", ["api", "worker"])
+@pytest.mark.parametrize("role", ["api", "parser"])
 def test_check_config_exits_2_and_logs_the_variables(role, env, work, spy):
     env.setenv("APP_ENV", "prod")
     env.setenv("DATABASE_PASSWORD", "")
@@ -167,21 +168,21 @@ def test_check_config_exits_2_and_logs_the_variables(role, env, work, spy):
 
 
 def test_the_api_start_fails_when_a_parser_setting_is_missing(env, work, spy):
-    """The api starts the parser (``specflow worker``) as its child: a setting the worker role alone refuses fails the
-    api's start with the error the worker gives, not the first upload."""
+    """The api starts the parser (``specflow parser``) as its child: a setting the parser role alone refuses fails the
+    api's start with the error the parser gives, not the first upload."""
 
-    env.setenv("DATABASE_AGENT_USER", "app_user")  # the worker role requires an agent user other than DATABASE_USER
+    env.setenv("DATABASE_AGENT_USER", "app_user")  # the parser role requires an agent user other than DATABASE_USER
 
-    assert cli.main(["worker", "--check-config"]) == 2
-    worker_refusal = spy.events[-1]
+    assert cli.main(["parser", "--check-config"]) == 2
+    parser_refusal = spy.events[-1]
     assert cli.main(["api"]) == 2
     assert cli.main(["api", "--check-config"]) == 2
 
-    assert spy.events[-2:] == [worker_refusal, worker_refusal]
-    assert worker_refusal == (
+    assert spy.events[-2:] == [parser_refusal, parser_refusal]
+    assert parser_refusal == (
         ERROR,
         "config.validation.failed",
-        {"role": "worker", "variables": ["DATABASE_AGENT_USER"]},
+        {"role": "parser", "variables": ["DATABASE_AGENT_USER"]},
     )
     assert work.calls == {}
 
@@ -222,11 +223,11 @@ def test_a_refusal_without_a_hint_logs_the_event_name_as_the_message(env, work, 
     assert spy.messages == [None]
 
 
-def test_the_worker_check_config_needs_no_graph_store(env, work, spy):
+def test_the_parser_check_config_needs_no_graph_store(env, work, spy):
     # tigergraph: the one backend that needs a login of its own (postgres takes DATABASE_*), so it is left unset here.
     env.setenv("GRAPH_STORE", "tigergraph")  # a store whose own login (GRAPH_STORE_URI, ...) is not set
 
-    assert cli.main(["worker", "--check-config"]) == 0
+    assert cli.main(["parser", "--check-config"]) == 0
 
 
 # --- running a role -------------------------------------------------------
@@ -234,7 +235,7 @@ def test_the_worker_check_config_needs_no_graph_store(env, work, spy):
 
 @pytest.mark.parametrize(
     ("argv", "key"),
-    [(["api"], "api"), (["worker"], "worker"), (["migrate"], "migrate")],
+    [(["api"], "api"), (["parser"], "parser"), (["migrate"], "migrate")],
 )
 def test_a_role_runs_its_module_with_the_loaded_settings(argv, key, env, work, spy):
     assert cli.main(argv) == 0
@@ -261,7 +262,7 @@ def test_an_async_run_is_awaited(env, work, spy, monkeypatch):
     assert cli.main(["migrate"]) == 4
 
 
-@pytest.mark.parametrize("argv", [["api"], ["worker"], ["migrate"]])
+@pytest.mark.parametrize("argv", [["api"], ["parser"], ["migrate"]])
 def test_a_refused_configuration_never_imports_the_work_module(argv, env, work, spy):
     env.setenv("DATABASE_HOST", "")
 
@@ -272,27 +273,27 @@ def test_a_refused_configuration_never_imports_the_work_module(argv, env, work, 
     assert spy.events[0][1] == "config.validation.failed"
 
 
-def test_worker_check_runs_the_health_checks(env, work, spy):
+def test_parser_check_runs_the_health_checks(env, work, spy):
     work.results["check"] = True
-    assert cli.main(["worker", "--check"]) == 0
+    assert cli.main(["parser", "--check"]) == 0
     work.results["check"] = False
-    assert cli.main(["worker", "--check"]) == 1
+    assert cli.main(["parser", "--check"]) == 1
 
-    assert work.calls["check"] == ("worker",)
-    assert "worker" not in work.calls
+    assert work.calls["check"] == ("parser",)
+    assert "parser" not in work.calls
 
 
-def test_worker_check_receives_the_parsed_settings(env, work, spy):
+def test_parser_check_receives_the_parsed_settings(env, work, spy):
     """R-code LOW 7: the checks get the settings the command loaded, not a reload from the env."""
 
     # tigergraph: the one backend that needs a login of its own (postgres takes DATABASE_*), so it is left unset here.
     env.setenv("GRAPH_STORE", "tigergraph")  # a parser environment: no graph store login
     work.results["check"] = True
 
-    assert cli.main(["worker", "--check"]) == 0
+    assert cli.main(["parser", "--check"]) == 0
 
     settings = work.calls["check_kwargs"]["settings"]
-    assert settings.role == "worker"
+    assert settings.role == "parser"
     assert settings.langfuse is None
 
 
@@ -303,9 +304,9 @@ def test_worker_check_receives_the_parsed_settings(env, work, spy):
     ("argv", "constant"),
     [
         (["api"], "_API_MODULE"),
-        (["worker"], "_WORKER_MODULE"),
+        (["parser"], "_PARSER_MODULE"),
         (["migrate"], "_MIGRATE_MODULE"),
-        (["worker", "--check"], "_HEALTH_MODULE"),
+        (["parser", "--check"], "_HEALTH_MODULE"),
     ],
 )
 def test_a_missing_work_module_is_a_clear_error_not_a_crash(argv, constant, env, spy, monkeypatch):
@@ -334,7 +335,7 @@ def test_an_import_error_inside_a_module_is_not_swallowed(env, work, spy, monkey
 # --- logger ownership (AC-2.5) -------------------------------------------
 
 
-@pytest.mark.parametrize("argv", [["api"], ["worker"], ["migrate"], ["api", "--check-config"]])
+@pytest.mark.parametrize("argv", [["api"], ["parser"], ["migrate"], ["api", "--check-config"]])
 def test_each_command_closes_the_logger_exactly_once(argv, env, work, spy):
     cli.main(argv)
 
@@ -419,7 +420,7 @@ def test_preflight_runs_on_the_settings_of_the_api_role(env, work, spy):
     cli.main(["preflight"])
 
     assert work.calls["preflight"][0].role == "api"
-    assert "api" not in work.calls and "worker" not in work.calls
+    assert "api" not in work.calls and "parser" not in work.calls
 
 
 def test_a_refused_configuration_stops_the_preflight_with_exit_2(env, work, spy):

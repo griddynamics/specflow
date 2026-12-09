@@ -28,11 +28,11 @@ from db.parse_jobs import ParseJob
 from db.session import build_engine, build_session_factory
 from db.sources import DocumentFile
 from file_parsers.convert import ParsedMarkdown
+from parser.parse import ParseWorker
 from settings import DatabaseSettings
 from specflow_live import requires_live
 from storage.keys import document_original
 from storage.postgres import PostgresObjectStore
-from worker.parse import ParseWorker
 
 pytestmark = requires_live("POSTGRES")
 
