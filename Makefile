@@ -194,6 +194,12 @@ logs:
 ps:
 	$(COMPOSE_ALL) ps
 
+# Check every dependency of the installation (database, graph store, identity provider, model endpoint) and name
+# the one that fails. Runs in a throwaway api container on the api's environment; needs the stack's database up.
+.PHONY: preflight
+preflight:
+	$(COMPOSE) run --rm --no-deps api specflow preflight
+
 # Build the api, mcp and frontend images, then run the image tests against them.
 images:
 	$(COMPOSE) build api mcp frontend

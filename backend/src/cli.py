@@ -2,8 +2,9 @@
 
 ``specflow api [--check-config]`` (also checks the settings of the worker role: the api runs the parser as its child) ·
 ``specflow worker [--check] [--check-config]`` ·
-``specflow migrate`` · ``specflow mcp [--check-config]``. A role's work lives in a module that is imported only
-when its command runs, so ``--check-config`` and ``--help`` never depend on it.
+``specflow migrate`` · ``specflow mcp [--check-config]`` · ``specflow preflight`` (probes every dependency).
+A role's work lives in a module that is imported only when its command runs, so ``--check-config`` and
+``--help`` never depend on it.
 Each work module exposes ``run(settings: RoleSettings)`` returning an exit
 code, ``None`` (success) or ``bool``.
 """
@@ -43,7 +44,7 @@ _HEALTH_MODULE: Final = "health"
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="specflow", description="Run a specflow role.")
-    roles = parser.add_subparsers(dest="role", metavar="{api,worker,migrate,mcp}", required=True)
+    roles = parser.add_subparsers(dest="role", metavar="{api,worker,migrate,mcp,preflight}", required=True)
     api = roles.add_parser("api", help="serve the HTTP API")
     api.add_argument("--check-config", action="store_true", help="validate settings and exit")
     worker = roles.add_parser("worker", help="parse the queued documents")
@@ -52,6 +53,7 @@ def _parser() -> argparse.ArgumentParser:
     roles.add_parser("migrate", help="apply database migrations")
     mcp = roles.add_parser("mcp", help="serve the MCP endpoint")
     mcp.add_argument("--check-config", action="store_true", help="validate settings and exit")
+    roles.add_parser("preflight", help="probe every dependency of an installation, exit 0 or 1")
     return parser
 
 
@@ -143,6 +145,13 @@ def _worker(args: argparse.Namespace) -> int:
     return _run(_WORKER_MODULE, "run", settings)
 
 
+def _preflight(_args: argparse.Namespace) -> int:
+    settings = _load("api")
+    if settings is None:
+        return EXIT_CONFIGURATION
+    return _run(_HEALTH_MODULE, "run_preflight", settings)
+
+
 def _migrate(_args: argparse.Namespace) -> int:
     settings = _load("migrate")
     if settings is None:
@@ -155,6 +164,7 @@ _COMMANDS: Final[dict[str, Callable[[argparse.Namespace], int]]] = {
     "worker": _worker,
     "migrate": _migrate,
     "mcp": _mcp,
+    "preflight": _preflight,
 }
 
 

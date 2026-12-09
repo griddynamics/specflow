@@ -9,6 +9,7 @@ import types
 import pytest
 
 import cli
+from health import CheckReport, CheckResult
 from logger.correlation import current_request_id
 from logger.logger import ERROR
 from settings import AUTH_MODE_REMOVED_HINT
@@ -77,7 +78,13 @@ def work(monkeypatch):
         calls["check_kwargs"] = kwargs
         return results.get("check")
 
+    def run_preflight(*args, **kwargs):
+        calls["preflight"] = args
+        calls["preflight_kwargs"] = kwargs
+        return results.get("preflight")
+
     vars(health)["run_checks"] = run_checks
+    vars(health)["run_preflight"] = run_preflight
     monkeypatch.setitem(sys.modules, "health", health)
     return types.SimpleNamespace(calls=calls, results=results)
 
@@ -85,13 +92,13 @@ def work(monkeypatch):
 # --- parsing --------------------------------------------------------------
 
 
-def test_help_lists_exactly_the_four_roles(capsys, spy):
+def test_help_lists_exactly_the_five_roles(capsys, spy):
     with pytest.raises(SystemExit) as raised:
         cli.main(["--help"])
 
     assert raised.value.code == 0
     out = capsys.readouterr().out
-    assert "{api,worker,migrate,mcp}" in out
+    assert "{api,worker,migrate,mcp,preflight}" in out
     for other in ("check", "frontend", "all"):
         assert f"\n    {other} " not in out
     assert spy.closed == 1
@@ -387,3 +394,38 @@ def test_check_config_refuses_an_api_audience_equal_to_a_client_id(env, work, sp
     assert (level, event) == (ERROR, "config.validation.failed")
     assert fields["variables"] == ["AUTH_API_AUDIENCE"]
     assert work.calls == {}
+
+
+# --- preflight -------------------------------------------------------------
+
+
+def test_the_cli_returns_one_when_a_check_fails(env, work, spy):
+    work.results["preflight"] = CheckReport(
+        {"database": CheckResult("database", ok=False, detail="unavailable", duration_ms=1)}
+    )
+
+    assert cli.main(["preflight"]) == 1
+
+
+def test_the_cli_returns_zero_when_every_check_is_ok(env, work, spy):
+    work.results["preflight"] = CheckReport({"database": CheckResult("database", ok=True, detail="ok", duration_ms=1)})
+
+    assert cli.main(["preflight"]) == 0
+
+
+def test_preflight_runs_on_the_settings_of_the_api_role(env, work, spy):
+    work.results["preflight"] = CheckReport()
+
+    cli.main(["preflight"])
+
+    assert work.calls["preflight"][0].role == "api"
+    assert "api" not in work.calls and "worker" not in work.calls
+
+
+def test_a_refused_configuration_stops_the_preflight_with_exit_2(env, work, spy):
+    env.setenv("DATABASE_HOST", "")
+
+    assert cli.main(["preflight"]) == 2
+
+    assert "preflight" not in work.calls
+    assert spy.events[0][1] == "config.validation.failed" and spy.events[0][2]["role"] == "api"
