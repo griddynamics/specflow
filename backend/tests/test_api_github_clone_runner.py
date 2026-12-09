@@ -17,8 +17,8 @@ from api import runtime as runtime_module
 from api.github_clone import runner as runner_module
 from api.github_clone.runner import ATTEMPT_TIMEOUT_SECONDS, MAX_ATTEMPTS, RETRY_DELAY_SECONDS, CloneCheckRunner
 from github.clone_check import CLONE_PREFIX, CloneCheck, CloneCheckError
-from settings import load_settings
 from github_support import CLIENT_CANARY
+from settings import load_settings
 from test_specflow_api_rfix import stub_runtime_services
 
 PID, RID = uuid.uuid4(), uuid.uuid4()
