@@ -186,7 +186,7 @@ Differences a reader of the stored data must know:
 - PostgreSQL node and edge ids are internal `bigint` values of the tables; they are not part of the model either.
 - Text search scores differ between stores (BM25-like, SQL BM25); the order of hits that match only the
   text can differ. Vector scores use one scale, `(1 + cosine) / 2`.
-- ArcadeDB and PostgreSQL ranking differences against the recorded results are small and listed in
+- Known ranking differences between the stores are listed in
   [configuration.md](../configuration.md#graph-store).
 
 ## Invariants

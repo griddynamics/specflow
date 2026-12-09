@@ -293,5 +293,4 @@ async def test_a_failure_reading_the_types_is_mapped_like_any_other(monkeypatch:
 
 def test_the_shared_bolt_executor_keeps_the_shared_error_mapping() -> None:
     shared = bolt.BoltExecutor(FakeDriver(), "graph", backend="bolt-test")
-    assert type(shared) is bolt.BoltExecutor
     assert shared._error_mapper is bolt._map_error

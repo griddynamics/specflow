@@ -143,8 +143,8 @@ env-local:
 check-keycloak-env:
 	@sh "$(CURDIR)/scripts/env-local.sh" check-keycloak "$(ENV_FILE)"
 
-# The graph login of the stack: GRAPH_STORE_PASSWORD (names only, no value is printed). docker-compose.yml cannot require it itself: Compose v2 evaluates a required variable inside a default
-# even when the outer variable is set. The default store (postgres) needs none (the graph uses the DATABASE_* login).
+# The graph login of the stack: GRAPH_STORE_PASSWORD (names only, no value is printed). A store with a server of its
+# own (arcadedb) needs it; the default store (postgres) needs none (the graph uses the DATABASE_* login).
 check-graph-store-env:
 	@if [ "$(STACK_STORE)" != postgres ] && ! grep -Eq '^GRAPH_STORE_PASSWORD=.' "$(ENV_FILE)" 2>/dev/null; then \
 		echo "make up: set GRAPH_STORE_PASSWORD in $(ENV_FILE) (make env-local writes it)" >&2; exit 1; fi

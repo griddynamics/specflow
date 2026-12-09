@@ -13,6 +13,10 @@ Any store's live run is compared with them by ``snapshot_differences`` (equal gr
 and ``compare_rankings`` (design D8: the same top-5 set per query; rank differences are listed, not
 failures). The files are written, byte-stable (sorted keys), only by ``write_snapshot`` /
 ``write_rankings``, which refuse any store but the reference one.
+
+The files in the repository were recorded before PostgreSQL became the reference store. The live suite on
+PostgreSQL matches them by the rules above, so a rewrite from PostgreSQL can change the order inside a top-5
+of ``search_rankings.json`` and nothing else.
 """
 
 from __future__ import annotations

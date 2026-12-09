@@ -71,12 +71,12 @@ flowchart LR
     mcp -- "agent routes, same token" --> api[API: role api, internal]
     web[Web app] --> api
     api -- "users, members" --> pg[(Postgres)]
-    api -- "project graph reads" --> neo[(Graph store)]
+    api -- "project graph reads" --> graph[(Graph store)]
     classDef svc fill:#dbeafe,stroke:#1e3a8a,color:#0f172a
     classDef store fill:#fef3c7,stroke:#92400e,color:#0f172a
     classDef ext fill:#e5e7eb,stroke:#374151,color:#0f172a
     class mcp,api,web svc
-    class pg,neo store
+    class pg,graph store
     class dev,cc,idp ext
     linkStyle default stroke:#64748b
 ```

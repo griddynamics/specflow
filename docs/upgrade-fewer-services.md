@@ -98,30 +98,82 @@ removed, and `api.persistence.existingClaim` reuses it. See [chart-guide.md](../
 
 ## Installations that ran Neo4j
 
-The Neo4j graph engine is removed from the product. What you must do:
+The Neo4j graph engine is removed from the product. The graph is not migrated: the new graph store starts empty and each
+project's graph is built again from its stored documents. Read this section before the upgrade.
 
-1. **Remove the Neo4j settings.** `GRAPH_STORE=neo4j` is refused at start, like any other unknown value. The variables
-   `NEO4J_URI`, `NEO4J_USER`, `NEO4J_PASSWORD` and `NEO4J_DATABASE` are ignored. Delete them, and `GRAPH_STORE_URI`,
-   `GRAPH_STORE_USER` and `GRAPH_STORE_PASSWORD` too, unless you move to ArcadeDB.
-2. **Pick the graph store.** Without `GRAPH_STORE` the graph lives in the application's PostgreSQL database, in the schema
-   `graph`. That needs PostgreSQL 15 or newer with pgvector 0.8 or newer: an administrator runs `CREATE EXTENSION vector;`
-   once per database (see [PostgreSQL](configuration.md#postgresql)). ArcadeDB is the other store
-   ([ArcadeDB](configuration.md#arcadedb)).
-3. **Build each project's graph again.** The graph is not migrated: the new store starts empty. A project keeps its
-   documents; build its graph from them, with no new upload. In the web app press **Build knowledge** (it reads **Update
-   knowledge** after an earlier build) in the project's sources. Through the API, call
-   `POST /projects/{pid}/graph_build`; `GET /projects/{pid}/graph_build` reports the state. The build needs the graph
-   models (`GRAPH_LLM_MODEL`, `GRAPH_SMALL_MODEL`, `GRAPH_EMBEDDING_MODEL`, `GRAPH_EMBEDDING_DIM`) to be set; without them the
-   call answers `503 graph_build_unavailable`. A project with no processed document answers `409 no_processed_documents`.
-   - Skipped, the project shows no graph.
-4. **Clean up.** After the upgrade you can remove the Neo4j container (or Pod), its volume and the Secret values that held its
-   password and address.
+### What changes
+
+- **An unset `GRAPH_STORE` used to mean Neo4j. Now it means PostgreSQL.** The graph then lives in the application's
+  PostgreSQL database, in the schema `graph` (PostgreSQL 15 or newer with pgvector 0.8 or newer; see
+  [PostgreSQL](configuration.md#postgresql)). `GRAPH_STORE=neo4j` is refused at start, like any unknown value, and the
+  `NEO4J_*` variables are ignored.
+- **A leftover `GRAPH_STORE_URI` is used.** With `GRAPH_STORE` unset, a `GRAPH_STORE_URI` that still holds the `bolt://`
+  address of your Neo4j server is taken as the PostgreSQL address. The api starts and the graph fails at its first use or
+  in the preflight.
+- **What lived only in the graph is lost:** the knowledge graph, the gaps and their status, the plan, the claims and the
+  progress of coding agents on plan tasks, the gaps that coding agents raised, and the answers that were placed in the
+  generated Clarifications document. Documents, projects, members, sources, the info findings and notes of gap runs, the
+  options offered for a gap, dismissed gaps, and applied answers that were inserted into a document stay (they are rows in
+  PostgreSQL).
+- **Answers that were given but not applied are deleted.** At the first start after the switch the api finds, for every
+  project, the answers that wait for "Resolve gaps" and whose Clarification is not in the graph, and deletes them. Apply
+  the open answers before the upgrade.
+- **The screen keeps showing the old build.** The build records are files on the api's volume, and the volume stays. A
+  project still shows its last finished build ("Built" with the old date) and the button reads **Update knowledge**,
+  although the graph is empty. Press it anyway: with no graph in the store the build is a first build of the whole corpus.
+  The model is called for every document again, as for a new project, because a first build does not read the stored
+  extraction results.
+- **A build that was unfinished at the upgrade resumes** instead of starting again, and it would persist its changes
+  into the empty store. Let every build finish before the upgrade.
+- **Gap detection and planning run again.** When the build ends, a gap run starts by itself (`GAP_ENABLED` and
+  `GAP_AUTO_RUN_AFTER_BUILD`, both on by default). It is an update run, because the run records on the volume exist; it
+  reads the whole graph, so the gaps are found again. Dismissed gaps stay dismissed. The plan is not built by itself: press
+  **Create PLAN** in the project; with no plan in the store it is a first plan run, and it waits for the gap run.
+- **Tracker links point at old ids.** Rows that link gaps and plan items to Jira, Linear, Notion and GitHub Projects stay in
+  PostgreSQL, keyed by the ids of the old graph. Plan story and task ids come from names the model chooses, so after the
+  rebuild they may not match. For an id that does not match, the plan sync of Jira, Linear, Notion and GitHub Projects
+  marks the old item as removed (Jira, Linear and GitHub Projects add a comment; Linear and GitHub Projects also a
+  removal label; Notion sets its "Removed" box and adds a comment) and creates a new one. A gap with a new id is posted
+  again as a new issue. Every one of these plan syncs is skipped while the project has no plan, so nothing changes in the
+  tracker between the switch and the first plan run.
+
+### What to do, in this order
+
+Before the upgrade:
+
+1. Let every graph build finish, for every project.
+2. For every project, apply the open answers with **Resolve gaps** and let the update build end. Re-enter later any answer
+   you placed in the Clarifications document that you need again.
+3. Decide about the tracker syncs. To keep the trackers unchanged until the new plan exists, nothing needs doing: the
+   syncs skip a project without a plan. If you want no new items at all, turn the sync of the project off before the
+   plan run.
+
+The switch:
+
+4. Remove `GRAPH_STORE_URI`, `GRAPH_STORE_USER`, `GRAPH_STORE_PASSWORD`, `GRAPH_STORE_NAME` and every `NEO4J_*` name from
+   the api Secret, your values and your compose files, and leave `GRAPH_STORE` unset or set it to `postgres`. On
+   Kubernetes remove also the `secretKeyRef` entries of those keys in your own values: a reference to a key that is no
+   longer in the Secret leaves the Pod in `CreateContainerConfigError`. The example profile
+   `charts/specflow/examples/components/api.yaml` already sets `GRAPH_STORE=postgres` and has no such entries. For ArcadeDB
+   set `GRAPH_STORE=arcadedb` and keep the three `GRAPH_STORE_*` login keys ([ArcadeDB](configuration.md#arcadedb)).
+5. Make sure PostgreSQL has the pgvector extension (`CREATE EXTENSION vector;`, once per database), then start the api.
+   Keep the api's volume.
+
+After the upgrade:
+
+6. For each project press **Update knowledge** (or call `POST /projects/{pid}/graph_build`; `GET` on the same path gives the
+   state). It needs the graph models (`GRAPH_LLM_MODEL`, `GRAPH_SMALL_MODEL`, `GRAPH_EMBEDDING_MODEL`,
+   `GRAPH_EMBEDDING_DIM`): without them the call answers `503 graph_build_unavailable`, and a project with no processed
+   document answers `409 no_processed_documents`.
+7. Wait for the gap run, then press **Create PLAN**.
+8. Clean up: remove the Neo4j container or Pod, its volume and the Secret values that held its address and password. On a
+   developer machine run `docker volume rm specflow-neo4j-data`: `make down-volumes` does not know that volume any more.
 
 ## What changed for a developer
 
 | Area | Now |
 |---|---|
-| Local graph engine | `make up` keeps the graph in the `postgres` service (schema `graph`, over the `DATABASE_*` login). `make up WITH=arcadedb` runs ArcadeDB instead. `WITH=neo4j` does not exist: `make` refuses it like any unknown value. A project whose graph was built on Neo4j shows no graph until you build it again. `GRAPH_STORE_PASSWORD` in `.env.local` is needed only for ArcadeDB. On a data volume that is older than the pgvector image, run `make postgres-vector` once. |
+| Local graph engine | `make up` keeps the graph in the `postgres` service (schema `graph`, over the `DATABASE_*` login). `make up WITH=arcadedb` runs ArcadeDB instead. `WITH=neo4j` does not exist: `make` refuses it like any unknown value. A project whose graph was built on Neo4j keeps its old build record, so the screen still says it is built: press **Update knowledge** to build the graph again. Remove the old volume with `docker volume rm specflow-neo4j-data`. `GRAPH_STORE_PASSWORD` in `.env.local` is needed only for ArcadeDB. On a data volume that is older than the pgvector image, run `make postgres-vector` once. |
 | Services to start | `make up` starts postgres, keycloak, api, mcp, frontend and site. There is no RustFS and no Temporal, and `WITH=temporal` does not exist. `WITH=langfuse` and `WITH=tls` work as before. |
 | Parser | `specflow worker` is a child process of `specflow api` (`make api` starts both). Run `make worker` only to run the parser alone. If you kill `specflow api` with SIGKILL on your machine, its parser keeps running until you kill it by hand (in a container this cannot happen). |
 | Python extras | `api`, `mcp`, `worker`, `parse` and `tigergraph`. There is no `gcp` and no `aws`. Set up with `make -C backend setup` (or `uv sync --extra api --extra mcp --extra worker --extra parse`). |

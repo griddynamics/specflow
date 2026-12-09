@@ -200,12 +200,12 @@ Rules:
 Each backend has one section below for what an operator does before the first start (accounts,
 databases, privileges).
 
-Known limits of the stores (the live suites compare them with recorded results):
+Known limits of the stores:
 
-- ArcadeDB: the top-5 of a ranking may differ by one id (4 of 41 recorded rankings), because its fulltext
-  scoring is BM25-like, not Lucene's.
-- PostgreSQL: two recorded rankings differ at a near-tie of scores (explained and pinned in the golden test).
-- Neither changes a graph build: the same project builds the same nodes and edges on every store.
+- ArcadeDB: its fulltext scoring is BM25-like, so the order of fulltext-only hits can differ from the other stores.
+- PostgreSQL: text search is BM25 computed in SQL; hits with near-tied scores can rank differently from the other
+  stores (`backend/tests/test_graph_golden_live.py` explains it).
+- The canonical snapshots of the test suites are equal on every store.
 
 <!-- graph-store: arcadedb -->
 ### ArcadeDB
@@ -331,7 +331,8 @@ Notes:
 - Known limits:
   - Text search is O(project) per query (it scores every matching row of the project in SQL); that is fine at the
     documented sizes. A GIN prefilter on the tsvector columns is a later optimisation.
-  - Tokenisation differs from Lucene's standard analyzer at the edges: e-mail addresses, URLs and file paths
+  - The library splits search terms the way Lucene's standard analyzer does (`graph/core/reader.py`); the tsvector
+    differs at the edges: e-mail addresses, URLs and file paths
     split differently, lower-casing follows the database locale, a tsvector keeps at most 256 positions per word
     and its text is limited to 1 MB (`tsvector` size limit), so a very long text is refused by the write
     (`store_write_failed`, SQLSTATE 54000). There is no write-side length cap; keep texts below that.

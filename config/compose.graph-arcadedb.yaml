@@ -1,7 +1,7 @@
 # Added by `make up WITH=arcadedb` (the Makefile passes it after docker-compose.yml): the api keeps the graph in the
 # arcadedb service (compose profile `arcadedb`). The database is ARCADEDB_DATABASE (default specflow), created by
-# arcadedb-init. The password is GRAPH_STORE_PASSWORD
-# (`make up` checks that it is set).
+# arcadedb-init. The password is GRAPH_STORE_PASSWORD (`make up` checks that it is
+# set).
 services:
   api:
     environment:

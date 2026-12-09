@@ -34,8 +34,7 @@ configuration that you supply. The rule catalogue with rationale and examples is
 2. Create your inputs from the examples, then edit both:
    - `cypher-checks.toml`: the run configuration (paths, Python scan, semgrep).
    - `graph-schema.yaml`: the graph schema and `policy` registers.
-3. Build the schema input from a development database instead of typing it, then add
-   `common_label`, `enums` and `policy` by hand (see below).
+3. Write the schema input by hand from the example, adding `common_label` and `policy` (see below).
 4. Run `all`.
 5. Adapt `semgrep/bolt.yml` to your layout: the `**/graph/**` exclude globs name the one module
    allowed to build drivers and sessions, and the loader regex `^load_\w*(?:query|cypher)\w*$`

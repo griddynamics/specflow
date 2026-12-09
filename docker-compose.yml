@@ -50,7 +50,7 @@ services:
   # and adds config/compose.graph-<store>.yaml, which sets the graph login of the api
   # (docs/configuration.md "Local stack").
   # graph-store: arcadedb
-  # ArcadeDB 26.10 with the Bolt plugin (`make up WITH=arcadedb`: the api and the agents worker then use it).
+  # ArcadeDB 26.10 with the Bolt plugin (`make up WITH=arcadedb`: the api then uses it).
   # The root password is GRAPH_STORE_PASSWORD, handed over as a file
   # (arcadedb.server.rootPasswordPath), never as a Java option (JAVA_OPTS shows in `docker inspect`).
   # The Bolt port of ArcadeDB on the host is 7688 (ARCADEDB_BOLT_HOST_PORT).

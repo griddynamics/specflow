@@ -488,8 +488,8 @@ https://github.com/ArcadeData/arcadedb
 ----------------------------------------------------------------------------
 
 ----------------------------------------------------------------------------
-pgvector (pgvector/pgvector:0.8.7-pg17), the local PostgreSQL, also the store
-of the PostgreSQL graph store (the default graph store)
+pgvector (pgvector/pgvector:0.8.7-pg17), the local PostgreSQL, which also holds
+the graph (the default graph store)
 pgvector: Copyright Andrew Kane, licensed under the PostgreSQL License.
 The image also holds PostgreSQL (PostgreSQL License) and the packages of its
 base distribution, each under its own licence.

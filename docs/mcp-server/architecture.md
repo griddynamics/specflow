@@ -36,13 +36,13 @@ flowchart LR
         agentr --> repo[db.repositories]
     end
     repo --> pg[(Postgres)]
-    reads --> neo[(Graph store)]
+    reads --> graph[(Graph store)]
     web[Web BFF] -->|"/api/v1/*, web token"| api
     classDef svc fill:#dbeafe,stroke:#1e3a8a,color:#0f172a
     classDef store fill:#fef3c7,stroke:#92400e,color:#0f172a
     classDef ext fill:#e5e7eb,stroke:#374151,color:#0f172a
     class guard,reg,client,ready,guidance,prm,agentr,reads,repo svc
-    class pg,neo store
+    class pg,graph store
     class agent,web,jwks ext
     linkStyle default stroke:#64748b
 ```

@@ -143,8 +143,6 @@ __all__ = [
     "normalise_id",
     "normalise_surface",
     "quotes_valid",
-    "require_version",
-    "server_version",
     "slug",
     "untrusted",
     "validate_project_id",
