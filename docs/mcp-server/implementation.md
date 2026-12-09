@@ -7,6 +7,8 @@ tags: [mcp]
 ---
 # implementation.md: implementation log of the MCP server
 
+> Superseded in part: the entries that mention the bundled Temporal, `AGENT_MODEL`, or an API start that needs Temporal describe the stack before the fewer-services change; see [../upgrade-fewer-services.md](../upgrade-fewer-services.md).
+
 ## How to use this file
 
 - This is a short, high-level log for future readers. It is the only change log of the MCP server.

@@ -34,7 +34,6 @@ const FAILURE_TEXT: Record<string, string> = {
   github_auth_failed: COPY.cloneAuthFailed,
   github_clone_failed: COPY.cloneFailed,
   github_clone_timeout: COPY.cloneTimeout,
-  storage_failed: COPY.cloneStorageFailed,
 };
 
 /** The text of a clone `failure_code`; an unknown code is the generic one. */

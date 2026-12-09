@@ -6,7 +6,7 @@
 //   - stub API: http://127.0.0.1:3261 (the BFF's API_INTERNAL_URL; it verifies each bearer against the issuer's JWKS)
 //   - stub issuer: http://127.0.0.1:3263/realms/stub (signs in prod.user@example.test unless the sign-in names another user)
 //   - test control: http://127.0.0.1:3262  GET /log (method, path, content type, bytes, first bytes; never headers),
-//                                          POST /timing (JSON: parseMs, summarizeMs, parseOutcome; null = Infinity) and the knowledge
+//                                          POST /timing (JSON: parseMs, parseOutcome; null = Infinity) and the knowledge
 //                                          build knobs: graphMs (null = Infinity: a build stays running), graphOutcome ("succeeded" |
 //                                          "partially_succeeded" | "failed"), graphStartFail (null | an API code: the POST answers 503)
 //                                          POST /seed-source ({pid, source}: a source with chosen file states; see stub-sources.mjs `seed`)
@@ -89,7 +89,7 @@ const stack = await startOidcStack({
   apiPort: API_PORT,
   defaultEmail: "prod.user@example.test",
   appOrigin: `http://127.0.0.1:${PORT}`,
-  api: { parseMs: 1500, summarizeMs: 1500 },
+  api: { parseMs: 1500 },
 });
 const { api, issuer } = stack;
 
@@ -124,7 +124,7 @@ const control = http.createServer(async (req, res) => {
     const chunks = [];
     for await (const c of req) chunks.push(c);
     const t = JSON.parse(Buffer.concat(chunks).toString() || "{}");
-    for (const k of ["parseMs", "summarizeMs", "graphMs", "gapMs"]) if (t[k] === null) t[k] = Infinity; // JSON has no Infinity: null keeps work running
+    for (const k of ["parseMs", "graphMs", "gapMs"]) if (t[k] === null) t[k] = Infinity; // JSON has no Infinity: null keeps work running
     api.setTiming(t);
     return send(200, { ok: true });
   }

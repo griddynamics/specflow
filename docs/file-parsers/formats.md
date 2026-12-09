@@ -1,11 +1,11 @@
 ---
 type: Design
 title: "Accepted formats"
-description: "Accepted formats and upload caps, the upload API, storage keys, Drive classes and the frontend"
+description: "Accepted formats and upload caps, the upload API, pending originals, Drive classes and the frontend"
 status: stable
 tags: [file-parsers]
 ---
-# formats.md: accepted formats, upload API, storage keys, Drive classes and the frontend
+# formats.md: accepted formats, upload API, pending originals, Drive classes and the frontend
 
 ## Accepted formats
 
@@ -56,12 +56,12 @@ whose first bytes are a PDF or a ZIP (after an optional UTF-8 byte order mark), 
 Without this rule a PDF stored as Markdown, or a workbook stored as a Word file, would skip the limits of its
 real format.
 
-## File keys
+## Pending originals
 
-- The bytes of a file wait in PostgreSQL (`pending_originals`, `pending_original_chunks`) under the key
-  `projects/<project>/documents/<document>/original.<extension>` until its parse ends; then they are deleted. Code
-  that has the document row reads `documents.original_key`. After a parse the column names nothing.
-- Removal of a document or a source deletes everything under the document prefix
+- An uploaded file waits in PostgreSQL (`pending_originals` for the header, `pending_original_chunks` for the bytes)
+  under the key `projects/<project>/documents/<document>/original.<extension>` until its parse ends; then its rows are
+  deleted. Code that has the document row reads `documents.original_key`. After a parse the column names nothing.
+- Removal of a document or a source deletes the rows under the document prefix
   `projects/<project>/documents/<document>/`. `delete_by_prefix` accepts no other prefix shape, so a mistake
   cannot delete a project. The sweep of the parser (once a minute, [runtime.md](runtime.md#the-parser-loop)) deletes
   bytes that no waiting document needs any more.

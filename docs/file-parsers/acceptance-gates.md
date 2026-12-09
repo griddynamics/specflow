@@ -25,7 +25,7 @@ A change of the engine, its configuration, its version or the structure pass pas
 | G10 Real container | The api image, read-only root filesystem, uid 10001, 4 GiB with the 1 GiB tmpfs; the spec PDF, an image-heavy PDF and one Office file at each limit | no OOM kill; peak memory and time recorded; no system package missing | Manual |
 | G11 Office and web quality | One small fixture per format with known content (a DOCX with headings and one with a Title style, a PPTX with title placeholders, XLSX, HTML, Markdown, CSV); uploads of `.md` and `.csv` with empty or odd browser types | word recall ≥ 0.98; every table with cell recall ≥ 0.95; DOCX, HTML and Markdown heading levels exact; one marker per slide and per sheet, the sheet name as heading; the canonical types accepted | CI: `backend/tests/test_office_quality.py` |
 | G12 Hostile files | OOXML with an external entity, a ZIP bomb with false declared sizes, an XLSX with a false dimension tag, HTML with scripts and remote images, a file that is not its stored format, a corrupt archive; through the upload and the Drive path | refused with a fixed code, or parsed without the entity and without fetching, within the limits | CI: `test_office_guard.py`, `test_office_format_mismatch.py`, `test_office_guard_zip_errors.py`, `test_drive_import_hostile.py`, `test_api_upload_formats.py` |
-| G13 Caps and limits | A 501-page PDF and a 501-slide PPTX; the time-limit rule ([runtime.md](runtime.md#time-limits)) | `document_too_large` with its reason; the rule holds | CI: `backend/tests/test_specflow_parse_runtime.py`; manual through the real workflow |
+| G13 Caps and limits | A 501-page PDF and a 501-slide PPTX; the time-limit rule ([runtime.md](runtime.md#time-limits)) | `document_too_large` with its reason; the rule holds | CI: `backend/tests/test_worker_parse.py`; manual through the real parse job |
 
 ## Status
 
@@ -46,4 +46,4 @@ same code; its smoke test measured a peak of 2.25 GB on a 40-page PDF.
 | G7, G10 | met | the spec PDF, a 96 MB image-heavy PDF, an XLSX with 199,980 cells, a 49 MB DOCX and a 500-slide PPTX converted under the limits; no fetch, no OOM kill |
 | G9, G11 | met | CI tests pass; G11 rests on generated fixtures |
 | G12 | met | parser, upload and Drive paths in CI; not run against a live API |
-| G13 | met | a 501-page PDF and a 501-slide PPTX end as `document_too_large` through the real parse of a workflow run with S3-compatible storage |
+| G13 | met | a 501-page PDF and a 501-slide PPTX end as `document_too_large` through the real parse job on PostgreSQL |

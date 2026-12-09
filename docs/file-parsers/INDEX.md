@@ -10,7 +10,7 @@ others link to it.
 # architecture.md: the parse path, the engine port, engine ids, modules, the graph revision rule
 - [architecture.md](architecture.md)
 
-# formats.md: accepted formats and upload caps, upload API, storage keys, Drive classes, frontend
+# formats.md: accepted formats and upload caps, upload API, pending originals, Drive classes, frontend
 - [formats.md](formats.md)
 
 # limits.md: parse limits and safety rules

@@ -51,7 +51,7 @@ test.describe("Local files: accepted types, on the V2 Upload form", { tag: "@pro
       ).toEqual([]);
       expect(
         (await stubLog()).filter(
-          (e) => e.method === "POST" && e.path.includes(`/api/v1/projects/${pid}/documents/`) && /\/(?:parse|summarize)$/.test(e.path),
+          (e) => e.method === "POST" && e.path.includes(`/api/v1/projects/${pid}/documents/`) && e.path.endsWith("/parse"),
         ),
       ).toEqual([]);
     });

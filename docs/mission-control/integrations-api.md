@@ -144,7 +144,7 @@ the graph build changes: an importer writes `parsed` documents the build already
 - An importer is `async def (job: ImportJob, writer: ImportWriter)`. `ImportWriter.declare(external_id, name, media_type=,
   size_bytes=, modified_time=)` lists an item (`connection_items`, `pending`; the size and modified time are what the provider
   listed, kept for the re-add skip, both optional); `add(external_id, name=, original=, markdown=)` stores no file (the
-  original gives the content hash and the size; `documents.original_key` gets `projects/{pid}/documents/{did}/original.json`,
+  original gives the content hash and the size; `documents.original_key` gets the key string it always had, `projects/{pid}/documents/{did}/original.json`
   or the extension of another media type, which names no object), inserts the `documents` row
   (`origin=connection`, `status=parsed`, `parser=<kind>-convert`, held by the source) and finishes the item
   `processed` (a duplicate of content the project holds is `duplicate`, linking the first document); `fail(...)` ends

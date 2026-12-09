@@ -150,7 +150,6 @@ without updating `tests/ui`, `e2e` and `e2e-production`. The V2 screens lean on 
 ## Known limits
 
 - Project and document lists read the first 100 entries only (no "load more").
-- The API still returns the `summarization*` fields of a document; nothing fills them and no screen shows them.
 
 ## Style checks
 

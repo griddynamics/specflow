@@ -101,7 +101,7 @@ Known limits:
 
 `GitHubCode` (`github.codes`). Public: `github_not_connected`, `github_reconnect_required`, `github_state_invalid`,
 `github_code_invalid`, `github_unreachable`, `github_auth_failed`, `github_repo_not_accessible`,
-`github_repo_too_large`, and for the clone check `github_clone_failed`, `github_clone_timeout`, `storage_failed`. Inside
+`github_repo_too_large`, and for the clone check `github_clone_failed`, `github_clone_timeout`. Inside
 only: `github_grant_invalid` (becomes `github_reconnect_required`) and `github_refused` (becomes `github_code_invalid`
 in the sign-in and `github_auth_failed` elsewhere). No GitHub text is kept or shown.
 
