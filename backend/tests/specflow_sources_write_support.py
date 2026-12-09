@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from db import batches
 from db.batches import AddOutcome
 from db.sources import DocumentFile
+from drive.importer import drive_document_id
 from specflow_sources_live_support import (
     PDF,
     SourcesWorld,
@@ -25,7 +26,6 @@ from specflow_sources_live_support import (
     secs,
     sha,
 )
-from temporal.ids import drive_document_id
 
 POLL_INTERVAL_S = 0.05
 

@@ -3,11 +3,11 @@
 Scenario (one file of each type, through the fake Drive and the real parse activity):
 
     Drive listing --categorize--> item row (category, class)
-    activity ``drive_import_item`` --_kind--> "pdf" | "document" | "google" | "stored"
+    step ``drive_import_item`` --_kind--> "pdf" | "document" | "google" | "stored"
     fake Drive --bytes--> object store ``original.<ext>`` (canonical media type) --> document row
     parse activity (real ``conversion.convert`` + Docling) <-- the stored key and media type of that row
 
-Sequence:  worker -> Drive: iter_download(id) -> store: original.<ext> -> db: insert(media_type)
+Sequence:  api -> Drive: iter_download(id) -> store: original.<ext> -> db: insert(media_type)
            worker -> parse: parse_document -> store: download -> Docling -> db: mark_parsed
 
 The hostile files of G12 are in ``test_drive_import_hostile.py``; the time limits are at the end of this file.
@@ -23,8 +23,12 @@ from types import SimpleNamespace
 import pytest
 from temporalio.testing import ActivityEnvironment
 
+from api.drive_import.runner import WAIT_STEP_TIMEOUT
 from db import repositories
+from drive import importer as imp
 from drive.categories import categorize
+from drive.import_models import WaitDocumentInput
+from drive.importer import drive_document_id
 from drive_import_offline_support import (
     CID,
     PID,
@@ -35,19 +39,14 @@ from drive_import_offline_support import (
     kind_of,
     mixed_drive,
     row_of,
-    run_activity,
 )
 from file_parsers.engines.docling import engine_id
 from specflow_parse_support import FakeRepository, FakeSessions, install_fake_repository
-from storage.keys import document_original, document_original_bin
+from storage.keys import document_original
 from storage.memory import InMemoryObjectStore
-from temporal import ids
 from temporal.documents import workflows as parse_workflows
 from temporal.documents.activities import ParseActivities
 from temporal.documents.models import ParseDocumentInput
-from temporal.sources import activities as acts
-from temporal.sources import workflows as wf
-from temporal.sources.models import WaitDocumentInput
 
 OFFICE = "application/vnd.openxmlformats-officedocument."
 DOCX = OFFICE + "wordprocessingml.document"
@@ -128,16 +127,16 @@ async def test_a_file_of_each_new_type_becomes_a_parsed_document(
     kind = kind_of(item)
     assert kind == "document"
 
-    result = await run_activity(activities, activities.drive_import_item, data(item, kind))
+    result = await activities.drive_import_item(data(item, kind), attempt=1)
 
-    document_id = ids.drive_document_id(CID, item.external_id)
+    document_id = drive_document_id(CID, item.external_id)
     assert (result.action, result.document_id) == ("parse", document_id)
     key = document_original(str(PID), str(document_id), mime)
     assert key.endswith(f"original{extension}")
     assert store.content_types[key] == mime  # the canonical type, never the generic "octet-stream"
     [inserted] = repo.inserted
     assert (inserted["media_type"], inserted["original_key"], inserted["status"]) == (mime, key, "processing")
-    assert repo.finished == []  # the workflow finishes the file after the child parse
+    assert repo.finished == []  # the runner finishes the file after the parse
 
     # The parse workflow's activity reads that row and that object.
     parse_repo = FakeRepository()
@@ -169,9 +168,9 @@ async def test_a_drawio_file_is_stored_with_its_canonical_type(
     kind = kind_of(item)
     assert kind == "document"
 
-    result = await run_activity(activities, activities.drive_import_item, data(item, kind))
+    result = await activities.drive_import_item(data(item, kind), attempt=1)
 
-    document_id = ids.drive_document_id(CID, item.external_id)
+    document_id = drive_document_id(CID, item.external_id)
     assert (result.action, result.document_id) == ("parse", document_id)
     key = document_original(str(PID), str(document_id), media_type)
     assert key.endswith(f"original{extension}")
@@ -191,11 +190,10 @@ async def test_a_legacy_or_unknown_file_is_stored_only_without_a_document(
     kind = kind_of(item)
     assert kind == "stored"
 
-    result = await run_activity(activities, activities.drive_import_item, data(item, kind))
+    result = await activities.drive_import_item(data(item, kind), attempt=1)
 
     assert result.action == "done"
-    document_id = ids.drive_document_id(CID, item.external_id)
-    assert list(store.objects) == [document_original_bin(str(PID), str(document_id))]
+    assert store.objects == {}  # listed only: its bytes are never kept
     assert repo.inserted == []
     assert [f["state"] for f in repo.finished] == ["stored"]
 
@@ -204,20 +202,20 @@ async def test_a_google_doc_keeps_drive_convert(tmp_path, monkeypatch, store, po
     drive = mixed_drive(tmp_path, [G + "document"])
     drive.payload = {"placeholder": "payload"}
     activities, _ = build(store, pool, drive, max_markdown_bytes=1024)
-    monkeypatch.setattr(acts, "_convert", lambda _mime, _payload, _cap: "# Converted\n")
+    monkeypatch.setattr(imp, "_convert", lambda _mime, _payload, _cap: "# Converted\n")
     item = row_of(0, G + "document")
     repo = Repo(monkeypatch, item)
     assert kind_of(item) == "google"
 
-    await run_activity(activities, activities.drive_import_item, data(item, "google"))
+    await activities.drive_import_item(data(item, "google"), attempt=1)
 
     [inserted] = repo.inserted
     assert (inserted["parser"], inserted["media_type"], inserted["status"]) == (
-        acts.CONVERT_PARSER,
+        imp.CONVERT_PARSER,
         "application/json",
         "parsed",
     )
-    assert acts.CONVERT_PARSER == "drive-convert"
+    assert imp.CONVERT_PARSER == "drive-convert"
 
 
 async def test_a_processed_row_with_no_parser_type_ends_as_a_fixed_error_not_a_crash(
@@ -228,7 +226,7 @@ async def test_a_processed_row_with_no_parser_type_ends_as_a_fixed_error_not_a_c
     item = row_of(0, "application/zip")
     repo = Repo(monkeypatch, item)
 
-    result = await run_activity(activities, activities.drive_import_item, data(item, "document"))
+    result = await activities.drive_import_item(data(item, "document"), attempt=1)
 
     assert result.action == "done" and store.objects == {} and repo.inserted == []
     assert [(f["state"], f["error_reason"], f["error_step"]) for f in repo.finished] == [
@@ -267,13 +265,13 @@ async def test_the_same_docx_in_two_folders_is_one_document_and_one_object(
     first, second = row_of(0, DOCX), row_of(1, DOCX)
     repo = DedupRepo(monkeypatch, first)
 
-    one = await run_activity(activities, activities.drive_import_item, data(first, "document"))
+    one = await activities.drive_import_item(data(first, "document"), attempt=1)
     assert one.action == "parse"
     repo.by_hash[next(iter(repo.by_hash))].status = first_status
     repo.item = second
-    two = await run_activity(activities, activities.drive_import_item, data(second, "document"))
+    two = await activities.drive_import_item(data(second, "document"), attempt=1)
 
-    first_id = ids.drive_document_id(CID, first.external_id)
+    first_id = drive_document_id(CID, first.external_id)
     assert (two.action, two.document_id if action == "wait" else None) == (
         action,
         first_id if action == "wait" else None,
@@ -284,16 +282,15 @@ async def test_the_same_docx_in_two_folders_is_one_document_and_one_object(
 
 
 # --- limits (DESIGN 'Long documents and time limits') -------------------------------------------------------------
-def test_the_drive_wait_is_not_below_the_parse_execution_limit_and_the_wait_activity_is_above_the_wait():
-    execution = parse_workflows.EXECUTION_TIMEOUT
-    assert timedelta(seconds=acts.WAIT_LIMIT_SECONDS) >= execution
-    assert timedelta(seconds=acts.WAIT_LIMIT_SECONDS) < wf.WAIT_START_TO_CLOSE
-    assert execution == wf.PARSE_EXECUTION_TIMEOUT  # the child parse the import starts has that limit
+def test_the_drive_wait_is_not_below_the_parse_execution_limit_and_the_wait_step_is_above_the_wait():
+    execution = parse_workflows.EXECUTION_TIMEOUT  # the parse the import starts has that limit
+    assert timedelta(seconds=imp.WAIT_LIMIT_SECONDS) >= execution
+    assert imp.WAIT_LIMIT_SECONDS < WAIT_STEP_TIMEOUT
 
 
 def test_the_limits_are_the_designed_values():
-    assert acts.WAIT_LIMIT_SECONDS == 250 * 60
-    assert timedelta(minutes=255) == wf.WAIT_START_TO_CLOSE
+    assert imp.WAIT_LIMIT_SECONDS == 250 * 60
+    assert WAIT_STEP_TIMEOUT == 255 * 60
 
 
 async def test_the_wait_gives_up_exactly_at_the_wait_limit(monkeypatch, store, pool):
@@ -301,7 +298,7 @@ async def test_the_wait_gives_up_exactly_at_the_wait_limit(monkeypatch, store, p
 
     activities, _ = build(store, pool)
     activities._wait_interval = 0
-    clock = iter([0.0, acts.WAIT_LIMIT_SECONDS - 1, acts.WAIT_LIMIT_SECONDS])
+    clock = iter([0.0, imp.WAIT_LIMIT_SECONDS - 1, imp.WAIT_LIMIT_SECONDS])
     reads = []
 
     async def state(_session, _project_id, _document_id):
@@ -309,10 +306,10 @@ async def test_the_wait_gives_up_exactly_at_the_wait_limit(monkeypatch, store, p
         return SimpleNamespace(status="processing")
 
     monkeypatch.setattr(repositories, "get_document_state", state)
-    monkeypatch.setattr(acts, "time", SimpleNamespace(monotonic=lambda: next(clock)))
+    monkeypatch.setattr(imp, "time", SimpleNamespace(monotonic=lambda: next(clock)))
     arg = WaitDocumentInput(project_id=PID, document_id=uuid.uuid4())
 
-    done = await run_activity(activities, activities.drive_wait_document, arg)
+    done = await activities.drive_wait_document(arg)
 
     assert done.status == "timeout"
     assert len(reads) == 2  # read at start, read again at limit - 1 s, then the clock reached the limit

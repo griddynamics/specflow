@@ -205,8 +205,9 @@ async def test_removing_a_drive_source_terminates_its_import(live):
     live.runtime.drive = FakeDriveGateway(app_env="local", file_delay_s=0)
     pid = await make_project(live)
     saved = (await post(live, pid, "", FOLDER)).json()["source"]
+    assert live.runtime.drive_imports.is_running(uuid.UUID(saved["id"]))  # the save started it
     assert (await remove(live, pid, saved["id"])).status_code == 204
-    assert live.temporal.terminated == [f"drive-import-{saved['id']}"]
+    assert live.runtime.drive_imports.cancelled == [uuid.UUID(saved["id"])]
     assert not await select_all(live, select(Connection))
 
 

@@ -1,4 +1,5 @@
-"""Start the parse workflow by NAME (only the workflow timeouts are imported).
+"""Start the parse workflow by NAME (only the workflow timeouts are imported), and the work of this process that a
+route hands on (the Drive import, the clone check).
 
 Status ownership (AN 3.3): the caller has already written the "started" state;
 here only the start call happens, with ``USE_EXISTING`` so a repeat click
@@ -9,15 +10,13 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Sequence
-from typing import Any, Final
+from typing import Final
 
 from temporalio.common import WorkflowIDConflictPolicy, WorkflowIDReusePolicy
-from temporalio.service import RPCError, RPCStatusCode
 
 from api.contained import Contained
 from api.errors import required
 from api.runtime import Runtime
-from db.sources import DRIVE_IMPORT_EXECUTION_TIMEOUT
 from logger.logger import INFO, WARNING, get_logger, log_event
 from temporal.cleanup.models import SourceCleanupInput
 from temporal.cleanup.workflows import (
@@ -34,12 +33,9 @@ from temporal.ids import (
     CLEANUP_CHUNK_SIZE,
     chunk_ids,
     cleanup_workflow_id,
-    drive_import_workflow_id,
     parse_workflow_id,
 )
 from temporal.queues import queue_name
-from temporal.sources.models import DriveImportInput
-from temporal.sources.workflows import WORKFLOW_NAME as DRIVE_IMPORT_WORKFLOW
 
 logger = get_logger("api.workflows")
 
@@ -69,38 +65,13 @@ async def start_drive_import(
     project_id: uuid.UUID,
     connection_id: uuid.UUID,
     exclude: Sequence[str] = (),
-) -> str:
-    """Start the Drive import of a saved source; returns the workflow id (INT-GDUI-0003).
+) -> None:
+    """Start the Drive import of a saved source (INT-GDUI-0003) as a task of this process (``Runtime.drive_imports``);
+    a source that has a running import is not started twice. ``exclude`` (Drive file ids) stays in the task's memory:
+    a restart that finds the source still ``listing`` fails it. Without the runner this raises, so the route removes
+    the new source again."""
 
-    ``DriveImportWorkflow`` on the ``parse`` queue, id ``drive-import-{connection_id}``,
-    ``USE_EXISTING``, execution timeout 12 h. An ambiguous start (the call raised, but
-    the workflow may exist) looks the workflow up by its deterministic id first: when
-    it is there the id is returned and the caller must not compensate; only a proven
-    "not started" re-raises. ``exclude`` (Drive file ids) rides in the workflow input, which Temporal's history keeps.
-    """
-
-    temporal = required(runtime.settings.temporal, "the api role requires temporal settings")
-    workflow_id = drive_import_workflow_id(connection_id, prefix=runtime.id_prefix)
-    try:
-        handle = await runtime.temporal.start_workflow(
-            DRIVE_IMPORT_WORKFLOW,
-            DriveImportInput(
-                project_id=project_id,
-                connection_id=connection_id,
-                id_prefix=runtime.id_prefix,
-                exclude=list(exclude),
-            ),
-            id=workflow_id,
-            task_queue=queue_name(temporal, "parse", prefix=runtime.id_prefix),
-            id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
-            id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE,
-            execution_timeout=DRIVE_IMPORT_EXECUTION_TIMEOUT,
-        )
-    except Exception:
-        if await _workflow_exists(runtime, workflow_id):
-            return workflow_id
-        raise
-    return str(handle.id)
+    required(runtime.drive_imports, "the Drive imports run in the api").start(project_id, connection_id, exclude)
 
 
 async def start_github_snapshot(runtime: Runtime, project_id: uuid.UUID, repository_id: uuid.UUID) -> None:
@@ -108,17 +79,6 @@ async def start_github_snapshot(runtime: Runtime, project_id: uuid.UUID, reposit
     that has a running check is not started twice. The task reads the token of the repository's ``added_by`` itself."""
 
     required(runtime.github_clones, "the clone checks exist when GitHub is configured").start(project_id, repository_id)
-
-
-async def _workflow_exists(runtime: Runtime, workflow_id: str) -> bool:
-    """``True`` only when Temporal confirms a RUNNING workflow; closed or any doubt is ``False``."""
-
-    described: Any = None
-    with Contained() as lookup:
-        described = await runtime.temporal.get_workflow_handle(workflow_id).describe()
-    if lookup.failed:
-        return False
-    return getattr(described.status, "name", None) == "RUNNING"
 
 
 async def start_cleanup(
@@ -175,22 +135,18 @@ async def start_cleanups(
 async def terminate_drive_import(runtime: Runtime, connection_id: uuid.UUID) -> None:
     """Best-effort stop of a removed source's Drive import; never raises (SPECS 6.2).
 
-    A workflow that is not running (finished, never started) is the normal case. Late
-    writes of a CPU parse thread that outlives the terminate are fenced in the database.
+    Cancels the import's task and returns when it has ended. No running import (finished, never started) is the
+    normal case. Late writes of a Drive thread that outlives the task are fenced in the database.
     """
 
-    workflow_id = drive_import_workflow_id(connection_id, prefix=runtime.id_prefix)
-    outcome, error_type = "terminated", None
-    with Contained() as terminate:
-        try:
-            await runtime.temporal.get_workflow_handle(workflow_id).terminate(reason="source removed")
-        except RPCError as error:
-            if error.status == RPCStatusCode.NOT_FOUND:
-                outcome = "not_running"
-            else:
-                outcome, error_type = "failed", type(error).__name__
-    if terminate.failed:
-        outcome, error_type = "failed", terminate.error_type
+    runner = runtime.drive_imports
+    outcome, error_type = "not_running", None
+    with Contained() as cancel:
+        if runner is not None and runner.is_running(connection_id):
+            await runner.cancel(connection_id)
+            outcome = "cancelled"
+    if cancel.failed:
+        outcome, error_type = "failed", cancel.error_type
     log_event(
         logger,
         WARNING if outcome == "failed" else INFO,

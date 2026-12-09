@@ -95,15 +95,10 @@ def validate_prefix(prefix: str) -> str:
 
 
 def document_original_json(project_id: str, document_id: str) -> str:
-    """``.../original.json``: the Google API response of a Drive Docs/Slides/Sheets file."""
+    """``.../original.json``: the ``documents.original_key`` of a document converted from a JSON answer (a Drive
+    Docs/Slides/Sheets file, a page or issue of an importer). It names no object: only the Markdown is kept."""
 
     return _original(project_id, document_id, "original.json")
-
-
-def document_original_bin(project_id: str, document_id: str) -> str:
-    """``.../original.bin``: the bytes of a stored-only Drive file (not processed in v1)."""
-
-    return _original(project_id, document_id, "original.bin")
 
 
 def repository_prefix(project_id: str, repository_id: str) -> str:

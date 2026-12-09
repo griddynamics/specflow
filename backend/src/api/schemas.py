@@ -331,9 +331,7 @@ NOTION_LINKS_MAX = (
     100  # the picked Notion pages of one source: the page cap of an import (api.imports.notion.MAX_PAGES)
 )
 ISSUE_KEY_MAX = 64
-DRIVE_FILES_LIST_MAX = (
-    1000  # = temporal.sources.models.DRIVE_EXCLUDE_MAX (asserted in the tests); the import has no cap
-)
+DRIVE_FILES_LIST_MAX = 1000  # = drive.import_models.DRIVE_EXCLUDE_MAX (asserted in the tests); the import has no cap
 EPIC_EXCLUDE_MAX = 200  # = api.imports.jira_epic.MAX_EPIC_ISSUES (asserted in the tests)
 
 

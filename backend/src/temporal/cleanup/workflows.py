@@ -6,7 +6,7 @@ late write that survived the fence is still caught [R21]. The delays are start
 arguments (``SourceCleanupInput``), so the workflow stays deterministic on replay
 and tests can use seconds.
 
-Sandbox rules as ``DriveImportWorkflow``: only ``temporalio`` and the pydantic-only
+Sandbox rules as ``ParseDocumentWorkflow``: only ``temporalio`` and the pydantic-only
 models are imported; the activity is scheduled by name. History carries ids and
 counts only.
 """

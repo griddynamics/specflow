@@ -22,12 +22,12 @@ from temporalio import activity, workflow
 from temporalio.exceptions import ApplicationError
 from temporalio.testing import ActivityEnvironment
 
+from api.drive_import.runner import ITEM_ATTEMPT_TIMEOUT
 from db import source_files
 from logger_harness import events, fields
 from storage import ObjectStoreError
 from storage.keys import (
     document_original,
-    document_original_bin,
     document_original_json,
 )
 from storage.memory import InMemoryObjectStore
@@ -35,7 +35,7 @@ from temporal.cleanup import activities as acts
 from temporal.cleanup import workflows as wf
 from temporal.cleanup.models import SourceCleanupInput, SweepInput
 from temporal.documents import registration
-from temporal.sources import workflows as imports
+from temporal.ids import chunk_ids, cleanup_workflow_id
 
 PID, SID = uuid.uuid4(), uuid.uuid4()
 DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
@@ -62,7 +62,7 @@ def test_the_workflow_is_named_and_sweeps_at_one_and_forty_five_minutes():
     assert timedelta(seconds=60) == wf.FIRST_SWEEP_DELAY
     assert timedelta(minutes=44) == wf.SECOND_SWEEP_DELAY
     # R21: the second sweep is after the 30 min file limit of an import
-    assert wf.FIRST_SWEEP_DELAY + wf.SECOND_SWEEP_DELAY > imports.ITEM_START_TO_CLOSE
+    assert timedelta(seconds=ITEM_ATTEMPT_TIMEOUT) < wf.FIRST_SWEEP_DELAY + wf.SECOND_SWEEP_DELAY
     assert timedelta(minutes=10) == wf.SWEEP_START_TO_CLOSE
     assert wf.SWEEP_RETRY.maximum_attempts == 5
     # worst case 60 s + 44 min + 2 sweeps x 5 attempts x 10 min fits the timeout
@@ -99,13 +99,26 @@ def test_registration_adds_the_workflow_and_the_activity(monkeypatch):
             SimpleNamespace(dispose=None),
             InMemoryObjectStore(app_env="local"),
             executor=pool,
-            drive_executor=pool,
         )
     finally:
         pool.shutdown(wait=False)
     assert wf.SourceCleanupWorkflow in reg.workflows
     names = {activity._Definition.must_from_callable(fn).name for fn in reg.activities}
     assert wf.SWEEP_ACTIVITY in names
+
+
+def test_the_cleanup_id_builders_and_chunks():
+    removal = uuid.uuid4()
+    assert cleanup_workflow_id(removal, 2) == f"source-cleanup-{removal}-2"
+    assert cleanup_workflow_id(removal, 0, prefix="t-") == f"t-source-cleanup-{removal}-0"
+    assert chunk_ids([]) == []
+    twelve = [uuid.uuid4() for _ in range(12_000)]
+    chunks = chunk_ids(twelve)  # R07
+    assert [len(c) for c in chunks] == [5000, 5000, 2000]
+    assert [i for c in chunks for i in c] == twelve
+    assert chunk_ids([1, 2, 3], 2) == [[1, 2], [3]]
+    with pytest.raises(ValueError, match="chunk size"):
+        chunk_ids([1], 0)
 
 
 # --------------------------------------------------------------- the activity
@@ -133,7 +146,7 @@ def keys_of(document_id):
         document_original(str(PID), str(document_id), "text/markdown"),
         document_original(str(PID), str(document_id), DOCX),
         document_original_json(str(PID), str(document_id)),
-        document_original_bin(str(PID), str(document_id)),
+        f"projects/{PID}/documents/{document_id}/original.bin",  # a stored-only file of an import before
     ]
 
 

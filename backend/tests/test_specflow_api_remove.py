@@ -99,9 +99,10 @@ def trace(harness, monkeypatch):
         if armed["on"]:
             order.append("commit")
 
-    start_workflow, handle, delete_object = (
+    imports = runtime.drive_imports
+    start_workflow, cancel, delete_object = (
         temporal.start_workflow,
-        temporal.get_workflow_handle,
+        imports.cancel,
         store.delete_by_prefix,
     )
 
@@ -109,16 +110,9 @@ def trace(harness, monkeypatch):
         order.append(f"start:{workflow}")
         return await start_workflow(workflow, arg, **options)
 
-    def handled(workflow_id, **kw):
-        found = handle(workflow_id, **kw)
-        real = found.terminate
-
-        async def terminate(*a, **k):
-            order.append("terminate")
-            return await real(*a, **k)
-
-        found.terminate = terminate
-        return found
+    async def cancelled(connection_id):
+        order.append("terminate")
+        return await cancel(connection_id)
 
     async def deleted(prefix):
         order.append("delete")
@@ -133,7 +127,7 @@ def trace(harness, monkeypatch):
 
     monkeypatch.setattr(runtime, "transaction", tx)
     monkeypatch.setattr(temporal, "start_workflow", started)
-    monkeypatch.setattr(temporal, "get_workflow_handle", handled)
+    monkeypatch.setattr(imports, "cancel", cancelled)
     monkeypatch.setattr(store, "delete_by_prefix", deleted)
 
     monkeypatch.setattr(removal, "remove_source", removing)
@@ -191,7 +185,7 @@ async def test_the_after_commit_steps_run_in_the_spec_order(harness, monkeypatch
     gone = put_doc(harness, pid, drive, "gone.pdf")
     shared = put_doc(harness, pid, drive, "shared.pdf", status="uploaded")
     harness.batches.add_item(other, "shared.pdf", document=shared)  # the second lister
-    harness.temporal.calls.append({"workflow": "DriveImportWorkflow", "id": f"drive-import-{drive.id}"})
+    harness.runtime.drive_imports.running.add(drive.id)  # its import still runs
     order = trace(harness, monkeypatch)
     response = await delete(harness, pid, drive.id)
     assert response.status_code == 204
@@ -203,7 +197,7 @@ async def test_the_after_commit_steps_run_in_the_spec_order(harness, monkeypatch
         "start:ParseDocumentWorkflow",
         "delete",
     ]
-    assert harness.temporal.terminated == [f"drive-import-{drive.id}"]
+    assert harness.runtime.drive_imports.cancelled == [drive.id]
     assert gone.original_key not in harness.store.objects
     assert shared.original_key in harness.store.objects  # handed over: its object survives
     assert (shared.source_id, shared.status) == (other.id, "processing")
@@ -216,22 +210,27 @@ async def test_an_upload_batch_terminates_nothing(harness):
     pid = await project(harness)
     source = await batch_of(harness, pid, 1)
     assert (await delete(harness, pid, source.id)).status_code == 204
-    assert harness.temporal.terminated == []
+    assert harness.runtime.drive_imports.cancelled == []
 
 
-@pytest.mark.parametrize("failure", ["terminate", "not_running"])
-async def test_a_failed_or_missing_terminate_never_changes_the_answer(harness, caplog, failure):
+@pytest.mark.parametrize(
+    ("failure", "outcome"), [("terminate", "failed"), ("not_running", "not_running"), ("none", "cancelled")]
+)
+async def test_a_failed_or_missing_terminate_never_changes_the_answer(harness, caplog, failure, outcome):
     pid = await project(harness)
     drive = harness.batches.add_source(uuid.UUID(pid), kind="gdrive")
     put_doc(harness, pid, drive, "a.pdf")
+    if failure != "not_running":
+        harness.runtime.drive_imports.running.add(drive.id)
     if failure == "terminate":
-        harness.temporal.calls.append({"workflow": "DriveImportWorkflow", "id": f"drive-import-{drive.id}"})
-        harness.temporal.terminate_error = RuntimeError("temporal down")
+        harness.runtime.drive_imports.cancel_error = RuntimeError("cancel failed secret-text")
     with caplog.at_level("INFO"):
         response = await delete(harness, pid, drive.id)
     assert response.status_code == 204 and not harness.repo.documents
     [record] = events(caplog, "api.source.drive_terminate")
-    assert fields(record)["outcome"] == ("failed" if failure == "terminate" else "not_running")
+    assert fields(record)["outcome"] == outcome
+    assert fields(record)["error_type"] == ("RuntimeError" if failure == "terminate" else None)
+    assert "secret-text" not in caplog.text
     assert not harness.store.objects  # the objects were still deleted
 
 
@@ -390,7 +389,7 @@ async def test_a_cleanup_start_failure_rolls_back_and_does_nothing_after(harness
     # no terminate, no re-read, no object delete after the rollback
     assert order == ["db", "start:SourceCleanupWorkflow", "rollback"]
     assert fields(events(caplog, "api.source.remove_failed")[0])["outcome"] == "cleanup_start_failed"
-    assert "temporal down" not in caplog.text and harness.temporal.terminated == []
+    assert "temporal down" not in caplog.text and harness.runtime.drive_imports.cancelled == []
 
 
 async def test_a_large_source_starts_one_cleanup_workflow_per_chunk_of_5000_ids(harness, monkeypatch):
@@ -467,7 +466,7 @@ async def test_the_removal_logs_carry_no_name_or_email(harness, caplog):
     pid = await project(harness, "carol.secret@example.com")
     source = harness.batches.add_source(uuid.UUID(pid), kind="gdrive", name="Confidential Folder")
     put_doc(harness, pid, source, "Secret Plan.pdf")
-    harness.temporal.calls.append({"workflow": "DriveImportWorkflow", "id": f"drive-import-{source.id}"})
+    harness.runtime.drive_imports.running.add(source.id)
     with caplog.at_level("DEBUG"):
         response = await delete(harness, pid, source.id, "carol.secret@example.com")
     assert response.status_code == 204

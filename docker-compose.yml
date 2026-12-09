@@ -354,7 +354,7 @@ services:
     container_name: specflow-api
     # Read-only root filesystem, as on Kubernetes: the only writable path is TMPDIR, a disk volume for the GitHub clones.
     read_only: true
-    mem_limit: 768m
+    mem_limit: 1g   # the Drive import's downloads and Google conversions run here too
     extra_hosts:
       - "host.docker.internal:host-gateway"   # reaches a Temporal or Langfuse on the host (Linux)
     ports:

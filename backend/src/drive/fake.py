@@ -4,10 +4,11 @@ Reserved folder ids (paste as ``https://drive.google.com/drive/folders/<id>``):
 see ``fixtures/contract.json``. Any other valid id answers ``no_access``, as a
 real 404 does.
 
-Roles: the API and the import worker each build their own gateway in separate
-processes, so ``fake-import-fails`` cannot count calls. The fake knows its
-``role`` instead: only the ``worker`` role fails the listing of that folder
-(FR-GDUI-0018.AC4); in the ``api`` role Test connection and Save succeed.
+Roles: the requests and the Drive import (``api.app.start_drive_imports``) each
+build their own gateway, so ``fake-import-fails`` cannot count calls. The fake
+knows its ``role`` instead: only the ``worker`` role (the import's) fails the
+listing of that folder (FR-GDUI-0018.AC4); in the ``api`` role Test connection
+and Save succeed.
 """
 
 from __future__ import annotations

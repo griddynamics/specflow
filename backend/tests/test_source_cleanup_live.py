@@ -26,7 +26,6 @@ from specflow_drive_import_support import (
 from specflow_live import requires_live
 from storage.keys import (
     document_original,
-    document_original_bin,
     document_original_json,
 )
 from temporal import ids
@@ -42,7 +41,7 @@ def keys_of(project_id: uuid.UUID, document_id: uuid.UUID) -> list[str]:
     return [
         document_original(str(project_id), str(document_id)),
         document_original_json(str(project_id), str(document_id)),
-        document_original_bin(str(project_id), str(document_id)),
+        f"projects/{project_id}/documents/{document_id}/original.bin",  # a stored-only file of an import before
     ]
 
 

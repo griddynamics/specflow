@@ -1,7 +1,7 @@
 """G12 on the Drive path: the hostile files of S05 arrive through Drive and fail with fixed codes.
 
 Scenario: the fake Drive serves a hostile file under a Drive MIME type; ``drive_import_item`` streams it to the
-store unchecked (Drive is trusted for the type only); the parse activity of the child workflow then reads the
+store unchecked (Drive is trusted for the type only); the parse activity the import starts then reads the
 stored object through the same guard as an upload (``file_to_markdown``) and ends with a fixed code.
 
     fake Drive --bytes--> drive_import_item --> store original.<ext> + document row (media type from the MIME)
@@ -20,7 +20,8 @@ import pytest
 from temporalio.exceptions import ApplicationError
 from temporalio.testing import ActivityEnvironment
 
-from drive_import_offline_support import CID, PID, Repo, Served, build, data, kind_of, mixed_drive, row_of, run_activity
+from drive.importer import drive_document_id
+from drive_import_offline_support import CID, PID, Repo, Served, build, data, kind_of, mixed_drive, row_of
 from file_parsers import limits
 from office_support import (
     DOCX,
@@ -38,7 +39,6 @@ from office_support import (
 )
 from specflow_parse_support import FakeRepository, FakeSessions, install_fake_repository
 from storage.memory import InMemoryObjectStore
-from temporal import ids
 from temporal.documents.activities import ParseActivities
 from temporal.documents.models import ParseDocumentInput
 
@@ -84,7 +84,7 @@ async def through_drive(tmp_path, monkeypatch, store, pool, *, mime: str, conten
     repo = Repo(monkeypatch, item)
     kind = kind_of(item)
     assert kind == "document"
-    result = await run_activity(activities, activities.drive_import_item, data(item, kind))
+    result = await activities.drive_import_item(data(item, kind), attempt=1)
     assert result.action == "parse"  # the import does not look inside the file
     [inserted] = repo.inserted
 
@@ -92,7 +92,7 @@ async def through_drive(tmp_path, monkeypatch, store, pool, *, mime: str, conten
     parse_repo.media_type, parse_repo.original_key = inserted["media_type"], inserted["original_key"]
     install_fake_repository(monkeypatch, parse_repo)
     parse = ParseActivities(FakeSessions(), store, pool)
-    arg = ParseDocumentInput(project_id=PID, document_id=ids.drive_document_id(CID, item.external_id))
+    arg = ParseDocumentInput(project_id=PID, document_id=drive_document_id(CID, item.external_id))
     try:
         await ActivityEnvironment().run(parse.parse_document, arg)
     except ApplicationError as error:

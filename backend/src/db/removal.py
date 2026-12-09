@@ -37,9 +37,9 @@ from db import repositories as repo
 from db.batches import LockConflictError, LockTimeoutError, SourceNotFoundError, conflict_from, sqlstate
 from db.models import Connection, ConnectionItem, Document, Project
 from db.source_repair import LOCK_PROJECT, adopt_unheld
+from drive.importer import drive_document_id
 from file_parsers.formats import format_for_media_type
 from storage import keys
-from temporal.ids import drive_document_id
 
 LOCK_TIMEOUT: Final = "20s"
 _LOCK_NOT_AVAILABLE: Final = "55P03"

@@ -113,11 +113,9 @@ async def test_status_counts_drive_files_and_uploads_and_an_upload_starts_its_pa
     uploaded = await put(live, pid)
     assert uploaded.status_code == 201
     assert uploaded.json()["file"]["state"] == "processing"
-    # the save started the import workflow (05); the upload started the parse
-    assert [c["workflow"] for c in live.temporal.calls] == [
-        "DriveImportWorkflow",
-        "ParseDocumentWorkflow",
-    ]
+    # the save started the import (05); the upload started the parse
+    assert [connection for _, connection, _ in live.runtime.drive_imports.started] == [uuid.UUID(source["id"])]
+    assert [c["workflow"] for c in live.temporal.calls] == ["ParseDocumentWorkflow"]
     body = (await status(live, pid)).json()
     [one] = body["sources"]
     assert one["state"] == "importing"

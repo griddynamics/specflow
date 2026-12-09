@@ -25,6 +25,7 @@ from db import removal
 from db import sources as sources_repo
 from drive.fake import FakeDriveGateway
 from drive.gateway import DriveError
+from drive.import_models import DRIVE_EXCLUDE_MAX
 from drive.reasons import Reason
 from health import Readiness
 from logger_harness import events, fields
@@ -36,7 +37,6 @@ from specflow_sources_support import (
     SYNTHETIC,
     new_project,
 )
-from temporal.sources.models import DRIVE_EXCLUDE_MAX
 
 SOURCE_KEYS = {
     "id",
@@ -236,16 +236,28 @@ async def test_a_save_creates_one_source_in_listing_and_starts_the_import(source
     assert not sources.harness.temporal.calls  # the hook is the only starter
 
 
-async def test_the_default_hook_starts_the_import_workflow_and_state_stays_listing(sources, monkeypatch):
+async def test_the_default_hook_starts_the_import_in_the_api_and_state_stays_listing(sources, monkeypatch):
     monkeypatch.setattr(workflows, "start_drive_import", real_start_drive_import)
     await new_project(sources)
-    response = await sources.save(SYNTHETIC)
+    response = await sources.save(link("fake-synthetic-30"), json={"link": SYNTHETIC, "exclude": ["x1"]})
     assert response.status_code == 201
     source = response.json()["source"]
-    assert source["state"] == "listing"  # the worker moves it on
-    [call] = sources.harness.temporal.calls
-    assert call["workflow"] == "DriveImportWorkflow"
-    assert call["id"] == f"drive-import-{source['id']}"
+    assert source["state"] == "listing"  # the import task moves it on
+    started = sources.harness.runtime.drive_imports.started
+    assert started == [(uuid.UUID(sources.pid), uuid.UUID(source["id"]), ["x1"])]
+    assert not sources.harness.temporal.calls  # no workflow
+
+
+async def test_a_runtime_without_the_import_runner_removes_the_new_source(sources, monkeypatch, caplog):
+    monkeypatch.setattr(workflows, "start_drive_import", real_start_drive_import)
+    monkeypatch.setattr(sources.harness.runtime, "drive_imports", None)
+    await new_project(sources)
+    with caplog.at_level("INFO"):
+        response = await sources.save(SYNTHETIC)
+    assert response.status_code == 502 and code(response) == "unknown_error"
+    assert not sources.repo.rows
+    [failed] = events(caplog, "api.drive.import_start_failed")
+    assert fields(failed)["error_type"] == "ApiInvariantError"
 
 
 async def test_saving_the_same_folder_twice_is_409_already_connected(sources):

@@ -380,6 +380,31 @@ async def finish_item(
     return changed.one_or_none() is not None
 
 
+async def reopen_claimed_items(session: AsyncSession, connection_id: uuid.UUID) -> int:
+    """Put the files of the source that are ``processing`` back to ``pending``: a stopped process claimed them, and the
+    import that resumes takes them again (a repeated attempt finds what the first one wrote). The number of files."""
+
+    changed = await session.scalars(
+        update(ConnectionItem)
+        .where(ConnectionItem.connection_id == connection_id, ConnectionItem.state == "processing")
+        .values(state="pending", updated_at=func.now())
+        .returning(ConnectionItem.id)
+        .execution_options(synchronize_session=False)
+    )
+    return len(changed.all())
+
+
+async def importing_connections(session: AsyncSession, kind: str) -> list[tuple[uuid.UUID, uuid.UUID]]:
+    """``(project_id, id)`` of every source of ``kind`` that is ``importing``, oldest first."""
+
+    rows = await session.execute(
+        select(Connection.project_id, Connection.id)
+        .where(Connection.kind == _checked(kind, CONNECTION_KINDS, "connection kind"), Connection.state == "importing")
+        .order_by(Connection.created_at, Connection.id)
+    )
+    return [(project_id, connection_id) for project_id, connection_id in rows.all()]
+
+
 async def fail_unfinished_items(session: AsyncSession, connection_id: uuid.UUID, step: str | None = None) -> int:
     """End every ``pending`` or ``processing`` file as ``error`` / ``import_failed``
     (INT-GDUI-0004.AC4).

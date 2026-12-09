@@ -138,6 +138,9 @@ class Runtime:
     linear_gaps: Any = None
     # api.notion_plan.runner.NotionPlanRunner: the Notion plan destination; None when Notion is off
     notion_plan: Any = None
+    # api.drive_import.runner.DriveImportRunner: the Google Drive imports of this process; built by the app's lifespan
+    # with the Drive gateway (api.app.start_drive_imports)
+    drive_imports: Any = None
     # api.imports.ImportRunner: the importers that run in this process (Confluence, Jira epics, Linear projects,
     # Box links)
     imports: Any = None

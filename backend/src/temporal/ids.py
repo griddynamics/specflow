@@ -8,7 +8,7 @@ they start is recognisable and cleaned up.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from uuid import UUID, uuid5
+from uuid import UUID
 
 #: Ids per cleanup workflow (about 200 KB of payload, far under Temporal's 2 MB) [R07].
 CLEANUP_CHUNK_SIZE = 5000
@@ -18,18 +18,6 @@ def parse_workflow_id(document_id: UUID | str, *, prefix: str = "") -> str:
     """``doc-parse-{document_id}``."""
 
     return f"{prefix}doc-parse-{document_id}"
-
-
-def drive_import_workflow_id(connection_id: UUID | str, *, prefix: str = "") -> str:
-    """``drive-import-{connection_id}``: one import per source (INT-GDUI-0003)."""
-
-    return f"{prefix}drive-import-{connection_id}"
-
-
-def drive_document_id(connection_id: UUID, file_id: str) -> UUID:
-    """The id of the document (and object path) of one Drive file; stable across retries."""
-
-    return uuid5(connection_id, file_id)
 
 
 def cleanup_workflow_id(removal_id: UUID | str, chunk: int, *, prefix: str = "") -> str:

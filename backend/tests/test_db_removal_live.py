@@ -16,6 +16,7 @@ from sqlalchemy import text
 from db import removal, sources
 from db.batches import LockConflictError, SourceNotFoundError
 from db.removal import LockTimeoutError, RevisionChainError, remove_source
+from drive.importer import drive_document_id
 from specflow_live import requires_live
 from specflow_sources_live_support import (
     add_doc,
@@ -35,7 +36,6 @@ from specflow_sources_write_support import (
     wait_until_blocked,
 )
 from storage import keys
-from temporal.ids import drive_document_id
 
 pytestmark = requires_live("POSTGRES")
 

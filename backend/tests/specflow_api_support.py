@@ -9,6 +9,7 @@ for the run's loopback IdP and checked by the real ``OidcJwtVerifier``.
 from __future__ import annotations
 
 import time
+import uuid
 from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import Any
@@ -112,6 +113,33 @@ class FakeTemporal:
         return SimpleNamespace(id=workflow_id, describe=describe, terminate=terminate)
 
 
+class FakeDriveImports:
+    """``Runtime.drive_imports`` of the API tests: records the starts and the cancels; ``running`` holds the sources
+    whose import still runs (a start adds one), ``cancel_error`` is raised by every cancel."""
+
+    def __init__(self) -> None:
+        self.started: list[tuple[uuid.UUID, uuid.UUID, list[str]]] = []
+        self.cancelled: list[uuid.UUID] = []
+        self.running: set[uuid.UUID] = set()
+        self.cancel_error: Exception | None = None
+
+    def start(self, project_id: uuid.UUID, connection_id: uuid.UUID, exclude: Any = ()) -> None:
+        self.started.append((project_id, connection_id, list(exclude)))
+        self.running.add(connection_id)
+
+    def is_running(self, connection_id: uuid.UUID) -> bool:
+        return connection_id in self.running
+
+    async def cancel(self, connection_id: uuid.UUID) -> None:
+        if self.cancel_error is not None:
+            raise self.cancel_error
+        self.cancelled.append(connection_id)
+        self.running.discard(connection_id)
+
+    async def aclose(self) -> None:
+        self.running.clear()
+
+
 class FakeGraphStore:
     """The graph store the runtime holds; no request handler may use it (only ``/readyz``)."""
 
@@ -172,6 +200,7 @@ async def harness(monkeypatch, valid_env):
             temporal=temporal,
             graph_store=graph_store,
             readiness=Readiness(probes, ttl=0),
+            drive_imports=FakeDriveImports(),
         )
 
     app = create_app(settings, runtime_factory=factory)

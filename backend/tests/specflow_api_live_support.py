@@ -16,7 +16,7 @@ from api.runtime import Runtime
 from db.session import build_engine, build_session_factory
 from health import Readiness
 from settings import load_settings
-from specflow_api_support import FakeGraphStore, FakeTemporal, Harness
+from specflow_api_support import FakeDriveImports, FakeGraphStore, FakeTemporal, Harness
 from storage.memory import InMemoryObjectStore
 
 
@@ -38,6 +38,7 @@ async def open_harness(migrated_database, valid_env, temporal, id_prefix=""):
             graph_store=graph_store,
             readiness=Readiness({"database": ok}, ttl=0),
             id_prefix=id_prefix,
+            drive_imports=FakeDriveImports(),
         )
 
     app = create_app(settings, runtime_factory=build)

@@ -1,10 +1,8 @@
 """Support of the tier-2 API Temporal tests (no tests here).
 
-``QuickWorkflow`` is a stand-in that completes at once. It lives in its own module so the
-workflow sandbox imports nothing but ``temporalio``. ``api_runtime`` builds the API
-``Runtime`` on a real client (pydantic data converter, like the API's own) with the
-test's UNIQUE id prefix, so every workflow id and every task queue it uses is prefixed
-``pytest-<run>-``: the owner's ``parse`` queue is never touched.
+``api_runtime`` builds the API ``Runtime`` on a real client (pydantic data converter, like the API's own) with
+the test's UNIQUE id prefix, so every workflow id and every task queue it uses is prefixed ``pytest-<run>-``: the
+owner's ``parse`` queue is never touched.
 """
 
 from __future__ import annotations

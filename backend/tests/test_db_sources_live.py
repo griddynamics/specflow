@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from api.errors import ApiError
 from api.routers.documents import require_project
+from db import imports as imports_db
 from db import repositories as repo
 from db import sources
 from db.models import Connection, ConnectionItem, Document
@@ -682,6 +683,84 @@ async def test_claim_item_claims_pending_and_processing_only_while_the_source_im
 
     await sources.set_connection_state(session, conn.id, "failed", failure_reason="no_access")
     assert await sources.claim_item(session, world.project_a, conn.id, second) is None
+
+
+async def test_reopen_claimed_items_puts_only_the_processing_files_of_the_source_back(
+    session: AsyncSession, world: World
+) -> None:
+    conn = await connect(session, world)
+    other = await connect(session, world, folder="1OtherFolderId_abcdefghijkl")
+    await sources.upsert_items(session, conn.id, world.project_a, [item(i) for i in range(4)])
+    await sources.upsert_items(session, other.id, world.project_a, [item(9)])
+    for connection in (conn, other):
+        await sources.set_connection_state(session, connection.id, "importing")
+    first, second, third, _fourth = await sources.next_pending_items(session, conn.id, 4)
+    [elsewhere] = await sources.next_pending_items(session, other.id, 1)
+    for item_id in (first, second):
+        assert await sources.claim_item(session, world.project_a, conn.id, item_id) is not None
+    assert await sources.finish_item(session, second, "processed")
+    assert await sources.claim_item(session, world.project_a, other.id, elsewhere) is not None
+
+    assert await sources.reopen_claimed_items(session, conn.id) == 1
+    assert await sources.reopen_claimed_items(session, conn.id) == 0
+
+    states = {
+        row.id: row.state
+        for row in await session.scalars(select(ConnectionItem).execution_options(populate_existing=True))
+    }
+    assert (states[first], states[second], states[third], states[elsewhere]) == (
+        "pending",
+        "processed",
+        "pending",
+        "processing",
+    )
+
+
+async def test_importing_connections_lists_the_importing_sources_of_a_kind(session: AsyncSession, world: World) -> None:
+    importing = await connect(session, world)
+    listing = await connect(session, world, folder="1OtherFolderId_abcdefghijkl")
+    elsewhere = await connect(session, world, project=world.project_b)
+    for connection in (importing, elsewhere):
+        await sources.set_connection_state(session, connection.id, "importing")
+
+    found = await sources.importing_connections(session, "gdrive")
+
+    assert set(found) >= {(world.project_a, importing.id), (world.project_b, elsewhere.id)}
+    assert (world.project_a, listing.id) not in found
+    assert await sources.importing_connections(session, "dropbox") == []
+    with pytest.raises(ValueError, match="connection kind"):
+        await sources.importing_connections(session, "nope")
+
+
+async def test_fail_interrupted_ends_only_the_states_asked_for(session: AsyncSession, world: World) -> None:
+    listing = await connect(session, world)
+    importing = await connect(session, world, folder="1OtherFolderId_abcdefghijkl")
+    await sources.upsert_items(session, listing.id, world.project_a, [item(1)])
+    await sources.set_connection_state(session, importing.id, "importing")
+    before = await imports_db.database_now(session)
+    await session.execute(
+        text("UPDATE connections SET updated_at = now() - interval '1 minute' WHERE id IN (:a, :b)"),
+        {"a": listing.id, "b": importing.id},
+    )
+
+    failed = await imports_db.fail_interrupted(session, ("gdrive",), before=before, states=("listing",))
+
+    assert failed == [listing.id]
+    rows = {
+        row.id: (row.state, row.failure_reason)
+        for row in await session.scalars(
+            select(Connection)
+            .where(Connection.id.in_([listing.id, importing.id]))
+            .execution_options(populate_existing=True)
+        )
+    }
+    assert rows == {listing.id: ("failed", "unknown_error"), importing.id: ("importing", None)}
+    [ended] = await session.scalars(
+        select(ConnectionItem)
+        .where(ConnectionItem.connection_id == listing.id)
+        .execution_options(populate_existing=True)
+    )
+    assert (ended.state, ended.error_reason) == ("error", "import_failed")
 
 
 async def test_lock_importing_connection_returns_the_row_only_for_an_importing_source(

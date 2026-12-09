@@ -1,7 +1,6 @@
-"""Inputs and results of the Drive import (INT-GDUI-0004).
+"""Inputs and results of the steps of a Drive import (INT-GDUI-0004).
 
-Workflow-sandbox safe (pydantic, uuid, typing only). Everything here is an id or a
-fixed code: never a file name, folder name, link or Google text (history rule).
+Everything here is an id or a fixed code: never a file name, folder name, link or Google text.
 """
 
 from __future__ import annotations
@@ -11,8 +10,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
-#: ``pdf`` and ``document`` (Office, HTML, Markdown, CSV) are both files the parser reads; ``pdf`` stays a
-#: separate value because running workflows hold it in their history.
+#: ``pdf`` and ``document`` (Office, HTML, Markdown, CSV) are both files the parser reads.
 ItemKind = Literal["pdf", "document", "google", "stored"]
 
 
@@ -22,16 +20,8 @@ DRIVE_EXCLUDE_MAX = 1000  # = api.schemas.DRIVE_FILES_LIST_MAX (asserted in the 
 class DriveImportInput(BaseModel):
     project_id: UUID
     connection_id: UUID
-    #: Workflow-id prefix of tier-2 tests (empty in production); child parse ids carry it.
-    id_prefix: str = Field(default="", max_length=64)
-    #: Drive file ids chosen not to import; the listing activity drops them (an id, never a name).
+    #: Drive file ids chosen not to import; the listing drops them (an id, never a name).
     exclude: list[str] = Field(default_factory=list, max_length=DRIVE_EXCLUDE_MAX)
-    #: Set by continue-as-new: the listing is already stored.
-    listed: bool = False
-    #: Epoch seconds of the first run; the soft deadline and the duration count from it.
-    started_epoch: float | None = None
-    #: Continue-as-new after this many batches in one run (tests; ``None`` = only when the server suggests it).
-    max_batches_per_run: int | None = Field(default=None, ge=1)
 
 
 class ListResult(BaseModel):
@@ -65,7 +55,7 @@ class ImportItemInput(BaseModel):
 
 
 class ImportItemResult(BaseModel):
-    #: ``done`` the file is finished; ``parse`` the workflow runs the child parse, then finishes it;
+    #: ``done`` the file is finished; ``parse`` the runner starts the parse, waits for it, then finishes the file;
     #: ``wait`` the file links to a document another flow still parses: wait for its final status.
     action: Literal["done", "parse", "wait"]
     document_id: UUID | None = None
@@ -101,9 +91,3 @@ class FailImportInput(BaseModel):
     project_id: UUID
     connection_id: UUID
     reason: str = Field(default="unknown_error", max_length=40)
-
-
-class ImportEnd(BaseModel):
-    """Workflow result: the connection state the run left."""
-
-    state: str

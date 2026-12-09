@@ -152,7 +152,14 @@ source_modules = ["auth", "drive", "jira", "github", "box", "dropbox", "integrat
 forbidden_modules = ["api", "db", "temporal", "agent_runtime", "agent_contracts", "graph", "mcp_server"]
 # The PostgreSQL object store writes the tables of its own two models (pending_originals, migration 0016).
 # The clone check records its result through db.github (its row store, SessionSnapshotRows).
-ignore_imports = ["storage.postgres -> db.models", "github.clone_check -> db.github"]
+# The steps of a Drive import (drive.importer) write the source's rows through db.sources and db.repositories.
+ignore_imports = [
+    "storage.postgres -> db.models",
+    "github.clone_check -> db.github",
+    "drive.importer -> db.models",
+    "drive.importer -> db.repositories",
+    "drive.importer -> db.sources",
+]
 
 # Vendor SDKs stay in the package that owns the integration.
 [[tool.importlinter.contracts]]
@@ -194,8 +201,9 @@ type = "forbidden"
 allow_indirect_imports = true
 source_modules = ["agent_contracts", "agent_runtime", "auth", "drive", "jira", "github", "box", "dropbox", "integrations", "linear", "notion", "file_parsers", "llm", "logger", "storage"]
 forbidden_modules = ["sqlalchemy", "asyncpg", "alembic"]
-# The object store holds a file in PostgreSQL until its parse (storage.postgres, on the app's engine).
-ignore_imports = ["storage.postgres -> sqlalchemy"]
+# The object store holds a file in PostgreSQL until its parse (storage.postgres, on the app's engine); the Drive import's
+# steps (drive.importer) read and lock the source's rows.
+ignore_imports = ["storage.postgres -> sqlalchemy", "drive.importer -> sqlalchemy"]
 
 # Inside graph, each graph store SDK stays in the folders of the adapters that use it (design D3). The
 # ignore lists are the allowances; a folder that does not exist yet (its adapter is not shipped) is

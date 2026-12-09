@@ -287,7 +287,7 @@ resources:
     memory: 256Mi
   limits:
     cpu: "1"
-    memory: 512Mi
+    memory: 1Gi  # the Drive import's downloads and Google conversions run in the api
 
 terminationGracePeriodSeconds: 30
 strategy:

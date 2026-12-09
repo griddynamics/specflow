@@ -1,29 +1,28 @@
-"""Activities of the Drive import (INT-GDUI-0004, FR-GDUI-0017/0018).
+"""The steps of a Drive import (INT-GDUI-0004, FR-GDUI-0017/0018); ``api.drive_import.runner`` runs them in order.
 
-All ``async def``: the database and the object store run on the worker's event
-loop; the blocking Drive calls (list, download, Docs/Slides/Sheets reads) and the
-converters run on a registration-owned thread pool (``drive-io``).
+All ``async def``: the database and the object store run on the event loop; the blocking Drive calls (list, download,
+Docs/Slides/Sheets reads) and the converters run on the executor the runner hands in.
 
 Rules kept here:
 
-- No writable disk: a file is streamed Drive -> GCS chunk by chunk (create-only
-  write); nothing is spooled to a temp file.
-- Idempotent per file: ``document_id = uuid5(connection_id, file_id)`` names the
-  object and the row, so a retry reuses both. ``ObjectAlreadyExistsError`` on a
-  stored-only file or a Google JSON is done; on a parsed file (PDF, Office, web, text) the row decides (the hash
-  is only known while streaming): no row -> delete the orphan object and stream
-  again. A duplicate content hash links the file to the existing document and
-  deletes the own object; held by another source it ends as ``duplicate``.
-- A file is claimed (``processing``) before work. The document insert runs under
-  a ``FOR SHARE`` lock of the importing source: a removed source finds no row to
-  write and the own object is dropped (fence, FR-SRC-0017, NFR-REL-0003).
-- A per-file failure ends that file as ``error`` (reason + step) after bounded
-  retries and never fails the run. A deleted connection ends the run quietly
-  (no writes); a connection marked ``failed`` is never reopened.
-- Messages that reach workflow history are fixed codes only (never file names).
+- No writable disk: a file the parser reads (PDF, Office, web, text) is streamed Drive -> object store chunk by chunk
+  (create-only write) and waits there for its parse; nothing is spooled to a temp file. Nothing else is stored: a
+  Google file keeps only its Markdown (``documents.original_key`` gets the key string it always had, which names no
+  object), a stored-only file only its item row.
+- Idempotent per file: ``document_id = drive_document_id(connection_id, file_id)`` names the row and the object, so
+  a repeated attempt reuses both. The item row is the mark of a repeat: a file that is not ``pending`` is never taken
+  again (``next_pending_items``), and a repeated attempt of a claimed file finds its own document row and ends
+  ``processed`` (or parses it, if its parse never ended). An object of a parsed file with no row is an orphan of an
+  attempt that died before the insert: it is deleted and streamed again. A duplicate content hash links the file to
+  the existing document and deletes the own object; held by another source it ends as ``duplicate``.
+- A file is claimed (``processing``) before work. The document insert runs under a ``FOR SHARE`` lock of the
+  importing source: a removed source finds no row to write and the own object is dropped (fence, FR-SRC-0017,
+  NFR-REL-0003).
+- A per-file failure ends that file as ``error`` (reason + step) after bounded attempts and never fails the import.
+  A deleted connection ends the import quietly (no writes); a connection marked ``failed`` is never reopened.
+- What leaves a step is a fixed code (``ItemTransientError``, ``DriveImportError``), never a file name.
 
-Logs (NFR-MAIN-0001, architecture B6) carry ids and fixed codes, never names,
-links, tokens, content or Google text.
+Logs (NFR-MAIN-0001, architecture B6) carry ids and fixed codes, never names, links, tokens, content or Google text.
 """
 
 from __future__ import annotations
@@ -35,35 +34,21 @@ import json
 import time
 import uuid
 from collections import Counter
-from collections.abc import AsyncIterator, Callable
+from collections.abc import Callable
 from concurrent.futures import Executor
-from contextlib import asynccontextmanager, suppress
+from contextlib import suppress
 from dataclasses import replace
 from typing import Any, Final, TypeVar, cast
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-from temporalio import activity
-from temporalio.exceptions import ApplicationError
 
 from db import repositories, sources
 from db.models import Connection, ConnectionItem, Document
 from drive.categories import Category, ProcessingClass, drive_format
 from drive.convert import to_markdown
 from drive.gateway import DriveError, DriveGateway
-from drive.model import summarize
-from drive.reasons import FileErrorReason, Reason
-from logger.containment import Contain
-from logger.logger import ERROR, INFO, WARNING, get_logger, log_event
-from storage import ObjectAlreadyExistsError, ObjectStore, ObjectStoreError
-from storage.keys import (
-    document_original,
-    document_original_bin,
-    document_original_json,
-)
-from temporal.ids import drive_document_id
-from temporal.sources import workflows as wf
-from temporal.sources.models import (
+from drive.import_models import (
     BatchItem,
     BatchRequest,
     BatchResult,
@@ -78,30 +63,53 @@ from temporal.sources.models import (
     WaitDocumentInput,
     WaitDocumentResult,
 )
+from drive.model import summarize
+from drive.reasons import FileErrorReason, Reason
+from logger.containment import Contain
+from logger.logger import ERROR, INFO, WARNING, get_logger, log_event
+from storage import ObjectAlreadyExistsError, ObjectStore, ObjectStoreError
+from storage.keys import document_original, document_original_json
 
-logger = get_logger("temporal.sources.activities")
+logger = get_logger("drive.importer")
 
-HEARTBEAT_INTERVAL_SECONDS: Final = 20.0
+#: Pending files read per batch.
+BATCH_SIZE: Final = 50
+#: Attempts of one file; the last attempt records the error itself.
+ITEM_MAX_ATTEMPTS: Final = 3
 #: A download whose key already exists is retried once after the orphan object is deleted.
 STREAM_ATTEMPTS: Final = 2
 #: The listing of a whole folder tree must end inside this (real ``too_slow`` after it).
 LIST_DEADLINE_SECONDS: Final = 15 * 60.0
 #: Output cap of a converted Google file (UTF-8 bytes of the Markdown). A larger
-#: file ends as ``convert_failed`` (step ``convert``); its JSON original stays stored.
+#: file ends as ``convert_failed`` (step ``convert``).
 MAX_MARKDOWN_BYTES: Final = 5 * 1024 * 1024
-#: Cap of the raw Google API response kept as the original (the converter's input).
+#: Cap of the raw Google API response (the converter's input).
 MAX_GOOGLE_JSON_BYTES: Final = 32 * 1024 * 1024
 #: A file the import still owns: ``processing`` once claimed, ``pending`` for a history
 #: or retry that never claimed it (SPECS 6.1).
 OPEN_ITEM_STATES: Final = ("pending", "processing")
 WAIT_POLL_SECONDS: Final = 5.0
 #: Not below the parse workflow's execution limit (``temporal.documents.workflows.EXECUTION_TIMEOUT``,
-#: 250 min): a test pins the rule. The wait activity's start-to-close (``wf.WAIT_START_TO_CLOSE``) is larger.
+#: 250 min): a test pins the rule. The runner's limit of the wait step (``WAIT_STEP_TIMEOUT``) is larger.
 WAIT_LIMIT_SECONDS: Final = 250 * 60.0
 CONVERT_PARSER: Final = "drive-convert"
 GOOGLE_SOURCE_TYPES: Final = frozenset({Category.GOOGLE_DOCS, Category.GOOGLE_SLIDES, Category.GOOGLE_SHEETS})
 
 T = TypeVar("T")
+
+
+def drive_document_id(connection_id: uuid.UUID, file_id: str) -> uuid.UUID:
+    """The id of the document (and object path) of one Drive file; stable across attempts."""
+
+    return uuid.uuid5(connection_id, file_id)
+
+
+class ItemTransientError(Exception):
+    """One attempt of a file failed in a way another attempt may not (``<reason>:<step>``, fixed codes only)."""
+
+
+class DriveImportError(Exception):
+    """A step failed unexpectedly; the message is a fixed code, the cause is never chained."""
 
 
 class _ItemError(Exception):
@@ -134,16 +142,15 @@ def _convert(mime_type: str, payload: Any, max_bytes: int) -> str:
 
 
 def _fixed_errors(function: Callable[..., Any]) -> Callable[..., Any]:
-    """Any unexpected exception leaves as a fixed, retryable code (history rule).
+    """Any unexpected exception leaves as a fixed code (``DriveImportError``) that the runner may try again.
 
-    Database and Google errors can carry statement parameters or file names; the
-    Temporal SDK logs and stores the message, so it must never get out.
+    Database and Google errors can carry statement parameters or file names; they must never get out.
     """
 
     @functools.wraps(function)
-    async def guarded(self: Any, data: Any) -> Any:
-        with Contain(ApplicationError) as contained:
-            return await function(self, data)
+    async def guarded(self: Any, data: Any, **kwargs: Any) -> Any:
+        with Contain(ItemTransientError, DriveImportError) as contained:
+            return await function(self, data, **kwargs)
         log_event(
             logger,
             ERROR,
@@ -151,13 +158,13 @@ def _fixed_errors(function: Callable[..., Any]) -> Callable[..., Any]:
             activity=function.__name__,
             error_type=contained.error_type,
         )
-        raise ApplicationError("internal_error", type="DriveImportError") from None
+        raise DriveImportError("internal_error") from None
 
     return guarded
 
 
 class _NoDrive:
-    """Stands in when a registration was built without a gateway: every call is a setup error."""
+    """Stands in when the importer was built without a gateway: every call is a setup error."""
 
     mode = "fake"
 
@@ -168,8 +175,8 @@ class _NoDrive:
         return refuse
 
 
-class DriveImportActivities:
-    """Activities bound to one session factory, object store, gateway and executor."""
+class DriveImporter:
+    """The seven steps of a Drive import, bound to one session factory, object store, gateway and executor."""
 
     def __init__(
         self,
@@ -178,7 +185,6 @@ class DriveImportActivities:
         drive: DriveGateway | None,
         executor: Executor,
         *,
-        heartbeat_interval: float = HEARTBEAT_INTERVAL_SECONDS,
         max_markdown_bytes: int = MAX_MARKDOWN_BYTES,
         wait_interval: float = WAIT_POLL_SECONDS,
     ) -> None:
@@ -186,42 +192,14 @@ class DriveImportActivities:
         self._store = store
         self._drive: DriveGateway = drive or cast("DriveGateway", _NoDrive())
         self._executor = executor
-        self._heartbeat_interval = heartbeat_interval
         self._max_markdown_bytes = max_markdown_bytes
         self._wait_interval = wait_interval
-
-    @property
-    def activities(self) -> list[Callable[..., Any]]:
-        return [
-            self.drive_list,
-            self.drive_next_batch,
-            self.drive_import_item,
-            self.drive_finish_item,
-            self.drive_wait_document,
-            self.drive_complete,
-            self.drive_fail_import,
-        ]
 
     # -- helpers -------------------------------------------------------------
     async def _blocking(self, function: Callable[..., T], *args: Any, **kwargs: Any) -> T:
         return await asyncio.get_running_loop().run_in_executor(
             self._executor, functools.partial(function, *args, **kwargs)
         )
-
-    @asynccontextmanager
-    async def _heartbeating(self) -> AsyncIterator[None]:
-        async def beat() -> None:
-            while True:
-                activity.heartbeat()
-                await asyncio.sleep(self._heartbeat_interval)
-
-        task = asyncio.create_task(beat())
-        try:
-            yield
-        finally:
-            task.cancel()
-            with suppress(asyncio.CancelledError):
-                await task
 
     @staticmethod
     async def _lock(session: AsyncSession, project_id: uuid.UUID, connection_id: uuid.UUID) -> Connection | None:
@@ -234,7 +212,6 @@ class DriveImportActivities:
         )
 
     # -- listing ---------------------------------------------------------------
-    @activity.defn(name=wf.LIST_ACTIVITY)
     @_fixed_errors
     async def drive_list(self, data: DriveImportInput) -> ListResult:
         """All levels -> ``pending`` rows, connection ``importing``; a Drive error fails the import."""
@@ -245,12 +222,11 @@ class DriveImportActivities:
             return ListResult(outcome="stop")  # deleted, or already failed/done
         started = time.monotonic()
         try:
-            async with self._heartbeating():
-                listing = await self._blocking(
-                    self._drive.list_all,
-                    connection.external_id,
-                    deadline=started + LIST_DEADLINE_SECONDS,
-                )
+            listing = await self._blocking(
+                self._drive.list_all,
+                connection.external_id,
+                deadline=started + LIST_DEADLINE_SECONDS,
+            )
         except DriveError as error:
             await self._fail(data.project_id, data.connection_id, error.reason)
             return ListResult(outcome="failed")
@@ -283,7 +259,6 @@ class DriveImportActivities:
         return ListResult(outcome="listed", files=len(listing.items))
 
     # -- batches ---------------------------------------------------------------
-    @activity.defn(name=wf.BATCH_ACTIVITY)
     @_fixed_errors
     async def drive_next_batch(self, data: BatchRequest) -> BatchResult:
         """The next pending files; row-only (skipped) ones are finished right here."""
@@ -292,7 +267,7 @@ class DriveImportActivities:
             connection = await sources.get_connection(session, data.project_id, data.connection_id)
             if connection is None or connection.state != "importing":
                 return BatchResult(stop=True)
-            ids = await sources.next_pending_items(session, data.connection_id, wf.BATCH_SIZE)
+            ids = await sources.next_pending_items(session, data.connection_id, BATCH_SIZE)
             if not ids:
                 return BatchResult()
             rows = (
@@ -333,19 +308,18 @@ class DriveImportActivities:
         return None
 
     # -- one file --------------------------------------------------------------
-    @activity.defn(name=wf.ITEM_ACTIVITY)
     @_fixed_errors
-    async def drive_import_item(self, data: ImportItemInput) -> ImportItemResult:
-        """Skipped files never get here. A failure is recorded here on the last attempt."""
+    async def drive_import_item(self, data: ImportItemInput, *, attempt: int) -> ImportItemResult:
+        """Skipped files never get here. ``attempt`` counts from 1: a transient failure before attempt
+        ``ITEM_MAX_ATTEMPTS`` raises ``ItemTransientError``; any other failure is recorded on the file here."""
 
         step = "read" if data.kind == "google" else "download"
-        with Contain(ApplicationError) as contained:
-            async with self._heartbeating():
-                return await self._import_item(data)
+        with Contain() as contained:
+            return await self._import_item(data)
         if contained.error is not None:  # always: the block returns unless it failed
             failure = self._classify(contained.error, step, data)
-            if failure.transient and activity.info().attempt < wf.ITEM_MAX_ATTEMPTS:
-                raise ApplicationError(str(failure), type="ItemTransient") from None
+            if failure.transient and attempt < ITEM_MAX_ATTEMPTS:
+                raise ItemTransientError(str(failure)) from None
             await self._finish_error(data, failure.reason.value, failure.step)
         return ImportItemResult(action="done")
 
@@ -369,7 +343,7 @@ class DriveImportActivities:
 
     async def _import_item(self, data: ImportItemInput) -> ImportItemResult:
         # The claim (FR-SRC-0017, INT-SRC-0002): the file becomes ``processing`` while the
-        # source is ``importing``. A retry after a killed pod claims it again.
+        # source is ``importing``. Another attempt (or a resumed import) claims it again.
         async with self._sessions() as session, session.begin():
             item = await sources.claim_item(session, data.project_id, data.connection_id, data.item_id)
         if item is None:
@@ -379,14 +353,7 @@ class DriveImportActivities:
             return await self._import_file(data, item, document_id)
         if data.kind == "google":
             return await self._import_google(data, item, document_id)
-        return await self._import_stored(data, item, document_id)
-
-    async def _import_stored(
-        self, data: ImportItemInput, item: ConnectionItem, document_id: uuid.UUID
-    ) -> ImportItemResult:
-        key = document_original_bin(str(data.project_id), str(document_id))
-        await self._stream(item.external_id, key, "application/octet-stream")
-        await self._finish(item, "stored")
+        await self._finish(item, "stored")  # a file the app does not read: listed, never downloaded
         return ImportItemResult(action="done")
 
     async def _import_file(
@@ -395,7 +362,7 @@ class DriveImportActivities:
         """A file the parser reads (PDF, Office, HTML, Markdown, CSV): original object + document row.
 
         The canonical media type comes from the Drive MIME type through the format table (the MIME
-        type is trusted here, as for the category); the parse workflow runs the content checks.
+        type is trusted here, as for the category); the parse runs the content checks.
         """
 
         spec = drive_format(item.mime_type, item.name)
@@ -407,7 +374,7 @@ class DriveImportActivities:
         if existing is not None:  # the row and object are there
             return await self._existing_file(data, item, document_id, existing)
         key = document_original(str(data.project_id), str(document_id), media_type)
-        digest, size = await self._stream(item.external_id, key, media_type, replace_orphan=True)
+        digest, size = await self._stream(item.external_id, key, media_type)
         async with self._sessions() as session, session.begin():
             # The fence (NFR-REL-0003): the source row stays locked FOR SHARE until the
             # insert commits, so a removal waits for it or finds this row (SPECS 5, 6.1).
@@ -435,7 +402,7 @@ class DriveImportActivities:
         if document.id != document_id:
             # The same bytes are already a document of the project: no second copy.
             await self._drop_own_object(data, document_id, key)
-        elif document.source_id == data.connection_id:  # a retry raced its own insert
+        elif document.source_id == data.connection_id:  # another attempt raced its own insert
             return ImportItemResult(action="parse", document_id=document_id)
         return await self._link(item, document)
 
@@ -444,7 +411,7 @@ class DriveImportActivities:
     ) -> ImportItemResult:
         """The document row and its object are already there: finish, parse or link."""
 
-        if existing.source_id == data.connection_id:  # a retry of this source
+        if existing.source_id == data.connection_id:  # a repeated attempt of this source
             if existing.status in sources.PROCESSED_DOCUMENT_STATUSES:
                 await self._finish(item, "processed", document_id=document_id)
                 return ImportItemResult(action="done")
@@ -498,6 +465,13 @@ class DriveImportActivities:
     async def _import_google(
         self, data: ImportItemInput, item: ConnectionItem, document_id: uuid.UUID
     ) -> ImportItemResult:
+        """A Docs/Slides/Sheets file: read from Google, converted here, inserted ``parsed``. Nothing is stored: the
+        Google answer gives the content hash and the size only."""
+
+        async with self._sessions() as session:
+            existing = await repositories.get_document_state(session, data.project_id, document_id)
+        if existing is not None and existing.source_id == data.connection_id:  # a repeated attempt: the row is there
+            return await self._link(item, existing)
         try:
             payload = await self._blocking(self._drive.read_google, item.external_id, item.mime_type)
         except DriveError as error:
@@ -505,8 +479,6 @@ class DriveImportActivities:
         raw = await self._blocking(_encode_json, payload)
         if len(raw) > MAX_GOOGLE_JSON_BYTES:
             raise _ItemError(FileErrorReason.CONVERT_FAILED, "convert")
-        key = document_original_json(str(data.project_id), str(document_id))
-        await self._put(key, raw, "application/json")
         with Contain() as contained:
             markdown = await self._blocking(_convert, item.mime_type, payload, self._max_markdown_bytes)
         if contained.error is not None:  # ConversionError, a malformed payload or oversize: fixed code only
@@ -522,7 +494,7 @@ class DriveImportActivities:
                         content_hash=hashlib.sha256(raw).hexdigest(),
                         filename=item.name,
                         size_bytes=len(raw),
-                        original_key=key,
+                        original_key=document_original_json(str(data.project_id), str(document_id)),
                     ),
                     media_type="application/json",
                     markdown=markdown,
@@ -532,56 +504,26 @@ class DriveImportActivities:
                 )
             else:
                 document, created = None, False
-        if document is None:
-            return await self._fenced(data, document_id, key)
-        if not created and document.id != document_id:
-            # duplicate content: keep the first document only
-            await self._drop_own_object(data, document_id, key)
-            return await self._link(item, document)
-        if not created and document.source_id != data.connection_id:
-            # the own id, held by another source
+        if document is None:  # the source is gone: nothing was written (fence)
+            return ImportItemResult(action="done")
+        if not created and (document.id != document_id or document.source_id != data.connection_id):
+            # duplicate content, or the own id held by another source: link that document
             return await self._link(item, document)
         await self._finish(item, "processed", document_id=document.id)
         return ImportItemResult(action="done")
 
     # -- storage ---------------------------------------------------------------
-    async def _put(self, key: str, data: bytes, content_type: str) -> None:
-        """Create-only write of a small object; an existing one is done."""
-
-        try:
-            writer = await self._store.open_writer(key, content_type=content_type)
-            try:
-                await writer.write(data)
-                await writer.close()
-            except BaseException:
-                await writer.abort()
-                raise
-        except ObjectAlreadyExistsError:
-            return
-        except ObjectStoreError:
-            raise _ItemError(FileErrorReason.STORE_FAILED, "store", transient=True) from None
-
-    async def _stream(
-        self,
-        file_id: str,
-        key: str,
-        content_type: str,
-        *,
-        replace_orphan: bool = False,
-    ) -> tuple[str, int]:
+    async def _stream(self, file_id: str, key: str, content_type: str) -> tuple[str, int]:
         """Drive -> object, chunk by chunk, hashing on the way; ``(sha256, size)``.
 
-        An existing object is done for stored-only files (``("", 0)``); for a
-        parsed file (``replace_orphan``) it is an orphan of an attempt that died before the
-        row was written, so it is deleted and written again.
+        An existing object is an orphan of an attempt that died before the row was written, so it is deleted and
+        written again.
         """
 
         for attempt in range(1, STREAM_ATTEMPTS + 1):
             try:
                 return await self._stream_once(file_id, key, content_type)
             except ObjectAlreadyExistsError:
-                if not replace_orphan:
-                    return "", 0
                 if attempt == STREAM_ATTEMPTS:
                     raise _ItemError(FileErrorReason.STORE_FAILED, "store", transient=True) from None
                 await self._store.delete(key)
@@ -664,10 +606,9 @@ class DriveImportActivities:
             reason=reason,
         )
 
-    @activity.defn(name=wf.FINISH_ACTIVITY)
     @_fixed_errors
     async def drive_finish_item(self, data: FinishItemInput) -> None:
-        """The workflow ends a file after its child parse (or after a lost activity)."""
+        """The runner ends a file after its parse (or after every attempt of it failed)."""
 
         async with self._sessions() as session:
             item = await sources.get_item(session, data.item_id)
@@ -682,35 +623,32 @@ class DriveImportActivities:
                 error_step=data.step,
             )
         except ValueError:
-            raise ApplicationError("invalid_finish", type="InvalidFinish") from None
+            raise DriveImportError("invalid_finish") from None
         own = drive_document_id(item.connection_id, item.external_id)
         if data.reason == "parse_failed" and data.document_id == own:
-            # A child that timed out or was terminated left the document ``processing``.
+            # A parse that never ended (or never started) left the document ``processing``.
             async with self._sessions() as session, session.begin():
                 row = await repositories.get_document_state(session, data.project_id, own)
                 if row is not None and row.status == "processing":
                     await repositories.mark_failed(session, data.project_id, own, "internal_error")
 
-    @activity.defn(name=wf.WAIT_ACTIVITY)
     @_fixed_errors
     async def drive_wait_document(self, data: WaitDocumentInput) -> WaitDocumentResult:
         """Poll a shared document until it is parsed or failed (at most the parse limit)."""
 
         deadline = time.monotonic() + WAIT_LIMIT_SECONDS
-        async with self._heartbeating():
-            while True:
-                async with self._sessions() as session:
-                    row = await repositories.get_document_state(session, data.project_id, data.document_id)
-                if row is None or row.status == "failed":
-                    return WaitDocumentResult(status="failed")
-                if row.status in sources.PROCESSED_DOCUMENT_STATUSES:
-                    return WaitDocumentResult(status="parsed")
-                if time.monotonic() >= deadline:
-                    return WaitDocumentResult(status="timeout")
-                await asyncio.sleep(self._wait_interval)
+        while True:
+            async with self._sessions() as session:
+                row = await repositories.get_document_state(session, data.project_id, data.document_id)
+            if row is None or row.status == "failed":
+                return WaitDocumentResult(status="failed")
+            if row.status in sources.PROCESSED_DOCUMENT_STATUSES:
+                return WaitDocumentResult(status="parsed")
+            if time.monotonic() >= deadline:
+                return WaitDocumentResult(status="timeout")
+            await asyncio.sleep(self._wait_interval)
 
     # -- end of the import -------------------------------------------------------
-    @activity.defn(name=wf.COMPLETE_ACTIVITY)
     @_fixed_errors
     async def drive_complete(self, data: CompleteInput) -> None:
         async with self._sessions() as session, session.begin():
@@ -743,7 +681,6 @@ class DriveImportActivities:
             return None
         return max(0, round((time.time() - started_epoch) * 1000))
 
-    @activity.defn(name=wf.FAIL_ACTIVITY)
     @_fixed_errors
     async def drive_fail_import(self, data: FailImportInput) -> None:
         try:

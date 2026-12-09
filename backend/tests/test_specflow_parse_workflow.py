@@ -19,7 +19,6 @@ from storage.memory import InMemoryObjectStore
 from temporal.cleanup.workflows import SourceCleanupWorkflow
 from temporal.documents import registration, workflows
 from temporal.registry import Registration, load_registration
-from temporal.sources.workflows import DriveImportWorkflow
 from temporal.worker import has_sync_activities
 
 
@@ -90,26 +89,18 @@ def test_a_cancellation_cause_is_recognised():
     assert isinstance(_with_cause(CancelledError("c")).cause, CancelledError)
 
 
-async def test_registration_lists_the_parse_drive_import_and_cleanup_parts():
+async def test_registration_lists_the_parse_and_cleanup_parts():
     engine = create_async_engine("postgresql+asyncpg://u:p@localhost:1/none")
     built = registration.build_registration(engine, InMemoryObjectStore(app_env="local"))
 
     assert built.workflows == [
         workflows.ParseDocumentWorkflow,
-        DriveImportWorkflow,
         SourceCleanupWorkflow,
     ]
     names = {activity._Definition.must_from_callable(fn).name for fn in built.activities}
     assert names == {
         "parse_document",
         "mark_document_failed",
-        "drive_list",
-        "drive_next_batch",
-        "drive_import_item",
-        "drive_finish_item",
-        "drive_wait_document",
-        "drive_complete",
-        "drive_fail_import",
         "sweep_source_objects",
     }
     await built.close()
@@ -141,7 +132,6 @@ async def test_the_worker_registry_loads_the_parse_registration(valid_env, monke
     assert isinstance(loaded, Registration)
     assert loaded.workflows == [
         workflows.ParseDocumentWorkflow,
-        DriveImportWorkflow,
         SourceCleanupWorkflow,
     ]
     assert loaded.close is not None
