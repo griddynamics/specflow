@@ -18,7 +18,8 @@ excepted):
   delete is logged and left to ``parse_jobs.sweep_originals``.
 
 ``ParseWorker.reap()`` fails the documents of the jobs whose last attempt's lease ran out (``internal_error``),
-deletes their bytes; ``ParseWorker.sweep()`` deletes the bytes no open parse needs (the loop runs it once a minute).
+deletes their bytes; ``ParseWorker.sweep()`` deletes the bytes no open parse needs and ``ParseWorker.keep_fresh()``
+touches the documents of the queue (``parse_jobs.keep_waiting_fresh``; the loop runs both once a minute).
 
 Logs and rows carry ids, numbers, fixed codes and exception class names only: never a file name, a path, Markdown or
 an exception message.
@@ -169,6 +170,12 @@ class ParseWorker:
         if swept:
             log_event(logger, INFO, "document.original.swept", count=swept)
         return swept
+
+    async def keep_fresh(self) -> int:
+        """Touch the queued documents not updated for ``parse_jobs.FRESH_AFTER``; returns how many."""
+
+        async with self._sessions() as session, session.begin():
+            return await parse_jobs.keep_waiting_fresh(session)
 
     # -- one attempt -----------------------------------------------------------------------------------------------
     async def _run(self, attempt: _Attempt) -> None:

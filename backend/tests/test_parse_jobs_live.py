@@ -464,3 +464,95 @@ async def test_a_reaped_job_fails_its_document_and_drops_its_bytes(sessions, sto
         document = await repo.get_document(session, project_id, did)
     assert (document.status, document.error) == ("failed", "internal_error")
     assert await job_rows(sessions) == [] and await held_keys(sessions) == set()
+
+
+# ------------------------------------------------------------------------------------- keep_waiting_fresh (I3)
+async def set_updated(sessions, did: uuid.UUID, ago: timedelta) -> None:
+    async with sessions() as session, session.begin():
+        await session.execute(update(Document).where(Document.id == did).values(updated_at=func.now() - ago))
+
+
+async def updated_ago(sessions, did: uuid.UUID) -> timedelta:
+    async with sessions() as session:
+        return await session.scalar(select(func.now() - Document.updated_at).where(Document.id == did))
+
+
+async def test_a_queued_document_is_kept_fresh(sessions, project_id):
+    (did,) = await queued(sessions, project_id)
+    await set_updated(sessions, did, timedelta(minutes=60))
+
+    assert await call(sessions, parse_jobs.keep_waiting_fresh) == 1
+
+    assert await updated_ago(sessions, did) < timedelta(minutes=1)
+
+
+async def test_a_document_without_a_job_is_not_touched(sessions, project_id):
+    did = await add_document(sessions, project_id, status="uploaded")
+    await set_updated(sessions, did, timedelta(minutes=60))
+
+    assert await call(sessions, parse_jobs.keep_waiting_fresh) == 0
+
+    assert await updated_ago(sessions, did) >= timedelta(minutes=60)
+
+
+async def test_a_recently_touched_document_is_left_alone(sessions, project_id):
+    (did,) = await queued(sessions, project_id)
+    await set_updated(sessions, did, timedelta(minutes=10))
+
+    assert await call(sessions, parse_jobs.keep_waiting_fresh) == 0
+
+    assert await updated_ago(sessions, did) >= timedelta(minutes=10)
+
+
+async def test_a_parsed_document_is_not_touched(sessions, project_id):
+    did = await add_document(sessions, project_id, status="parsed")
+    async with sessions() as session, session.begin():
+        assert await parse_jobs.enqueue(session, project_id, did) is True  # a job queued again after its parse
+    await set_updated(sessions, did, timedelta(minutes=60))
+
+    assert await call(sessions, parse_jobs.keep_waiting_fresh) == 0
+
+    assert await updated_ago(sessions, did) >= timedelta(minutes=60)
+
+
+# ------------------------------------------------------------------------------------------ enqueue_waiting (M1)
+@pytest.mark.parametrize("status", ["uploaded", "processing"])
+async def test_a_waiting_document_with_bytes_and_no_job_is_queued(sessions, store, project_id, status):
+    did = await add_document(sessions, project_id, status=status)
+    await put(store, document_original(str(project_id), str(did)))
+
+    assert await call(sessions, parse_jobs.enqueue_waiting) == 1
+
+    assert [(row.document_id, row.project_id, row.attempts) for row in await job_rows(sessions)] == [
+        (did, project_id, 0)
+    ]
+    assert await call(sessions, parse_jobs.enqueue_waiting) == 0  # queued once
+
+
+async def test_a_waiting_document_without_bytes_is_not_queued(sessions, project_id):
+    await add_document(sessions, project_id, status="processing")
+
+    assert await call(sessions, parse_jobs.enqueue_waiting) == 0
+
+    assert await job_rows(sessions) == []
+
+
+async def test_a_waiting_document_with_a_job_keeps_it_unchanged(sessions, store, project_id):
+    (did,) = await queued(sessions, project_id)
+    await put(store, document_original(str(project_id), str(did)))
+    job = await claim(sessions)
+    [before] = [(row.attempts, row.leased_until, row.created_at) for row in await job_rows(sessions)]
+
+    assert await call(sessions, parse_jobs.enqueue_waiting) == 0
+
+    assert [(row.attempts, row.leased_until, row.created_at) for row in await job_rows(sessions)] == [before]
+    assert job is not None and job.attempt == 1
+
+
+async def test_a_parsed_document_with_bytes_is_not_queued(sessions, store, project_id):
+    did = await add_document(sessions, project_id, status="parsed")
+    await put(store, document_original(str(project_id), str(did)))
+
+    assert await call(sessions, parse_jobs.enqueue_waiting) == 0
+
+    assert await job_rows(sessions) == []

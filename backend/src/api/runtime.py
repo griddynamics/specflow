@@ -16,6 +16,7 @@ from typing import Any, Final
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from agent_runtime import tracing
+from api.contained import Contained
 from api.errors import ApiError, database_unavailable, graph_unavailable, required
 from api.gap.notice import GapNotice
 from api.gap.runner import GapRunner
@@ -37,6 +38,7 @@ from api.parser_process import ParserProcess
 from api.plan.runner import GraphPlanRunner
 from api.plan_destinations import PlanDestinations
 from box.connections import BoxConnections
+from db import parse_jobs
 from db import session as db_session
 from db.box import connection_store as box_connection_store
 from db.dropbox import connection_store as dropbox_connection_store
@@ -357,6 +359,7 @@ async def build_runtime(settings: RoleSettings) -> Runtime:
         runtime.imports = ImportRunner(transaction=runtime.transaction, store=store)
         stack.push_async_callback(runtime.imports.aclose)
         await runtime.imports.start_recovery()
+        await queue_waiting_documents(runtime)  # before the lifespan starts the parser
         linear_import_wiring.add_linear_importer(runtime, stack)  # LINEAR S4
         if settings.graph_build is None:
             # Build knowledge answers 503 graph_build_unavailable until one of these is set (all three are needed).
@@ -365,6 +368,21 @@ async def build_runtime(settings: RoleSettings) -> Runtime:
             _add_runners(runtime, settings.graph_build, settings.gap or GapSettings(), stack)
         runtime.cleanups.append(stack.pop_all().aclose)
     return runtime
+
+
+async def queue_waiting_documents(runtime: Runtime) -> None:
+    """Queue the waiting documents whose bytes are stored but whose job was never written (the api stopped between
+    the document and its ``enqueue``: uploads, Box and Dropbox imports, the re-reads of a source removal). A failure is
+    logged by class and never stops the start."""
+
+    queued = 0
+    with Contained() as queue:
+        async with runtime.session_factory() as session, session.begin():
+            queued = await parse_jobs.enqueue_waiting(session)
+    if queue.failed:
+        log_event(logger, WARNING, "api.parse.waiting_queue_failed", error_type=queue.error_type)
+    else:
+        log_event(logger, INFO, "api.parse.waiting_queued", count=queued)
 
 
 async def project_name(session_factory: Any, project_id: str) -> str | None:

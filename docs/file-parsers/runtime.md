@@ -25,13 +25,15 @@ tags: [file-parsers]
 - While it parses, a heartbeat every 20 s extends the lease of the job and carries pages done and pages total; the PDF
   pipeline updates them after each page range, the other formats once at the end.
 - One parse runs at a time. A backlog waits in the queue.
+- At start, before it starts the parser, the api queues every waiting document whose bytes are stored but that has no
+  job (the api stopped between the document and its job).
 
 ### The parser loop
 
 | Step | What happens |
 |---|---|
 | Poll | Every 2 s the loop reaps the jobs that no attempt is left for (their documents fail with `internal_error`), claims the next job and runs it; with an empty queue it sleeps 2 s. |
-| Sweep | Once a minute it deletes the bytes that no waiting document needs (bytes older than 15 minutes; a waiting document needs them while it has a job or was updated within 250 minutes). |
+| Sweep | Once a minute it deletes the bytes that no waiting document needs (bytes older than 15 minutes; a waiting document needs them while it has a job or was updated within 250 minutes). In the same step it touches every waiting document that has a job and was not updated for 30 minutes, so a file that waits behind others in the queue never reads as failed. |
 | Stop | On SIGTERM nothing more is claimed. The running parse gets 15 s, then it is cancelled and the job is given back without counting the attempt. The api kills the parser 20 s after SIGTERM. |
 | Crash | A parser that is killed (for example out of memory) stops extending its lease. The lease runs out and the next claim takes the job as the next attempt. |
 | Overrun | A parse that has run 1 minute past the limit of an attempt (120 min) ends the parser process (`worker.attempt.overrun`): a conversion stuck in native code cannot be stopped otherwise, and it would hold up every other parse. The api starts the parser again; the job's next attempt, or the reaper, takes over. |
@@ -48,7 +50,7 @@ These are constants in the code, not settings.
 | One attempt | 120 min; the lease is not extended past it, and 1 min later the parser process ends itself |
 | Retry after a failed attempt | 5 s |
 | A stop of the api | Gives the job back without counting the attempt |
-| An upload still `uploaded` or `processing` after | 250 min reads as failed (`unknown_error`) |
+| An upload still `uploaded` or `processing` after | 250 min without a job, or without a running parser, reads as failed (`unknown_error`); time in the queue does not count |
 | Drive import, one file | 30 min (3 attempts) |
 | Drive import, listing a folder tree | Ends as too slow after 15 min; one attempt is also bounded at 20 min; 3 attempts, 5 s apart |
 | Drive import, soft deadline and hard stop, from the time the source was added | 11 h and 12 h |

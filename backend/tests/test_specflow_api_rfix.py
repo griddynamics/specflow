@@ -196,3 +196,56 @@ async def test_the_parser_is_watched_on_its_health_port(monkeypatch, valid_env):
         assert runtime.parser._health_url == "http://127.0.0.1:18123/healthz"
     finally:
         await runtime.aclose()
+
+
+class _Session:
+    """A session and transaction that do nothing: ``enqueue_waiting`` is a fake in these tests."""
+
+    async def __aenter__(self) -> _Session:
+        return self
+
+    async def __aexit__(self, *_exc) -> bool:
+        return False
+
+    def begin(self) -> _Session:
+        return self
+
+
+async def test_the_start_queues_the_waiting_documents_before_the_parser_runs(monkeypatch, valid_env, caplog):
+    """A document whose bytes are stored but whose job was never written (the api stopped in between) is queued."""
+
+    stub_runtime_services(monkeypatch)
+    monkeypatch.setattr(session_module, "build_session_factory", lambda _engine: _Session)
+    calls: list[str] = []
+
+    async def enqueue_waiting(session) -> int:
+        calls.append("enqueue_waiting")
+        return 2
+
+    monkeypatch.setattr(runtime_module.parse_jobs, "enqueue_waiting", enqueue_waiting)
+    with caplog.at_level("INFO"):
+        runtime = await runtime_module.build_runtime(load_settings("api", valid_env))
+    try:
+        assert calls == ["enqueue_waiting"]
+        assert runtime.parser.pid is None  # the lifespan starts the parser later
+        [queued] = events(caplog, "api.parse.waiting_queued")
+        assert fields(queued)["count"] == 2
+    finally:
+        await runtime.aclose()
+
+
+async def test_a_failed_start_queue_is_logged_and_does_not_stop_the_start(monkeypatch, valid_env, caplog):
+    stub_runtime_services(monkeypatch)
+    monkeypatch.setattr(session_module, "build_session_factory", lambda _engine: _Session)
+
+    async def enqueue_waiting(session) -> int:
+        raise ConnectionError("secret-looking-detail-8830")
+
+    monkeypatch.setattr(runtime_module.parse_jobs, "enqueue_waiting", enqueue_waiting)
+    with caplog.at_level("INFO"):
+        runtime = await runtime_module.build_runtime(load_settings("api", valid_env))
+    await runtime.aclose()
+
+    [failed] = events(caplog, "api.parse.waiting_queue_failed")
+    assert fields(failed)["error_type"] == "ConnectionError"
+    assert "secret-looking-detail-8830" not in caplog.text

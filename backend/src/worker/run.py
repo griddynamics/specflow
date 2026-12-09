@@ -3,7 +3,9 @@
 Until a stop signal (SIGTERM or SIGINT) it reaps the jobs no attempt is left for (``ParseWorker.reap``), claims the
 next job and runs it, or sleeps ``POLL_SECONDS`` when the queue is empty. At most once every ``SWEEP_INTERVAL_SECONDS``
 (the first time at the first round) it sweeps the bytes no open parse needs (``ParseWorker.sweep``): nothing needs
-them gone faster than ``parse_jobs.ORPHAN_AFTER``; a failed sweep is logged and tried again at the next interval.
+them gone faster than ``parse_jobs.ORPHAN_AFTER``; then it keeps the documents of the queue fresh
+(``ParseWorker.keep_fresh``), so a file that waits behind others never reads stale. Each is its own call: a failure is
+logged and tried again at the next interval.
 One job at a time: the next is claimed only when the running one ended. A failed poll (the database is out of reach)
 is logged with its type and tried again at the next round.
 
@@ -168,6 +170,10 @@ async def work(parser: ParseWorker, stop: asyncio.Event) -> None:
                 await parser.sweep()
             if swept.error is not None:
                 log_event(logger, WARNING, "worker.sweep.failed", error_type=swept.error_type)
+            with Contain() as touched:
+                await parser.keep_fresh()
+            if touched.error is not None:
+                log_event(logger, WARNING, "worker.keep_fresh.failed", error_type=touched.error_type)
         job = None
         with Contain() as polled:
             await parser.reap()

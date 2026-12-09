@@ -64,6 +64,8 @@ class FakeWorker:
         self.closed = False
         self.sweep_fails = 0
         self.sweeps: list[float] = []  # the fake clock at each sweep
+        self.fresh: list[float] = []  # the fake clock at each keep_fresh
+        self.fresh_fails = 0
         self.clock = 0.0
         self.tick = 0.0  # seconds the fake clock moves on per claim
         self.during_reap: Any = None  # called inside reap()
@@ -78,6 +80,14 @@ class FakeWorker:
         if self.sweep_fails:
             self.sweep_fails -= 1
             raise ConnectionError("secret-looking-detail-4410")
+        return 0
+
+    async def keep_fresh(self) -> int:
+        self.fresh.append(self.clock)
+        self.events.append("fresh")
+        if self.fresh_fails:
+            self.fresh_fails -= 1
+            raise ConnectionError("secret-looking-detail-6620")
         return 0
 
     async def reap(self) -> int:
@@ -352,6 +362,25 @@ async def test_a_failing_sweep_does_not_stop_the_loop(loop_env, caplog):
     assert failed.error_type == "ConnectionError"
     assert "secret-looking-detail-4410" not in caplog.text
     assert loop_env.worker.sweeps[1] >= 60.0  # tried again at the next interval
+
+
+async def test_the_queue_is_kept_fresh_once_per_interval_and_a_failure_does_not_stop_the_loop(loop_env, caplog):
+    """Each poll moves the fake clock on by 2 s; the first call fails and is tried again at the next interval."""
+
+    loop_env.worker.tick, loop_env.worker.fresh_fails = 2.0, 1
+    caplog.set_level("WARNING", logger="worker.run")
+    task = asyncio.create_task(worker_run.run(loop_env.settings))
+
+    await _until(loop_env.events, lambda: loop_env.events.count("claim:None") >= 300)
+    _sigterm()
+    assert await asyncio.wait_for(task, UNTIL_SECONDS) == 0
+
+    fresh = loop_env.worker.fresh
+    assert fresh[:10] == [60.0 * n for n in range(10)]
+    assert fresh == loop_env.worker.sweeps  # at the sweep's cadence, never per poll
+    [failed] = [r for r in caplog.records if r.getMessage() == "worker.keep_fresh.failed"]
+    assert failed.error_type == "ConnectionError"
+    assert "secret-looking-detail-6620" not in caplog.text
 
 
 async def test_a_failed_poll_is_logged_with_the_type_only_and_the_loop_goes_on(loop_env, caplog):

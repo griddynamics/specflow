@@ -13,6 +13,11 @@ claimed the job, or it was reaped) changes nothing and gets ``False``. Every tim
 (``now()``). The caller owns the session and its transaction.
 
 ``sweep_originals`` is the net under "no file is kept": it deletes the bytes no open parse needs.
+
+``keep_waiting_fresh`` (the parser, once per sweep interval) touches the documents of the queue, so a document reads
+stale (``db.sources.UPLOAD_STALE_AFTER``) only when it has no job or no parser has been alive that long, never because
+it waited behind other files. ``enqueue_waiting`` (the api, at start) queues the waiting documents whose bytes are
+stored but whose job was never written (the api stopped between the document and its ``enqueue``).
 """
 
 from __future__ import annotations
@@ -35,6 +40,7 @@ MAX_ATTEMPTS: Final = 2  # a timed-out attempt restarts at page 1: two keep one 
 ATTEMPT_LIMIT: Final = timedelta(minutes=120)  # the lease is not extended past this; one 500-page parse is ~29 min
 RETRY_DELAY: Final = timedelta(seconds=5)
 ORPHAN_AFTER: Final = timedelta(minutes=15)  # bytes younger than this may still be about to get their document row
+FRESH_AFTER: Final = timedelta(minutes=30)  # a queued document not updated for this long is touched by the parser
 WAITING: Final = ("uploaded", "processing")  # the document statuses whose bytes a parse still needs
 
 
@@ -61,6 +67,37 @@ async def enqueue(session: AsyncSession, project_id: uuid.UUID, document_id: uui
         .returning(ParseJobRow.document_id)
     )
     return (await session.scalar(statement)) is not None
+
+
+async def enqueue_waiting(session: AsyncSession) -> int:
+    """Queue every document in ``uploaded`` or ``processing`` that has no job and whose bytes are stored (one
+    statement, ``ON CONFLICT DO NOTHING``); returns how many were queued."""
+
+    has_job = exists().where(ParseJobRow.document_id == Document.id)
+    stored = exists().where(PendingOriginal.key == Document.original_key)
+    waiting = select(Document.id, Document.project_id).where(Document.status.in_(WAITING), ~has_job, stored)
+    statement = (
+        pg_insert(ParseJobRow)
+        .from_select([ParseJobRow.document_id, ParseJobRow.project_id], waiting)
+        .on_conflict_do_nothing(index_elements=[ParseJobRow.document_id])
+        .returning(ParseJobRow.document_id)
+    )
+    return len((await session.scalars(statement)).all())
+
+
+async def keep_waiting_fresh(session: AsyncSession, *, older_than: timedelta = FRESH_AFTER) -> int:
+    """Set ``updated_at`` to now on every document in ``uploaded`` or ``processing`` that has a job and was not updated
+    within ``older_than``; returns how many."""
+
+    has_job = exists().where(ParseJobRow.document_id == Document.id)
+    statement = (
+        update(Document)
+        .where(Document.status.in_(WAITING), Document.updated_at < func.now() - older_than, has_job)
+        .values(updated_at=func.now())
+        .returning(Document.id)
+        .execution_options(synchronize_session=False)
+    )
+    return len((await session.scalars(statement)).all())
 
 
 async def claim(
