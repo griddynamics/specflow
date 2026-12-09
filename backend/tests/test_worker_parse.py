@@ -346,6 +346,57 @@ async def test_no_message_or_file_name_reaches_a_log(queue, rows, store, executo
     assert {"document.parse.attempt_failed", "document.parse.rejected", "document.parse.failed"} <= events
 
 
+@pytest.mark.parametrize(
+    ("parse", "attempt", "level"),
+    [
+        (raises(PdfParseError("x")), 1, logging.WARNING),  # an expected failure: the user's file
+        (raises(RuntimeError("boom")), parse_jobs.MAX_ATTEMPTS, logging.ERROR),  # a real problem
+    ],
+    ids=["expected", "unexpected"],
+)
+async def test_an_expected_failure_is_a_warning_and_an_unexpected_one_an_error(
+    *, parse, attempt, level, queue, rows, store, executor, caplog
+):
+    caplog.set_level(logging.DEBUG)
+
+    await build(store, executor, parse).run_one(job(attempt))
+
+    [failed] = [r for r in caplog.records if r.getMessage() == "document.parse.failed"]
+    assert failed.levelno == level
+    if level == logging.WARNING:
+        assert [r.levelno for r in caplog.records if r.getMessage() == "document.parse.rejected"] == [logging.WARNING]
+        assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
+    else:
+        assert [r.levelno for r in caplog.records if r.getMessage() == "document.parse.attempt_failed"] == [
+            logging.ERROR
+        ]
+
+
+async def test_a_cancelled_job_raises_and_leaves_the_job_the_row_and_the_bytes(queue, rows, store, executor):
+    """A cancellation (the loop's grace ran out) is never contained: nothing is completed, released or written, and
+    the bytes stay for the attempt that takes the job when its lease runs out."""
+
+    started, release = threading.Event(), threading.Event()
+
+    def slow(_path: Path, *_args: object) -> ParsedMarkdown:
+        started.set()
+        release.wait(UNTIL_SECONDS)
+        return ParsedMarkdown(markdown="late", parser="docling")
+
+    task = asyncio.create_task(build(store, executor, slow, heartbeat_interval=0.01).run_one(job()))
+    try:
+        assert await asyncio.to_thread(started.wait, UNTIL_SECONDS)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    finally:
+        release.set()
+
+    assert queue.completed == [] and queue.released == []
+    assert rows.parsed is None and rows.failed is None
+    assert store.objects == {KEY: b"%PDF-fake"}
+
+
 async def test_a_retry_logs_the_previous_attempt(queue, rows, store, executor, caplog):
     caplog.set_level(logging.WARNING)
 

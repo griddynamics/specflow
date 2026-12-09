@@ -66,10 +66,14 @@ class FakeWorker:
         self.sweeps: list[float] = []  # the fake clock at each sweep
         self.clock = 0.0
         self.tick = 0.0  # seconds the fake clock moves on per claim
+        self.during_reap: Any = None  # called inside reap()
+        self.during_sweep: Any = None  # called inside sweep()
 
     async def sweep(self) -> int:
         self.sweeps.append(self.clock)
         self.events.append("sweep")
+        if self.during_sweep is not None:
+            self.during_sweep()
         if self.sweep_fails:
             self.sweep_fails -= 1
             raise ConnectionError("secret-looking-detail-4410")
@@ -77,6 +81,8 @@ class FakeWorker:
 
     async def reap(self) -> int:
         self.events.append("reap")
+        if self.during_reap is not None:
+            self.during_reap()
         return 0
 
     async def claim(self) -> ParseJob | None:
@@ -107,9 +113,17 @@ def loop_env(valid_env, monkeypatch):
     monkeypatch.setattr(worker_run, "build_worker", lambda _settings: (fake, close))
     monkeypatch.setattr(worker_run, "POLL_SECONDS", 0.001)
     monkeypatch.setattr(worker_run, "_clock", lambda: fake.clock)
+    stops: list[asyncio.Event] = []
+    real_install = worker_run._install_signal_handlers
+
+    def install(stop: asyncio.Event) -> None:
+        stops.append(stop)  # the loop's stop event: a test may set it inside a step, as a signal would
+        real_install(stop)
+
+    monkeypatch.setattr(worker_run, "_install_signal_handlers", install)
     # No real health server: it binds the fixed port 8001 (shared by parallel test workers).
     monkeypatch.setattr(worker_run.health_server, "start", lambda *_args, **_kwargs: None)
-    return types.SimpleNamespace(events=events, worker=fake, settings=load_settings("worker", valid_env))
+    return types.SimpleNamespace(events=events, worker=fake, stops=stops, settings=load_settings("worker", valid_env))
 
 
 def _sigterm() -> None:
@@ -164,6 +178,24 @@ async def test_nothing_is_claimed_after_the_stop_signal(loop_env):
     await asyncio.wait_for(task, UNTIL_SECONDS)
 
     assert "claim:d2" not in loop_env.events and "start:d2" not in loop_env.events
+
+
+@pytest.mark.parametrize("step", ["reap", "sweep"])
+async def test_a_stop_signal_during_the_reap_or_the_sweep_claims_nothing(loop_env, step):
+    """The signal lands while the round's reap or sweep runs: the claim after it never happens."""
+
+    loop_env.worker.jobs = [_job(1)]
+
+    def signal_arrives() -> None:  # the loop's stop event exists only once run() started
+        loop_env.stops[0].set()
+
+    setattr(loop_env.worker, f"during_{step}", signal_arrives)
+
+    code = await asyncio.wait_for(worker_run.run(loop_env.settings), UNTIL_SECONDS)
+
+    assert code == 0
+    assert not [e for e in loop_env.events if e.startswith(("claim:", "start:"))]
+    assert loop_env.worker.jobs == [_job(1)]  # no attempt was spent
 
 
 async def test_a_job_still_running_after_the_grace_period_is_left_to_its_lease(loop_env, monkeypatch):
@@ -291,3 +323,58 @@ async def test_the_health_port_answers_while_a_job_runs(loop_env, valid_env, mon
 
     with pytest.raises(ConnectionRefusedError):
         _get(port)
+
+
+# ------------------------------------------------------------------------------------------------ build_worker.close
+class _Store:
+    def __init__(self, engine: Any) -> None:
+        self.engine, self.closed = engine, 0
+
+    async def close(self) -> None:
+        self.closed += 1
+
+
+class _Engine:
+    def __init__(self, *, dispose_fails: bool = False) -> None:
+        self.dispose_fails, self.disposed = dispose_fails, 0
+
+    async def dispose(self) -> None:
+        self.disposed += 1
+        if self.dispose_fails:
+            raise ConnectionError("dispose failed")
+
+
+def _build(monkeypatch, valid_env, engine: _Engine) -> tuple[Any, _Store]:
+    stores: list[_Store] = []
+
+    def store_of(bound: Any) -> _Store:
+        stores.append(_Store(bound))
+        return stores[-1]
+
+    monkeypatch.setattr(worker_run, "build_engine", lambda _database: engine)
+    monkeypatch.setattr(worker_run, "PostgresObjectStore", store_of)
+    monkeypatch.setattr(worker_run, "build_session_factory", lambda _engine: None)
+    _parser, close = worker_run.build_worker(load_settings("worker", valid_env))
+    return close, stores[0]
+
+
+async def test_close_closes_the_store_and_the_engine_once_and_is_idempotent(monkeypatch, valid_env):
+    engine = _Engine()
+    close, store = _build(monkeypatch, valid_env, engine)
+
+    await close()
+    await close()
+
+    assert (store.closed, engine.disposed) == (1, 1)
+    assert store.engine is engine
+
+
+async def test_close_releases_the_store_even_when_the_engine_dispose_fails(monkeypatch, valid_env):
+    engine = _Engine(dispose_fails=True)
+    close, store = _build(monkeypatch, valid_env, engine)
+
+    with pytest.raises(ConnectionError):
+        await close()
+    await close()  # nothing is closed twice
+
+    assert (store.closed, engine.disposed) == (1, 1)

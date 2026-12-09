@@ -58,7 +58,15 @@ def build_worker(settings: RoleSettings) -> tuple[ParseWorker, Close]:
     store = PostgresObjectStore(engine)
     executor = ThreadPoolExecutor(max_workers=SINGLE_THREAD, thread_name_prefix=PARSE_THREAD_PREFIX)
 
+    closed = False
+
     async def close() -> None:
+        """Release the thread, the store and the engine once; the store goes even when the engine's dispose fails."""
+
+        nonlocal closed
+        if closed:
+            return
+        closed = True
         executor.shutdown(wait=False)
         try:
             await store.close()
@@ -118,7 +126,10 @@ async def work(parser: ParseWorker, stop: asyncio.Event) -> None:
         job = None
         with Contain() as polled:
             await parser.reap()
-            job = await parser.claim()
+            if not stop.is_set():  # a signal during the sweep or the reap: claim nothing more
+                job = await parser.claim()
+        if stop.is_set() and job is None:
+            return  # a job claimed as the signal came is run and drained below, not left to its lease
         if polled.error is not None:
             log_event(logger, WARNING, "worker.poll.failed", error_type=polled.error_type)
         if job is None:
