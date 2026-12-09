@@ -12,15 +12,15 @@ imports nothing of ``worker`` or ``file_parsers``).
   to ``RESTART_DELAY_MAX`` and goes back to ``RESTART_DELAY`` after a child ran ``STEADY_RUN`` seconds. A child that
   cannot be started (``OSError``) is logged and tried again the same way: the api keeps serving (``/readyz`` does not
   depend on the parser). The job a dead child held is taken again after its lease (``db.parse_jobs``).
-- With a ``health_url`` (the runtime passes the worker's liveness port, ``worker.health_server``) the child is polled
+- With a ``HealthCheck`` (the runtime passes the worker's liveness port, ``worker.health_server``) the child is polled
   every ``HEALTH_INTERVAL`` seconds, ``HEALTH_TIMEOUT`` each, as the platform's liveness probe once did: after
   ``HEALTH_FAILURES`` failed checks in a row it is killed (SIGKILL) and the restart above takes over. Only a child that
   has answered at least once since it started is killed: one that never answered (the port may be another process's
   on a developer's machine) is logged once (``api.parser.health_unknown``) and left alone.
-- ``aclose``: no restart and no health check any more; SIGTERM, then SIGKILL after ``STOP_TIMEOUT``. ``STOP_TIMEOUT`` is longer than the
-  worker's own grace (``worker.run.GRACEFUL_SHUTDOWN``), so a parse cut off by a stop is given back without spending
-  its attempt; the platform's grace period (compose ``stop_grace_period``, ``terminationGracePeriodSeconds``) is longer
-  than both.
+- ``aclose``: no restart and no health check any more; SIGTERM, then SIGKILL after ``STOP_TIMEOUT``. ``STOP_TIMEOUT``
+  is longer than the worker's own grace (``worker.run.GRACEFUL_SHUTDOWN``), so a parse cut off by a stop is given back
+  without spending its attempt; the platform's grace period (compose ``stop_grace_period``,
+  ``terminationGracePeriodSeconds``) is longer than both.
 
 Logs carry ids and numbers only: ``api.parser.started`` (pid), ``api.parser.exited`` (pid, return code, seconds it
 ran), ``api.parser.restarting`` (delay), ``api.parser.start_failed`` (error type), ``api.parser.unresponsive`` and
@@ -36,6 +36,7 @@ import sys
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import suppress
+from dataclasses import dataclass
 from http import HTTPStatus
 from typing import Final
 from urllib.parse import urlsplit
@@ -64,13 +65,13 @@ WORKER_ARGV: Final[tuple[str, ...]] = (
 #: The clock a child's run time is measured on (tests replace it).
 _clock: Callable[[], float] = time.monotonic
 
-#: One health check: ``(url, timeout)`` -> whether the child answered 200.
+#: One health check: ``(url, seconds it may take)`` -> whether the child answered 200.
 HealthFetch = Callable[[str, float], Awaitable[bool]]
 
 
-def _answers(url: str, timeout: float) -> bool:
+def _answers(url: str, limit_seconds: float) -> bool:
     parts = urlsplit(url)
-    connection = http.client.HTTPConnection(parts.hostname or "", parts.port, timeout=timeout)
+    connection = http.client.HTTPConnection(parts.hostname or "", parts.port, timeout=limit_seconds)
     try:
         connection.request("GET", parts.path or "/")
         return connection.getresponse().status == HTTPStatus.OK
@@ -80,10 +81,22 @@ def _answers(url: str, timeout: float) -> bool:
         connection.close()
 
 
-async def fetch_health(url: str, timeout: float) -> bool:
-    """``GET url`` off the event loop (no proxy); ``True`` for a 200 within ``timeout``, else ``False``."""
+async def fetch_health(url: str, limit_seconds: float) -> bool:
+    """``GET url`` off the event loop (no proxy); ``True`` for a 200 within ``limit_seconds``, else ``False``."""
 
-    return await asyncio.to_thread(_answers, url, timeout)
+    return await asyncio.to_thread(_answers, url, limit_seconds)
+
+
+@dataclass(frozen=True)
+class HealthCheck:
+    """How the child's health port is watched: ``url`` every ``interval`` seconds, ``timeout`` seconds each; the child
+    is killed after ``failures`` failed checks in a row once it has answered; ``fetch`` makes one check (tests)."""
+
+    url: str
+    interval: float = HEALTH_INTERVAL
+    timeout: float = HEALTH_TIMEOUT
+    failures: int = HEALTH_FAILURES
+    fetch: HealthFetch = fetch_health
 
 
 class ParserProcess:
@@ -98,11 +111,7 @@ class ParserProcess:
         restart_delay_max: float = RESTART_DELAY_MAX,
         stop_timeout: float = STOP_TIMEOUT,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
-        health_url: str | None = None,
-        health_interval: float = HEALTH_INTERVAL,
-        health_timeout: float = HEALTH_TIMEOUT,
-        health_failures: int = HEALTH_FAILURES,
-        fetch: HealthFetch = fetch_health,
+        health: HealthCheck | None = None,
     ) -> None:
         self._argv = tuple(argv)
         self._env = None if env is None else dict(env)
@@ -110,11 +119,7 @@ class ParserProcess:
         self._restart_delay_max = restart_delay_max
         self._stop_timeout = stop_timeout
         self._sleep = sleep
-        self._health_url = health_url
-        self._health_interval = health_interval
-        self._health_timeout = health_timeout
-        self._health_failures = health_failures
-        self._fetch = fetch
+        self._health_check = health
         self._process: asyncio.subprocess.Process | None = None
         self._started_at = 0.0
         self._watcher: asyncio.Task[None] | None = None
@@ -137,8 +142,8 @@ class ParserProcess:
             return
         await self._spawn()
         self._watcher = asyncio.create_task(self._watch(), name="api-parser")
-        if self._health_url is not None:
-            self._health = asyncio.create_task(self._check_health(self._health_url), name="api-parser-health")
+        if self._health_check is not None:
+            self._health = asyncio.create_task(self._check_health(self._health_check), name="api-parser-health")
 
     async def aclose(self) -> None:
         """No restart and no health check any more; SIGTERM, wait ``stop_timeout``, SIGKILL. Never raises."""
@@ -206,14 +211,14 @@ class ParserProcess:
             delay = min(delay * 2, self._restart_delay_max)
             await self._spawn()
 
-    async def _check_health(self, url: str) -> None:
-        """Poll the child's health port; kill a child that answered once and then failed ``health_failures`` checks
+    async def _check_health(self, check: HealthCheck) -> None:
+        """Poll the child's health port; kill a child that answered once and then failed ``check.failures`` checks
         in a row (the watcher starts the next one)."""
 
         child: asyncio.subprocess.Process | None = None
         answered, failures = False, 0
         while True:
-            await asyncio.sleep(self._health_interval)
+            await asyncio.sleep(check.interval)
             process = self._process
             if process is None or process.returncode is not None:
                 continue
@@ -221,12 +226,12 @@ class ParserProcess:
                 child, answered, failures = process, False, 0
             ok = False
             with Contain():
-                ok = await self._fetch(url, self._health_timeout)
+                ok = await check.fetch(check.url, check.timeout)
             if ok:
                 answered, failures = True, 0
                 continue
             failures += 1
-            if failures != self._health_failures:
+            if failures != check.failures:
                 continue
             if not answered:
                 log_event(logger, WARNING, "api.parser.health_unknown", pid=process.pid, failures=failures)

@@ -34,7 +34,7 @@ from api.linear import wiring as linear_wiring
 from api.linear_gaps import wiring as linear_gaps_wiring
 from api.linear_plan import wiring as linear_plan_wiring
 from api.notion_plan.runner import NotionPlanRunner
-from api.parser_process import ParserProcess
+from api.parser_process import HealthCheck, ParserProcess
 from api.plan.runner import GraphPlanRunner
 from api.plan_destinations import PlanDestinations
 from box.connections import BoxConnections
@@ -329,7 +329,7 @@ async def build_runtime(settings: RoleSettings) -> Runtime:
             readiness=readiness,
             parser=ParserProcess(
                 env=parser_environment(),
-                health_url=f"http://{LOOPBACK}:{settings.app.worker_health_port}{health_server.PATH}",
+                health=HealthCheck(f"http://{LOOPBACK}:{settings.app.worker_health_port}{health_server.PATH}"),
             ),
         )
         if settings.jira is not None:

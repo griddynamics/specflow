@@ -11,8 +11,8 @@ from opentelemetry.sdk.trace import SpanProcessor, TracerProvider
 
 from api import server
 from api.app import create_app, untraced
-from api.runtime import Runtime
 from api.parser_process import STOP_TIMEOUT
+from api.runtime import Runtime
 from health import Readiness
 from settings import load_settings
 from specflow_api_support import FakeGraphStore, FakeRepo, bearer

@@ -1239,9 +1239,8 @@ def worker_variables() -> tuple[str, ...]:
     """Every variable the ``worker`` role's settings read (``_build_bindings``): ``AppSettings``, ``DatabaseSettings``
     and ``AgentDatabaseSettings``. The api gives its parser child these (``api.runtime.parser_environment``)."""
 
-    database = tuple(
-        str(field.validation_alias or f"DATABASE_{name.upper()}") for name, field in DatabaseSettings.model_fields.items()
-    )
+    fields = DatabaseSettings.model_fields.items()
+    database = tuple(str(field.validation_alias or f"DATABASE_{name.upper()}") for name, field in fields)
     return (*AppSettings.variables(), *database, *AgentDatabaseSettings.variables())
 
 

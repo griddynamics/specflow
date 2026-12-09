@@ -5,11 +5,11 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import db.session as session_module
+from api import runtime as runtime_module
 from api.drive_import.runner import FILES_IN_FLIGHT
 from api.imports import box as box_import
 from api.imports import dropbox as dropbox_import
 from api.imports.runner import MAX_CONCURRENT_IMPORTS
-from api import runtime as runtime_module
 from api.parser_process import ParserProcess
 from logger_harness import events, fields
 from settings import load_settings
@@ -184,13 +184,13 @@ async def test_the_parser_is_built_with_the_parser_environment_only(monkeypatch,
 
     stub_runtime_services(monkeypatch)
     monkeypatch.setenv("GITHUB_TOKEN_KEY", "github-key-2")
-    monkeypatch.setenv("DATABASE_PASSWORD", "db-pass-2")
+    monkeypatch.setenv("DATABASE_AGENT_USER", "agent-of-the-environment")
     runtime = await runtime_module.build_runtime(load_settings("api", valid_env))
     try:
         environment = runtime.parser._env
         assert environment is not None
         assert "GITHUB_TOKEN_KEY" not in environment
-        assert environment["DATABASE_PASSWORD"] == "db-pass-2"
+        assert environment["DATABASE_AGENT_USER"] == "agent-of-the-environment"
     finally:
         await runtime.aclose()
 
@@ -199,7 +199,7 @@ async def test_the_parser_is_watched_on_its_health_port(monkeypatch, valid_env):
     stub_runtime_services(monkeypatch)
     runtime = await runtime_module.build_runtime(load_settings("api", {**valid_env, "WORKER_HEALTH_PORT": "18123"}))
     try:
-        assert runtime.parser._health_url == "http://127.0.0.1:18123/healthz"
+        assert runtime.parser._health_check.url == "http://127.0.0.1:18123/healthz"
     finally:
         await runtime.aclose()
 
@@ -263,6 +263,6 @@ def test_the_imports_leave_four_upload_writers_free():
     this test fails, instead of uploads waiting behind imports."""
 
     importers = MAX_CONCURRENT_IMPORTS * max(box_import.DOWNLOAD_SLOTS, dropbox_import.DOWNLOAD_SLOTS) + FILES_IN_FLIGHT
-    assert MAX_WRITERS == importers + UPLOAD_WRITERS
+    assert importers + UPLOAD_WRITERS == MAX_WRITERS
     assert UPLOAD_WRITERS == 4
     assert MAX_WRITERS == 16

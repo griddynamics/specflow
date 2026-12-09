@@ -149,7 +149,10 @@ async def _watch_attempt(job: ParseJob, started: float) -> None:
     """End the process once the job has run past ``ATTEMPT_LIMIT + ATTEMPT_OVERRUN``."""
 
     limit = (ATTEMPT_LIMIT + ATTEMPT_OVERRUN).total_seconds()
-    while (ran := _clock() - started) < limit:
+    while True:
+        ran = _clock() - started
+        if ran >= limit:
+            break
         await asyncio.sleep(WATCHDOG_SECONDS)
     log_event(
         logger,

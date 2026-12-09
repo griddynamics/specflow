@@ -466,7 +466,7 @@ async def test_a_reaped_job_fails_its_document_and_drops_its_bytes(sessions, sto
     assert await job_rows(sessions) == [] and await held_keys(sessions) == set()
 
 
-# ------------------------------------------------------------------------------------- keep_waiting_fresh (I3)
+# ---------------------------------------------------------------------- a live parser keeps its queue fresh
 async def set_updated(sessions, did: uuid.UUID, ago: timedelta) -> None:
     async with sessions() as session, session.begin():
         await session.execute(update(Document).where(Document.id == did).values(updated_at=func.now() - ago))
@@ -515,7 +515,7 @@ async def test_a_parsed_document_is_not_touched(sessions, project_id):
     assert await updated_ago(sessions, did) >= timedelta(minutes=60)
 
 
-# ------------------------------------------------------------------------------------------ enqueue_waiting (M1)
+# ------------------------------------------------------------ the api queues the waiting documents at start
 @pytest.mark.parametrize("status", ["uploaded", "processing"])
 async def test_a_waiting_document_with_bytes_and_no_job_is_queued(sessions, store, project_id, status):
     did = await add_document(sessions, project_id, status=status)

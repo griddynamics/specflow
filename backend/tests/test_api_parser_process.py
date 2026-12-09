@@ -20,7 +20,7 @@ from pathlib import Path
 import pytest
 
 from api import parser_process
-from api.parser_process import ParserProcess
+from api.parser_process import HealthCheck, ParserProcess
 from api.runtime import parser_environment
 from settings import worker_variables
 from worker import health_server
@@ -344,23 +344,23 @@ class FakeFetch:
         self.answers = answers
         self.calls: list[tuple[str, float]] = []
 
-    async def __call__(self, url: str, timeout: float) -> bool:
-        self.calls.append((url, timeout))
+    async def __call__(self, url: str, limit_seconds: float) -> bool:
+        self.calls.append((url, limit_seconds))
         answer = self.answers[min(len(self.calls), len(self.answers)) - 1]
         self.wake()
         return answer
 
 
-def watched(fetch: FakeFetch, wake: Wake, **options) -> ParserProcess:
-    return ParserProcess(
-        argv=SLEEPER,
-        sleep=FakeSleep(wake, returns=1),
-        health_url=HEALTH_URL,
-        health_interval=0.001,
-        health_timeout=0.5,
-        fetch=fetch,
-        **options,
-    )
+def watched(fetch: FakeFetch, wake: Wake) -> ParserProcess:
+    health = HealthCheck(HEALTH_URL, interval=0.001, timeout=0.5, fetch=fetch)
+    return ParserProcess(argv=SLEEPER, sleep=FakeSleep(wake, returns=1), health=health)
+
+
+async def idle(rounds: int = 20) -> None:
+    """Let every ready task run a few times (no duration: ``sleep(0)`` only yields)."""
+
+    for _ in range(rounds):
+        await asyncio.sleep(0)
 
 
 async def test_an_unresponsive_parser_is_killed_and_started_again(caplog, wake):
@@ -418,17 +418,15 @@ async def test_close_stops_the_health_watch_too(wake):
 
     assert not [task for task in asyncio.all_tasks() if task.get_name().startswith("api-parser")]
     calls = len(fetch.calls)
-    await asyncio.sleep(0.01)
+    await idle()
     assert len(fetch.calls) == calls  # no poll after the close
 
 
-async def test_without_a_health_url_nothing_is_polled(wake):
-    fetch = FakeFetch(wake, [False])
-    parser = ParserProcess(argv=SLEEPER, health_interval=0.001, fetch=fetch)
+async def test_without_a_health_check_nothing_is_polled():
+    parser = ParserProcess(argv=SLEEPER)
     async with running(parser):
-        await asyncio.sleep(0.01)
-
-    assert fetch.calls == []
+        await idle()
+        assert not [task for task in asyncio.all_tasks() if task.get_name() == "api-parser-health"]
 
 
 async def test_the_default_fetch_reads_the_worker_health_port():
@@ -444,10 +442,6 @@ async def test_the_default_fetch_reads_the_worker_health_port():
 
 
 def test_the_health_watch_defaults_are_the_old_liveness_probe():
-    parser = ParserProcess()
-    assert (parser._health_url, parser._health_interval, parser._health_timeout, parser._health_failures) == (
-        None,
-        30.0,
-        5.0,
-        3,
-    )
+    check = HealthCheck(HEALTH_URL)
+    assert (check.interval, check.timeout, check.failures, check.fetch) == (30.0, 5.0, 3, parser_process.fetch_health)
+    assert ParserProcess()._health_check is None
