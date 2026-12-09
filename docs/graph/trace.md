@@ -131,8 +131,8 @@ walked), `role`, `basis`, `confidence` and `rule` (inferred edges only), `weak` 
 the path), `via_owner`, `spine_root`. Results never carry vectors or document text; `get_node` and the
 brief carry provenance.
 
-**Queries.** One new store query, `core.read_trace_hop` (Cypher for ArcadeDB, SQL for
-PostgreSQL), returns the incident domain edges of a frontier: frontier `uuid`, the other end's `uuid`,
+**Queries.** One new store query, `core.read_trace_hop` (SQL in
+`stores/postgres/queries/core/read_trace_hop.sql`), returns the incident domain edges of a frontier: frontier `uuid`, the other end's `uuid`,
 `spec_id`, labels, `name`, the relation, whether the edge leaves the frontier node, `basis`,
 `confidence` and `inference_rule`. It takes the relations to read, so the reader asks for the edges of a spine
 root that is no seed with the relations that have a `uses` or `used_by` pair only (rule 6) and never
@@ -287,7 +287,7 @@ connection first.
 ## Slices
 
 1. Ontology: the `impact` field, loader checks, shipped roles, [ontology.md](ontology.md) tables.
-2. Core: `core.read_trace_hop` for each store, `GraphReader.trace`, the fixture tests above, the
+2. Core: `core.read_trace_hop`, `GraphReader.trace`, the fixture tests above, the
    `trace` row of [api.md](api.md) "Read and search" (the other reads of the agent tools are its rows
    `similar` to `expand`).
 3. Plan: `PlanService.trace` and its models.

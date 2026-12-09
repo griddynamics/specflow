@@ -25,7 +25,7 @@ child process in its own container, with a filtered copy of the api's environmen
 |---|---|---|
 | `APP_ENV` | api, parser, mcp, frontend | `local`, `dev` or `prod`. A value other than `local` turns on the start-up guards. |
 | `DATABASE_HOST`, `DATABASE_NAME`, `DATABASE_USER`, `DATABASE_PASSWORD` | api, parser | PostgreSQL connection. A blank value is refused. |
-| `GRAPH_STORE_URI`, `GRAPH_STORE_USER`, `GRAPH_STORE_PASSWORD` | api | Graph store connection; what they mean per backend is in [Graph store](#graph-store). A blank password is refused when `APP_ENV` is not `local`. `GRAPH_STORE=postgres` without a URI needs none of the three (it reuses `DATABASE_*`). |
+| `GRAPH_STORE_URI`, `GRAPH_STORE_USER`, `GRAPH_STORE_PASSWORD` | api | Graph store connection, a PostgreSQL address and login ([Graph store](#graph-store)). A blank password is refused when `APP_ENV` is not `local`. `GRAPH_STORE=postgres` without a URI needs none of the three (it reuses `DATABASE_*`). |
 | `LLM_GATEWAY_URL`, `LLM_GATEWAY_API_KEY` | api | OpenAI-compatible gateway route (no `/v1` suffix) and its key. |
 | `GRAPH_LLM_MODEL`, `GRAPH_SMALL_MODEL`, `GRAPH_EMBEDDING_MODEL` | api, tools | Models of the graph build behind **Build knowledge** in Mission Control, and of the plan runs behind **Create PLAN** on the Plan page. Set all three: one set without the others stops the api at start. With none set the api starts with the graph build and the plan off: it logs `api.graph_build.disabled` at start, each graph build request answers 503 `graph_build_unavailable` and logs `api.graph_build.unavailable`, and each plan request answers 503 `plan_unavailable` and logs `api.plan.unavailable`. Set `GRAPH_EMBEDDING_DIM` together with `GRAPH_EMBEDDING_MODEL`. |
 | `AUTH_ALLOWED_EMAIL_DOMAINS` | api, mcp | Comma-separated list of allowed e-mail domains. Also decides which addresses the owner may add as a collaborator ([projects](projects/INDEX.md)). |
@@ -41,7 +41,7 @@ child process in its own container, with a filtered copy of the api's environmen
 
 | Name | Read by | Meaning |
 |---|---|---|
-| `GRAPH_STORE_NAME`, `GRAPH_STORE_ADMIN_URI`, `GRAPH_STORE_POOL_SIZE` | api, tools | Database, schema or graph name (default per backend, see below); a second admin endpoint for backends that have one; a cap on the store adapter's own connection pool. |
+| `GRAPH_STORE_NAME`, `GRAPH_STORE_POOL_SIZE` | api, tools | The schema of the graph (default `graph`, see below); a cap on the store adapter's own connection pool. |
 | `LANGFUSE_BASE_URL`, `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` | api | Tracing. Unset = no tracing. `LANGFUSE_HOST` is read when `LANGFUSE_BASE_URL` is unset. |
 | `ATLASSIAN_SITE_URL` | api | The Jira Cloud site of the [Jira sync](#jira-sync), needed in both modes. |
 | `ATLASSIAN_EMAIL`, `ATLASSIAN_API_TOKEN` | api | The one Atlassian account of the [Jira sync](#jira-sync) (`token` mode). Set both with `ATLASSIAN_SITE_URL`, or none. Not read when `ATLASSIAN_OAUTH_CLIENT_ID` is set. |
@@ -59,7 +59,7 @@ child process in its own container, with a filtered copy of the api's environmen
 |---|---|---|---|
 | `LOGS_LEVEL`, `LOGS_STDOUT_LEVEL` | `INFO` | all backend | Log levels. Logs are JSON on standard output. |
 | `LOGS_RAISE_EXCEPTIONS` | off | all backend | Debug: a logging error raises. |
-| `GRAPH_STORE` | `postgres` | api, tools | The graph store backend: `postgres`, `arcadedb` or `tigergraph`. Any other value is refused at start. |
+| `GRAPH_STORE` | `postgres` | api, tools | The graph store backend: `postgres` or `tigergraph`. Any other value is refused at start. |
 | `GRAPH_EMBEDDING_DIM` | `1536` | api, tools | Vector size of `GRAPH_EMBEDDING_MODEL`; set it together with the model, because the default fits only models with 1536 dimensions (1 to 4096). The first build of each api process checks it with one embedding call, before the schema and any extraction: a mismatch fails that build at once with `embedding_dim_mismatch`, and the `api.graph_build.failed` log gives `expected` and `actual`. To change it after a build, see [Local stack](#local-stack). |
 | `NOTION_REQUESTS_PER_MINUTE` | `150` | api | Requests a minute one Notion connection may send; import and export share it. 1 to 600 ([Notion integration](#notion-integration)). |
 | `GRAPH_STATE_DIR` | `.graph-build/state` | api | Folder of the graph build file stores, relative to the working directory. |
@@ -173,17 +173,15 @@ it once at start (`graph.stores.build_store`). Pick the backend with `GRAPH_STOR
 the server with the other variables, the way a database URL picks Aurora, Cloud SQL or RDS.
 No `GRAPH_STORE*` name is a graph build switch: setting them never turns the graph build on.
 
-Supported stores: PostgreSQL 15 or later with pgvector 0.8 or later (the default), and ArcadeDB 26.10 or later
-(the optional Cypher engine, reached over Bolt with the `neo4j` Python driver, Apache 2.0). TigerGraph is planned: its name is accepted, but no adapter ships yet.
+Supported store: PostgreSQL 15 or later with pgvector 0.8 or later (the default). TigerGraph is planned: its name is accepted, but no adapter ships yet.
 
-| Variable | postgres (default) | arcadedb | tigergraph (planned) |
-|---|---|---|---|
-| `GRAPH_STORE` | `postgres` (the default when unset) | `arcadedb` | `tigergraph` |
-| `GRAPH_STORE_URI` | unset = reuse `DATABASE_*`; set = `postgresql://host:port/db` | Bolt endpoint of the server | HTTPS endpoint of the server |
-| `GRAPH_STORE_USER`, `GRAPH_STORE_PASSWORD` | without a URI: not used, the app role (`DATABASE_USER`, `DATABASE_PASSWORD`) logs in even when they are set; with a URI both are required | server login | server login |
-| `GRAPH_STORE_NAME` | schema (default `graph`) | database | graph name |
-| `GRAPH_STORE_ADMIN_URI` | not used | HTTP admin endpoint when it is not the Bolt host | per adapter |
-| `GRAPH_STORE_POOL_SIZE` | cap on the engine pool (default 5) | not used | per adapter |
+| Variable | postgres (default) | tigergraph (planned) |
+|---|---|---|
+| `GRAPH_STORE` | `postgres` (the default when unset) | `tigergraph` |
+| `GRAPH_STORE_URI` | unset = reuse `DATABASE_*`; set = `postgresql://host:port/db` | HTTPS endpoint of the server |
+| `GRAPH_STORE_USER`, `GRAPH_STORE_PASSWORD` | without a URI: not used, the app role (`DATABASE_USER`, `DATABASE_PASSWORD`) logs in even when they are set; with a URI both are required | server login |
+| `GRAPH_STORE_NAME` | schema (default `graph`) | graph name |
+| `GRAPH_STORE_POOL_SIZE` | cap on the engine pool (default 5) | per adapter |
 
 Rules:
 
@@ -197,100 +195,13 @@ Rules:
 - An adapter that is not shipped yet answers `store_not_available`; one whose SDK is not installed
   answers `store_sdk_missing` and names the extra (`uv sync --extra api --extra mcp --extra worker --extra parse --extra tigergraph`: `uv sync` is exact, so keep the `make setup` extras).
 
-Each backend has one section below for what an operator does before the first start (accounts,
+The PostgreSQL section below lists what an operator does before the first start (accounts,
 databases, privileges).
 
-Known limits of the stores:
+Known limit of the store:
 
-- ArcadeDB: its fulltext scoring is BM25-like, so the order of fulltext-only hits can differ from the other stores.
-- PostgreSQL: text search is BM25 computed in SQL; hits with near-tied scores can rank differently from the other
-  stores (`backend/tests/test_graph_golden_live.py` explains it).
-- The canonical snapshots of the test suites are equal on every store.
-
-<!-- graph-store: arcadedb -->
-### ArcadeDB
-
-ArcadeDB 26.10 or newer (the tested image is `arcadedata/arcadedb:26.10.2`; never `latest`) with the
-**Bolt plugin** on. The adapter reaches it two ways: Bolt (`GRAPH_STORE_URI`, for every query) and the HTTP
-admin API (for the real server version, the database, and the vector and fulltext indexes, which ArcadeDB
-only creates through SQL). The HTTP endpoint is the Bolt host on port 2480; set `GRAPH_STORE_ADMIN_URI`
-(`http://host:2480`, `https://...`) when it is somewhere else (a proxy, a TLS endpoint, a different port).
-
-| Variable | Value |
-|---|---|
-| `GRAPH_STORE` | `arcadedb` |
-| `GRAPH_STORE_URI` | `bolt://host:7687` (`bolt+s://` selects `https` for the admin API) |
-| `GRAPH_STORE_USER`, `GRAPH_STORE_PASSWORD` | `root` and its password, or a user that may create types and indexes |
-| `GRAPH_STORE_NAME` | the database; default `specflow` |
-| `GRAPH_STORE_ADMIN_URI` | optional, the HTTP admin API |
-
-One-time admin steps (a production server):
-
-1. Run the server with the Bolt plugin: `-Darcadedb.server.plugins=Bolt:com.arcadedb.bolt.BoltProtocolPlugin`
-   (the log says `Listening for incoming BOLT connections`). Give it at least 4 GB of memory: the page cache
-   grows to the heap, and about 20 000 vectors of 1536 or 3072 floats already fill 2 GB.
-2. Set the root password from a file, not from a Java option (`JAVA_OPTS` shows in `docker inspect` and in
-   process listings): `-Darcadedb.server.rootPasswordPath=/run/secrets/arcadedb_root_password`. The file must be
-   readable by the server's user (mode `0444` inside the container).
-3. Create the database once, with the root login (the app creates everything else on first use):
-   `curl -u root -H 'Content-Type: application/json' -d '{"command":"create database specflow"}' http://host:2480/api/v1/server`.
-   `ensure_schema` also creates a missing database when its login may, but the readiness check at start
-   needs the database before the first graph build, so create it as part of the deployment.
-4. Start the app. The first graph build (or any `ensure_schema`) creates the types, the uniqueness
-   constraints, the range, vector and fulltext indexes and a derived `spec_key` property on `SpecNode`
-   (`<project id>:<spec id>`, uniquely indexed with null skipped: ArcadeDB cannot make a composite unique
-   key over a property that is sometimes absent). It refuses to run when a vector index exists with another
-   dimension or similarity than `GRAPH_EMBEDDING_DIM` and cosine; drop the index (`DROP INDEX` over the HTTP
-   API) and rebuild to change the dimension.
-
-Local stack: `make up WITH=arcadedb` ([Run the stack on ArcadeDB](#run-the-stack-on-arcadedb)) starts
-`arcadedata/arcadedb:26.10.2` (4 GB, volume `specflow-arcadedb-data`) instead of the PostgreSQL graph, creates the database once
-(`arcadedb-init`; its name is `ARCADEDB_DATABASE`, default `specflow`) and points the api at it.
-The published ports are configurable: `ARCADEDB_BOLT_HOST_PORT` (default `7688`, Bolt) and `ARCADEDB_HTTP_HOST_PORT`
-(default `2480`, HTTP API and Studio), both bound to `127.0.0.1` only. The root password is `GRAPH_STORE_PASSWORD` from
-`.env.local`, mounted as a Docker secret file (it is not in `docker inspect`). For the host tools set
-`GRAPH_STORE=arcadedb GRAPH_STORE_URI=bolt://localhost:7688 GRAPH_STORE_ADMIN_URI=http://localhost:2480 GRAPH_STORE_USER=root
-GRAPH_STORE_NAME=specflow` in `.env.local` (the admin endpoint is derived as the Bolt host on port 2480, so set
-`GRAPH_STORE_ADMIN_URI` whenever the published ports differ). Use `https` for the admin API outside a trusted network: the client
-sends the login as HTTP Basic authentication and warns (a log event, never a value) when the admin URI is plain `http` to a host
-that is not loopback. `bolt+ssc://` (self-signed) turns TLS verification of the admin API off as well as Bolt's.
-The HTTP client never uses `HTTP_PROXY`/`HTTPS_PROXY`.
-
-Large batches and query memory (both handled by the adapter, no setting needed):
-
-- Message size: the Bolt plugin rejects a very large request (`Neo.ClientError.Request.Invalid`, "Expected structure,
-  got: Long"). Measured on 26.10.2: 303 rows of two 3072-float vectors (16.8 MB) pass, the library's 500-row persist batch
-  (27.6 MB) fails. The adapter cuts the `rows` list of every statement into chunks of at most 4 MiB of estimated payload
-  and 500 rows (`MAX_MESSAGE_BYTES`, `MAX_ROWS_PER_MESSAGE` in `graph.stores.arcadedb.chunking`, about 75 vector rows
-  per message). The chunks run in the same transaction, in order, and their results are combined as one statement's
-  would be; a batch without vectors is not cut.
-- Query heap: ArcadeDB sorts `ORDER BY` in heap and charges every sorted row with all the variables it holds, against a
-  budget shared by the running queries (the error is "Query heap budget exceeded ... set `arcadedb.queryMaxHeapRAM`";
-  768 MB on the tested image). The canonical nearest-targets query of inference sorted one row per subject, each carrying
-  the list of all targets with their embeddings (about 31 MB per subject at 1300 targets of 3072 floats), and failed from
-  about 20 subjects. The adapter's plan leaves that sort out, restores the order in the library, and runs the subjects in
-  statements of 50 (`SIMILAR_SUBJECTS_PER_STATEMENT`). The per-subject top-k sort inside the query still holds the targets of
-  one subject, so a project with very many targets needs more heap: raise `arcadedb.queryMaxHeapRAM`
-  (a server setting, for example `-Darcadedb.queryMaxHeapRAM=<value>` in `JAVA_OPTS`; see the ArcadeDB settings reference
-  for its unit) together with the container memory. The adapter does not rely on a raised value.
-
-Known differences of ArcadeDB (the adapter handles them; they matter when you read the data directly):
-
-- A node with several labels is one type named `A~B` and `labels(n)` returns them sorted alphabetically.
-  Setting a label moves the record, so its record id (and its edges') changes: use `uuid` and `edge_key`,
-  never an element id kept across transactions.
-- ArcadeDB moves a record only once per transaction: a second label write on the same node in one transaction
-  fails on the node's unique keys. Verify's label repair therefore copies a node that has a `uuid` (all its
-  labels but the removed ones, with the kept one, under a temporary uuid), moves its relationships to the copy,
-  deletes the old node and gives the copy its `uuid` back, all in one transaction. A node with an edge type the
-  adapter cannot name in a statement is refused (`arcadedb_unrenderable_edge_type`) rather than losing the edge.
-- `scope` walks: ArcadeDB returns no rows for `all(b IN nodes(p)[1..] ...)` after a quantified path (a slice or an indexed `range` form also failed), so the adapter checks every node of the path and exempts `n`, the start node, by identity. The canonical query exempts the first position only. The two differ only for a path that comes back through `n` in its interior while `n` itself carries a spine-root label: the canonical text rejects it, the adapter accepts it (`n <> root` and the bounded hop count keep such paths rare; a root-labelled start node is not a spine source).
-- Search scores: vector scores are on the same `(1 + cosine) / 2` scale; fulltext scores are BM25-like and
-  not comparable with the scores of the other stores, so the order of fulltext-only hits can differ.
-- Extra stored property `spec_key` on spec nodes (see above); the canonical snapshots ignore it.
-- A search text the fulltext index cannot parse is refused as `query_too_complex`.
-- The Bolt plugin makes `dbms.components()` answer a fixed fake version; the adapter reads the real version from
-  `GET /api/v1/server`.
+- PostgreSQL: text search is BM25 computed in SQL; hits with near-tied scores can rank differently
+  (`backend/tests/test_graph_golden_live.py` explains it).
 
 <!-- graph-store: postgres -->
 ### PostgreSQL
@@ -318,8 +229,7 @@ Notes:
 - The vector size is fixed per schema (`GRAPH_EMBEDDING_DIM`); another size is refused with
   `vector_index_mismatch`. Up to 2000 vectors per project are compared exactly; a project with more gets a
   partial HNSW `halfvec` index at the next schema setup (embedding size up to 4000).
-- Text search is BM25 computed in SQL over the project's own texts (k1 1.2, b 0.75), so its scores differ
-  slightly from the scores of the other stores.
+- Text search is BM25 computed in SQL over the project's own texts (k1 1.2, b 0.75).
 - Timeouts: every connection sets `statement_timeout` (300 s) and `lock_timeout` (60 s) as startup
   parameters; a statement that hits one fails with `store_read_failed` / `store_write_failed` and is not retried
   (neither is an exhausted pool). Change them with `?statement_timeout=<seconds>` and `?lock_timeout=<seconds>` in
@@ -345,8 +255,7 @@ Notes:
     setup creates it for a project over 2000 vectors); run that setup in a quiet moment.
 - Locally the `postgres` service of `docker-compose.yml` uses the `pgvector/pgvector` image and
   `backend/postgres-init` creates the extension on a new data volume; on an existing volume run
-  `make postgres-vector` once. `make up WITH=postgres` runs the stack on it ([Run the stack on
-  PostgreSQL](#run-the-stack-on-postgresql-the-default)). To run the host targets against it, set in `.env.local`
+  `make postgres-vector` once. `make up` runs the stack on it ([Graph store of the stack](#graph-store-of-the-stack)). To run the host targets against it, set in `.env.local`
   `GRAPH_STORE=postgres GRAPH_STORE_URI=postgresql://localhost:5433/specflow GRAPH_STORE_USER=specflow
   GRAPH_STORE_PASSWORD=<the value of DATABASE_PASSWORD>` (or leave the URI, user and password out to reuse `DATABASE_*`).
 
@@ -371,8 +280,7 @@ asks nothing and lists the missing names instead. It writes
 overwrites or prints a value, so run it again after an update: it appends a missing or empty secret and asks only for
 a missing email or missing LLM or graph settings (also for `GRAPH_EMBEDDING_DIM` when `GRAPH_EMBEDDING_MODEL` is set
 without it). A secret appended to a file whose volumes already hold data does not match
-them: run `make down-volumes` once. `make up` then starts postgres (it holds the graph by default; `WITH=arcadedb`
-starts another graph store, see [Graph store](#graph-store)), keycloak (the identity provider of the
+them: run `make down-volumes` once. `make up` then starts postgres (it holds the graph, see [Graph store](#graph-store)), keycloak (the identity provider of the
 whole stack, `127.0.0.1:8180`, realm `specflow`), api (it runs the parser as its child process), mcp (the MCP
 endpoint on `127.0.0.1:8002`), frontend and site. `make up` stops before compose when `.env.local` lacks a Keycloak value
 (`KEYCLOAK_ADMIN_PASSWORD`, `KEYCLOAK_QA_PASSWORD`, `KEYCLOAK_WEB_CLIENT_SECRET`, `LOCAL_TEST_USER_EMAIL`,
@@ -381,9 +289,8 @@ set the local values below.
 
 Changing `GRAPH_EMBEDDING_DIM` after a build, or moving to an embedding model of another size: the first build
 fixed the vector size of the graph store, and schema setup refuses another size with `vector_index_mismatch`; it does
-not change it. On PostgreSQL the size is fixed per schema: drop the schema (development) and build again
-([PostgreSQL](#postgresql)). On ArcadeDB drop the vector indexes over the HTTP API first
-([ArcadeDB](#arcadedb), step 4). Then recreate the api (`make up`); the next build creates them at the new size.
+not change it. The size is fixed per schema: drop the schema (development) and build again
+([PostgreSQL](#postgresql)). Then recreate the api (`make up`); the next build creates the schema at the new size.
 
 Keycloak is not optional and has no data volume. Every container creation imports
 `config/keycloak/specflow-realm.json`, with the `${NAME}` placeholders filled from `.env.local`: your user (the fixed
@@ -398,8 +305,7 @@ Langfuse is optional. The default stack does not start it: the app uses your own
 | Own Langfuse, or none (default) | `make up` | `LANGFUSE_BASE_URL`, `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` from your shell or `.env.local`; empty = no tracing |
 | Bundled Langfuse | `make up WITH=langfuse` | `http://specflow-langfuse-web:3000`, keys from `.env.local` or the local defaults |
 
-`WITH` sets the compose profile `langfuse` (web, worker, postgres, clickhouse, redis, minio) and picks the graph store
-(see below). `WITH=tls` puts postgres behind verified TLS ([Try it on the local stack](#try-it-on-the-local-stack)).
+`WITH` sets the compose profile `langfuse` (web, worker, postgres, clickhouse, redis, minio). `WITH=tls` puts postgres behind verified TLS ([Try it on the local stack](#try-it-on-the-local-stack)).
 `WITH=keycloak` is refused: Keycloak always starts. `make down`, `make ps` and `make logs` always cover every profile.
 
 The api starts the parser itself, in the same container, so `make up` starts no separate parse service and no
@@ -409,52 +315,22 @@ To check the stack's dependencies, run `make preflight` (see [Preflight](#prefli
 
 ### Graph store of the stack
 
-By default the graph lives in the `postgres` service: schema `graph` of the `specflow` database, over the `DATABASE_*`
-login, so the stack runs what a client installation runs. `WITH` picks another store (`postgres` or
-`arcadedb`). It starts the server of that store only and adds the overlay `config/compose.graph-<store>.yaml`, which
-sets `GRAPH_STORE`, `GRAPH_STORE_URI`, `GRAPH_STORE_USER`, `GRAPH_STORE_PASSWORD` and `GRAPH_STORE_NAME` in the api
-(the values win over `.env.local`, whose `GRAPH_STORE_URI` is a host address). The password is `GRAPH_STORE_PASSWORD`
-for ArcadeDB. Two stores in one `WITH`, or a `GRAPH_STORE=` on the `make` line that differs from `WITH`, stop
-with an error (host targets such as `make api` take any `GRAPH_STORE`). `make down`, `make ps` and `make logs` cover
-every store. Run `make down` before you switch stores: the old store's container keeps running otherwise, and keeps
-its host ports. The stack needs Docker Compose 2.20 or later.
-
-| `WITH` | Server started | Containers use |
-|---|---|---|
-| (none) or `postgres` | none (the `postgres` service, 2 GiB) | `DATABASE_*` login, schema `graph` |
-| `arcadedb` | `arcadedb`, `arcadedb-init` | `bolt://specflow-arcadedb:7687`, user `root`, database `ARCADEDB_DATABASE` (default `specflow`) |
-
-`WITH` combines with the other names, for example `make up WITH=arcadedb,langfuse`. Switching stores keeps the data
-of the old one in its volume; the new store starts empty, so run a graph build again.
-
-#### Run the stack on PostgreSQL (the default)
+The graph lives in the `postgres` service: schema `graph` of the `specflow` database, over the `DATABASE_*`
+login, so the stack runs what a client installation runs. The stack needs Docker Compose 2.20 or later.
 
 ```shell
 make env-local     # once
-make up            # same as make up WITH=postgres
+make up
 ```
 
-The graph lives in the schema `graph` of the `specflow` database, over the `DATABASE_*` login. On a data volume that
+On a data volume that
 existed before the pgvector image, run `make postgres-vector` once first (it needs the admin login; a new volume
-gets the extension from `backend/postgres-init`). `make up` needs no `GRAPH_STORE_PASSWORD` on this store.
-
-#### Run the stack on ArcadeDB
-
-```shell
-make env-local
-make up WITH=arcadedb        # make up WITH=arcadedb GRAPH_STORE=arcadedb is the same
-```
-
-The root password is `GRAPH_STORE_PASSWORD`. The database is created by `arcadedb-init`; the first graph
-build creates the schema. Browse the data in Studio on `http://localhost:2480` (`ARCADEDB_HTTP_HOST_PORT`).
-
-Running `docker compose` yourself (not `make`): add the overlay of the store with `-f config/compose.graph-<store>.yaml`
-and its compose profile (`COMPOSE_PROFILES=arcadedb`); the PostgreSQL default needs neither.
+gets the extension from `backend/postgres-init`). `make up` needs no `GRAPH_STORE_PASSWORD`.
 
 | Name | Class | Value |
 |---|---|---|
-| `POSTGRES_ADMIN_PASSWORD`, `DATABASE_PASSWORD`, `DATABASE_AGENT_PASSWORD`, `GRAPH_STORE_PASSWORD`, `SESSION_SECRET` | L (secrets) | Generated by `make env-local`. `GRAPH_STORE_PASSWORD` is read only by `WITH=arcadedb`; the default stack takes the graph login from `DATABASE_*`. |
-| `GRAPH_STORE`, `GRAPH_STORE_URI`, `GRAPH_STORE_USER`, `GRAPH_STORE_NAME` | L | Containers: `postgres` with no other value by default; for `WITH=arcadedb` the overlay file sets them; the env file does not change them. Host tools default to `postgres` over `DATABASE_*`; on another store: the values in your env file. |
+| `POSTGRES_ADMIN_PASSWORD`, `DATABASE_PASSWORD`, `DATABASE_AGENT_PASSWORD`, `SESSION_SECRET` | L (secrets) | Generated by `make env-local`. The stack takes the graph login from `DATABASE_*`; `make env-local` writes no `GRAPH_STORE_PASSWORD`. |
+| `GRAPH_STORE` | L | The api container gets `${GRAPH_STORE:-postgres}` from `docker-compose.yml` and no `GRAPH_STORE_URI`, `_USER`, `_PASSWORD` or `_NAME`, so it uses the `DATABASE_*` login. Host tools default to `postgres` over `DATABASE_*`; to point them at another PostgreSQL set `GRAPH_STORE_URI`, `_USER`, `_PASSWORD` and `_NAME` in your env file. |
 | `KEYCLOAK_ADMIN_PASSWORD`, `KEYCLOAK_QA_PASSWORD`, `KEYCLOAK_WEB_CLIENT_SECRET` | L (secrets) | Generated by `make env-local`. The admin password reaches only the `keycloak` container (as `KC_BOOTSTRAP_ADMIN_PASSWORD`). The realm import takes the QA user password and the `specflow-web` client secret; compose gives the secret to the frontend as `OIDC_CLIENT_SECRET`. The QA commands (`backend/examples/mcp_qa.py`) and the live tests read the password and the secret from the file. |
 | `LOCAL_TEST_USER_PASSWORD`, `LOCAL_TEST_USER_ID` | L (secrets) | Generated by `make env-local`: the password of your local sign-in user, and its Keycloak user id (a UUID, so your `sub` stays the same when the container is recreated). Only the `keycloak` container reads them. |
 | `LOCAL_TEST_USER_EMAIL` | L | Your sign-in email, asked by `make env-local` (default `git config user.email`, no terminal: `dev@example.com`). One `@`, a dotted domain, only `A-Za-z0-9._:/@+=-`, and not a QA user. `make up` refuses a value that fails this check. |
@@ -808,21 +684,17 @@ graph only; it does not depend on the parser.
 | `SPECFLOW_TEST_MCP_CLAUDE=1` | MCP agent tier: the real `claude` CLI signs in and calls the tools; spends model tokens and needs a signed-in CLI. |
 | `SPECFLOW_TEST_POSTGRES=1` | PostgreSQL tiers: the database layer, the file store for waiting uploads and the parse queue, against a PostgreSQL (scratch databases, a per-run test role). |
 | `SPECFLOW_TEST_LLM_GATEWAY=1` | Spends real model calls (a few per run). |
-| `SPECFLOW_TEST_GRAPH_STORE=arcadedb\|postgres` | The live graph suites against that store. |
+| `SPECFLOW_TEST_GRAPH_STORE=postgres` | The live graph suites against PostgreSQL. |
 
-### Live graph suites per store
+### Live graph suites
 
-`make test-graph-live STORE=arcadedb|postgres` runs the live graph suites (probe contract, core, reader, build,
+`make test-graph-live` runs the live graph suites (probe contract, core, reader, build,
 update, verify, infer, renamed ontology, estimate, golden parity, and the store-specific suites) against one running
-store and skips the suites of the others. It reads `GRAPH_STORE_URI`, `GRAPH_STORE_USER`, `GRAPH_STORE_PASSWORD`,
-`GRAPH_STORE_NAME` (and `GRAPH_STORE_ADMIN_URI` for ArcadeDB) from the shell or the env file
-(`make test-graph-live STORE=arcadedb ENV_FILE=/path/to/file`); it starts no server. It leaves out the logging suite (`test_graph_logging.py`, which
+PostgreSQL. It reads `GRAPH_STORE_URI`, `GRAPH_STORE_USER`, `GRAPH_STORE_PASSWORD`,
+`GRAPH_STORE_NAME` from the shell or the env file
+(`make test-graph-live ENV_FILE=/path/to/file`); it starts no server. It leaves out the logging suite (`test_graph_logging.py`, which
 is mostly offline) and the gateway and real-corpus suites (`test_graph_gateway_live.py`, `test_graph_real_live.py`: they
-need an LLM gateway and spend model calls); run those by hand with `SPECFLOW_TEST_GRAPH_STORE=<store>`. CI runs the PostgreSQL suites (job `live-postgres`, a PostgreSQL service container, the live storage and parse-queue tests
-included). Run the ArcadeDB suite by hand before a release, once per store, against a database, schema or
-graph that holds nothing you need.
+need an LLM gateway and spend model calls); run those by hand with `SPECFLOW_TEST_GRAPH_STORE=postgres`. CI runs the PostgreSQL suites (job `live-postgres`, a PostgreSQL service container, the live storage and parse-queue tests
+included).
 
-| Store | Setting up the run |
-|---|---|
-| arcadedb | `make up WITH=arcadedb`; env file: `GRAPH_STORE_URI=bolt://localhost:7688`, `GRAPH_STORE_ADMIN_URI=http://localhost:2480`, `GRAPH_STORE_USER=root`, `GRAPH_STORE_NAME=<a name that does not exist>` (the run creates it and drops it at the end; `specflow` is never dropped) |
-| postgres | `make up WITH=postgres` and `make postgres-vector` when needed; env file: `GRAPH_STORE_URI=postgresql://localhost:5433/specflow`, `GRAPH_STORE_USER`, `GRAPH_STORE_PASSWORD`, `GRAPH_STORE_NAME=<a scratch schema>` |
+Setting up the run: `make up` and `make postgres-vector` when needed; env file: `GRAPH_STORE_URI=postgresql://localhost:5433/specflow`, `GRAPH_STORE_USER`, `GRAPH_STORE_PASSWORD`, `GRAPH_STORE_NAME=<a scratch schema>`. Use a schema that holds nothing you need: the suites create and delete their own test projects.

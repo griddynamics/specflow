@@ -1,7 +1,7 @@
 ---
 type: DataModel
 title: "Graph plan data model"
-description: "Plan nodes and relationships, identity, statuses, fingerprints, constraints, per-store mapping and invariants"
+description: "Plan nodes and relationships, identity, statuses, fingerprints, constraints, storage in PostgreSQL and invariants"
 status: stable
 tags: [graph, plan]
 ---
@@ -222,35 +222,26 @@ superseded task, the change class that caused it, so the host can check.
 
 ## Constraints and indexes
 
-Names start with `graph_plan_`, except the `(group_id, uuid)` constraints, which are the core's foreign
-label constraints (`graph_foreign_uuid_<label>`), and the relationship indexes, named like the core's
-(`graph_edge_key_<relation>`). Every plan relationship carries `group_id`. The DDL ships with the module at
-`graph/plan/ddl/plan_schema.cypher`; the core `ensure_schema` discovers it with the submodule DDL and
-creates it by default, with the plan ontology loaded. `ensure_plan_schema` is the same call under the
-plan's name ([api.md](api.md)).
+The graph holds no constraint or index of its own for the plan. Plan nodes are foreign nodes, keyed by the core's partial
+unique index on `(group_id, labels[1], uuid)`, and every plan relationship by the core's edge key indexes
+([../data-model.md](../data-model.md) "Constraints and indexes"). Every plan relationship carries `group_id`.
+`ensure_plan_schema` is the core `ensure_schema` under the plan's name ([api.md](api.md)).
 
-| Object | On |
-|---|---|
-| Unique | `Plan (group_id, plan_id)` `graph_plan_id`, `WorkArea (group_id, area_id)` `graph_plan_area_id`, `Story (group_id, story_id)` `graph_plan_story_id`, `Task (group_id, task_id)` `graph_plan_task_id`; each label also `(group_id, uuid)`, `graph_foreign_uuid_<label in lower case>` |
-| Range index | `Task (group_id, status)` `graph_plan_task_status`, `Task (group_id, story_id)` `graph_plan_task_story`, `Story (group_id, area_id)` `graph_plan_story_area` |
-| Relationship index | `(group_id, edge_key)` on `IN_AREA`, `IN_STORY`, `IMPLEMENTS`, `WAITS_FOR`, `SUPERSEDES`, `graph_edge_key_<relation in lower case>` |
-
-## Per-store mapping
+## Storage in PostgreSQL
 
 Plan nodes are foreign nodes of the core model ([../data-model.md](../data-model.md) "Constraints and
-indexes", "Per-store mapping"): they carry their plan label only, never `SpecNode`, and are keyed by
+indexes", "Storage in PostgreSQL"): they carry their plan label only, never `SpecNode`, and are keyed by
 `uuid`, which is derived from the project id and the plan id (`plan_id`, `area_id`, `story_id`,
-`task_id`), so the `uuid` key and the plan id key hold the same uniqueness. The plan queries are the same
-templates on every store; property names, ids and the invariants below do not differ.
+`task_id`), so the `uuid` key and the plan id key hold the same uniqueness.
 
-| Model | Canonical (Cypher) | ArcadeDB 26.10 | PostgreSQL 15 + pgvector 0.8 |
-|---|---|---|---|
-| Plan node | Node with one plan label | Vertex of the type named by its plan label | Row of `graph.node` with `kind = 'foreign'`, `labels[1]` the plan label, the plan properties in `props` |
-| Plan relationship | Typed relationship | Edge of a type per plan relation | Row of `graph.edge` with `rel_type` the plan relation |
-| Keys | The constraints above | Unique indexes mapped from the same DDL | The core's partial unique index on foreign nodes `(group_id, labels[1], uuid)`; the plan ids are unique through their derived `uuid` |
-| Range indexes | The indexes above | Indexes mapped from the same DDL | None of their own: plan reads filter `props` within one project's foreign rows |
-| Queries | Canonical `.cypher` files of `graph/plan/queries/` | The same files, unchanged | One SQL port per query in `stores/postgres/queries/plan/` |
-| Lifecycle lock | A property write on the task in the same statement | As canonical | `SELECT ... FOR UPDATE` on the task row in the same statement |
+| Model | PostgreSQL 15 + pgvector 0.8 |
+|---|---|
+| Plan node | Row of `graph.node` with `kind = 'foreign'`, `labels[1]` the plan label, the plan properties in `props` |
+| Plan relationship | Row of `graph.edge` with `rel_type` the plan relation |
+| Keys | The core's partial unique index on foreign nodes `(group_id, labels[1], uuid)`; the plan ids are unique through their derived `uuid` |
+| Range indexes | None of their own: plan reads filter `props` within one project's foreign rows |
+| Queries | One SQL file per query in `stores/postgres/queries/plan/` |
+| Lifecycle lock | `SELECT ... FOR UPDATE` on the task row in the same statement |
 
 ## Invariants
 

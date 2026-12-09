@@ -12,7 +12,7 @@ tags: [graph]
 ```
 graph/
   core/    shared by every submodule: the store port, queries, reader, writer, ontology, gateway
-  stores/  one folder per graph database behind the port (arcadedb, postgres, tigergraph; _bolt is the shared Bolt layer)
+  stores/  one folder per graph database behind the port (postgres, tigergraph)
   build/   builds and updates the graph
   gap/     gaps in the spec graph and their answers (gap/INDEX.md)
   plan/    implementation plans for coding agents on the spec graph (plan/INDEX.md)
@@ -26,7 +26,7 @@ the host builds a store from `StoreConfig` with `graph.stores.build_store`.
 
 | Package | Component | Responsibility | Spec |
 |---|---|---|---|
-| core | Store port | `GraphStore`, `Executor`: readiness check, project-scoped query executor, schema setup (constraints, indexes), neutral error codes, capabilities | [api.md](api.md), [data-model.md](data-model.md) |
+| core | Store port | `GraphStore`, `Executor`: readiness check, project-scoped query executor, schema setup (tables, indexes), neutral error codes, capabilities | [api.md](api.md), [data-model.md](data-model.md) |
 | stores | Store adapters | One folder per backend: the SDK, the query dialect, the schema manager, the error mapping; `build_store(StoreConfig)` routes by backend | [api.md](api.md) |
 | core | Ontology | Load and validate an ontology file; the shipped ontology | [ontology.md](ontology.md) |
 | core | Identity | `spec_id` and uuid rules, `SpecIdRegistry` port | [data-model.md](data-model.md) |
@@ -38,22 +38,22 @@ the host builds a store from `StoreConfig` with `graph.stores.build_store`.
 | build | Conform, diff, persist | Ground, legalise and normalise the result (conform judge, quarantine), match it to the current graph, write the difference | [build.md](build.md) |
 | build | Analysis | Shared validator of the ontology's hard rules; light inference; verification and repair; consolidated metrics | [analysis.md](analysis.md) |
 | build | Run | `run_build`, phase functions, build options, build result | [build.md](build.md), [api.md](api.md) |
-| gap | Gaps | `run_gap`, `GapService` (reads, answers, apply, dismissals, raised and development gaps, holds) and `ensure_gap_schema` (with the migration of first-slice findings); its own query files `gap/queries/*.cypher`, their SQL ports `stores/postgres/queries/gap/*.sql` and its DDL `gap/ddl/gap_schema.cypher`, found by the core `ensure_schema`; the queries are registered as `gap.*` in the Cypher dialect (`stores/_bolt/cypher.py`, which ArcadeDB shares) and in the PostgreSQL dialect (`stores/postgres/dialect.py`) | [gap/architecture.md](gap/architecture.md) |
+| gap | Gaps | `run_gap`, `GapService` (reads, answers, apply, dismissals, raised and development gaps, holds) and `ensure_gap_schema` (with the migration of first-slice findings); its queries are named `gap.*` in `gap/queries.py`, the SQL is in `stores/postgres/queries/gap/*.sql`, registered in the PostgreSQL dialect (`stores/postgres/dialect.py`); it ships no DDL | [gap/architecture.md](gap/architecture.md) |
 
 ## Import rules
 
 | # | Rule |
 |---|---|
 | I1 | Allowed imports: the standard library, `graph` modules per the layout rule, the repository `logger` utility, `pydantic`, `pyyaml`, `numpy`, `openai` and the graph store SDKs where I2 places them. Nothing else. |
-| I2 | `openai` only in the core gateway (`core/llm/gateway.py`); each store SDK only in the folders of the adapters that use it: `neo4j` (the Bolt driver, Apache 2.0) in `stores/_bolt` and `stores/arcadedb`, `sqlalchemy`, `asyncpg` and the shared PostgreSQL access `postgres` (the service's one engine factory and connection-transaction helper, also used by `db`) in `stores/postgres`, `httpx` in `stores/arcadedb`, `pyTigerGraph` in `stores/tigergraph`. The import-linter contracts of the backend repeat this per SDK. |
-| I3 | Query text only in query modules and adapter folders: Cypher in the core, build, plan and gap query modules (canonical `.cypher` files: `core/queries/`, `build/queries/`, `plan/queries/`, `gap/queries/`) and the Cypher dialect of `stores/_bolt`; a backend's own query language (SQL, GSQL) only in its adapter folder. Every scoped query runs through the store's executor and binds the project id (`$project_id` in Cypher), except schema setup. |
+| I2 | `openai` only in the core gateway (`core/llm/gateway.py`); each store SDK only in the folders of the adapters that use it: `sqlalchemy`, `asyncpg` and the shared PostgreSQL access `postgres` (the service's one engine factory and connection-transaction helper, also used by `db`) in `stores/postgres`, `pyTigerGraph` in `stores/tigergraph`. The import-linter contracts of the backend repeat this per SDK. |
+| I3 | No query text outside the store adapter: the core, build, plan and gap query modules hold only dialect-neutral `Query` objects (a name, a template id and arguments); a backend's own query language (SQL, GSQL) lives only in its adapter folder (`stores/postgres/queries/` for SQL). Every scoped query runs through the store's executor and binds the project id (`:project_id` in the SQL files), except schema setup. |
 | I4 | No ontology label, relation, id prefix or vocabulary value as a literal in code. Allowed built-in names: `SpecNode`, `Document`, `Fragment`, `CONTAINS`, `REFERENCED_BY`, `MENTIONED_IN`, and the edge `basis` values of the data model (`stated`, `implied`, `inferred`), even where they equal an ontology vocabulary value. |
 | I5 | No environment reads, no printing, no disk writes outside file port implementations. |
 
 Structure tests (`backend/tests/test_graph_structure.py`) check I1-I5; a renamed-ontology test checks
 I4 ([ontology.md](ontology.md)). The import contracts of `backend/importlinter.toml` add: `graph`
 imports no other project package except `logger`, `graph.core` never imports `graph.build`,
-`graph.gap` or `graph.plan`, and the `neo4j` Bolt driver is imported only under `graph`.
+`graph.gap` or `graph.plan`.
 
 ## Write ownership
 
@@ -96,7 +96,7 @@ Secrets use a redacting type and are never logged or stored.
 
 | Object | Holds |
 |---|---|
-| `StoreConfig` (stores) | Backend (`arcadedb`, `postgres`, `tigergraph`), URI, user, password, name (database, schema or graph), optional admin URI, optional pool size |
+| `StoreConfig` (stores) | Backend (`postgres`, `tigergraph`), URI, user, password, name (schema or graph), optional pool size |
 | `LLMConfig` (core) | Endpoint, API key, main model, small model, judge model (default: the main model), embedding model and dimension, concurrency (default 8), timeout and attempts per call class |
 | `BuildOptions` (build) | Per-project options that shape extraction; frozen by the last `first` or `rebuild` ([build.md](build.md)) |
 | `BuildSettings` (build) | Inference on or off |

@@ -26,7 +26,7 @@ The rule is the one the REST API applies; the API applies it on the agent routes
 | AC4 | When membership is denied, no graph query runs. |
 | AC5 | `list_projects` lists only member projects (`db.repositories.list_projects`). |
 | AC6 | Membership is read on every call; nothing caches it. Removing a member takes effect on the next call. |
-| AC7 | A tool never accepts Cypher, labels, attribute filters, sort keys or another user's id from the caller. The node type of `list_features` is fixed by the tool. |
+| AC7 | A tool never accepts query text, labels, attribute filters, sort keys or another user's id from the caller. The node type of `list_features` is fixed by the tool. |
 | AC8 | The workspace binding grants nothing. The `project_id` that an agent reads from a binding file is an ordinary argument: membership is checked on every call (AC2, AC6). |
 
 The agent routes apply the membership function, in their dependency chain, to every tool declared as project-scoped

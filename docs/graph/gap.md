@@ -89,12 +89,9 @@ merges spec nodes the `ABOUT` edges move to the survivor; when it deletes a node
 | `Finding.uuid` | `uuid5(NAMESPACE, "<project_id>\|gap\|<finding_id>")`, the core `NAMESPACE` |
 | `ExternalRef.uuid` | `uuid5(NAMESPACE, "<project_id>\|gap\|ref\|<type>\|<value>")` |
 
-**Constraints and indexes.** Names start with `graph_gap_`; DDL at `graph/gap/ddl/gap_schema.cypher`,
-discovered by the core `ensure_schema` as the plan's is. Unique `Finding (group_id, finding_id)`
-`graph_gap_finding_id`, and the core foreign-label constraints on `(group_id, uuid)` of both labels;
-range indexes `Finding (group_id, status)` `graph_gap_finding_status` and `Finding (group_id,
-dedupe_key)` `graph_gap_finding_dedupe`; `(group_id, edge_key)` on both relations. Per-store mapping and
-queries as for plan nodes ([plan/data-model.md](plan/data-model.md) "Per-store mapping"); SQL ports in
+**Constraints and indexes.** None of their own: `Finding` and `ExternalRef` are foreign nodes, covered by the
+core keys ([data-model.md](data-model.md) "Constraints and indexes"). Storage and queries as for plan nodes
+([plan/data-model.md](plan/data-model.md) "Storage in PostgreSQL"); SQL in
 `stores/postgres/queries/gap/`.
 
 ## Rules
@@ -172,7 +169,7 @@ the signed-in member, and membership is the only access rule: owner or collabora
 
 ## Library: Findings
 
-`Findings(store_or_executor, ontology, *, database=None, clock=None)`, exported from `graph.gap`; all methods
+`Findings(store_or_executor, ontology, *, clock=None)`, exported from `graph.gap`; all methods
 `async`. Argument checks run before any query and raise `ConfigurationError`: `invalid_kind`,
 `invalid_text`, `invalid_about` (`about` outside 1-20 ids, a `spec_ids` filter of more than 200, or an id that is empty, longer
 than 200 or not printable), `invalid_ref`, `invalid_note`, `invalid_author` (`created_by` and `by` as the plan's

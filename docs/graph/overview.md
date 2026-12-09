@@ -55,7 +55,7 @@ Quality is shown by tests, verification checks and the metrics each build report
 | Host | Program that runs the library (service, test, script): creates settings, the graph store and port implementations, passes the ontology, calls builds, keeps build results, guarantees one writer per project at a time. |
 | Corpus provider | Implements the corpus port: one snapshot of the current revision of every active document, with lineage id, version and immutable markdown. |
 | LLM endpoint | One OpenAI-compatible endpoint for chat and embeddings. |
-| Graph store | One database (ArcadeDB) or schema (PostgreSQL) for all projects, partitioned by project. |
+| Graph store | One PostgreSQL schema for all projects, partitioned by project. |
 | Reader | Code that reads the graph through the core read API, including `plan` and later `gap`, and the MCP server ([../mcp-server/overview.md](../mcp-server/overview.md)). |
 
 ## Boundaries
@@ -74,9 +74,9 @@ Quality is shown by tests, verification checks and the metrics each build report
 | C2 | No ontology label, relation or id prefix is hard-coded in library code, except the built-in structural names ([architecture.md](architecture.md)). |
 | C3 | Every query binds `project_id`; one project never reads or writes another's data. |
 | C4 | No build deletes a project's graph wholesale; a build deletes only what it owns. |
-| C5 | Document text and model output never become Cypher or instructions: values are query parameters, names come from the validated ontology, prompts mark document text as untrusted. |
+| C5 | Document text and model output never become query text or instructions: values are query parameters, names come from the validated ontology, prompts mark document text as untrusted. |
 | C6 | The library reads no environment variables and writes to disk only through file port implementations. |
-| C7 | One of the supported graph stores: PostgreSQL 15 or later with pgvector 0.8 or later (the default), ArcadeDB 26.10 or later. TigerGraph is planned, not supported. |
+| C7 | The graph store: PostgreSQL 15 or later with pgvector 0.8 or later. TigerGraph is planned, not supported. |
 
 ## Key terms
 

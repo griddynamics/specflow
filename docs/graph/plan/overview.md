@@ -19,7 +19,7 @@ plan has three levels:
 - **tasks**: units of work one coding agent can finish, joined by `WAITS_FOR` into one acyclic task
   graph.
 
-The plan is stored in the same graph store (PostgreSQL or ArcadeDB), next to the spec nodes it
+The plan is stored in the same graph store (PostgreSQL), next to the spec nodes it
 implements. It also records
 how far the work has come: which tasks are claimed, and which are done by which git commit. Users
 connect their own coding agents to the app over MCP; the host's MCP tools wrap the plan's read and

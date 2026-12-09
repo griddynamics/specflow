@@ -12,7 +12,7 @@ with the lifecycle calls below, through the host's MCP tools ([api.md](api.md) "
 plan runs move them only as [plan.md](plan.md) "Diff" says. Every lifecycle call is one transaction that
 first takes a write lock on the task node, then checks its state, then writes, so two agents never both
 claim or finish one task (a plain conditional update is not enough under read-committed isolation). On
-the Cypher stores (canonical form and ArcadeDB) the lock is a property write on the task; on PostgreSQL it is `SELECT ... FOR UPDATE`
+PostgreSQL the lock is `SELECT ... FOR UPDATE`
 on the task row. The rules hold for every client: the plan enforces them, not the MCP server.
 
 ## Transitions

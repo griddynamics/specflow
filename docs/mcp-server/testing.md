@@ -47,7 +47,7 @@ tests in `backend/tests`.
 ## Fixtures
 
 One idempotent QA seed prepares the SpecFlow side (Postgres and the graph store); Keycloak needs no seed, because the realm import creates its users ([Local stack](deployment.md#local-stack)). The seed has no mode and makes no Keycloak call. It writes graph data through `graph.core.OwnedWriter` as the build
-owner (the path the graph live tests use, [../graph/api.md](../graph/api.md#owned-writes)), never with ad hoc Cypher.
+owner (the path the graph live tests use, [../graph/api.md](../graph/api.md#owned-writes)), never with ad hoc query text.
 `P-Alpha`, `P-Beta`, `P-Empty` and `P-Large` are project names; the seed writes each project's graph under its
 Postgres id (`group_id` = `str(project.id)`), and the scenarios pass that id.
 

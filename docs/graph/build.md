@@ -885,7 +885,7 @@ stays in `settlement.documents` with its codes (`document_codes`), so a fragment
 in every build costs at most one follow-up per build. An inference backlog alone starts none: every
 later build drains it. `run_build` returns the last build's result. Steps run one by one start no
 follow-up; a host that runs them finishes each build through `run_build`, which starts them
-(`examples/graph_eval.py` does). A finished build that is the project's latest build (its process
+(the host's runner does). A finished build that is the project's latest build (its process
 stopped after it finished, before its follow-up started) starts the follow-up when `run_build` resumes
 it; a resumed follow-up continues its chain. Follow-ups inside `run_build`, not in the host or a runner,
 are decided.
@@ -954,10 +954,8 @@ applied by an `update` build: it raises `ConfigurationError("ontology_changed")`
 `relations`) before any model call or write, and the graph stays as it was. The host migrates the
 project:
 
-1. Drop the project's graph: delete every node whose `group_id` is the project id, with its
-   relationships, in batches until none is left
-   (`MATCH (n {group_id: $project}) WITH n LIMIT 2000 DETACH DELETE n`, as
-   `examples/graph_eval.py --cleanup` does). This drops the documents, fragments and spec nodes, and
+1. Drop the project's graph: delete every node whose `group_id` is the project id (its relationships go with it:
+   `graph.edge` references `graph.node` with `ON DELETE CASCADE`). This drops the documents, fragments and spec nodes, and
    whatever another owner (gap, plan) wrote for the project.
 2. Run a build with the new ontology and without the `rebuild` flag. With no persisted graph the
    library picks `first` and builds everything under the new ontology.

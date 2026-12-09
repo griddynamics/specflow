@@ -1648,8 +1648,8 @@ The `list_features` agent route reads through two `GraphReader` methods (contrac
 | `count_nodes(project_id, labels) -> int` | Number of spec nodes with any of `labels` |
 | `nodes_page(project_id, labels, *, limit=50, after=None) -> NodePage` | Spec nodes with any of `labels` and `spec_id > after`, ordered by `spec_id`, at most `limit` (range and error: [../graph/api.md](../graph/api.md#read-and-search)); `NodePage.items: list[GraphNode]`, the shape `nodes` returns (statements and provenance included; `list_features` leaves them out), and `NodePage.next_after` (the last `spec_id` when more exist, else `None`) |
 
-Labels are validated as in `nodes` (spec labels only). Both bind `$project_id` and live in `.cypher` files of
-`graph.core` ([../graph/architecture.md](../graph/architecture.md#import-rules), rule I3). The page reads `limit + 1`
+Labels are validated as in `nodes` (spec labels only). Both bind `:project_id` and live as SQL files in
+`stores/postgres/queries/core/` ([../graph/architecture.md](../graph/architecture.md#import-rules), rule I3). The page reads `limit + 1`
 rows to decide `next_after`; nothing reads every node and slices.
 
 ## Plan reads used by the plan tools

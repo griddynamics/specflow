@@ -1,7 +1,7 @@
 ---
 type: DataModel
 title: "Graph gap data model"
-description: "Gap and Clarification nodes and relations, identity, signatures, statuses, the relational store, per-store mapping and invariants"
+description: "Gap and Clarification nodes and relations, identity, signatures, statuses, the relational store and invariants"
 status: stable
 tags: [graph, gap]
 ---
@@ -28,8 +28,8 @@ documents the corpus reader already reads from there.
 
 ## Graph model
 
-The canonical model is the Cypher model of the library ([../data-model.md](../data-model.md)); the per-store
-mapping of `graph.core` applies unchanged. Every gap node carries `group_id` (the project id) like every
+The model is the graph model of the library ([../data-model.md](../data-model.md)); its storage in PostgreSQL
+applies unchanged. Every gap node carries `group_id` (the project id) like every
 other node.
 
 ### Nodes
@@ -164,16 +164,10 @@ policy `agent_project_scope` and no grant to the agent role: only the applicatio
 
 ## Constraints and indexes
 
-| Object | Definition |
-|---|---|
-| `graph_gap_id` | Unique (`group_id`, `gap_id`) on `Gap` |
-| `graph_clarification_id` | Unique (`group_id`, `clr_id`) on `Clarification` |
-| `graph_gap_status` | Index on `Gap` (`group_id`, `status`) |
-| `graph_gap_signature` | Index on `Gap` (`group_id`, `signature`) |
-| `graph_foreign_uuid_gap`, `graph_foreign_uuid_clarification` | Unique (`group_id`, `uuid`) on `Gap` and `Clarification`: the key every foreign node of the core owned writer needs |
-| `graph_edge_key_<relation>` | Index on (`group_id`, `edge_key`) of each of the eight gap relations: the key of an owned relationship write |
-
-`ensure_gap_schema` creates them and is idempotent ([api.md](api.md) "Setup").
+The graph holds no constraint or index of its own for the gap. `Gap` and `Clarification` are foreign nodes, keyed by the
+core's partial unique index on `(group_id, labels[1], uuid)`, and every gap relationship by the core's edge key indexes
+([../data-model.md](../data-model.md) "Constraints and indexes"). `ensure_gap_schema` runs the store's `ensure_schema` and
+is idempotent ([api.md](api.md) "Setup").
 
 ## Invariants
 

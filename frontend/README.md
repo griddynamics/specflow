@@ -20,7 +20,7 @@ Sign in at `http://localhost:3001` (not `127.0.0.1`: the sign-in returns to `loc
 cookies of the local Keycloak on `http://localhost`. See `QUICKSTART.md`.
 
 `make up` keeps the graph in PostgreSQL and starts no Langfuse: it uses your own. `make up WITH=langfuse` adds the
-bundled one, `WITH=arcadedb` starts ArcadeDB for the graph (see `docs/configuration.md`).
+bundled one (see `docs/configuration.md`).
 
 For live reload, stop the frontend container and run `next dev` on the host (both use `FRONTEND_PORT`):
 

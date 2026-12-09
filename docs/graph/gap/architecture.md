@@ -46,8 +46,7 @@ graph/gap/
   services/
     vector_similarity.py  cosine of vectors no store holds (question embeddings of the duplicate check)
   prompts/             relevance, investigate, judge, ai_answer, edits and reconcile prompts <name>.md (revisions in prompts.py)
-  ddl/                 gap_schema.cypher: the graph_gap_* constraints and indexes
-  queries/             one canonical .cypher file per gap query
+  queries.py           the dialect-neutral query catalog (templates gap.<name>); the SQL is in stores/postgres/queries/gap/
 ```
 
 `graph.gap` exports its public names from its package root ([api.md](api.md)).

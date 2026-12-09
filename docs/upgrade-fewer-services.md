@@ -18,8 +18,8 @@ the containers `worker-parse` and `worker-agents`, and the document summariser. 
 | Bytes of an uploaded file | The bucket, kept | PostgreSQL, until the parse ends, then deleted |
 | Helm | One release per component, one Secret each | The same still works; the new stack chart installs everything with one release and one Secret |
 
-The app keeps the Markdown of a document, never the file. An installation that runs today keeps its graph store, with one exception: the Neo4j engine is removed (see
-[Installations that ran Neo4j](#installations-that-ran-neo4j)).
+The app keeps the Markdown of a document, never the file. PostgreSQL is the only graph store. An installation that already keeps its graph in PostgreSQL keeps it; the Neo4j and ArcadeDB engines are removed (see
+[Installations that ran Neo4j or ArcadeDB](#installations-that-ran-neo4j-or-arcadedb)).
 
 This page lists what you must do, in the order you do it. Each step says what you see when you skip it.
 
@@ -96,19 +96,19 @@ removed, and `api.persistence.existingClaim` reuses it. See [chart-guide.md](../
 - The parser cannot be scaled or placed apart from the api. The parser and the api share one memory limit.
 - Only `site` can be left out of the stack chart. The parser and `mcp` are not optional.
 
-## Installations that ran Neo4j
+## Installations that ran Neo4j or ArcadeDB
 
-The Neo4j graph engine is removed from the product. The graph is not migrated: the new graph store starts empty and each
+The Neo4j and ArcadeDB graph engines are removed from the product. The graph is not migrated: the new graph store starts empty and each
 project's graph is built again from its stored documents. Read this section before the upgrade.
 
 ### What changes
 
 - **An unset `GRAPH_STORE` used to mean Neo4j. Now it means PostgreSQL.** The graph then lives in the application's
   PostgreSQL database, in the schema `graph` (PostgreSQL 15 or newer with pgvector 0.8 or newer; see
-  [PostgreSQL](configuration.md#postgresql)). `GRAPH_STORE=neo4j` is refused at start, like any unknown value, and the
-  `NEO4J_*` variables are ignored.
+  [PostgreSQL](configuration.md#postgresql)). `GRAPH_STORE=neo4j` and `GRAPH_STORE=arcadedb` are refused at start, like any unknown value, and the
+  `NEO4J_*` variables and `GRAPH_STORE_ADMIN_URI` are ignored.
 - **A leftover `GRAPH_STORE_URI` is used.** With `GRAPH_STORE` unset, a `GRAPH_STORE_URI` that still holds the `bolt://`
-  address of your Neo4j server is taken as the PostgreSQL address. The api starts and the graph fails at its first use or
+  address of your Neo4j or ArcadeDB server is taken as the PostgreSQL address. The api starts and the graph fails at its first use or
   in the preflight.
 - **What lived only in the graph is lost:** the knowledge graph, the gaps and their status, the plan, the claims and the
   progress of coding agents on plan tasks, the gaps that coding agents raised, and the answers that were placed in the
@@ -150,12 +150,11 @@ Before the upgrade:
 
 The switch:
 
-4. Remove `GRAPH_STORE_URI`, `GRAPH_STORE_USER`, `GRAPH_STORE_PASSWORD`, `GRAPH_STORE_NAME` and every `NEO4J_*` name from
+4. Remove `GRAPH_STORE_URI`, `GRAPH_STORE_USER`, `GRAPH_STORE_PASSWORD`, `GRAPH_STORE_NAME`, `GRAPH_STORE_ADMIN_URI` and every `NEO4J_*` name from
    the api Secret, your values and your compose files, and leave `GRAPH_STORE` unset or set it to `postgres`. On
    Kubernetes remove also the `secretKeyRef` entries of those keys in your own values: a reference to a key that is no
    longer in the Secret leaves the Pod in `CreateContainerConfigError`. The example profile
-   `charts/specflow/examples/components/api.yaml` already sets `GRAPH_STORE=postgres` and has no such entries. For ArcadeDB
-   set `GRAPH_STORE=arcadedb` and keep the three `GRAPH_STORE_*` login keys ([ArcadeDB](configuration.md#arcadedb)).
+   `charts/specflow/examples/components/api.yaml` already sets `GRAPH_STORE=postgres` and has no such entries.
 5. Make sure PostgreSQL has the pgvector extension (`CREATE EXTENSION vector;`, once per database), then start the api.
    Keep the api's volume.
 
@@ -166,14 +165,14 @@ After the upgrade:
    `GRAPH_EMBEDDING_DIM`): without them the call answers `503 graph_build_unavailable`, and a project with no processed
    document answers `409 no_processed_documents`.
 7. Wait for the gap run, then press **Create PLAN**.
-8. Clean up: remove the Neo4j container or Pod, its volume and the Secret values that held its address and password. On a
-   developer machine run `docker volume rm specflow-neo4j-data`: `make down-volumes` does not know that volume any more.
+8. Clean up: remove the Neo4j or ArcadeDB container or Pod, its volume and the Secret values that held its address and password. On a
+   developer machine run `docker rm -f specflow-arcadedb specflow-arcadedb-init` if they still exist, and `docker volume rm specflow-neo4j-data` or `docker volume rm specflow-arcadedb-data`: `make down-volumes` does not know these volumes any more.
 
 ## What changed for a developer
 
 | Area | Now |
 |---|---|
-| Local graph engine | `make up` keeps the graph in the `postgres` service (schema `graph`, over the `DATABASE_*` login). `make up WITH=arcadedb` runs ArcadeDB instead. `WITH=neo4j` does not exist: `make` refuses it like any unknown value. A project whose graph was built on Neo4j keeps its old build record, so the screen still says it is built: press **Update knowledge** to build the graph again. Remove the old volume with `docker volume rm specflow-neo4j-data`. `GRAPH_STORE_PASSWORD` in `.env.local` is needed only for ArcadeDB. On a data volume that is older than the pgvector image, run `make postgres-vector` once. |
+| Local graph engine | `make up` keeps the graph in the `postgres` service (schema `graph`, over the `DATABASE_*` login). `WITH=neo4j` and `WITH=arcadedb` do not exist: `make` refuses them like any unknown value. A project whose graph was built on Neo4j or ArcadeDB keeps its old build record, so the screen still says it is built: press **Update knowledge** to build the graph again. Remove the old volume with `docker volume rm specflow-neo4j-data` or `docker volume rm specflow-arcadedb-data`. `GRAPH_STORE_PASSWORD` in `.env.local` is not needed by the stack. On a data volume that is older than the pgvector image, run `make postgres-vector` once. |
 | Services to start | `make up` starts postgres, keycloak, api, mcp, frontend and site. There is no RustFS and no Temporal, and `WITH=temporal` does not exist. `WITH=langfuse` and `WITH=tls` work as before. |
 | Parser | `specflow worker` is a child process of `specflow api` (`make api` starts both). Run `make worker` only to run the parser alone. If you kill `specflow api` with SIGKILL on your machine, its parser keeps running until you kill it by hand (in a container this cannot happen). |
 | Python extras | `api`, `mcp`, `worker`, `parse` and `tigergraph`. There is no `gcp` and no `aws`. Set up with `make -C backend setup` (or `uv sync --extra api --extra mcp --extra worker --extra parse`). |

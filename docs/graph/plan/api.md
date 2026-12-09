@@ -19,7 +19,7 @@ and result models below are exported from the package root `graph.plan`, except 
 | Name | Contract |
 |---|---|
 | `load_plan_rules(path=None, *, ontology) -> PlanRules` (sync) | Shipped plan rules by default; validated against the merged ontology; raises `PlanRulesError` listing every problem ([ontology.md](ontology.md)) |
-| `ensure_plan_schema(source, ontology, llm_config, database=None) -> tuple[str, ...]` | The core `ensure_schema` under the plan's name: creates the missing graph objects, the plan's included, and returns the names it created; idempotent (a second run returns `()`). `source` is a `GraphStore`; `ontology` must hold the plan ontology file. The core `ensure_schema` alone does the same, because it discovers the plan DDL shipped at `graph/plan/ddl/` |
+| `ensure_plan_schema(source, ontology, llm_config) -> tuple[str, ...]` | The core `ensure_schema` under the plan's name: creates the missing graph objects and returns the names it created; idempotent (a second run returns `()`). `source` is a `GraphStore`; `ontology` must hold the plan ontology file. The core `ensure_schema` alone does the same: the plan ships no DDL of its own |
 | `open_plan_store(root: str \| Path) -> FilePlanStore` (sync) | File implementation of the `PlanStore` port under a host-given directory |
 
 ## Plan runs
@@ -76,7 +76,7 @@ judge model). Plan calls share the gateway limit (`GRAPH_LLM_CONCURRENCY`).
 
 ## Reads
 
-`PlanReader(store_or_executor, ontology, rules, *, database=None)`. Returns plan data only; spec nodes
+`PlanReader(store_or_executor, ontology, rules)`. Returns plan data only; spec nodes
 are named by `spec_id` (aliases resolve to the current node).
 
 | Method | Contract |
@@ -99,7 +99,7 @@ exists today.
 
 ## Task lifecycle
 
-`TaskLifecycle(store_or_executor, ontology, rules, *, database=None)`. Each state change is one
+`TaskLifecycle(store_or_executor, ontology, rules, *, clock=None)`. Each state change is one
 transaction ([lifecycle.md](lifecycle.md) "Transitions"); a call that does not apply raises
 `TaskStateError` and changes nothing. A `note` is at most 500 characters (else
 `ConfigurationError("invalid_note")`), stored on the task, never logged.
