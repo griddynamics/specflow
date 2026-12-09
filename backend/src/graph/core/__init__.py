@@ -52,7 +52,7 @@ from graph.core.reader import (
     Statement,
 )
 from graph.core.schema import ensure_schema
-from graph.core.store import Executor, GraphStore, ScopedTransaction, StoreCapabilities, StoreInfo, check
+from graph.core.store import Executor, GraphStore, ScopedTransaction, StoreInfo, check
 from graph.core.trace import TraceNode, TraceOwner, TraceResult
 from graph.core.writer import NodeRef, OwnedWriter
 
@@ -123,7 +123,6 @@ __all__ = [
     "SpecIdRegistry",
     "SpecIdRow",
     "Statement",
-    "StoreCapabilities",
     "StoreInfo",
     "TraceNode",
     "TraceOwner",

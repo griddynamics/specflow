@@ -30,7 +30,6 @@ from graph.core.queries import NodeShape, Query
 from graph.core.store import (
     Executor,
     GraphStore,
-    StoreCapabilities,
     StoreInfo,
     as_executor,
     foreign_labels,
@@ -745,7 +744,6 @@ async def test_an_explicit_transaction_commits_and_rolls_back_without_retrying()
         async with executor.tx("p") as tx:
             raise RuntimeError("caller bug")
     assert engine.log[-1] == "rollback"
-    assert executor.capabilities.multi_statement_tx is True
 
 
 # Schema coverage and files
@@ -831,7 +829,7 @@ def test_the_connection_url_takes_host_database_login_and_ssl_mode() -> None:
 def test_routing_builds_the_postgres_store_without_connecting() -> None:
     store = build_store(config())
     assert isinstance(store, PostgresStore) and isinstance(store, GraphStore) and is_store(store)
-    assert store.info == StoreInfo("postgres", StoreCapabilities(multi_statement_tx=True), None)
+    assert store.info == StoreInfo("postgres", None)
     assert store.schema == "graph"
     assert isinstance(store.executor(), Executor) and store.executor() is store.executor()
     assert as_executor(store) is store.executor()

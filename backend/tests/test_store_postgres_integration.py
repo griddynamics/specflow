@@ -198,9 +198,8 @@ async def seed(store: PostgresStore, ontology: Ontology, project_id: str) -> Own
 # Store, schema and error mapping
 
 
-async def test_the_store_is_a_postgres_store_with_transactions(store: PostgresStore) -> None:
+async def test_the_store_is_a_postgres_store(store: PostgresStore) -> None:
     assert store.info.backend == "postgres"
-    assert store.info.capabilities.multi_statement_tx is True
     assert store.info.server_version
     await store.check()
 

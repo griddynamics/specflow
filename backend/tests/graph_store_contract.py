@@ -7,10 +7,10 @@ reached it. An adapter milestone adds its harness here and the whole suite runs 
 
 What the suite proves offline (the neutral half of the contract): the project-id guard in front of the
 backend, error classes and neutral codes with the store name, the retry policy, transactions (one
-all-or-nothing group, or a commit per statement when ``multi_statement_tx`` is false), rows passing
-through as plain data, and the property payloads (``None`` removes a property, lists keep their order,
-scalars keep their type) reaching the backend unchanged. What only a real backend can show (the columns of
-each query, the stored form of a value) is the live suites' and the golden parity's job.
+all-or-nothing group), rows passing through as plain data, and the property payloads (``None`` removes a
+property, lists keep their order, scalars keep their type) reaching the backend unchanged. What only a real
+backend can show (the columns of each query, the stored form of a value) is the live suites' and the golden
+parity's job.
 """
 
 from __future__ import annotations
@@ -42,11 +42,9 @@ from graph.core.store import (
     STORE_UNREACHABLE,
     STORE_WRITE_FAILED,
     GraphStore,
-    StoreCapabilities,
 )
 from graph.stores.postgres import PostgresDialect, PostgresStore
 from graph.stores.postgres.dialect import referenced_parameters
-from graph.stores.postgres.executor import CAPABILITIES
 
 CANARY: Final = "message carrying secret-value-123"
 FAILURES: Final = (
@@ -92,7 +90,6 @@ class AdapterHarness(Protocol):
     """One adapter around a fake SDK."""
 
     backend: str
-    capabilities: StoreCapabilities
     statements: list[Executed]
     events: list[str]  # "begin", "statement", "commit", "rollback" in order, one set per transaction
     sleeps: list[float]  # the waits between retries
@@ -249,7 +246,6 @@ class PostgresHarness:
     with its mode (a read-only transaction is a read) and answers the scripted rows or failure."""
 
     backend: str = "postgres"
-    capabilities: StoreCapabilities = CAPABILITIES
     statements: list[Executed] = field(default_factory=list)
     events: list[str] = field(default_factory=list)
     sleeps: list[float] = field(default_factory=list)

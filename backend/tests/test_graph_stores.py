@@ -28,12 +28,10 @@ from graph.core import (
 from graph.core import store as port
 from graph.core.errors import ConformanceError
 from graph.core.store import (
-    StoreCapabilities,
     StoreInfo,
     as_executor,
     as_store,
     check,
-    multi_statement_tx,
 )
 from graph.stores import BACKENDS, StoreConfig, build_store
 from graph.stores.postgres import PostgresStore
@@ -205,8 +203,6 @@ class FakeTransactions:
     def __init__(self) -> None:
         self.writes: list[str] = []
 
-    capabilities: StoreCapabilities | None = None
-
     async def read(self, _query: Any, _project_id: str, /, **_params: Any) -> list[dict[str, Any]]:
         return []
 
@@ -221,10 +217,8 @@ class FakeTransactions:
 
 
 class FakeStore:
-    """A store without multi-statement transactions."""
-
-    def __init__(self, *, transactional: bool) -> None:
-        self.info = StoreInfo("fake", StoreCapabilities(multi_statement_tx=transactional))
+    def __init__(self) -> None:
+        self.info = StoreInfo("fake")
         self._executor = FakeTransactions()
         self.checked = 0
 
@@ -242,7 +236,7 @@ class FakeStore:
 
 
 def test_a_store_and_an_executor_resolve_to_an_executor_and_anything_else_is_refused() -> None:
-    store = FakeStore(transactional=True)
+    store = FakeStore()
     assert as_executor(store) is store.executor()
     assert as_store(store) is store
     assert as_executor(store.executor()) is store.executor()
@@ -253,44 +247,20 @@ def test_a_store_and_an_executor_resolve_to_an_executor_and_anything_else_is_ref
 
 
 async def test_the_module_functions_take_a_store() -> None:
-    store = FakeStore(transactional=True)
+    store = FakeStore()
     assert await ensure_schema(store, shipped_ontology(), llm_config(embedding_dim=16)) == ("created",)
     await check(store)
     assert store.checked == 1
 
 
-def test_capabilities_come_from_the_store_or_the_executor_else_true() -> None:
-    plain, limited = FakeStore(transactional=True), FakeStore(transactional=False)
-    assert multi_statement_tx(plain, plain.executor()) is True
-    assert multi_statement_tx(limited, limited.executor()) is False
-    bare = FakeTransactions()
-    assert multi_statement_tx(bare, bare) is True
-    bare.capabilities = StoreCapabilities(multi_statement_tx=False)
-    assert multi_statement_tx(bare, bare) is False
-
-
-async def test_writer_transaction_is_refused_on_a_store_without_multi_statement_transactions() -> None:
-    store = FakeStore(transactional=False)
-    writer = OwnedWriter(store, shipped_ontology(), "build", "proj-1")
-    with pytest.raises(ConfigurationError) as raised:
-        async with writer.transaction():
-            raise AssertionError("the block must not run")
-    assert raised.value.code == "store_transactions_unsupported"
-    await writer.upsert_node("Document", "doc-1", {"title": "x"})  # a single operation is still fine
+async def test_a_single_writer_operation_reaches_the_executor() -> None:
+    store = FakeStore()
+    await OwnedWriter(store, shipped_ontology(), "build", "proj-1").upsert_node("Document", "doc-1", {"title": "x"})
     assert store.executor().writes == ["upsert_node_Document"]
 
 
-async def test_writer_transaction_is_refused_on_an_executor_that_says_so() -> None:
-    executor = FakeTransactions()
-    executor.capabilities = StoreCapabilities(multi_statement_tx=False)
-    with pytest.raises(ConfigurationError) as raised:
-        async with OwnedWriter(executor, shipped_ontology(), "build", "proj-1").transaction():
-            raise AssertionError("the block must not run")
-    assert raised.value.code == "store_transactions_unsupported"
-
-
-async def test_writer_transaction_on_a_transactional_store_reaches_the_executor() -> None:
-    store = FakeStore(transactional=True)
+async def test_writer_transaction_on_a_store_reaches_the_executor() -> None:
+    store = FakeStore()
     writer = OwnedWriter(store, shipped_ontology(), "build", "proj-1")
     with pytest.raises(AssertionError, match="no transaction expected"):
         async with writer.transaction():
@@ -298,7 +268,7 @@ async def test_writer_transaction_on_a_transactional_store_reaches_the_executor(
 
 
 def test_reader_and_build_context_take_a_store() -> None:
-    store = FakeStore(transactional=True)
+    store = FakeStore()
     reader = GraphReader(store, shipped_ontology())
     assert reader._executor is store.executor()
     context = BuildContext(

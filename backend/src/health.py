@@ -248,13 +248,12 @@ async def _fetch_json(url: str, *, limit_seconds: float) -> Any:
 
 
 def _graph_environment_probe(graph: Any) -> Probe:
-    """``store.check()``, then what the store itself says about its server (the PostgreSQL store's
-    ``unmet_requirement``: server and ``vector`` versions); a store without that method has nothing more to ask."""
+    """``store.check()``, then what the PostgreSQL store says about its server (``unmet_requirement``: server and
+    ``vector`` versions)."""
 
     async def probe() -> None:
         await graph.check()
-        unmet = getattr(graph, "unmet_requirement", None)
-        if unmet is not None and (code := await unmet()) is not None:
+        if (code := await graph.unmet_requirement()) is not None:
             raise _RefusedError(code)
 
     return probe
