@@ -9,6 +9,7 @@ loses or duplicates nothing; a source a restart finds ``listing`` is failed; the
 from __future__ import annotations
 
 import asyncio
+import gc
 import uuid
 from collections import Counter
 from collections.abc import AsyncIterator
@@ -74,9 +75,9 @@ class World:
     async def parse(self, project_id: uuid.UUID, document_id: uuid.UUID) -> str:
         """The parse stand-in: the document is ``parsed`` at once (the bytes stay, as before a real parse)."""
 
-        self.parsed.append(document_id)
         async with self.transaction() as session:
             await repositories.mark_parsed(session, project_id, document_id, "# parsed\n", "pytest-parse")
+        self.parsed.append(document_id)  # only a parse that ended: one cut by the stop is started again, as it must be
         return "parsed"
 
     def runner(self, *, delay: float = 0.0) -> tuple[DriveImportRunner, WatchedImporter]:
@@ -129,6 +130,9 @@ async def world(migrated_database) -> AsyncIterator[World]:
     finally:
         pool.shutdown(wait=True)
         await engine.dispose()
+        # A query cut by a cancel (the stop and cancel tests) leaves asyncpg a connection future that nobody awaits;
+        # collect it here, inside this test's teardown, not at a later test or at the interpreter's exit.
+        gc.collect()
 
 
 async def finish(runner: DriveImportRunner) -> None:

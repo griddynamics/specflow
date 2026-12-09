@@ -2,8 +2,9 @@
 
 An import is one asyncio task per source that runs the steps of ``drive.importer.DriveImporter`` in order: list every
 level (files become ``pending`` rows, the source ``importing``), then batches of ``BATCH_SIZE`` pending files, at
-most ``ITEM_CONCURRENCY`` files at once; a file the parser reads gets its parse started (``start_parse``) and waited
-for, at most ``PARSE_CONCURRENCY`` at once; then the source is ``done``. A file that fails ends as ``error`` and never
+most ``ITEM_CONCURRENCY`` files at once per import and ``FILES_IN_FLIGHT`` across all imports; a file the parser
+reads gets its parse started (``start_parse``) and waited for, at most ``PARSE_CONCURRENCY`` at once; then the source
+is ``done``. A file that fails ends as ``error`` and never
 fails the import. The listing is tried ``LIST_ATTEMPTS`` times ``LIST_RETRY_SECONDS`` apart, ``LIST_TIMEOUT`` each; a
 file ``ITEM_MAX_ATTEMPTS`` times, ``ITEM_RETRY_SECONDS`` then doubled, ``ITEM_ATTEMPT_TIMEOUT`` each; a database step
 ``DB_ATTEMPTS`` times ``DB_RETRY_SECONDS`` apart. The soft deadline is ``SOFT_DEADLINE`` after the source's
@@ -52,6 +53,10 @@ __all__ = ["BATCH_SIZE", "ITEM_MAX_ATTEMPTS", "DriveImportRunner", "DriveImportR
 
 #: Files downloading or converting at once per import.
 ITEM_CONCURRENCY: Final = 4
+#: File steps (read or download, conversion, write) at once across all the imports of this process: the 4 threads of
+#: the import's Drive pool (``api.app.DRIVE_IMPORT_THREADS``); it keeps at least half of the object store's writers
+#: (``storage.postgres``, 8) free for uploads and bounds the Google conversions in memory.
+FILES_IN_FLIGHT: Final = 4
 #: Parses started and waited for at once per import.
 PARSE_CONCURRENCY: Final = 2
 #: The soft deadline after the source's ``created_at``: no new batch, file or parse starts after it.
@@ -115,6 +120,7 @@ class DriveImportRunner:
         self._transaction = transaction
         self._sleep = sleep
         self._tasks: dict[uuid.UUID, asyncio.Task[None]] = {}
+        self._files = asyncio.Semaphore(FILES_IN_FLIGHT)  # shared by every import of this runner
         self._closed = False
 
     def start(self, project_id: uuid.UUID, connection_id: uuid.UUID, exclude: Sequence[str] = ()) -> None:
@@ -283,7 +289,7 @@ class DriveImportRunner:
         job = ImportItemInput(
             project_id=run.project_id, connection_id=run.connection_id, item_id=item.item_id, kind=item.kind
         )
-        async with run.items:
+        async with run.items, self._files:  # a file that waited past the soft deadline is not started
             run.check_deadline()
             result = await self._import_item(job)
         if result is None:  # every attempt raised or ran too long

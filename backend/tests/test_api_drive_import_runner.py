@@ -23,6 +23,7 @@ from api.drive_import.runner import (
     BATCH_SIZE,
     DB_ATTEMPTS,
     DB_RETRY_SECONDS,
+    FILES_IN_FLIGHT,
     HARD_DEADLINE,
     ITEM_ATTEMPT_TIMEOUT,
     ITEM_CONCURRENCY,
@@ -197,6 +198,7 @@ async def finish(runner: DriveImportRunner) -> None:
 
 def test_the_numbers_of_the_workflow_are_kept():
     assert (BATCH_SIZE, ITEM_CONCURRENCY, PARSE_CONCURRENCY, ITEM_MAX_ATTEMPTS) == (50, 4, 2, 3)
+    assert FILES_IN_FLIGHT == 4
     assert (LIST_ATTEMPTS, LIST_RETRY_SECONDS, LIST_TIMEOUT) == (3, 5.0, 20 * 60)
     assert (ITEM_RETRY_SECONDS, ITEM_ATTEMPT_TIMEOUT) == (2.0, 30 * 60)
     assert (DB_ATTEMPTS, DB_RETRY_SECONDS) == (5, 2.0)
@@ -510,6 +512,67 @@ async def test_at_most_four_files_run_at_once(rows):
 
     assert importer.max_in_flight == 4
     assert importer.names().count("drive_import_item") == 10
+
+
+async def test_two_imports_share_the_files_in_flight(rows):
+    other = uuid.uuid4()
+    importer = FakeImporter(batches=[["document"] * 6, ["document"] * 6], blocking=True)
+    runner = make(importer, rows)
+
+    runner.start(PID, SID)
+    runner.start(PID, other)
+    await importer.entered.wait()
+    for _ in range(20):
+        await asyncio.sleep(0)
+    assert importer.in_flight == FILES_IN_FLIGHT  # not 2 x ITEM_CONCURRENCY
+    importer.release.set()
+    await finish(runner)
+
+    assert importer.max_in_flight == 4
+    assert importer.names().count("drive_import_item") == 12
+    assert {data.connection_id for data in importer.of("drive_complete")} == {SID, other}
+
+
+async def test_an_import_whose_files_wait_for_a_slot_is_cancelled_cleanly(rows):
+    other = uuid.uuid4()
+    importer = FakeImporter(batches=[["document"] * 4, ["document"] * 2], blocking=True)
+    runner = make(importer, rows)
+    runner.start(PID, SID)  # takes every slot
+    await importer.entered.wait()
+    runner.start(PID, other)  # its files wait for a slot
+    for _ in range(20):
+        await asyncio.sleep(0)
+    assert importer.in_flight == FILES_IN_FLIGHT
+    assert all(data.connection_id == SID for data in importer.of("drive_import_item"))
+
+    await runner.cancel(other)
+
+    assert not runner.is_running(other)
+    importer.release.set()
+    await finish(runner)
+    later = [data for name, data in importer.calls if name != "drive_list" and data.connection_id == other]
+    assert [type(data).__name__ for data in later] == ["BatchRequest"]  # only its batch read: no file, no fail
+    assert importer.names().count("drive_complete") == 1
+
+
+async def test_a_file_that_waited_for_a_slot_past_the_soft_deadline_is_not_started(rows, monkeypatch):
+    other, late = uuid.uuid4(), {"by": 0.0}
+    loop_time = asyncio.get_running_loop().time
+    monkeypatch.setattr(runner_module, "_monotonic", lambda: loop_time() + late["by"])
+    importer = FakeImporter(batches=[["document"] * 4, ["document"] * 2], blocking=True)
+    runner = make(importer, rows)
+    runner.start(PID, SID)
+    await importer.entered.wait()
+    runner.start(PID, other)
+    for _ in range(20):
+        await asyncio.sleep(0)
+
+    late["by"] = 11 * 3600.0  # the soft deadline passes while its files wait
+    importer.release.set()
+    await finish(runner)
+
+    assert not [data for data in importer.of("drive_import_item") if data.connection_id == other]
+    assert other in {data.connection_id for data in importer.of("drive_fail_import")}
 
 
 async def test_at_most_two_parses_run_at_once(rows):
