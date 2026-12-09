@@ -146,14 +146,43 @@ async def test_an_issuer_without_keys_fails(settings, probes):
     assert int(report) == 1
 
 
-async def test_the_configured_jwks_url_is_used_instead_of_the_discovered_one(valid_env, probes):
-    env = {**valid_env, "OIDC_ISSUER": ISSUER, "AUTH_JWKS_URL": f"{ISSUER}/own-keys"}
-    http = FakeHttp()
+async def test_with_a_jwks_url_the_keys_are_read_there_and_no_discovery_is_fetched(valid_env, probes):
+    env = {**valid_env, "OIDC_ISSUER": "https://public.example.test/realms/x", "AUTH_JWKS_URL": "http://idp:8080/certs"}
+    urls: list[str] = []
+
+    async def http(url):
+        urls.append(url)
+        if "public.example.test" in url:
+            raise ConnectionError("the issuer is not reachable from here")
+        return {"keys": [{"kid": "k1"}]}
 
     report = await run_preflight(load_settings("api", env), **fakes(http=http))
 
-    assert report["identity"].ok
-    assert http.urls[-1] == f"{ISSUER}/own-keys"
+    assert urls == ["http://idp:8080/certs"]
+    assert (report["identity"].ok, report["identity"].detail) == (True, "ok")
+
+
+async def test_with_a_jwks_url_without_keys_the_check_fails(valid_env, probes):
+    env = {**valid_env, "OIDC_ISSUER": ISSUER, "AUTH_JWKS_URL": "http://idp:8080/certs"}
+
+    async def http(_url):
+        return {"keys": []}
+
+    report = await run_preflight(load_settings("api", env), **fakes(http=http))
+
+    assert report["identity"].detail == "no_keys"
+    assert int(report) == 1
+
+
+async def test_with_an_unreadable_jwks_url_the_check_is_unavailable(valid_env, probes):
+    env = {**valid_env, "OIDC_ISSUER": ISSUER, "AUTH_JWKS_URL": "http://idp:8080/certs"}
+
+    async def http(_url):
+        raise ConnectionError(LEAK)
+
+    report = await run_preflight(load_settings("api", env), **fakes(http=http))
+
+    assert report["identity"].detail == "unavailable"
 
 
 async def test_an_unreachable_identity_provider_fails(settings, probes):

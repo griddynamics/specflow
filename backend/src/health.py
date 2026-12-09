@@ -14,10 +14,11 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, Final
 
-import httpx
 import openai
 from sqlalchemy import text
 
+from auth.fetch import fetch_json
+from auth.jwks import DISCOVERY_PATH
 from db import session as db_session
 from graph.core.errors import ConfigurationError
 from graph.stores import build_store
@@ -224,11 +225,10 @@ _PROBE_TOOL: Final = {
 }
 
 
-async def _http_get_json(url: str, *, limit_seconds: float = PREFLIGHT_LIMIT_SECONDS) -> Any:
-    async with httpx.AsyncClient(timeout=limit_seconds, follow_redirects=False) as client:
-        response = await client.get(url, headers={"Accept": "application/json"})
-        response.raise_for_status()
-        return response.json()
+async def _fetch_json(url: str, *, limit_seconds: float) -> Any:
+    """The api's own hardened fetch (``auth.fetch``: size cap, overall deadline, no redirects), off the event loop."""
+
+    return await asyncio.to_thread(fetch_json, url, timeout=limit_seconds)
 
 
 def _graph_environment_probe(graph: Any) -> Probe:
@@ -245,14 +245,23 @@ def _graph_environment_probe(graph: Any) -> Probe:
 
 
 def _identity_probe(settings: RoleSettings, http: HttpGet) -> Probe:
+    """Reach the provider as the api does (``auth.jwks.JwksCache``): with ``AUTH_JWKS_URL`` the keys are read there
+    and the discovery document is never fetched (the issuer may be a public address the api cannot reach); without
+    it the discovery document at the issuer names the ``jwks_uri`` and its ``issuer`` must equal ``OIDC_ISSUER``."""
+
     async def probe() -> None:
         auth = settings.auth
-        if auth is None or not auth.issuer:
-            raise ValueError("no_issuer")
-        discovery = await http(f"{auth.issuer.rstrip('/')}/.well-known/openid-configuration")
-        if discovery.get("issuer") != auth.issuer:
-            raise _RefusedError("issuer_mismatch")
-        keys = await http(auth.jwks_url or discovery["jwks_uri"])
+        if auth is None:
+            raise ValueError("no_auth")
+        jwks_url = auth.jwks_url
+        if not jwks_url:
+            if not auth.issuer:
+                raise ValueError("no_issuer")
+            discovery = await http(f"{auth.issuer.rstrip('/')}{DISCOVERY_PATH}")
+            if discovery.get("issuer") != auth.issuer:
+                raise _RefusedError("issuer_mismatch")
+            jwks_url = discovery["jwks_uri"]
+        keys = await http(jwks_url)
         if not keys.get("keys"):
             raise _RefusedError("no_keys")
 
@@ -350,7 +359,7 @@ async def run_preflight(
     the configured size). Each check has its own ``limit_seconds``. ``int(report)`` is the exit code.
     """
 
-    getter: HttpGet = http or (lambda url: _http_get_json(url, limit_seconds=limit_seconds))
+    getter: HttpGet = http or (lambda url: _fetch_json(url, limit_seconds=limit_seconds))
     cleanups: list[Callable[[], Awaitable[None]]] = []
     probes: dict[str, Probe] = {}
     try:
