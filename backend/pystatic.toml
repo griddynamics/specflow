@@ -4,8 +4,8 @@
 
 # ---------------------------------------------------------------- blocking-in-async
 [blocking-in-async]
-# Sync GCS entry points beyond the default set. Neo4j `execute_query` is not listed: the
-# backend uses the async driver, whose execute_query is awaited.
+# Sync GCS entry points beyond the default set. The Bolt driver's `execute_query` is not
+# listed: the backend uses the async driver, whose execute_query is awaited.
 extra-calls = ["get_bucket", "list_blobs"]
 
 # ---------------------------------------------------------------- no-dict-schemas

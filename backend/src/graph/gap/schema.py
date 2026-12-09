@@ -28,7 +28,6 @@ async def ensure_gap_schema(
     source: Any,
     ontology: Ontology,
     llm_config: Any,
-    database: str | None = None,
     *,
     records: GapRecords | None = None,
     project_ids: Sequence[str] = (),
@@ -37,17 +36,17 @@ async def ensure_gap_schema(
     ``project_ids`` that still has ``Finding`` nodes; return the names of the objects created (idempotent: a second
     call returns ``()`` and migrates nothing).
 
-    ``source`` is a ``GraphStore`` or, deprecated, a Neo4j driver (with ``database``); ``ontology`` must hold the gap
-    ontology file. Without ``records`` (the host's relational rows) the migration is skipped. Errors are those of the
-    store's ``ensure_schema`` and of the migration's reads and writes.
+    ``source`` is a ``GraphStore``; ``ontology`` must hold the gap ontology file. Without ``records`` (the host's
+    relational rows) the migration is skipped. Errors are those of the store's ``ensure_schema`` and of the
+    migration's reads and writes.
     """
 
-    created = await ensure_schema(source, ontology, llm_config, database)
+    created = await ensure_schema(source, ontology, llm_config)
     if not project_ids:
         return created
     if records is None:
         log_event(logger, INFO, "graph.gap.first_slice_migration_skipped", projects=len(project_ids))
         return created
     for project_id in dict.fromkeys(project_ids):
-        await migrate_first_slice(source, ontology, project_id, records, database=database)
+        await migrate_first_slice(source, ontology, project_id, records)
     return created

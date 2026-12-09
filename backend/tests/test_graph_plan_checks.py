@@ -20,7 +20,7 @@ from graph.plan.queries import READ_AREAS, READ_PLAN, READ_STORIES, READ_TASKS, 
 from graph.plan.stitch import stitch
 from graph.plan.view import PlanView
 from graph_plan_support import applied_plan, plan_ontology, planned_shop, shop_graph, shop_view
-from graph_support import OfflineExecutor
+from graph_support import NO_GRAPH, OfflineExecutor
 
 COMMIT = "d" * 40
 PLACE = "TASK::ORDERS_SERVICE::LOGIC_PLACE_ORDER"
@@ -228,7 +228,7 @@ async def test_the_plan_checks_read_the_persisted_plan_and_never_write(tmp_path:
         project_id="shop",
         ontology=ontology,
         rules=view.rules,
-        driver=None,
+        driver=NO_GRAPH,
         gateway=None,
         store=open_plan_store(tmp_path / "check"),
         build_id="build-2",

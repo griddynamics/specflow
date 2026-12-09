@@ -246,7 +246,7 @@ async def test_a_store_without_requirements_has_nothing_more_to_check(settings, 
     async def ok() -> None:
         return None
 
-    monkeypatch.setattr(health, "build_store", lambda _c: SimpleNamespace(close=_noop, check=ok))  # as Neo4j
+    monkeypatch.setattr(health, "build_store", lambda _c: SimpleNamespace(close=_noop, check=ok))  # none
 
     report = await run_preflight(settings, **fakes())
 

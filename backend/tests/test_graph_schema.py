@@ -1,34 +1,24 @@
-"""Offline tests of ``ensure_schema``."""
+"""Offline tests of the schema objects: the DDL files, their parsing and their coverage of the ontology."""
 
 from __future__ import annotations
 
-import copy
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
 import yaml
-from neo4j.exceptions import AuthError, ClientError, DatabaseError, ServiceUnavailable
 
 from graph.core import (
     ConfigurationError,
-    InfrastructureUnavailableError,
-    LLMConfig,
     Ontology,
-    ensure_schema,
     load_ontology,
 )
 from graph.core import queries as core_query_module
 from graph.core.errors import ConformanceError
 from graph.core.queries import (
-    AWAIT_INDEXES,
     CORE_DDL,
     CORE_DDL_FILES,
     FOREIGN_KEY,
-    SERVER_COMPONENTS,
-    SHOW_CONSTRAINTS,
-    SHOW_INDEXES,
     foreign_node_constraint,
     load_core_ddl,
     submodule_ddl,
@@ -37,140 +27,16 @@ from graph.core.query_files import read_ddl_file
 from graph.core.schema import SchemaObject, foreign_labels, parse_ddl_statement, schema_objects
 from graph.stores._bolt.cypher import render_cypher
 from graph_ddl_support import GAP_DDL_TEXT, load_gap_ddl
-from graph_support import llm_config, load_gap_ontology, shipped_ontology
+from graph_support import load_gap_ontology, shipped_ontology
 
-DIM = 16
-POPULATING = "POPULATING"
 # The Cypher schema file validation/cypher checks the queries and the DDL files against.
 GRAPH_SCHEMA_FILE = Path(__file__).resolve().parents[1] / "graph-schema.yaml"
 FOREIGN_PLACEHOLDER = "__FOREIGN_LABEL__"
 
 
-def index_type(item: SchemaObject) -> str:
-    return {"range": "RANGE", "vector": "VECTOR", "fulltext": "FULLTEXT"}[item.kind]
-
-
-def index_row(
-    item: SchemaObject,
-    *,
-    name: str | None = None,
-    type_: str | None = None,
-    properties: list[str] | None = None,
-    state: str = "ONLINE",
-    dimension: int = DIM,
-    similarity: str = "COSINE",
-) -> dict[str, Any]:
-    """A ``SHOW INDEXES`` row (the columns ``SHOW_INDEXES`` yields) for ``item`` or a variant of it."""
-
-    options: dict[str, Any] = {"indexProvider": "range-1.0", "indexConfig": {}}
-    if item.kind == "vector":
-        options = {
-            "indexProvider": "vector-2.0",
-            "indexConfig": {"vector.dimensions": dimension, "vector.similarity_function": similarity},
-        }
-    return {
-        "name": name or item.name,
-        "type": type_ or index_type(item),
-        "entityType": item.entity,
-        "labelsOrTypes": [item.label],
-        "properties": list(properties if properties is not None else item.properties),
-        "state": state,
-        "options": options,
-    }
-
-
-def constraint_rows(item: SchemaObject, *, name: str | None = None, type_: str | None = None) -> tuple[dict, dict]:
-    """A ``SHOW CONSTRAINTS`` row and the backing range index row Neo4j shows with it."""
-
-    constraint = {
-        "name": name or item.name,
-        "type": type_ or "NODE_PROPERTY_UNIQUENESS",
-        "entityType": item.entity,
-        "labelsOrTypes": [item.label],
-        "properties": list(item.properties),
-    }
-    backing = index_row(item, name=name or item.name, type_="RANGE")
-    return constraint, backing
-
-
-class SchemaDriver:
-    """Fake async driver with a schema state; the DDL statements of ``objects`` add their rows."""
-
-    def __init__(self, ontology: Ontology, *, version: str = "5.26.0", ddl: tuple[str, ...] | None = None) -> None:
-        self.version = version
-        self.objects = {render_cypher(item.query()): item for item in schema_objects(ontology, ddl)}
-        self.constraints: list[dict[str, Any]] = []
-        self.indexes: list[dict[str, Any]] = []
-        self.created: list[str] = []
-        self.create_params: dict[str, dict[str, Any]] = {}
-        self.texts: list[str] = []
-        self.fail_on: dict[str, Exception] = {}
-        self.stays: str = "ONLINE"
-
-    def add_constraint(self, item: SchemaObject, **options: Any) -> None:
-        constraint, backing = constraint_rows(item, **options)
-        self.constraints.append(constraint)
-        self.indexes.append(backing)
-
-    def add_index(self, item: SchemaObject, **options: Any) -> None:
-        self.indexes.append(index_row(item, **options))
-
-    def add_all(self, *, rename: bool = False) -> None:
-        """Every object of the data model; ``rename`` gives each a name that is not ``graph_*``."""
-
-        for item in self.objects.values():
-            name = f"legacy_{item.name}" if rename else None
-            if item.kind == "unique":
-                self.add_constraint(item, name=name)
-            else:
-                self.add_index(item, name=name)
-
-    async def execute_query(self, text: str, params: dict[str, Any] | None = None, **_kwargs: Any) -> Any:
-        self.texts.append(text)
-        name = self._name(text)
-        if name in self.fail_on:
-            raise self.fail_on[name]
-        if text == render_cypher(SERVER_COMPONENTS):
-            return records([{"name": "Neo4j Kernel", "versions": [self.version], "edition": "community"}])
-        if text == render_cypher(SHOW_CONSTRAINTS):
-            return records(copy.deepcopy(self.constraints))
-        if text == render_cypher(SHOW_INDEXES):
-            return records(copy.deepcopy(self.indexes))
-        if text == render_cypher(AWAIT_INDEXES):
-            assert params == {"timeout_s": 300}
-            return records([])
-        item = self.objects.get(text)
-        assert item is not None, f"unexpected query: {text}"
-        self.created.append(item.name)
-        self.create_params[item.name] = dict(params or {})
-        if item.kind == "unique":
-            self.add_constraint(item)
-            self.indexes[-1]["state"] = self.stays
-        else:
-            dimension = (params or {}).get("dimension", DIM)
-            self.add_index(item, state=self.stays, dimension=dimension)
-        return records([])
-
-    def _name(self, text: str) -> str:
-        for query in (SERVER_COMPONENTS, SHOW_CONSTRAINTS, SHOW_INDEXES, AWAIT_INDEXES):
-            if text == render_cypher(query):
-                return query.name
-        item = self.objects.get(text)
-        return item.query().name if item else "?"
-
-
-def records(rows: list[dict[str, Any]]) -> Any:
-    return SimpleNamespace(records=rows)
-
-
 @pytest.fixture
 def ontology() -> Ontology:
     return shipped_ontology()
-
-
-@pytest.fixture
-def config() -> LLMConfig:
-    return llm_config(embedding_dim=DIM)
 
 
 def objects_by_name(ontology: Ontology, ddl: tuple[str, ...] | None = None) -> dict[str, SchemaObject]:
@@ -292,7 +158,7 @@ def test_a_name_defined_twice_is_refused(ontology: Ontology) -> None:
     )
 
 
-async def test_a_relation_without_its_ddl_statement_fails_loudly(ontology: Ontology, config: LLMConfig) -> None:
+def test_a_relation_without_its_ddl_statement_fails_loudly(ontology: Ontology) -> None:
     """The ontology never renders a statement: a relation the DDL does not cover stops the setup."""
 
     ddl = tuple(statement for statement in CORE_DDL if "graph_edge_key_part_of " not in statement)
@@ -306,11 +172,6 @@ async def test_a_relation_without_its_ddl_statement_fails_loudly(ontology: Ontol
         "label": "PART_OF",
         "properties": "group_id, edge_key",
     }
-    driver = SchemaDriver(ontology)
-    with pytest.raises(ConfigurationError) as raised:
-        await ensure_schema(driver, ontology, config, ddl=ddl)
-    assert raised.value.code == "schema_ddl_incomplete"
-    assert driver.texts == []  # nothing reached Neo4j
 
 
 def test_a_foreign_label_without_its_ddl_statement_fails_loudly(tmp_path: Path) -> None:
@@ -409,42 +270,6 @@ def test_submodule_ddl_reads_statements_from_discovered_files(tmp_path: Path, mo
     assert submodule_ddl() == ("CREATE INDEX graph_first IF NOT EXISTS FOR (n:A) ON (n.group_id, n.a)", statement)
 
 
-async def test_empty_database_gets_every_object_and_a_second_run_creates_none(
-    ontology: Ontology, config: LLMConfig
-) -> None:
-    driver = SchemaDriver(ontology, ddl=CORE_DDL)
-    wanted = [item.name for item in schema_objects(ontology, CORE_DDL)]
-    assert len(wanted) == 9 + len(ontology.relations)
-
-    created = await ensure_schema(driver, ontology, config, ddl=CORE_DDL)
-
-    assert created == tuple(wanted)
-    assert driver.created == wanted
-    for name in ("graph_spec_node_embedding", "graph_spec_node_name_embedding"):
-        assert driver.create_params[name] == {"dimension": DIM}
-    assert all(row["state"] == "ONLINE" for row in driver.indexes)
-    assert {row["name"] for row in driver.constraints} == {
-        "graph_spec_node_spec_id",
-        "graph_spec_node_uuid",
-        "graph_document_id",
-        "graph_fragment_id",
-    }
-    assert {f"graph_edge_key_{relation.lower()}" for relation in ontology.relations} <= {
-        row["name"] for row in driver.indexes
-    }
-
-    driver.texts.clear()
-    assert await ensure_schema(driver, ontology, config, ddl=CORE_DDL) == ()
-    assert driver.created == wanted  # nothing new
-    assert driver.texts == [
-        render_cypher(SERVER_COMPONENTS),
-        render_cypher(SHOW_CONSTRAINTS),
-        render_cypher(SHOW_INDEXES),
-        render_cypher(AWAIT_INDEXES),
-        render_cypher(SHOW_INDEXES),
-    ]
-
-
 # Foreign labels (declared by a submodule ontology file of another owner than build)
 
 
@@ -503,266 +328,3 @@ def test_the_foreign_constraint_template_renders_the_statement_a_submodule_ddl_h
         with pytest.raises(ConformanceError) as raised:
             foreign_node_constraint(label)
         assert raised.value.code == "node_key_unconstrained"
-
-
-async def test_foreign_constraints_are_created_once(tmp_path: Path, config: LLMConfig) -> None:
-    gap = load_gap_ontology(tmp_path)
-    ddl = load_gap_ddl(tmp_path)
-    driver = SchemaDriver(gap, ddl=ddl)
-    foreign = tuple(f"graph_foreign_uuid_{label.lower()}" for label in foreign_labels(gap))
-    assert foreign == tuple(item.name for item in schema_objects(gap, ddl) if item.label in foreign_labels(gap))
-
-    created = await ensure_schema(driver, gap, config, ddl=ddl)
-
-    assert created[-len(foreign) :] == foreign
-    assert {"graph_edge_key_cites", "graph_edge_key_flags"} <= set(created)
-    assert set(foreign) <= {row["name"] for row in driver.constraints}
-    assert await ensure_schema(driver, gap, config, ddl=ddl) == ()
-
-
-async def test_a_foreign_constraint_over_duplicate_nodes_fails_the_setup(tmp_path: Path, config: LLMConfig) -> None:
-    """Neo4j refuses a uniqueness constraint over existing duplicates: setup fails as any refused create."""
-
-    gap = load_gap_ontology(tmp_path)
-    ddl = load_gap_ddl(tmp_path)
-    driver = SchemaDriver(gap, ddl=ddl)
-    driver.add_all()
-    item = objects_by_name(gap, ddl)["graph_foreign_uuid_gap"]
-    driver.constraints = [row for row in driver.constraints if row["name"] != item.name]
-    driver.indexes = [row for row in driver.indexes if row["name"] != item.name]
-    error = ClientError._hydrate_neo4j(
-        code="Neo.ClientError.Schema.ConstraintCreationFailed", message=f"duplicates: {SERVER_REPLY}"
-    )
-    driver.fail_on[item.query().name] = error
-    with pytest.raises(ConfigurationError) as raised:
-        await ensure_schema(driver, gap, config, ddl=ddl)
-    assert raised.value.code == "schema_setup_failed"
-    assert raised.value.fields["query"] == f"create_{item.name}"
-    assert raised.value.fields["backend_code"] == "Neo.ClientError.Schema.ConstraintCreationFailed"
-    assert "secret-xyz" not in str(raised.value)
-    assert driver.created == []
-
-
-async def test_only_the_missing_object_is_created(ontology: Ontology, config: LLMConfig) -> None:
-    driver = SchemaDriver(ontology)
-    driver.add_all()
-    driver.indexes = [row for row in driver.indexes if row["name"] != "graph_spec_node_text"]
-    assert await ensure_schema(driver, ontology, config) == ("graph_spec_node_text",)
-
-
-async def test_equivalent_objects_under_other_names_are_accepted(ontology: Ontology, config: LLMConfig) -> None:
-    driver = SchemaDriver(ontology)
-    driver.add_all(rename=True)
-    assert await ensure_schema(driver, ontology, config) == ()
-    assert driver.created == []
-
-
-@pytest.mark.parametrize("constraint", ["UNIQUENESS", "NODE_PROPERTY_UNIQUENESS", "NODE_KEY"])
-async def test_a_unique_or_node_key_constraint_counts_as_the_unique_constraint(
-    ontology: Ontology, config: LLMConfig, constraint: str
-) -> None:
-    driver = SchemaDriver(ontology)
-    driver.add_all()
-    item = objects_by_name(ontology)["graph_spec_node_uuid"]
-    driver.constraints = [row for row in driver.constraints if row["name"] != item.name]
-    driver.indexes = [row for row in driver.indexes if row["name"] != item.name]
-    driver.add_constraint(item, name="node_key_uuid", type_=constraint)
-    assert await ensure_schema(driver, ontology, config) == ()
-
-
-async def test_a_relationship_uniqueness_constraint_is_not_a_node_one(ontology: Ontology, config: LLMConfig) -> None:
-    driver = SchemaDriver(ontology)
-    driver.add_all()
-    item = objects_by_name(ontology)["graph_document_id"]
-    driver.constraints = [row for row in driver.constraints if row["name"] != item.name]
-    driver.indexes = [row for row in driver.indexes if row["name"] != item.name]
-    driver.constraints.append({**constraint_rows(item, name="rel_unique")[0], "entityType": "RELATIONSHIP"})
-    assert await ensure_schema(driver, ontology, config) == ("graph_document_id",)
-
-
-async def test_fulltext_property_order_does_not_matter(ontology: Ontology, config: LLMConfig) -> None:
-    driver = SchemaDriver(ontology)
-    driver.add_all()
-    item = objects_by_name(ontology)["graph_spec_node_text"]
-    assert item.properties == ("name", "statement_text")
-    driver.indexes = [row for row in driver.indexes if row["name"] != item.name]
-    driver.add_index(item, name="text_reversed", properties=["statement_text", "name"])
-    assert await ensure_schema(driver, ontology, config) == ()
-
-
-async def test_range_and_unique_property_order_matters(ontology: Ontology, config: LLMConfig) -> None:
-    """A composite index on ``(identity_key, group_id)`` cannot serve ``group_id`` prefix seeks."""
-
-    driver = SchemaDriver(ontology)
-    driver.add_all()
-    by_name = objects_by_name(ontology)
-    range_item, unique_item = by_name["graph_spec_node_identity_key"], by_name["graph_fragment_id"]
-    driver.indexes = [row for row in driver.indexes if row["name"] not in {range_item.name, unique_item.name}]
-    driver.constraints = [row for row in driver.constraints if row["name"] != unique_item.name]
-    driver.add_index(range_item, name="reversed_range", properties=["identity_key", "group_id"])
-    driver.constraints.append(
-        {**constraint_rows(unique_item, name="reversed_unique")[0], "properties": ["fragment_id", "group_id"]}
-    )
-    assert set(await ensure_schema(driver, ontology, config)) == {range_item.name, unique_item.name}
-
-
-async def test_a_fulltext_index_does_not_stand_in_for_a_range_index(ontology: Ontology, config: LLMConfig) -> None:
-    driver = SchemaDriver(ontology)
-    driver.add_all()
-    item = objects_by_name(ontology)["graph_spec_node_identity_key"]
-    driver.indexes = [row for row in driver.indexes if row["name"] != item.name]
-    driver.add_index(item, name="wrong_type", type_="FULLTEXT")
-    assert await ensure_schema(driver, ontology, config) == (item.name,)
-
-
-# Refusals: every check runs before the first create
-
-
-async def test_a_graph_name_held_by_another_object_is_a_conflict(ontology: Ontology, config: LLMConfig) -> None:
-    driver = SchemaDriver(ontology)
-    other = objects_by_name(ontology)["graph_fragment_text"]
-    # The name of the identity-key range index is taken by an index on other properties.
-    driver.add_index(other, name="graph_spec_node_identity_key")
-    with pytest.raises(ConfigurationError) as raised:
-        await ensure_schema(driver, ontology, config)
-    assert raised.value.code == "schema_name_conflict"
-    assert raised.value.fields["name"] == "graph_spec_node_identity_key"
-    assert driver.created == []
-
-
-async def test_a_graph_name_held_by_a_constraint_is_a_conflict(ontology: Ontology, config: LLMConfig) -> None:
-    driver = SchemaDriver(ontology)
-    driver.add_all()
-    item = objects_by_name(ontology)["graph_spec_node_text"]
-    driver.indexes = [row for row in driver.indexes if row["name"] != item.name]
-    unrelated = objects_by_name(ontology)["graph_document_id"]
-    driver.constraints.append({**constraint_rows(unrelated)[0], "name": item.name, "labelsOrTypes": ["Other"]})
-    with pytest.raises(ConfigurationError) as raised:
-        await ensure_schema(driver, ontology, config)
-    assert (raised.value.code, raised.value.fields["name"]) == ("schema_name_conflict", item.name)
-    assert driver.created == []
-
-
-@pytest.mark.parametrize(
-    ("dimension", "similarity"),
-    [(DIM, "EUCLIDEAN"), (DIM * 2, "COSINE"), (DIM // 2, "cosine"), (None, "COSINE")],
-)
-@pytest.mark.parametrize("name", ["graph_spec_node_embedding", "graph_spec_node_name_embedding"])
-async def test_a_mismatching_vector_index_raises_and_creates_nothing(
-    ontology: Ontology, config: LLMConfig, name: str, dimension: int | None, similarity: str
-) -> None:
-    driver = SchemaDriver(ontology)
-    item = objects_by_name(ontology)[name]
-    driver.add_index(item, name="someone_elses_vectors", dimension=dimension, similarity=similarity)
-    with pytest.raises(ConfigurationError) as raised:
-        await ensure_schema(driver, ontology, config)
-    error = raised.value
-    assert error.code == "vector_index_mismatch"
-    assert error.fields["index"] == "someone_elses_vectors"
-    assert error.fields["expected_dimension"] == DIM
-    assert error.fields["found_dimension"] == dimension
-    assert error.fields["similarity"] == similarity.lower()
-    assert driver.created == []
-
-
-async def test_a_lower_case_cosine_vector_index_of_the_right_dimension_is_accepted(
-    ontology: Ontology, config: LLMConfig
-) -> None:
-    driver = SchemaDriver(ontology)
-    driver.add_all()
-    item = objects_by_name(ontology)["graph_spec_node_embedding"]
-    driver.indexes = [row for row in driver.indexes if row["name"] != item.name]
-    driver.add_index(item, name="vectors", similarity="cosine")
-    assert await ensure_schema(driver, ontology, config) == ()
-
-
-async def test_an_index_still_populating_after_the_wait_raises(ontology: Ontology, config: LLMConfig) -> None:
-    driver = SchemaDriver(ontology)
-    driver.stays = POPULATING
-    with pytest.raises(ConfigurationError) as raised:
-        await ensure_schema(driver, ontology, config)
-    assert raised.value.code == "schema_index_not_online"
-    assert raised.value.fields["state"] == POPULATING
-    assert raised.value.fields["index"] in {item.name for item in schema_objects(ontology)}
-
-
-async def test_an_equivalent_existing_index_that_is_not_online_raises(ontology: Ontology, config: LLMConfig) -> None:
-    driver = SchemaDriver(ontology)
-    driver.add_all()
-    item = objects_by_name(ontology)["graph_fragment_text"]
-    driver.indexes = [row for row in driver.indexes if row["name"] != item.name]
-    driver.add_index(item, name="fragment_text_failed", state="FAILED")
-    with pytest.raises(ConfigurationError) as raised:
-        await ensure_schema(driver, ontology, config)
-    assert (raised.value.code, raised.value.fields["index"], raised.value.fields["state"]) == (
-        "schema_index_not_online",
-        "fragment_text_failed",
-        "FAILED",
-    )
-
-
-async def test_an_unrelated_index_that_is_not_online_is_ignored(ontology: Ontology, config: LLMConfig) -> None:
-    driver = SchemaDriver(ontology)
-    driver.add_all()
-    unrelated = SchemaObject("someone_else", "range", "NODE", "Elsewhere", ("x",))
-    driver.add_index(unrelated, state=POPULATING)
-    assert await ensure_schema(driver, ontology, config) == ()
-
-
-async def test_old_neo4j_creates_nothing(ontology: Ontology, config: LLMConfig) -> None:
-    driver = SchemaDriver(ontology, version="5.25.9")
-    with pytest.raises(ConfigurationError) as raised:
-        await ensure_schema(driver, ontology, config)
-    assert raised.value.code == "store_version_unsupported"
-    assert driver.texts == [render_cypher(SERVER_COMPONENTS)]
-
-
-# Driver errors
-
-
-SERVER_REPLY = "server said secret-xyz"
-
-
-@pytest.mark.parametrize(
-    "stage", ["show_constraints", "show_indexes", "create_graph_spec_node_spec_id", "await_indexes"]
-)
-@pytest.mark.parametrize(
-    ("make_error", "expected", "code"),
-    [
-        (lambda: AuthError(SERVER_REPLY), ConfigurationError, "store_auth_rejected"),
-        (lambda: ServiceUnavailable(SERVER_REPLY), InfrastructureUnavailableError, "store_unreachable"),
-        (lambda: OSError(SERVER_REPLY), InfrastructureUnavailableError, "store_unreachable"),
-        (
-            lambda: ClientError._hydrate_neo4j(
-                code="Neo.ClientError.Schema.EquivalentSchemaRuleAlreadyExists", message=SERVER_REPLY
-            ),
-            ConfigurationError,
-            "schema_setup_failed",
-        ),
-        (
-            lambda: DatabaseError._hydrate_neo4j(
-                code="Neo.DatabaseError.Schema.IndexCreationFailed", message=SERVER_REPLY
-            ),
-            ConfigurationError,
-            "schema_setup_failed",
-        ),
-    ],
-)
-async def test_driver_errors_map_to_graph_errors(
-    ontology: Ontology, config: LLMConfig, stage: str, make_error: Any, expected: type, *, code: str
-) -> None:
-    driver = SchemaDriver(ontology)
-    error = make_error()
-    driver.fail_on[stage] = error
-    with pytest.raises(expected) as raised:
-        await ensure_schema(driver, ontology, config)
-    assert type(raised.value) is expected
-    assert raised.value.code == code
-    if code == "schema_setup_failed":
-        assert raised.value.fields["query"] == stage
-        assert raised.value.fields["backend_code"] == error.code
-        assert raised.value.fields["error_type"] == type(error).__name__
-    if code == "store_unreachable":
-        assert raised.value.fields["error_type"] == type(error).__name__
-    assert "secret-xyz" not in str(raised.value)
-    assert raised.value.__cause__ is None and raised.value.__suppress_context__

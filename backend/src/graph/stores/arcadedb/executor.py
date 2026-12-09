@@ -1,9 +1,10 @@
 """The ArcadeDB executor: the shared Bolt executor with the ArcadeDB dialect and error mapping.
 
-Two things differ from Neo4j. A merge or a move of relationships needs the relationship types of the
-database (ArcadeDB cannot create an edge of a type only known at run time), so the executor reads them
-before it plans one of those templates. And a fulltext call the server refuses because of its text is a
-``SyntaxError`` here (Neo4j: ``ProcedureCallFailed``): it maps to the neutral ``query_too_complex``.
+Two things differ from the shared Bolt executor. A merge or a move of relationships needs the relationship
+types of the database (ArcadeDB cannot create an edge of a type only known at run time), so the executor reads
+them before it plans one of those templates. And a fulltext call the server refuses because of its text is a
+``SyntaxError`` here (the shared mapping expects ``ProcedureCallFailed``): it maps to the neutral
+``query_too_complex``.
 Everything else (retries, transaction handling, the other error codes) is the shared machinery; a
 deadlock or a concurrent change is a ``TransientError`` and stays retryable.
 """

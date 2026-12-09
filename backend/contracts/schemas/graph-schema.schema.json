@@ -48,7 +48,6 @@
         "ddl_globs": { "$ref": "#/$defs/strings" },
         "write_globs": { "$ref": "#/$defs/strings" },
         "scan_shaped_queries": { "$ref": "#/$defs/strings" },
-        "banned_scan_labels": { "$ref": "#/$defs/strings" },
         "capped_traversals": {
           "type": "array",
           "items": {

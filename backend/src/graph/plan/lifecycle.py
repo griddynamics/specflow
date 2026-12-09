@@ -50,14 +50,12 @@ class TaskLifecycle:
         ontology: Ontology,
         rules: PlanRules,
         *,
-        database: str | None = None,
         clock: Callable[[], datetime] | None = None,
     ) -> None:
-        self._executor = executor_of(driver_or_executor, database)
-        self._reader = PlanReader(self._executor, ontology, rules, database=database)
+        self._executor = executor_of(driver_or_executor)
+        self._reader = PlanReader(self._executor, ontology, rules)
         self._ontology = ontology
         self._rules = rules
-        self._database = database
         self._clock = clock or (lambda: datetime.now(UTC))
 
     async def ready_tasks(

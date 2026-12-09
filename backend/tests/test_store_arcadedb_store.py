@@ -24,9 +24,8 @@ from graph.stores.arcadedb import AdminClient, ArcadeDbStore
 from graph.stores.arcadedb import dialect as arcade_dialect
 from graph.stores.arcadedb.executor import ArcadeDbExecutor, ArcadeDbScopedTransaction, map_error
 from graph.stores.arcadedb.store import DEFAULT_DATABASE
-from graph.stores.neo4j import Neo4jStore
 from graph_support import shipped_ontology
-from test_graph_core import FakeDriver, Sleeps, neo4j_error
+from test_graph_core import FakeDriver, Sleeps, server_error
 
 LEAK_PROBE = "pw-never-in-errors-55"
 TYPES = [{"relationshipType": name} for name in ("FLAGS", "PART_OF", "REFERENCED_BY")]
@@ -175,7 +174,7 @@ FULLTEXT = ["search_nodes_fulltext", "search_fragments"]
 
 @pytest.mark.parametrize("query", FULLTEXT)
 def test_a_fulltext_text_the_server_cannot_parse_is_a_neutral_complex_query(query: str) -> None:
-    error = neo4j_error(ClientError, "Neo.ClientError.Statement.SyntaxError")
+    error = server_error(ClientError, "Neo.ClientError.Statement.SyntaxError")
     mapped = map_error(error, query, write=False)
     assert isinstance(mapped, ConformanceError) and mapped.code == "query_too_complex"
     assert mapped.fields == {
@@ -188,27 +187,27 @@ def test_a_fulltext_text_the_server_cannot_parse_is_a_neutral_complex_query(quer
 
 
 def test_a_syntax_error_of_any_other_query_or_of_a_write_is_not_a_complex_query() -> None:
-    error = neo4j_error(ClientError, "Neo.ClientError.Statement.SyntaxError")
+    error = server_error(ClientError, "Neo.ClientError.Statement.SyntaxError")
     assert map_error(error, "read_nodes", write=False).code == "store_query_rejected"
     assert map_error(error, "search_fragments", write=True).code == "store_write_failed"
 
 
 def test_other_errors_map_as_on_the_shared_executor() -> None:
     assert map_error(ServiceUnavailable("down"), "q", write=False).code == "store_unreachable"
-    unknown = neo4j_error(ClientError, "Neo.ClientError.Statement.SemanticError")
+    unknown = server_error(ClientError, "Neo.ClientError.Statement.SemanticError")
     assert map_error(unknown, "search_fragments", write=False).code == "store_query_rejected"
     assert map_error(unknown, "q", write=False).fields["store"] == "arcadedb"
 
 
 async def test_a_fulltext_syntax_error_reaches_the_caller_as_query_too_complex() -> None:
-    driver = FakeDriver(errors=[neo4j_error(ClientError, "Neo.ClientError.Statement.SyntaxError")])
+    driver = FakeDriver(errors=[server_error(ClientError, "Neo.ClientError.Statement.SyntaxError")])
     with pytest.raises(ConformanceError) as raised:
         await executor(driver).read(core_queries.SEARCH_FRAGMENTS, "p", index="graph_fragment_text", query="a AND (")
     assert raised.value.code == "query_too_complex" and raised.value.fields["store"] == "arcadedb"
 
 
 async def test_a_deadlock_is_retried_and_then_succeeds() -> None:
-    deadlock = neo4j_error(TransientError, "Neo.TransientError.Transaction.DeadlockDetected")
+    deadlock = server_error(TransientError, "Neo.TransientError.Transaction.DeadlockDetected")
     driver = FakeDriver(errors=[deadlock, deadlock, None])
     sleeps = Sleeps()
     rows = await executor(driver, sleeps).write(build_queries.UPDATE_SPEC_NODES, "p", rows=[], build_id="b")
@@ -217,7 +216,7 @@ async def test_a_deadlock_is_retried_and_then_succeeds() -> None:
 
 
 async def test_a_deadlock_that_never_clears_is_a_write_failure_after_the_last_retry() -> None:
-    deadlock = neo4j_error(TransientError, "Neo.TransientError.Transaction.DeadlockDetected")
+    deadlock = server_error(TransientError, "Neo.TransientError.Transaction.DeadlockDetected")
     driver = FakeDriver(errors=[deadlock] * 4)
     sleeps = Sleeps()
     with pytest.raises(GraphWriteError) as raised:
@@ -292,7 +291,7 @@ async def test_a_failure_reading_the_types_is_mapped_like_any_other(monkeypatch:
         await executor(driver).write(build_queries.MERGE_SPEC_NODES, "p", rows=[], build_id="b", owned_types=[])
 
 
-def test_the_shared_bolt_machinery_is_unchanged_for_neo4j() -> None:
-    neo4j_executor = Neo4jStore(FakeDriver(), "neo4j").executor()
-    assert type(neo4j_executor) is bolt.BoltExecutor
-    assert neo4j_executor._error_mapper is bolt._map_error
+def test_the_shared_bolt_executor_keeps_the_shared_error_mapping() -> None:
+    shared = bolt.BoltExecutor(FakeDriver(), "graph", backend="bolt-test")
+    assert type(shared) is bolt.BoltExecutor
+    assert shared._error_mapper is bolt._map_error

@@ -157,7 +157,7 @@ SERVER_COMPONENTS: Final = Query("server_components", "core.server_components", 
 
 # Names rendered into query text
 #
-# Neo4j 5.26 plans a dynamic label or type in MATCH/MERGE as a full scan (spike 1.2b), so labels and
+# Cypher plans a dynamic label or type in MATCH/MERGE as a full scan (spike 1.2b), so labels and
 # relationship types used for lookups are rendered into the text. Only names that passed
 # ``Ontology.is_declared`` or are built-in may reach these factories (the caller checks that); every
 # factory also checks the safe-name pattern. Values are always parameters. Factories are cached.

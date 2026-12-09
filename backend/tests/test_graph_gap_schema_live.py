@@ -52,17 +52,6 @@ async def test_fr_gont_05_ensure_gap_schema_is_idempotent(
 # its generic tables, whose keys its own schema suite checks.
 
 
-@requires_live_graph("neo4j")
-async def test_neo4j_holds_every_gap_object_by_name(
-    graph_project: GraphProject,
-) -> None:
-    await ensure_gap_schema(graph_project.store, load_ontology(), live_llm_config())
-    expected = _gap_objects()
-    assert len(expected) == GAP_OBJECTS, "gap_schema.cypher was not parsed"
-    names = {item.name for item in await graph_project.probe.schema_objects()}
-    assert set(expected) <= names, sorted(set(expected) - names)
-
-
 @requires_live_graph("arcadedb")
 async def test_arcadedb_holds_every_gap_object_by_shape(
     graph_project: GraphProject,

@@ -1,4 +1,4 @@
-"""Offline tests of the graph core's Neo4j layer: version gate, ``Executor``, error mapping, ``check``, ``connect``."""
+"""Offline tests of the shared Bolt layer: ``Executor``, error mapping, the readiness check, ``connect``."""
 
 from __future__ import annotations
 
@@ -23,19 +23,14 @@ from graph.core import (
     ConformanceError,
     GraphWriteError,
     InfrastructureUnavailableError,
-    Neo4jConfig,
     Query,
-    check,
     connect,
-    ensure_schema,
-    require_version,
-    server_version,
     validate_project_id,
 )
-from graph.core.queries import PING, SERVER_COMPONENTS
+from graph.core.queries import PING
 from graph.stores._bolt.cypher import render_cypher
-from graph.stores._bolt.executor import BoltExecutor
-from graph_support import llm_config, shipped_ontology
+from graph.stores._bolt.executor import BoltExecutor, check_connection
+from graph.stores.config import StoreConfig
 from logger_harness import LogHarness
 
 SCOPED = Query.literal("scoped", "MATCH (n:SpecNode {group_id: $project_id}) RETURN n.uuid AS uuid")
@@ -47,20 +42,23 @@ CLIENT_CODE = "Neo.ClientError.Schema.ConstraintValidationFailed"
 LEAK_PROBE = "message carrying secret-value-123"
 PROBE_LOGIN = "pw-not-shown-42"
 UNUSED_LOGIN = "pw"
+# The store name the shared executor puts into its errors and logs (each Bolt store passes its own).
+BACKEND = "bolt-test"
+DATABASE = "graph"
 
 
-def neo4j_error(cls: type[Exception], code: str) -> Exception:
+def server_error(cls: type[Exception], code: str) -> Exception:
     """A server error as the driver builds it (code and message)."""
 
     return cls._hydrate_neo4j(code=code, message=LEAK_PROBE)
 
 
 def transient() -> Exception:
-    return neo4j_error(TransientError, TRANSIENT_CODE)
+    return server_error(TransientError, TRANSIENT_CODE)
 
 
 def client_error() -> Exception:
-    return neo4j_error(ClientError, CLIENT_CODE)
+    return server_error(ClientError, CLIENT_CODE)
 
 
 # Fake driver
@@ -123,12 +121,11 @@ class FakeSession:
 
 
 class FakeDriver:
-    """Sessions run the queued ``errors`` (None = success) in order; ``execute_query`` answers
-    ``dbms.components()`` with ``version`` and the ping, and records every other text."""
+    """Sessions run the queued ``errors`` (None = success) in order; ``execute_query`` answers the ping and
+    records every other text."""
 
-    def __init__(self, errors: list[Exception | None] | None = None, version: str = "5.26.0") -> None:
+    def __init__(self, errors: list[Exception | None] | None = None) -> None:
         self.errors = list(errors or [])
-        self.version = version
         self.runs: list[tuple[str, dict[str, Any]]] = []
         self.queries: list[str] = []
         self.modes: list[str] = []
@@ -149,9 +146,6 @@ class FakeDriver:
         self.queries.append(text)
         if self.query_error is not None:
             raise self.query_error
-        if text == render_cypher(SERVER_COMPONENTS):
-            records = [{"name": "Neo4j Kernel", "versions": [self.version], "edition": "community"}]
-            return SimpleNamespace(records=records)
         if text == render_cypher(PING):
             return SimpleNamespace(records=[{"ok": 1}])
         return SimpleNamespace(records=[])
@@ -166,56 +160,7 @@ class Sleeps:
 
 
 def executor(driver: FakeDriver, sleeps: Sleeps | None = None) -> BoltExecutor:
-    return BoltExecutor(driver, "neo4j", sleep=sleeps or Sleeps())
-
-
-# Version gate
-
-
-@pytest.mark.parametrize(
-    ("version", "expected"),
-    [("5.26.0", (5, 26, 0)), ("5.26.1-aura", (5, 26, 1)), ("5.27", (5, 27, 0)), ("2025.01.0", (2025, 1, 0))],
-)
-async def test_version_gate_accepts_5_26_and_later(version: str, expected: tuple[int, int, int]) -> None:
-    assert await require_version(FakeDriver(version=version)) == expected
-
-
-@pytest.mark.parametrize("version", ["5.25.0", "5.25.9", "4.4.30"])
-async def test_version_gate_refuses_older_than_5_26(version: str) -> None:
-    with pytest.raises(ConfigurationError) as raised:
-        await require_version(FakeDriver(version=version))
-    assert raised.value.code == "store_version_unsupported"
-    assert raised.value.fields["minimum"] == "5.26"
-
-
-async def test_ensure_schema_on_5_25_raises_and_creates_nothing() -> None:
-    driver = FakeDriver(version="5.25.0")
-    with pytest.raises(ConfigurationError) as raised:
-        await ensure_schema(driver, shipped_ontology(), llm_config())
-    assert raised.value.code == "store_version_unsupported"
-    assert driver.queries == [render_cypher(SERVER_COMPONENTS)]
-
-
-async def test_server_version_unknown_kernel_is_configuration_error() -> None:
-    driver = FakeDriver(version="not-a-version")
-    with pytest.raises(ConfigurationError) as raised:
-        await server_version(driver)
-    assert raised.value.code == "store_version_unknown"
-
-
-@pytest.mark.parametrize(
-    ("error", "expected", "code"),
-    [
-        (ServiceUnavailable("down"), InfrastructureUnavailableError, "store_unreachable"),
-        (AuthError("rejected"), ConfigurationError, "store_auth_rejected"),
-    ],
-)
-async def test_server_version_maps_driver_errors(error: Exception, expected: type, code: str) -> None:
-    driver = FakeDriver()
-    driver.query_error = error
-    with pytest.raises(expected) as raised:
-        await server_version(driver)
-    assert raised.value.code == code
+    return BoltExecutor(driver, DATABASE, sleep=sleeps or Sleeps(), backend=BACKEND)
 
 
 # Executor: project scoping
@@ -227,7 +172,7 @@ async def test_executor_injects_validated_project_id() -> None:
     assert rows == [{"project_id": "proj-1"}]
     assert driver.runs == [(render_cypher(SCOPED), {"limit": 3, "project_id": "proj-1"})]
     assert driver.modes == ["read"]
-    assert driver.sessions[-1]["database"] == "neo4j"
+    assert driver.sessions[-1]["database"] == DATABASE
 
     await executor(driver).write(SCOPED, "proj-1")
     assert driver.modes[-1] == "write"
@@ -389,17 +334,17 @@ async def test_client_error_on_read_is_conformance_error() -> None:
         (lambda: SessionExpired("gone"), InfrastructureUnavailableError, "store_unreachable"),
         (lambda: OSError("socket"), InfrastructureUnavailableError, "store_unreachable"),
         (
-            lambda: neo4j_error(AuthError, "Neo.ClientError.Security.Unauthorized"),
+            lambda: server_error(AuthError, "Neo.ClientError.Security.Unauthorized"),
             ConfigurationError,
             "store_auth_rejected",
         ),
         (
-            lambda: neo4j_error(Forbidden, "Neo.ClientError.Security.Forbidden"),
+            lambda: server_error(Forbidden, "Neo.ClientError.Security.Forbidden"),
             ConfigurationError,
             "store_access_denied",
         ),
         (
-            lambda: neo4j_error(ClientError, "Neo.ClientError.Database.DatabaseNotFound"),
+            lambda: server_error(ClientError, "Neo.ClientError.Database.DatabaseNotFound"),
             ConfigurationError,
             "store_database_not_found",
         ),
@@ -418,7 +363,7 @@ async def test_driver_errors_map_to_graph_errors(method: str, make_error: Any, e
 
 async def test_check_succeeds_on_reachable_server() -> None:
     driver = FakeDriver()
-    await check(driver)
+    await check_connection(driver, DATABASE, BACKEND)
     assert driver.queries == [render_cypher(PING)]
 
 
@@ -430,12 +375,12 @@ async def test_check_succeeds_on_reachable_server() -> None:
         (lambda: OSError("refused"), InfrastructureUnavailableError, "store_unreachable"),
         (lambda: AuthError("rejected"), ConfigurationError, "store_auth_rejected"),
         (
-            lambda: neo4j_error(Forbidden, "Neo.ClientError.Security.Forbidden"),
+            lambda: server_error(Forbidden, "Neo.ClientError.Security.Forbidden"),
             ConfigurationError,
             "store_access_denied",
         ),
         (
-            lambda: neo4j_error(ClientError, "Neo.ClientError.Database.DatabaseNotFound"),
+            lambda: server_error(ClientError, "Neo.ClientError.Database.DatabaseNotFound"),
             ConfigurationError,
             "store_database_not_found",
         ),
@@ -449,8 +394,9 @@ async def test_check_maps_failures(make_error: Any, expected: type, code: str, s
     else:
         driver.query_error = make_error()
     with pytest.raises(expected) as raised:
-        await check(driver)
+        await check_connection(driver, DATABASE, BACKEND)
     assert raised.value.code == code
+    assert raised.value.fields["store"] == BACKEND
 
 
 class RecordingDriverFactory:
@@ -475,13 +421,13 @@ class RecordingDriverFactory:
 async def test_connect_builds_the_driver_without_using_it(monkeypatch: pytest.MonkeyPatch) -> None:
     factory = RecordingDriverFactory()
     monkeypatch.setattr(db_module.AsyncGraphDatabase, "driver", factory)
-    config = Neo4jConfig(uri="bolt://db.invalid:7687", user="neo4j", password=PROBE_LOGIN)
+    config = StoreConfig(backend="arcadedb", uri="bolt://db.invalid:7687", user="svc", password=PROBE_LOGIN)
     assert "pw-not-shown-42" not in repr(config)
     connect(config)
     assert factory.used == []
     [(args, kwargs)] = factory.created
     assert args == ("bolt://db.invalid:7687",)
-    assert kwargs["auth"] == ("neo4j", "pw-not-shown-42")
+    assert kwargs["auth"] == ("svc", "pw-not-shown-42")
     assert kwargs["connection_timeout"] == db_module.CONNECTION_TIMEOUT_SECONDS
 
 
@@ -504,6 +450,6 @@ async def test_connect_opens_no_connection(monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setattr(loop, "sock_connect", refuse("loop.sock_connect"))
     monkeypatch.setattr(loop, "getaddrinfo", refuse("loop.getaddrinfo"))
     monkeypatch.setattr(asyncio, "open_connection", refuse("asyncio.open_connection"))
-    driver = connect(Neo4jConfig(uri="bolt://127.0.0.1:1", user="neo4j", password=UNUSED_LOGIN))
+    driver = connect(StoreConfig(backend="arcadedb", uri="bolt://127.0.0.1:1", user="svc", password=UNUSED_LOGIN))
     await driver.close()
     assert opened == []

@@ -22,7 +22,7 @@ from graph.stores.arcadedb import chunking
 from graph.stores.arcadedb.chunking import MAX_MESSAGE_BYTES, chunked, combine, estimate_bytes, split_rows
 from graph.stores.arcadedb.dialect import ARCADEDB_DIALECT, SIMILAR_SUBJECTS_PER_STATEMENT
 from graph.stores.arcadedb.executor import ArcadeDbExecutor
-from test_graph_core import FakeDriver, Sleeps, neo4j_error
+from test_graph_core import FakeDriver, Sleeps, server_error
 
 VECTOR = [0.5] * 3072  # 27,648 bytes estimated
 VECTOR_ROW_BYTES = 2 * estimate_bytes(VECTOR)
@@ -308,7 +308,7 @@ def first_uuids(driver: RowsDriver) -> list[str]:
 
 async def test_a_transient_failure_after_the_first_chunk_reruns_every_chunk_from_the_start() -> None:
     driver = RowsDriver()
-    driver.fail_at = {2: neo4j_error(TransientError, "Neo.TransientError.Transaction.DeadlockDetected")}
+    driver.fail_at = {2: server_error(TransientError, "Neo.TransientError.Transaction.DeadlockDetected")}
     sleeps = Sleeps()
     executor = ArcadeDbExecutor(driver, "db", sleep=sleeps)
     written = await executor.write(build_queries.CREATE_SPEC_NODES, "p", rows=batch(), build_id="b")
@@ -323,7 +323,7 @@ async def test_a_transient_failure_after_the_first_chunk_reruns_every_chunk_from
 
 async def test_a_chunk_that_fails_in_an_explicit_transaction_rolls_it_back_without_a_commit() -> None:
     driver = RowsDriver()
-    driver.fail_at = {2: neo4j_error(ClientError, "Neo.ClientError.Statement.SyntaxError")}
+    driver.fail_at = {2: server_error(ClientError, "Neo.ClientError.Statement.SyntaxError")}
     executor = ArcadeDbExecutor(driver, "db", sleep=Sleeps())
 
     async def write_batch() -> None:
@@ -340,7 +340,7 @@ async def test_a_chunk_that_fails_in_an_explicit_transaction_rolls_it_back_witho
 
 async def test_an_earlier_statement_of_the_transaction_is_rolled_back_with_the_failed_chunk() -> None:
     driver = RowsDriver()
-    driver.fail_at = {3: neo4j_error(ClientError, "Neo.ClientError.Statement.SyntaxError")}
+    driver.fail_at = {3: server_error(ClientError, "Neo.ClientError.Statement.SyntaxError")}
     executor = ArcadeDbExecutor(driver, "db", sleep=Sleeps())
 
     async def write_both() -> None:

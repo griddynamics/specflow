@@ -8,7 +8,7 @@ from __future__ import annotations
 import importlib
 from typing import Any, Final
 
-from graph.core.config import CALL_CLASSES, CallBudget, CallClass, LLMConfig, Neo4jConfig
+from graph.core.config import CALL_CLASSES, CallBudget, CallClass, LLMConfig
 from graph.core.errors import (
     ConfigurationError,
     ConformanceError,
@@ -56,13 +56,11 @@ from graph.core.store import Executor, GraphStore, ScopedTransaction, StoreCapab
 from graph.core.trace import TraceNode, TraceOwner, TraceResult
 from graph.core.writer import NodeRef, OwnedWriter
 
-# These names load an SDK (the Neo4j access of earlier releases: ``neo4j``; the LLM gateway and judge: ``openai``),
-# so they resolve on first access (PEP 562): importing ``graph.core`` imports neither, and a process that only
+# These names load an SDK (the Bolt driver factory: the Bolt driver; the LLM gateway and judge: ``openai``), so
+# they resolve on first access (PEP 562): importing ``graph.core`` imports neither, and a process that only
 # reads settings or the plan models (the mcp role) does not need them installed.
 _LAZY_SHIMS: Final = {
     "connect": "graph.core.db",
-    "require_version": "graph.core.db",
-    "server_version": "graph.core.db",
     "Evidence": "graph.core.llm",
     "Gateway": "graph.core.llm",
     "JudgeFailure": "graph.core.llm",
@@ -113,7 +111,6 @@ __all__ = [
     "LLMConfig",
     "LLMError",
     "LLMFatalError",
-    "Neo4jConfig",
     "NodeHit",
     "NodePage",
     "NodeRef",

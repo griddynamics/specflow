@@ -19,12 +19,11 @@ async def ensure_plan_schema(
     source: Any,
     ontology: Ontology,
     llm_config: Any,
-    database: str | None = None,
 ) -> tuple[str, ...]:
     """Create the missing graph objects, the plan's included; return the names created (idempotent).
 
-    ``source`` is a ``GraphStore`` or, deprecated, a Neo4j driver (with ``database``); ``ontology`` must
-    hold the plan's ontology file. Errors are those of the store's ``ensure_schema``.
+    ``source`` is a ``GraphStore``; ``ontology`` must hold the plan's ontology file. Errors are those of the
+    store's ``ensure_schema``.
     """
 
-    return await ensure_schema(source, ontology, llm_config, database)
+    return await ensure_schema(source, ontology, llm_config)

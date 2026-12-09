@@ -943,7 +943,7 @@ def _attribute_names(ontology: Ontology, label: str) -> tuple[str, ...]:
 
 
 def _stored(value: Any) -> Any:
-    """A property value as diff compares it (Neo4j returns lists for arrays)."""
+    """A property value as diff compares it (a graph store returns lists for arrays)."""
 
     return list(value) if isinstance(value, tuple) else value
 

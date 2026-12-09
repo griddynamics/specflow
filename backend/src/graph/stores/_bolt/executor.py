@@ -1,6 +1,6 @@
 """Bolt access: driver factory, readiness check and the project-scoped executor of every Bolt store.
 
-``BoltExecutor`` is the ``Executor`` of the store port for a backend reached through the ``neo4j`` driver.
+``BoltExecutor`` is the ``Executor`` of the store port for a backend reached through the Bolt driver.
 Every project query runs through it: it validates and injects the project id, has the dialect plan the
 statements (refusing a scoped one that does not bind the project id), runs them as a managed or an
 explicit transaction, retries transient failures (``graph.core.store.retry_transient``) and maps driver
@@ -66,7 +66,6 @@ logger = get_logger("graph.stores.bolt")
 # AsyncGraphDatabase is part of this module's surface: tests patch the driver factory through it.
 __all__ = [
     "CONNECTION_TIMEOUT_SECONDS",
-    "DEFAULT_BACKEND",
     "DEFAULT_CAPABILITIES",
     "AsyncGraphDatabase",
     "BoltExecutor",
@@ -84,7 +83,6 @@ _PROCEDURE_FAILED: Final = "Neo.ClientError.Procedure.ProcedureCallFailed"
 # Only a fulltext search can fail as "too complex" (Lucene's clause limit); any other procedure failure is a
 # rejected query.
 _FULLTEXT_QUERIES: Final = frozenset({SEARCH_NODES_FULLTEXT.name, SEARCH_FRAGMENTS.name})
-DEFAULT_BACKEND: Final = "neo4j"
 DEFAULT_CAPABILITIES: Final = StoreCapabilities()
 
 Record = dict[str, Any]
@@ -107,8 +105,8 @@ def connect(config: Any) -> AsyncDriver:
     )
 
 
-async def check_connection(driver: Any, database: str | None = None, backend: str = DEFAULT_BACKEND) -> None:
-    """Raise ``InfrastructureUnavailableError`` when Neo4j is unreachable, ``ConfigurationError`` on bad
+async def check_connection(driver: Any, database: str | None, backend: str) -> None:
+    """Raise ``InfrastructureUnavailableError`` when the server is unreachable, ``ConfigurationError`` on bad
     credentials, denied access or an unknown database; other driver errors map as in ``BoltExecutor``."""
 
     try:
@@ -148,9 +146,7 @@ def _configuration_error(error: BaseException, code: Any, query: str, backend: s
     return None
 
 
-def _map_error(
-    error: BaseException, query: str, *, write: bool, attempts: int = 1, backend: str = DEFAULT_BACKEND
-) -> GraphError:
+def _map_error(error: BaseException, query: str, *, write: bool, attempts: int = 1, backend: str) -> GraphError:
     """The ``GraphError`` a driver error stands for (tech-specs.md section 7), with neutral codes
     (design D11) and ``store=<backend>``. A fulltext search the server refuses with a failed procedure
     call is ``ConformanceError("query_too_complex")`` (design D6); any other failed procedure call is
@@ -194,8 +190,8 @@ class BoltScopedTransaction:
         self,
         transaction: Any,
         project_id: str,
-        dialect: Dialect = CYPHER_DIALECT,
-        backend: str = DEFAULT_BACKEND,
+        dialect: Dialect,
+        backend: str,
         error_mapper: ErrorMapper = _map_error,
     ) -> None:
         self._transaction = transaction
@@ -240,7 +236,7 @@ class BoltExecutor:
         sleep: Callable[[float], Awaitable[None]] | None = None,
         dialect: Dialect = CYPHER_DIALECT,
         capabilities: StoreCapabilities = DEFAULT_CAPABILITIES,
-        backend: str = DEFAULT_BACKEND,
+        backend: str,
         error_mapper: ErrorMapper = _map_error,
     ) -> None:
         self._driver = driver

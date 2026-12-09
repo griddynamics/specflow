@@ -1,8 +1,7 @@
 """Compatibility shim: schema setup of earlier releases, now a store method.
 
-``ensure_schema`` (``graph.core.store``) takes a ``GraphStore`` or, deprecated, a Neo4j driver; the Cypher
-schema manager and the DDL parsing live in ``graph.stores._bolt.schema``. Kept for one release so existing
-imports keep working.
+``ensure_schema`` (``graph.core.store``) takes a ``GraphStore``; the DDL parsing lives in
+``graph.stores._bolt.schema``. Kept for one release so existing imports keep working.
 """
 
 from __future__ import annotations
@@ -18,14 +17,13 @@ from graph.core.store import (
     foreign_labels,
 )
 
-# The Cypher schema manager imports the Neo4j SDK, so its names resolve on first access (PEP 562).
+# These names live in a store package, so they resolve on first access (PEP 562): ``graph.core`` loads none.
 _LAZY: frozenset[str] = frozenset(
     {
         "DOCUMENT",
         "EDGE_KEY",
         "FRAGMENT",
         "GROUP_KEY",
-        "INDEX_ONLINE_TIMEOUT_S",
         "SchemaObject",
         "parse_ddl_statement",
         "schema_objects",

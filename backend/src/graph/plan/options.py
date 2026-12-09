@@ -2,8 +2,8 @@
 
 ``PlanOptions`` are per-run planning inputs; invalid values become ``ConfigurationError("invalid_options")``.
 ``PlanContext`` holds live objects and is never serialised. It mirrors ``BuildContext``: an invalid
-project is refused before a query; ``driver`` is the ``GraphStore`` of the plan (a Neo4j driver still works,
-deprecated) and ``query_executor`` None becomes the store's executor. ``on_progress`` (optional) is told how
+project is refused before a query; ``driver`` is the ``GraphStore`` of the plan and
+``query_executor`` None becomes the store's executor. ``on_progress`` (optional) is told how
 many items of a long step are done: the Tasks step reports its planning parts, ``(step, done, total)``.
 """
 
@@ -39,7 +39,6 @@ class PlanContext:
     options: PlanOptions = field(default_factory=PlanOptions)
     replan: bool = False
     run_id: str | None = None
-    database: str | None = None
     query_executor: Executor | None = None
     on_progress: Callable[[PlanStepName, int, int], None] | None = None
 
@@ -52,7 +51,7 @@ class PlanContext:
     def __post_init__(self) -> None:
         validate_project_id(self.project_id)
         if self.query_executor is None:
-            object.__setattr__(self, "query_executor", as_executor(self.driver, self.database))
+            object.__setattr__(self, "query_executor", as_executor(self.driver))
 
     def with_run_id(self, run_id: str) -> PlanContext:
         """The same context bound to ``run_id``; the executor is shared."""

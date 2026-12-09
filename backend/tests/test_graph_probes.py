@@ -1,7 +1,7 @@
 """The graph test probes: store selection, the probe contract, the canonical snapshot and the golden helpers.
 
 The probe contract runs offline against ``MemoryProbe`` and, when a live graph store is selected
-(``SPECFLOW_TEST_GRAPH_STORE`` or ``SPECFLOW_TEST_NEO4J=1``), against that store's probe: every probe
+(``SPECFLOW_TEST_GRAPH_STORE``), against that store's probe: every probe
 implementation must pass the same tests. The live golden parity is ``test_graph_golden_live.py``.
 """
 
@@ -50,16 +50,12 @@ from graph_support import PROJECT_PREFIX, ensure_session_schema, live_llm_config
 # A search vector of the dimension the live store's vector indexes hold (ArcadeDB refuses another length).
 VECTOR = [0.25] * live_llm_config().embedding_dim
 
-SWITCH_ENV = ("SPECFLOW_TEST_GRAPH_STORE", "SPECFLOW_TEST_NEO4J")
+SWITCH_ENV = ("SPECFLOW_TEST_GRAPH_STORE",)
 CONNECTION_ENV = (
     "GRAPH_STORE_URI",
     "GRAPH_STORE_USER",
     "GRAPH_STORE_PASSWORD",
     "GRAPH_STORE_NAME",
-    "NEO4J_URI",
-    "NEO4J_USER",
-    "NEO4J_PASSWORD",
-    "NEO4J_DATABASE",
 )
 
 
@@ -78,18 +74,6 @@ def test_the_live_tier_is_off_without_a_switch(clean_env: pytest.MonkeyPatch) ->
     assert "SPECFLOW_TEST_GRAPH_STORE" in str(skip_reason())
 
 
-def test_the_old_neo4j_switch_is_an_alias_of_neo4j(clean_env: pytest.MonkeyPatch) -> None:
-    clean_env.setenv("SPECFLOW_TEST_NEO4J", "1")
-    assert selected_backend() == "neo4j"
-    assert skip_reason() is None
-
-
-def test_the_switch_wins_over_the_alias(clean_env: pytest.MonkeyPatch) -> None:
-    clean_env.setenv("SPECFLOW_TEST_NEO4J", "1")
-    clean_env.setenv("SPECFLOW_TEST_GRAPH_STORE", "postgres")
-    assert selected_backend() == "postgres"
-
-
 @pytest.mark.parametrize("backend", BACKENDS)
 def test_every_store_is_selectable_and_skips_until_its_probe_exists(
     clean_env: pytest.MonkeyPatch, backend: str
@@ -104,8 +88,8 @@ def test_every_store_is_selectable_and_skips_until_its_probe_exists(
 
 
 def test_a_mistyped_store_is_an_error_not_a_skip(clean_env: pytest.MonkeyPatch) -> None:
-    clean_env.setenv("SPECFLOW_TEST_GRAPH_STORE", "neo4j5")
-    with pytest.raises(ValueError, match="neo4j5"):
+    clean_env.setenv("SPECFLOW_TEST_GRAPH_STORE", "postgress")
+    with pytest.raises(ValueError, match="postgress"):
         selected_backend()
 
 
@@ -117,35 +101,24 @@ def test_a_store_without_a_probe_cannot_be_opened(clean_env: pytest.MonkeyPatch)
         open_probe()
 
 
-def test_neo4j_connection_defaults_and_neo4j_names(clean_env: pytest.MonkeyPatch) -> None:
-    clean_env.setenv("SPECFLOW_TEST_NEO4J", "1")
-    config = store_config_from_env()
-    assert (config.backend, config.uri, config.user, config.name) == ("neo4j", "bolt://localhost:7687", "neo4j", None)
-    clean_env.setenv("NEO4J_URI", "bolt://neo.example.test:7687")
-    clean_env.setenv("NEO4J_USER", "reader")
-    clean_env.setenv("NEO4J_PASSWORD", "legacy-pass")
-    clean_env.setenv("NEO4J_DATABASE", "graph")
-    config = store_config_from_env()
-    assert (config.uri, config.user, config.name) == ("bolt://neo.example.test:7687", "reader", "graph")
-    assert config.password.get_secret_value() == "legacy-pass"
-
-
-def test_graph_store_names_win_over_neo4j_names(clean_env: pytest.MonkeyPatch) -> None:
-    clean_env.setenv("SPECFLOW_TEST_GRAPH_STORE", "neo4j")
-    clean_env.setenv("NEO4J_URI", "bolt://old.example.test:7687")
-    clean_env.setenv("NEO4J_PASSWORD", "old-pass")
+def test_the_connection_comes_from_the_graph_store_names(clean_env: pytest.MonkeyPatch) -> None:
+    clean_env.setenv("SPECFLOW_TEST_GRAPH_STORE", "arcadedb")
     clean_env.setenv("GRAPH_STORE_URI", "bolt://new.example.test:7687")
     clean_env.setenv("GRAPH_STORE_USER", "svc")
     clean_env.setenv("GRAPH_STORE_PASSWORD", "new-pass")
     clean_env.setenv("GRAPH_STORE_NAME", "specs")
     config = store_config_from_env()
-    assert (config.uri, config.user, config.name) == ("bolt://new.example.test:7687", "svc", "specs")
+    assert (config.backend, config.uri, config.user, config.name) == (
+        "arcadedb",
+        "bolt://new.example.test:7687",
+        "svc",
+        "specs",
+    )
     assert config.password.get_secret_value() == "new-pass"
     assert "new-pass" not in repr(config)
 
 
-def test_other_stores_take_no_neo4j_fallback(clean_env: pytest.MonkeyPatch) -> None:
-    clean_env.setenv("NEO4J_URI", "bolt://old.example.test:7687")
+def test_a_store_without_a_uri_is_an_error(clean_env: pytest.MonkeyPatch) -> None:
     with pytest.raises(RuntimeError, match="GRAPH_STORE_URI"):
         store_config_from_env("postgres")
     clean_env.setenv("GRAPH_STORE_URI", "postgresql://pg.example.test/graph")
@@ -498,15 +471,15 @@ def test_golden_snapshots_hold_no_project_id_or_clock() -> None:
         assert "created_build_id" not in text and '"at"' not in text
 
 
-def test_golden_data_is_written_from_neo4j_only(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_golden_data_is_written_from_the_reference_store_only(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("graph_probes.golden.SNAPSHOT_DIR", tmp_path / "snapshots")
     monkeypatch.setattr("graph_probes.golden.RANKINGS_FILE", tmp_path / "rankings.json")
-    for backend in ("arcadedb", "postgres", "tigergraph", "memory"):
+    for backend in ("arcadedb", "tigergraph", "memory"):
         with pytest.raises(PermissionError):
             write_snapshot(backend, "build", {"nodes": [], "edges": []}, {})
         with pytest.raises(PermissionError):
             write_rankings(backend, {})
-    path = write_snapshot("neo4j", "build", {"nodes": [], "edges": []}, {"k": 1})
+    path = write_snapshot("postgres", "build", {"nodes": [], "edges": []}, {"k": 1})
     assert json.loads(path.read_text(encoding="utf-8")) == {
         "scenario": "build",
         "meta": {"k": 1},

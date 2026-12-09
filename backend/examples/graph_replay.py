@@ -798,7 +798,7 @@ async def _replay_infer_step(
     executor: Executor | None,
 ) -> _Replayed:
     if executor is None:
-        raise ValueError("--step infer needs Neo4j (an executor)")
+        raise ValueError("--step infer needs a graph store (an executor)")
     chosen = selected_ontology(ontology, request.infer)
     judge = CountingJudge(gateway, chosen)
     before = usage_counts(gateway.usage())
@@ -844,7 +844,7 @@ def _settings(request: ReplayRequest) -> dict[str, Any] | None:
 async def replay(
     request: ReplayRequest, gateway: Gateway, ontology: Ontology, *, executor: Executor | None = None
 ) -> dict[str, Any]:
-    """Run one replay (module docstring); returns what ``metrics.json`` holds. ``executor``: the Neo4j
+    """Run one replay (module docstring); returns what ``metrics.json`` holds. ``executor``: the graph store
     the ``infer`` step reads (only it)."""
 
     scratch_root = scratch_folder(request)

@@ -1,8 +1,8 @@
-"""Offline tests of graph store routing and the Neo4j store (design D1, D3, D4, D10).
+"""Offline tests of graph store routing, the store port helpers and the shared Bolt error mapping (design D1, D3,
+D4, D10).
 
-``build_store`` routes ``StoreConfig.backend`` through a table and imports only the chosen adapter;
-the three backends without an adapter yet answer ``store_not_available``; the Neo4j store wraps a
-driver (deprecated arguments) or owns one. No database: drivers are hand-written fakes.
+``build_store`` routes ``StoreConfig.backend`` through a table and imports only the chosen adapter; a backend
+without an adapter yet answers ``store_not_available``. No database: drivers are hand-written fakes.
 """
 
 from __future__ import annotations
@@ -27,14 +27,12 @@ from neo4j.exceptions import (
     Neo4jError,
     ServiceUnavailable,
 )
-from pydantic import SecretStr
 
 from graph import stores
 from graph.build import BuildContext
 from graph.core import (
     ConfigurationError,
     GraphReader,
-    Neo4jConfig,
     OwnedWriter,
     ensure_schema,
 )
@@ -44,7 +42,6 @@ from graph.core.errors import (
     GraphWriteError,
     InfrastructureUnavailableError,
 )
-from graph.core.queries import PING
 from graph.core.store import (
     GraphStore,
     StoreCapabilities,
@@ -56,17 +53,15 @@ from graph.core.store import (
 )
 from graph.stores import BACKENDS, StoreConfig, build_store
 from graph.stores._bolt import executor as bolt
-from graph.stores._bolt.cypher import render_cypher
-from graph.stores._bolt.executor import BoltExecutor, _map_error
-from graph.stores.neo4j import Neo4jStore
+from graph.stores._bolt.executor import _map_error
+from graph.stores.arcadedb import ArcadeDbStore
 from graph_support import llm_config, shipped_ontology
-from test_graph_schema import DIM, SchemaDriver
 
 CANARY_VALUE = "pw-never-in-errors-91"
-BACKEND_CONFIG = {"uri": "bolt://127.0.0.1:1", "user": "neo4j", "password": CANARY_VALUE}
+BACKEND_CONFIG = {"uri": "bolt://127.0.0.1:1", "user": "svc", "password": CANARY_VALUE}
 
 
-def neo4j_error(cls: type[Neo4jError], code: str) -> Neo4jError:
+def server_error(cls: type[Neo4jError], code: str) -> Neo4jError:
     """A server error as the driver builds it (code and a message that must never reach a GraphError)."""
 
     return cls._hydrate_neo4j(code=code, message="message carrying a secret")
@@ -82,9 +77,9 @@ def config(**overrides: Any) -> StoreConfig:
 # StoreConfig
 
 
-def test_a_store_config_defaults_to_neo4j_and_hides_its_secret() -> None:
+def test_a_store_config_defaults_to_postgres_and_hides_its_secret() -> None:
     settings = config()
-    assert settings.backend == "neo4j" and settings.name is None
+    assert settings.backend == "postgres" and settings.name is None
     assert settings.admin_uri is None and settings.pool_size is None
     assert CANARY_VALUE not in repr(settings) and CANARY_VALUE not in str(settings.model_dump())
     assert settings.password.get_secret_value() == CANARY_VALUE
@@ -115,23 +110,11 @@ def test_a_store_config_is_frozen() -> None:
         frozen.uri = "x"
 
 
-def test_a_neo4j_config_converts_to_store_settings() -> None:
-    legacy = Neo4jConfig(uri="bolt://h:7687", user="u", password=SecretStr(CANARY_VALUE), database="graph")
-    converted = StoreConfig.from_neo4j(legacy)
-    assert (converted.backend, converted.uri, converted.user, converted.name) == (
-        "neo4j",
-        "bolt://h:7687",
-        "u",
-        "graph",
-    )
-    assert converted.password.get_secret_value() == CANARY_VALUE
-
-
 # Routing
 
 
-def test_the_routing_table_names_all_four_backends() -> None:
-    assert BACKENDS == ("neo4j", "arcadedb", "postgres", "tigergraph")
+def test_the_routing_table_names_all_three_backends() -> None:
+    assert BACKENDS == ("arcadedb", "postgres", "tigergraph")
     assert set(stores._ADAPTERS) == set(BACKENDS)
 
 
@@ -149,15 +132,17 @@ def test_a_backend_without_an_adapter_is_not_available(backend: str) -> None:
     assert raised.value.fields == {"store": backend}
 
 
-def test_neo4j_routes_to_the_neo4j_store_without_connecting() -> None:
-    store = build_store(config(name="graph"))
-    assert isinstance(store, Neo4jStore) and isinstance(store, GraphStore)
-    assert store.info == StoreInfo("neo4j", StoreCapabilities(multi_statement_tx=True), None)
+def test_a_removed_backend_is_refused_like_any_unknown_one() -> None:
+    with pytest.raises(ConfigurationError) as raised:
+        config(backend="neo4j")
+    assert raised.value.code == "invalid_settings"
+    assert raised.value.fields["fields"] == "backend"
 
 
-def test_a_neo4j_config_is_still_accepted() -> None:
-    store = build_store(Neo4jConfig(uri="bolt://127.0.0.1:1", user="u", password=SecretStr(CANARY_VALUE)))
-    assert isinstance(store, Neo4jStore)
+def test_arcadedb_routes_to_the_arcadedb_store_without_connecting() -> None:
+    store = build_store(config(backend="arcadedb", name="graph"))
+    assert isinstance(store, ArcadeDbStore) and isinstance(store, GraphStore)
+    assert store.info.backend == "arcadedb" and store.info.server_version is None
 
 
 def test_routing_imports_only_the_chosen_adapter(
@@ -171,8 +156,8 @@ def test_routing_imports_only_the_chosen_adapter(
         return real(name, package)
 
     monkeypatch.setattr(stores.importlib, "import_module", spy)
-    build_store(config())
-    assert imported == ["graph.stores.neo4j"]
+    build_store(config(backend="arcadedb"))
+    assert imported == ["graph.stores.arcadedb"]
 
 
 def test_a_missing_sdk_is_a_configuration_error_naming_the_extra(
@@ -222,7 +207,7 @@ def test_an_adapter_module_builds_its_store_from_the_config(
     [
         "graph.stores",
         "graph.stores.config",
-        "graph.stores.neo4j",
+        "graph.stores.arcadedb",
         "graph.stores._bolt.cypher",
         "graph.stores._bolt.executor",
         "graph.stores._bolt.schema",
@@ -230,7 +215,7 @@ def test_an_adapter_module_builds_its_store_from_the_config(
         "graph.core.db",
         "graph.core.schema",
         "graph.core.store",
-        "graph.stores.neo4j.store",
+        "graph.stores.arcadedb.store",
         "graph.stores.postgres",
         "graph.build",
     ],
@@ -249,8 +234,8 @@ def test_every_module_imports_first_in_a_fresh_interpreter(module: str) -> None:
     assert done.returncode == 0, done.stderr[-400:]
 
 
-# Lazy SDK loading: the library, the settings and the health check never load the Neo4j driver until
-# a Neo4j store is built or a Bolt shim name is touched.
+# Lazy SDK loading: the library, the settings and the health check never load the Bolt driver until
+# a Bolt store is built or a Bolt shim name is touched.
 
 
 def run_fresh(code: str) -> subprocess.CompletedProcess[str]:
@@ -258,9 +243,7 @@ def run_fresh(code: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, check=False)
 
 
-BOLT_MODULES = (
-    "[m for m in sys.modules if m.startswith(('graph.stores._bolt', 'graph.stores.neo4j', 'graph.stores.arcadedb'))]"
-)
+BOLT_MODULES = "[m for m in sys.modules if m.startswith(('graph.stores._bolt', 'graph.stores.arcadedb'))]"
 
 
 @pytest.mark.parametrize(
@@ -276,7 +259,7 @@ BOLT_MODULES = (
         "health",
     ],
 )
-def test_importing_a_module_does_not_load_the_neo4j_driver(module: str) -> None:
+def test_importing_a_module_does_not_load_the_bolt_driver(module: str) -> None:
     done = run_fresh(f"import sys, {module}; print('neo4j' in sys.modules, {BOLT_MODULES})")
     assert done.returncode == 0, done.stderr[-400:]
     assert done.stdout.strip() == "False []"
@@ -313,14 +296,7 @@ def test_the_build_and_the_api_load_no_store_adapter_before_one_is_built(module:
     assert done.stdout.strip() == "[]"
 
 
-def test_building_a_neo4j_store_or_touching_a_shim_name_loads_the_driver() -> None:
-    build = run_fresh(
-        "import sys, graph.stores as s; assert 'neo4j' not in sys.modules;"
-        " s.build_store(s.StoreConfig(uri='bolt://127.0.0.1:1', user='u', password='p'));"
-        " print('neo4j' in sys.modules, 'graph.stores.neo4j' in sys.modules)"
-    )
-    assert build.returncode == 0, build.stderr[-400:]
-    assert build.stdout.strip() == "True True"
+def test_touching_a_shim_name_loads_the_driver() -> None:
     shim = run_fresh(
         "import sys, graph.core as c; assert 'neo4j' not in sys.modules;"
         " print(callable(c.connect), 'neo4j' in sys.modules)"
@@ -333,97 +309,13 @@ def test_building_an_arcadedb_store_loads_the_adapter_and_not_before() -> None:
     done = run_fresh(
         "import sys, graph.stores as s; assert 'graph.stores.arcadedb' not in sys.modules;"
         " s.build_store(s.StoreConfig(backend='arcadedb', uri='bolt://127.0.0.1:1', user='u', password='p'));"
-        " print('graph.stores.arcadedb' in sys.modules, 'httpx' in sys.modules)"
+        " print('graph.stores.arcadedb' in sys.modules, 'httpx' in sys.modules, 'neo4j' in sys.modules)"
     )
     assert done.returncode == 0, done.stderr[-400:]
-    assert done.stdout.strip() == "True True"
+    assert done.stdout.strip() == "True True True"
 
 
-# The Neo4j store
-
-
-class Driver(SchemaDriver):
-    """A schema driver that also answers readiness and records its lifecycle."""
-
-    def __init__(self, **options: Any) -> None:
-        super().__init__(shipped_ontology(), **options)
-        self.closed = False
-        self.verified = 0
-
-    async def verify_connectivity(self) -> None:
-        self.verified += 1
-
-    async def execute_query(self, text: str, params: dict[str, Any] | None = None, **kwargs: Any) -> Any:
-        if text == render_cypher(PING):
-            self.texts.append(text)
-            return types.SimpleNamespace(records=[{"ok": 1}])
-        return await super().execute_query(text, params, **kwargs)
-
-    async def close(self) -> None:
-        self.closed = True
-
-
-def test_the_neo4j_store_reports_a_transactional_backend() -> None:
-    store = Neo4jStore(Driver(), "graph")
-    assert store.info == StoreInfo("neo4j", StoreCapabilities(multi_statement_tx=True), None)
-    assert store.executor() is store.executor()
-    assert isinstance(store.executor(), BoltExecutor)
-    assert store.executor().capabilities.multi_statement_tx is True
-
-
-async def test_check_is_one_cheap_round_trip_and_does_not_read_the_version() -> None:
-    driver = Driver()
-    store = Neo4jStore(driver)
-    await store.check()
-    assert driver.verified == 1 and driver.texts == [render_cypher(PING)]
-    assert store.info.server_version is None
-
-
-async def test_ensure_schema_reads_the_version_through_the_gate() -> None:
-    driver = Driver()
-    driver.add_all()
-    store = Neo4jStore(driver)
-    assert await store.ensure_schema(shipped_ontology(), DIM) == ()
-    assert store.info.server_version == "5.26.0"
-
-
-async def test_ensure_schema_refuses_an_unsupported_version() -> None:
-    store = Neo4jStore(Driver(version="5.25.1"))
-    with pytest.raises(ConfigurationError) as raised:
-        await store.ensure_schema(shipped_ontology(), DIM)
-    assert raised.value.code == "store_version_unsupported"
-    assert store.info.server_version is None
-
-
-async def test_the_module_functions_accept_a_store_or_a_driver() -> None:
-    first, second = Driver(), Driver()
-    for driver in (first, second):
-        driver.add_all()
-    created_by_store = await ensure_schema(Neo4jStore(first), shipped_ontology(), llm_config(embedding_dim=DIM))
-    created_by_driver = await ensure_schema(second, shipped_ontology(), llm_config(embedding_dim=DIM), "neo4j")
-    assert created_by_store == created_by_driver == ()
-    await check(Neo4jStore(first))
-    await check(second, "neo4j")
-    assert first.verified == second.verified == 1
-
-
-async def test_a_store_wrapping_a_driver_leaves_it_open_and_one_from_config_closes_its_own(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    driver = Driver()
-    await Neo4jStore(driver).close()
-    assert driver.closed is False
-
-    made: list[Driver] = []
-
-    def factory(*_args: Any, **_kwargs: Any) -> Driver:
-        made.append(Driver())
-        return made[0]
-
-    monkeypatch.setattr(bolt.AsyncGraphDatabase, "driver", factory)
-    owned = Neo4jStore.from_config(config(name="graph"))
-    await owned.close()
-    assert made[0].closed is True
+# The Bolt driver factory
 
 
 @pytest.mark.parametrize(("pool_size", "expected"), [(None, {}), (7, {"max_connection_pool_size": 7})])
@@ -432,16 +324,16 @@ def test_the_pool_size_reaches_the_driver_only_when_set(
 ) -> None:
     seen: list[dict[str, Any]] = []
 
-    def factory(*_args: Any, **kwargs: Any) -> Driver:
+    def factory(*_args: Any, **kwargs: Any) -> object:
         seen.append(kwargs)
-        return Driver()
+        return object()
 
     monkeypatch.setattr(bolt.AsyncGraphDatabase, "driver", factory)
-    Neo4jStore.from_config(config(pool_size=pool_size))
+    bolt.connect(config(backend="arcadedb", pool_size=pool_size))
     assert {key: value for key, value in seen[0].items() if key == "max_connection_pool_size"} == expected
 
 
-# Consumers take a store, an executor or a driver
+# Consumers take a store or an executor
 
 
 class FakeTransactions:
@@ -469,12 +361,13 @@ class FakeStore:
     def __init__(self, *, transactional: bool) -> None:
         self.info = StoreInfo("fake", StoreCapabilities(multi_statement_tx=transactional))
         self._executor = FakeTransactions()
+        self.checked = 0
 
     def executor(self) -> FakeTransactions:
         return self._executor
 
     async def check(self) -> None:
-        return None
+        self.checked += 1
 
     async def ensure_schema(self, *_args: Any, **_kwargs: Any) -> tuple[str, ...]:
         return ("created",)
@@ -483,13 +376,22 @@ class FakeStore:
         return None
 
 
-def test_a_store_an_executor_and_a_driver_resolve_to_an_executor() -> None:
+def test_a_store_and_an_executor_resolve_to_an_executor_and_anything_else_is_refused() -> None:
     store = FakeStore(transactional=True)
     assert as_executor(store) is store.executor()
     assert as_store(store) is store
     assert as_executor(store.executor()) is store.executor()
-    wrapped = as_executor(Driver(), "graph")
-    assert isinstance(wrapped, BoltExecutor)
+    with pytest.raises(TypeError, match="not a GraphStore: object"):
+        as_executor(object())
+    with pytest.raises(TypeError, match="not a GraphStore: FakeTransactions"):
+        as_store(store.executor())
+
+
+async def test_the_module_functions_take_a_store() -> None:
+    store = FakeStore(transactional=True)
+    assert await ensure_schema(store, shipped_ontology(), llm_config(embedding_dim=16)) == ("created",)
+    await check(store)
+    assert store.checked == 1
 
 
 def test_capabilities_come_from_the_store_or_the_executor_else_true() -> None:
@@ -547,25 +449,10 @@ def test_reader_and_build_context_take_a_store() -> None:
     assert context.executor is store.executor()
 
 
-def test_build_context_still_takes_a_driver_and_database() -> None:
-    context = BuildContext(
-        project_id="proj-1",
-        ontology=shipped_ontology(),
-        driver=Driver(),
-        database="graph",
-        gateway=object(),
-        registry=object(),
-        corpus=object(),
-        extraction=object(),
-        builds=object(),
-    )
-    assert isinstance(context.executor, BoltExecutor)
-
-
 # Neutral error codes (design D11, D6)
 
 
-@pytest.mark.parametrize("backend", ["neo4j", "arcadedb"])
+@pytest.mark.parametrize("backend", ["arcadedb", "bolt-test"])
 @pytest.mark.parametrize(
     ("error", "write", "cls", "code"),
     [
@@ -579,31 +466,31 @@ def test_build_context_still_takes_a_driver_and_database() -> None:
         ),
         (OSError("socket"), True, InfrastructureUnavailableError, "store_unreachable"),
         (
-            neo4j_error(ClientError, "Neo.ClientError.Database.DatabaseNotFound"),
+            server_error(ClientError, "Neo.ClientError.Database.DatabaseNotFound"),
             False,
             ConfigurationError,
             "store_database_not_found",
         ),
         (
-            neo4j_error(ClientError, "Neo.ClientError.Statement.SyntaxError"),
+            server_error(ClientError, "Neo.ClientError.Statement.SyntaxError"),
             False,
             ConformanceError,
             "store_query_rejected",
         ),
         (
-            neo4j_error(ClientError, "Neo.ClientError.Statement.SyntaxError"),
+            server_error(ClientError, "Neo.ClientError.Statement.SyntaxError"),
             True,
             GraphWriteError,
             "store_write_failed",
         ),
         (
-            neo4j_error(DatabaseError, "Neo.DatabaseError.General.UnknownError"),
+            server_error(DatabaseError, "Neo.DatabaseError.General.UnknownError"),
             False,
             InfrastructureUnavailableError,
             "store_read_failed",
         ),
         (
-            neo4j_error(ClientError, "Neo.ClientError.Procedure.ProcedureCallFailed"),
+            server_error(ClientError, "Neo.ClientError.Procedure.ProcedureCallFailed"),
             False,
             ConformanceError,
             "query_too_complex",
@@ -622,7 +509,11 @@ def test_a_driver_error_maps_to_a_neutral_code_carrying_the_store(
 @pytest.mark.parametrize("query", ["search_nodes_fulltext", "search_fragments"])
 def test_a_failed_fulltext_procedure_is_a_complex_query_with_diagnostics(query: str) -> None:
     mapped = _map_error(
-        neo4j_error(ClientError, "Neo.ClientError.Procedure.ProcedureCallFailed"), query, write=False, attempts=2
+        server_error(ClientError, "Neo.ClientError.Procedure.ProcedureCallFailed"),
+        query,
+        write=False,
+        attempts=2,
+        backend="bolt-test",
     )
     assert mapped.code == "query_too_complex" and isinstance(mapped, ConformanceError)
     assert mapped.fields["backend_code"] == "Neo.ClientError.Procedure.ProcedureCallFailed"
@@ -632,7 +523,11 @@ def test_a_failed_fulltext_procedure_is_a_complex_query_with_diagnostics(query: 
 @pytest.mark.parametrize("query", ["search_nodes_vector", "read_nodes_by_uuid", "q"])
 def test_any_other_failed_procedure_is_a_rejected_query_with_diagnostics(query: str) -> None:
     mapped = _map_error(
-        neo4j_error(ClientError, "Neo.ClientError.Procedure.ProcedureCallFailed"), query, write=False, attempts=3
+        server_error(ClientError, "Neo.ClientError.Procedure.ProcedureCallFailed"),
+        query,
+        write=False,
+        attempts=3,
+        backend="bolt-test",
     )
     assert mapped.code == "store_query_rejected" and isinstance(mapped, ConformanceError)
     assert mapped.fields["backend_code"] == "Neo.ClientError.Procedure.ProcedureCallFailed"
@@ -641,9 +536,10 @@ def test_any_other_failed_procedure_is_a_rejected_query_with_diagnostics(query: 
 
 def test_a_write_that_fails_with_a_procedure_error_is_a_write_failure_not_a_complex_query() -> None:
     mapped = _map_error(
-        neo4j_error(ClientError, "Neo.ClientError.Procedure.ProcedureCallFailed"),
+        server_error(ClientError, "Neo.ClientError.Procedure.ProcedureCallFailed"),
         "q",
         write=True,
+        backend="bolt-test",
     )
     assert mapped.code == "store_write_failed"
 

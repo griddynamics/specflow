@@ -1,4 +1,4 @@
-"""Live e2e of the graph builder with the REAL model (LLM gateway) and the real Neo4j."""
+"""Live e2e of the graph builder with the REAL model (LLM gateway) and a real graph store."""
 
 from __future__ import annotations
 

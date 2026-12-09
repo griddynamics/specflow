@@ -453,7 +453,7 @@ async def test_stop_words_only_leave_the_vector_list() -> None:
 @pytest.mark.parametrize("method", ["find_nodes", "find_fragments"])
 async def test_a_query_lucene_rejects_is_query_too_long(method: str) -> None:
     def rejected(params: Mapping[str, Any]) -> list[dict[str, Any]]:
-        raise ConformanceError("query_too_complex", store="neo4j")
+        raise ConformanceError("query_too_complex", store="arcadedb")
 
     executor = ScriptedExecutor({"search_nodes_fulltext": rejected, "search_fragments": rejected})
     with pytest.raises(ConfigurationError) as raised:
@@ -472,7 +472,7 @@ async def test_other_query_rejections_stay_conformance_errors() -> None:
 async def test_the_reader_no_longer_matches_a_backend_procedure_code() -> None:
     def rejected(params: Mapping[str, Any]) -> list[dict[str, Any]]:
         raise ConformanceError(
-            "store_query_rejected", backend_code="Neo.ClientError.Procedure.ProcedureCallFailed", store="neo4j"
+            "store_query_rejected", backend_code="Neo.ClientError.Procedure.ProcedureCallFailed", store="arcadedb"
         )
 
     with pytest.raises(ConformanceError) as raised:

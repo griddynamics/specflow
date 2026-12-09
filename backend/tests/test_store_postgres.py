@@ -424,7 +424,7 @@ def test_the_schema_name_is_rendered_into_the_text_and_validated() -> None:
 
 
 def test_text_ordering_always_uses_the_code_point_collation() -> None:
-    """Neo4j orders strings by code point; every ORDER BY on text says COLLATE "C" (plan rules)."""
+    """Text order is by code point (plan rules): every ORDER BY on text says COLLATE "C"."""
 
     for name in CORE_FILES:
         text = (CORE_SQL_DIRECTORY / name).read_text(encoding="utf-8")

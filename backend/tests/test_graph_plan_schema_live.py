@@ -49,15 +49,6 @@ async def test_plan_schema_entry_point_is_idempotent(graph_project: GraphProject
 # relationships in its generic tables, whose keys its own schema suite checks.
 
 
-@requires_live_graph("neo4j")
-async def test_neo4j_holds_every_plan_object_by_name(graph_project: GraphProject) -> None:
-    await ensure_plan_schema(graph_project.store, plan_ontology(), live_llm_config())
-    expected = _plan_objects()
-    assert len(expected) == 16, "plan_schema.cypher was not parsed"
-    names = {item.name for item in await graph_project.probe.schema_objects()}
-    assert set(expected) <= names, sorted(set(expected) - names)
-
-
 @requires_live_graph("arcadedb")
 async def test_arcadedb_holds_every_plan_object_by_shape(graph_project: GraphProject) -> None:
     """ArcadeDB names its indexes itself: compare by what each object covers."""

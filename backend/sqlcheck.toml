@@ -60,7 +60,6 @@ exclude = [
     "src/graph/gap/*",
     "src/graph/plan/*",
     "src/graph/stores/_bolt/*",
-    "src/graph/stores/neo4j/*",
     "src/graph/stores/arcadedb/*",
     "src/graph/stores/tigergraph/*",
 ]

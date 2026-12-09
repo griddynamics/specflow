@@ -37,7 +37,7 @@ from graph.core import (
     GraphWriteError,
     InfrastructureUnavailableError,
 )
-from graph.core.queries import PING, SERVER_COMPONENTS
+from graph.core.queries import PING
 from graph.core.store import (
     QUERY_TOO_COMPLEX,
     STORE_ACCESS_DENIED,
@@ -53,7 +53,6 @@ from graph.core.store import (
 from graph.stores._bolt.cypher import render_cypher
 from graph.stores.arcadedb import AdminClient, ArcadeDbStore
 from graph.stores.arcadedb.dialect import NODE_LABELS_READ, RELATIONSHIP_TYPES
-from graph.stores.neo4j import Neo4jStore
 
 CANARY: Final = "message carrying secret-value-123"
 FAILURES: Final = (
@@ -114,7 +113,7 @@ class AdapterHarness(Protocol):
         """The next ``store.check()`` fails as the SDK would (a kind of ``CHECK_FAILURES``)."""
 
 
-# The Bolt harness: Neo4j (and ArcadeDB, which speaks Bolt) over a fake ``neo4j`` driver ---------------
+# The Bolt harness: a Bolt-speaking store (ArcadeDB) over a fake Bolt driver ------------------------------
 
 
 def _hydrate(cls: type[Exception], code: str) -> Exception:
@@ -221,8 +220,6 @@ class _Driver:
             raise _error(kind)
 
     async def execute_query(self, text: str, *_args: Any, **_kwargs: Any) -> Any:
-        if text == render_cypher(SERVER_COMPONENTS):
-            return SimpleNamespace(records=[{"name": "Neo4j Kernel", "versions": ["5.26.0"], "edition": "community"}])
         if text == render_cypher(PING):
             return SimpleNamespace(records=[{"ok": 1}])
         return SimpleNamespace(records=[])
@@ -236,9 +233,9 @@ BOLT_CAPABILITIES: Final = StoreCapabilities(multi_statement_tx=True)
 
 @dataclass
 class BoltHarness:
-    """The Neo4j adapter (``backend="neo4j"``) over a fake driver; a Bolt-speaking store passes its own name."""
+    """The state of the fake Bolt driver; the harness of a Bolt-speaking store subclasses it with its name and store."""
 
-    backend: str = "neo4j"
+    backend: str = "bolt"
     capabilities: StoreCapabilities = BOLT_CAPABILITIES
     statements: list[Executed] = field(default_factory=list)
     events: list[str] = field(default_factory=list)
@@ -249,10 +246,7 @@ class BoltHarness:
     relationship_types: tuple[str, ...] = ()
 
     def store(self) -> GraphStore:
-        async def sleep(delay: float) -> None:
-            self.sleeps.append(delay)
-
-        return Neo4jStore(_Driver(self), "graphdb", sleep=sleep)
+        raise NotImplementedError("a Bolt-speaking store's harness builds its own store")
 
     def answer(self, rows: list[dict[str, Any]]) -> None:
         self.rows = rows
@@ -285,6 +279,5 @@ class ArcadeDbHarness(BoltHarness):
 
 
 HARNESSES: Final[dict[str, Callable[[], AdapterHarness]]] = {
-    "neo4j": BoltHarness,
     "arcadedb": ArcadeDbHarness,
 }

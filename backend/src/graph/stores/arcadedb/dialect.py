@@ -290,9 +290,7 @@ def search_params(params: Mapping[str, Any], *, per_field: bool = False) -> Mapp
     ``per_field``: a fulltext ``$query`` of plain terms over an index of several fields becomes one
     group per field, ``name:(a b) statement_text:(a b)``. ArcadeDB's unqualified terms are scored over
     all fields together (one document length, one idf), which ranks a node whose long text mentions the
-    terms above one whose short name is the match; per-field groups restore Lucene's per-field BM25 that
-    Neo4j gives. On the shop fixture it moves the top three of the fulltext-only search from 29 to 33 of 36
-    places agreeing with Neo4j (the 12 golden queries); it does not make the two orders equal."""
+    terms above one whose short name is the match; per-field groups restore Lucene's per-field BM25."""
 
     index = params.get("index")
     if index is None:

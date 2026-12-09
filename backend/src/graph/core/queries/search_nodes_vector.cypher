@@ -1,6 +1,5 @@
 // Vector index page: fetched and hits of the project. An approximate index may return fewer than $k.
-// Written in Cypher 5, the only language of the deployed Neo4j 5.26 (docker-compose.yml), which has no
-// SEARCH clause: the vector index is queried through its procedure, also on a newer server.
+// Written in Cypher 5, which has no SEARCH clause: the vector index is queried through its procedure.
 CYPHER 5
 CALL db.index.vector.queryNodes($index, $k, $vector)
 YIELD node, score

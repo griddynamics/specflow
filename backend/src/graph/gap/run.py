@@ -326,7 +326,7 @@ class _Run:
     limits: GapLimits
 
     def __post_init__(self) -> None:
-        self.executor = as_executor(self.ctx.executor, None)
+        self.executor = as_executor(self.ctx.executor)
         self.artifacts: dict[str, Mapping[str, Any]] = {}
         self.snapshot_read: GraphSnapshot | None = None
         self._spec: SpecText | None = None
@@ -1296,7 +1296,7 @@ async def estimate_gap(ctx: GapContext, *, mode: Literal["update", "full"] = "up
     previous = None if ctx.store is None else await _store(ctx).latest_run(ctx.project_id, finished_only=True)
     effective = cast(RunMode, "full" if mode == "update" and previous is None else mode)
     last = None if previous is None else await _store(ctx).get_result(ctx.project_id, previous.run_id)
-    executor = as_executor(ctx.executor, None)
+    executor = as_executor(ctx.executor)
     gaps = await read_gaps(executor, ctx.project_id, ctx.ontology)
     await scope(ctx.executor, ctx.ontology, ctx.project_id, ctx.changes, gaps, persist=False)
     snapshot = await read_snapshot(ctx.reader, ctx.project_id, ctx.ontology)

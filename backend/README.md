@@ -29,7 +29,7 @@ extras). The `api` image also runs the `worker` role: the api starts it as its c
 | `auth/` | Token claims, OIDC verifier with a throttled JWKS cache (the only verifier, shared by the API and MCP) |
 | `db/` | Models, repositories, async engine, `migrate` |
 | `storage/` | `ObjectStore` protocol, the PostgreSQL store that holds an uploaded file until it is parsed (`pending_originals`), in-memory store (tests only) |
-| `graph/` | The graph library (`docs/graph/`); the host builds the graph store (`graph.stores.build_store`: Neo4j, ArcadeDB or PostgreSQL, chosen by `GRAPH_STORE`) and uses it for readiness |
+| `graph/` | The graph library (`docs/graph/`); the host builds the graph store (`graph.stores.build_store`: PostgreSQL (default) or ArcadeDB, chosen by `GRAPH_STORE`) and uses it for readiness |
 | `worker/` | The parser (`specflow worker`): the loop that works off the parse queue (`run.py`), one parse job (`parse.py`), the liveness port |
 | `agent_runtime/` | Gap investigator, Langfuse tracing |
 | `health.py` | The checks behind `/readyz`, `worker --check` and `specflow preflight` (database, graph; the preflight adds identity and the models) |
@@ -82,7 +82,7 @@ variable is `1`, and need the stack and `--env-file ../.env.local`:
 | Gate | Needs |
 |---|---|
 | `SPECFLOW_TEST_POSTGRES=1` | Postgres up, agent role created (scratch databases, a per-run test role); also the tiers of the file store and the parse queue |
-| `SPECFLOW_TEST_GRAPH_STORE=neo4j\|arcadedb\|postgres` | that store up (`SPECFLOW_TEST_NEO4J=1` is an alias of `neo4j`); `make test-graph-live STORE=...` sets it and runs the live graph suites (`docs/configuration.md`, "Live graph suites per store") |
+| `SPECFLOW_TEST_GRAPH_STORE=arcadedb\|postgres` | that store up; `make test-graph-live STORE=...` sets it and runs the live graph suites (`docs/configuration.md`, "Live graph suites per store") |
 | `SPECFLOW_TEST_LLM_GATEWAY=1` | spends real model calls (a few per run) |
 | `SPECFLOW_TEST_IMAGES=1` | built images (`make images` from the root runs these) |
 

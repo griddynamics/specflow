@@ -10,7 +10,7 @@ from graph.plan.names import PLAN_RELATIONS
 from graph.plan.queries import PLAN_DDL, READ_PLAN, delete_links, read_links
 from graph.plan.schema import ensure_plan_schema
 from graph.stores._bolt.cypher import CYPHER_DIALECT, render_cypher
-from graph_plan_support import SchemaDriver
+from graph_plan_support import SchemaStore
 from graph_support import llm_config
 
 
@@ -41,7 +41,10 @@ def test_every_plan_query_renders_and_binds_the_project() -> None:
 
 async def test_ensure_plan_schema_is_idempotent() -> None:
     ontology = load_ontology()
-    driver = SchemaDriver(ontology, ddl=(*CORE_DDL, *GAP_DDL, *PLAN_DDL))
-    driver.add_all()
+    store = SchemaStore((*CORE_DDL, *GAP_DDL, *PLAN_DDL))
 
-    assert await ensure_plan_schema(driver, ontology, llm_config(embedding_dim=16)) == ()
+    created = await ensure_plan_schema(store, ontology, llm_config(embedding_dim=16))
+
+    assert {"graph_edge_key_" + relation.lower() for relation in PLAN_RELATIONS} <= set(created)
+    assert await ensure_plan_schema(store, ontology, llm_config(embedding_dim=16)) == ()
+    assert store.dimensions == [16, 16]

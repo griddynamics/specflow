@@ -51,11 +51,11 @@ HOST_PACKAGES: Final = frozenset(
 )
 # A package listed here may be imported only by these modules (paths relative to src/graph); an entry
 # that ends with "/" stands for every module of that adapter folder (design D3). One folder per SDK
-# user: the Bolt layer and the Neo4j and ArcadeDB adapters speak Bolt, PostgreSQL has the SQL SDKs,
+# user: the Bolt layer and the ArcadeDB adapter speak Bolt, PostgreSQL has the SQL SDKs,
 # ArcadeDB the HTTP client for its admin API, TigerGraph its own SDK.
 ONLY_IN: Final = {
     "openai": frozenset({"core/llm/gateway.py"}),
-    "neo4j": frozenset({"stores/_bolt/", "stores/neo4j/", "stores/arcadedb/"}),
+    "neo4j": frozenset({"stores/_bolt/", "stores/arcadedb/"}),
     "sqlalchemy": frozenset({"stores/postgres/"}),
     "asyncpg": frozenset({"stores/postgres/"}),
     # the shared PostgreSQL access (src/postgres): engines and connection transactions, shared with the host's db
@@ -214,9 +214,8 @@ def test_i2_vendor_sdks_confined() -> None:
     ("rel", "allowed"),
     [
         ("stores/_bolt/executor.py", True),
-        ("stores/neo4j/store.py", True),
         ("stores/arcadedb/store.py", True),
-        ("stores/neo4j_helpers.py", False),  # a folder entry never matches a sibling that shares its prefix
+        ("stores/arcadedb_helpers.py", False),  # a folder entry never matches a sibling that shares its prefix
         ("stores/__init__.py", False),
         ("core/db.py", False),
     ],

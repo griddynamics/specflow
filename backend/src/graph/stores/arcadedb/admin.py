@@ -1,7 +1,7 @@
 """ArcadeDB admin client: the small HTTP API calls the adapter needs besides Bolt.
 
-Bolt cannot do four things: report the real server version (``dbms.components()`` answers a fake Neo4j
-5.26), say whether a database exists and create one, create vector and fulltext indexes (Cypher
+Bolt cannot do four things: report the real server version (``dbms.components()`` answers a fixed, made-up
+version), say whether a database exists and create one, create vector and fulltext indexes (Cypher
 ``CREATE VECTOR INDEX`` and ``CREATE FULLTEXT INDEX`` are rejected on 26.10; SQL does it), and report an
 index's dimension and similarity. All four go through the HTTP API (port 2480) with the same login.
 

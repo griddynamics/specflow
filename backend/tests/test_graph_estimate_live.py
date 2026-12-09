@@ -1,4 +1,4 @@
-"""Live Neo4j half of the cost estimate tests."""
+"""Live graph-store half of the cost estimate tests."""
 
 from __future__ import annotations
 

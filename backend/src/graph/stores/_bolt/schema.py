@@ -1,4 +1,4 @@
-"""Cypher schema manager: the ``graph_*`` constraints and indexes of docs/graph/data-model.md.
+"""Cypher schema objects: the ``graph_*`` constraints and indexes of docs/graph/data-model.md.
 
 The objects are defined in the static DDL files under ``graph/core/ddl/`` (``CORE_DDL``), one
 idempotent statement per object. ``schema_objects`` parses each statement into a ``SchemaObject`` and
@@ -6,34 +6,24 @@ checks that the DDL covers the ontology it runs with: the core keys and search i
 ``(group_id, edge_key)`` range index per declared relation and a ``(group_id, uuid)`` uniqueness
 constraint per foreign label. The ontology never renders a statement; a gap fails loudly with
 ``ConfigurationError("schema_ddl_incomplete")``.
-
-``ensure_cypher_schema`` checks the server version (the store's gate), then runs the statement of every
-missing object and waits until the indexes are online. It is idempotent: an object that already exists,
-under its ``graph_*`` name or as an equivalent object under another name, is left alone. Schema setup is not
-project-scoped (rule I3), so it runs on the driver directly.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import cache
-from typing import Any, Final, Literal
+from typing import Final, Literal
 
-from neo4j.exceptions import AuthError, DriverError, Neo4jError, ServiceUnavailable, SessionExpired
-
-from graph.core.errors import ConfigurationError, ConformanceError, InfrastructureUnavailableError
+from graph.core.errors import ConfigurationError, ConformanceError
 from graph.core.ontology import Ontology
 from graph.core.queries import (
-    AWAIT_INDEXES,
     CORE_DDL,
     EMBEDDING,
     FOREIGN_KEY,
     NAME_EMBEDDING,
     SAFE_NAME,
-    SHOW_CONSTRAINTS,
-    SHOW_INDEXES,
     SPEC_NODE,
     DdlStatement,
     Query,
@@ -44,22 +34,13 @@ from graph.core.store import (
     FRAGMENT_TEXT_INDEX,
     SPEC_NODE_EMBEDDING_INDEX,
     SPEC_NODE_TEXT_INDEX,
-    STORE_AUTH_REJECTED,
-    STORE_UNREACHABLE,
     foreign_labels,
 )
-from graph.stores._bolt.cypher import render_cypher
-from logger.logger import INFO, get_logger, log_event
 
-logger = get_logger("graph.stores.bolt.schema")
-
-INDEX_ONLINE_TIMEOUT_S: Final = 300
 DOCUMENT: Final = "Document"
 FRAGMENT: Final = "Fragment"
 GROUP_KEY: Final = "group_id"
 EDGE_KEY: Final = "edge_key"
-_UNIQUE_TYPES: Final = frozenset({"UNIQUENESS", "NODE_PROPERTY_UNIQUENESS", "NODE_KEY"})
-_ONLINE: Final = "ONLINE"
 
 ObjectKind = Literal["unique", "range", "vector", "fulltext"]
 EntityType = Literal["NODE", "RELATIONSHIP"]
@@ -197,125 +178,3 @@ def schema_objects(ontology: Ontology, ddl: Sequence[str] | None = None) -> tupl
         if name not in names:
             raise ConfigurationError("schema_ddl_incomplete", missing=1, name=name)
     return objects
-
-
-async def ensure_cypher_schema(
-    driver: Any,
-    ontology: Ontology,
-    embedding_dim: int,
-    database: str | None = None,
-    *,
-    ddl: Sequence[str] | None = None,
-    require_version: Callable[[Any, str | None], Awaitable[tuple[int, ...]]],
-    backend: str = "neo4j",
-) -> tuple[str, ...]:
-    """Create the missing ``graph_*`` constraints and indexes; return the names created.
-
-    The objects and their statements come from the DDL (``schema_objects``; ``ddl`` None: the shipped
-    files), which must cover ``ontology`` (else ``ConfigurationError("schema_ddl_incomplete")``, before
-    anything reaches the server). ``require_version(driver, database)`` is the store's version gate: it
-    returns the server version or raises ``ConfigurationError`` for an unsupported one (nothing is
-    created then). Raises ``ConfigurationError`` also when an existing vector index on a ``SpecNode`` embedding
-    has another dimension or similarity, or when a ``graph_*`` name is taken by a different object. All checks
-    run before the first create. A create the server refuses (for example a uniqueness constraint over nodes that
-    already hold duplicate keys) raises ``ConfigurationError("schema_setup_failed")`` naming the query;
-    the objects created before it stay.
-    """
-
-    wanted = schema_objects(ontology, ddl)
-    version = await require_version(driver, database)
-    dimension = embedding_dim
-    constraints = await _run(driver, SHOW_CONSTRAINTS, database, backend)
-    indexes = await _run(driver, SHOW_INDEXES, database, backend)
-    missing = [item for item in wanted if not _present(item, constraints, indexes, dimension)]
-    taken = {row["name"] for row in [*constraints, *indexes]}
-    for item in missing:
-        if item.name in taken:
-            raise ConfigurationError("schema_name_conflict", name=item.name)
-    created: list[str] = []
-    for item in missing:
-        await _run(driver, item.query(), database, backend, dimension=dimension)
-        created.append(item.name)
-    await _run(driver, AWAIT_INDEXES, database, backend, timeout_s=INDEX_ONLINE_TIMEOUT_S)
-    _require_online(wanted, await _run(driver, SHOW_INDEXES, database, backend))
-    log_event(
-        logger,
-        INFO,
-        "graph.schema.ensured",
-        objects_created=len(created),
-        objects_existing=len(wanted) - len(created),
-        server_version=".".join(map(str, version)),
-    )
-    return tuple(created)
-
-
-def _present(
-    item: SchemaObject,
-    constraints: Sequence[Mapping[str, Any]],
-    indexes: Sequence[Mapping[str, Any]],
-    dimension: int,
-) -> bool:
-    """Whether ``item`` or an equivalent object exists; a mismatching vector index raises."""
-
-    if item.kind == "unique":
-        return any(row["type"] in _UNIQUE_TYPES and _same_schema(item, row, ordered=True) for row in constraints)
-    if item.kind == "range":
-        return any(row["type"] == "RANGE" and _same_schema(item, row, ordered=True) for row in indexes)
-    if item.kind == "fulltext":
-        return any(row["type"] == "FULLTEXT" and _same_schema(item, row, ordered=False) for row in indexes)
-    for row in indexes:
-        if row["type"] == "VECTOR" and _same_schema(item, row, ordered=True):
-            config = (row.get("options") or {}).get("indexConfig") or {}
-            found = config.get("vector.dimensions")
-            similarity = str(config.get("vector.similarity_function", "")).lower()
-            if found != dimension or similarity != "cosine":
-                raise ConfigurationError(
-                    "vector_index_mismatch",
-                    index=row["name"],
-                    found_dimension=found,
-                    expected_dimension=dimension,
-                    similarity=similarity,
-                )
-            return True
-    return False
-
-
-def _same_schema(item: SchemaObject, row: Mapping[str, Any], *, ordered: bool) -> bool:
-    labels = tuple(row.get("labelsOrTypes") or ())
-    properties = tuple(row.get("properties") or ())
-    if row.get("entityType") != item.entity or labels != (item.label,):
-        return False
-    if ordered:
-        return properties == item.properties
-    return sorted(properties) == sorted(item.properties)
-
-
-def _require_online(wanted: Sequence[SchemaObject], indexes: Sequence[Mapping[str, Any]]) -> None:
-    """Raise when an index the data model needs is not online after waiting."""
-
-    for row in indexes:
-        if row.get("state") == _ONLINE:
-            continue
-        if any(_same_schema(item, row, ordered=False) for item in wanted):
-            raise ConfigurationError("schema_index_not_online", index=row["name"], state=row["state"])
-
-
-async def _run(driver: Any, query: Query, database: str | None, backend: str, **params: Any) -> list[dict[str, Any]]:
-    try:
-        result = await driver.execute_query(render_cypher(query), params, database_=database)
-    except AuthError:
-        raise ConfigurationError(STORE_AUTH_REJECTED, store=backend) from None
-    except (ServiceUnavailable, SessionExpired, OSError) as error:
-        raise InfrastructureUnavailableError(
-            STORE_UNREACHABLE, store=backend, error_type=type(error).__name__
-        ) from None
-    except (Neo4jError, DriverError) as error:
-        code = getattr(error, "code", None)
-        raise ConfigurationError(
-            "schema_setup_failed",
-            store=backend,
-            query=query.name,
-            error_type=type(error).__name__,
-            backend_code=code if isinstance(code, str) else None,
-        ) from None
-    return [dict(record) for record in result.records]

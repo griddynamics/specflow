@@ -22,18 +22,18 @@ DATABASE = (
     "DATABASE_USER",
     "DATABASE_PASSWORD",
 )
-NEO4J = ("GRAPH_STORE_URI", "GRAPH_STORE_USER", "GRAPH_STORE_PASSWORD")
+GRAPH_STORE_LOGIN = ("GRAPH_STORE_URI", "GRAPH_STORE_USER", "GRAPH_STORE_PASSWORD")
 AUTH = ("OIDC_ISSUER", "AUTH_ALLOWED_EMAIL_DOMAINS")
 GATEWAY = ("LLM_GATEWAY_URL", "LLM_GATEWAY_API_KEY")  # read by the graph build of the api only
 
 REQUIRED = {
     "migrate": ("APP_ENV", *DATABASE),
-    "api": ("APP_ENV", *DATABASE, *AUTH, *NEO4J),
+    "api": ("APP_ENV", *DATABASE, *AUTH),
     "worker": ("APP_ENV", *DATABASE),
 }
 # What a role must not need: removing it keeps the role loadable.
 NOT_NEEDED = {
-    "migrate": ("DATABASE_PORT", *AUTH, *NEO4J, *GATEWAY, "AGENT_MODEL", "DATABASE_AGENT_PASSWORD"),
+    "migrate": ("DATABASE_PORT", *AUTH, *GRAPH_STORE_LOGIN, *GATEWAY, "AGENT_MODEL", "DATABASE_AGENT_PASSWORD"),
     "api": (
         "DATABASE_AGENT_PASSWORD",
         "AGENT_MODEL",
@@ -41,7 +41,7 @@ NOT_NEEDED = {
         # optional: a default exists
         "DATABASE_PORT",
     ),
-    "worker": (*AUTH, *NEO4J, *GATEWAY, "AGENT_MODEL", "DATABASE_AGENT_PASSWORD", "DATABASE_PORT"),
+    "worker": (*AUTH, *GRAPH_STORE_LOGIN, *GATEWAY, "AGENT_MODEL", "DATABASE_AGENT_PASSWORD", "DATABASE_PORT"),
 }
 
 
@@ -157,12 +157,12 @@ def test_secrets_are_secret_strings_and_never_render(valid_env):
 
 
 def test_defaults(valid_env):
-    api = load_settings("api", {k: v for k, v in valid_env.items() if k != "AUTH_JWKS_URL"})
+    api = load_settings("api", {k: v for k, v in valid_env.items() if k != "AUTH_JWKS_URL" and "GRAPH_STORE" not in k})
     assert api.auth.api_audience == "specflow-api"
     assert api.auth.api_client_ids == ("specflow-web",)
     assert api.auth.allowed_email_domains == ("example.com",)
     assert api.auth.jwks_url is None
-    assert api.graph_store.name == "neo4j"
+    assert (api.graph_store.backend, api.graph_store.name) == ("postgres", "graph")
 
 
 def test_blank_optional_variables_fall_back_to_their_defaults(valid_env):
@@ -171,6 +171,8 @@ def test_blank_optional_variables_fall_back_to_their_defaults(valid_env):
         AUTH_JWKS_URL="",
         AUTH_API_AUDIENCE="",
         AUTH_API_CLIENT_IDS="",
+        GRAPH_STORE="",
+        GRAPH_STORE_URI="",
         GRAPH_STORE_NAME="",
         LANGFUSE_SECRET_KEY="",
         DATABASE_AGENT_USER="",
@@ -182,12 +184,12 @@ def test_blank_optional_variables_fall_back_to_their_defaults(valid_env):
     assert api.auth.jwks_url is None
     assert api.auth.api_audience == "specflow-api"
     assert api.auth.api_client_ids == ("specflow-web",)
-    assert api.graph_store.name == "neo4j"
+    assert (api.graph_store.backend, api.graph_store.name) == ("postgres", "graph")
     assert api.langfuse.secret_key is None
 
 
 def test_the_worker_does_not_need_the_graph_store(valid_env):
-    for name in NEO4J:
+    for name in GRAPH_STORE_LOGIN:
         del valid_env[name]
 
     worker = load_settings("worker", valid_env)
@@ -216,14 +218,14 @@ def test_graph_store_settings_map_onto_the_store_config(valid_env):
 
     assert isinstance(config, StoreConfig)
     assert (config.backend, config.uri, config.user, config.name) == (
-        "neo4j",
+        "arcadedb",
         "bolt://localhost:7687",
-        "neo4j",
-        "neo4j",
+        "root",
+        None,
     )
     assert (config.admin_uri, config.pool_size) == (None, None)
-    assert config.password.get_secret_value() == "neo-pass-4e8a"
-    assert "neo-pass-4e8a" not in repr(config)
+    assert config.password.get_secret_value() == "store-pass-4e8a"
+    assert "store-pass-4e8a" not in repr(config)
 
 
 def test_langfuse_is_enabled_only_with_both_keys(valid_env):

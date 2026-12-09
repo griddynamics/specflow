@@ -1,4 +1,4 @@
-"""Build the knowledge graph of a folder of markdown documents into Neo4j."""
+"""Build the knowledge graph of a folder of markdown documents into the graph store."""
 
 from __future__ import annotations
 

@@ -1,6 +1,6 @@
 """The store contract suite: what every graph store adapter must do, offline (design D1, D8, D10, D11).
 
-One suite over every harness of ``graph_store_contract.HARNESSES`` (today the Neo4j/Bolt adapter over a fake
+One suite over every harness of ``graph_store_contract.HARNESSES`` (today the ArcadeDB adapter over a fake Bolt
 driver): the project-id guard, error classes with neutral codes, the retry policy, transactions (or one
 commit per statement when ``multi_statement_tx`` is false), rows as plain data and the property payloads
 (``None`` removes, lists keep their order, scalars keep their type, no map is ever written by the

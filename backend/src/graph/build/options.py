@@ -30,9 +30,8 @@ class BuildContext:
     """Everything a build step needs (api.md "Build"); holds live objects, so it is never serialised.
 
     ``build_id`` None starts a new build; set, the steps read and resume that build. ``driver`` is the
-    ``GraphStore`` of the build (a Neo4j driver still works, deprecated; None when ``executor`` is
-    given). ``executor`` None is replaced by the store's executor (for a driver: the Neo4j store's, on
-    ``database``); a test may pass its own.
+    ``GraphStore`` of the build (None when ``executor`` is given). ``executor`` None is replaced by the
+    store's executor; a test may pass its own.
     """
 
     project_id: str
@@ -48,14 +47,13 @@ class BuildContext:
     settings: BuildSettings = field(default_factory=BuildSettings)
     retry_lineages: tuple[str, ...] = ()
     build_id: str | None = None
-    database: str | None = None
     executor: Executor | None = None
 
     def __post_init__(self) -> None:
         validate_project_id(self.project_id)
         object.__setattr__(self, "retry_lineages", tuple(dict.fromkeys(self.retry_lineages)))
         if self.executor is None:
-            object.__setattr__(self, "executor", as_executor(self.driver, self.database))
+            object.__setattr__(self, "executor", as_executor(self.driver))
 
     def with_build_id(self, build_id: str) -> BuildContext:
         """The same context bound to ``build_id`` (the executor is shared)."""

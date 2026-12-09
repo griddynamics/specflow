@@ -202,8 +202,8 @@ async def member_embeddings(executor: Executor, project_id: str, uuids: Iterable
 
 
 def pair_cosines(pairs: Sequence[tuple[str, str]], embeddings: Mapping[str, np.ndarray]) -> dict[frozenset[str], float]:
-    """The exact embedding cosine of each of one hub's ``pairs`` as Neo4j's ``vector.similarity.cosine``
-    gives it (up to its float32 rounding), (1 + cos) / 2, the scale of ``pair_floor``; a pair with an
+    """The exact embedding cosine of each of one hub's ``pairs`` on the graph store's vector scale
+    (up to its float32 rounding), (1 + cos) / 2, the scale of ``pair_floor``; a pair with an
     end without an embedding (or with a zero one) has none."""
 
     ends = sorted({uuid for pair in pairs for uuid in pair if uuid in embeddings})

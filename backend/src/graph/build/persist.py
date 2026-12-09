@@ -1,4 +1,4 @@
-"""Persist step: apply a diff to Neo4j in batches."""
+"""Persist step: apply a diff to the graph store in batches."""
 
 from __future__ import annotations
 

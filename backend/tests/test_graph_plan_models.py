@@ -22,6 +22,7 @@ from graph.plan.options import PlanContext, PlanOptions
 from graph.plan.ports import PlanStore
 from graph.plan.rules import load_plan_rules
 from graph_plan_support import change_reports, ontology_labels, plan_ontology, plan_rules, shop_graph
+from graph_support import NO_GRAPH
 
 SHOP_NODES: Final = {
     "Orders service": "MOD::ORDERS_SERVICE",
@@ -82,7 +83,7 @@ def make_context(**overrides: Any) -> PlanContext:
         "project_id": "project-1",
         "ontology": ontology,
         "rules": load_plan_rules(ontology=ontology),
-        "driver": object(),
+        "driver": NO_GRAPH,
         "gateway": FakeGateway(),
         "store": FakeStore(),
         "build_id": "build-1",

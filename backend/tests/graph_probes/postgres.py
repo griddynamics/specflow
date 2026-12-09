@@ -160,8 +160,8 @@ class PostgresProbe(GraphProbe):
             return [dict(row) for row in result.mappings().all()] if result.returns_rows else []
 
     async def _ensure_schema(self) -> None:
-        """A fresh schema is created on first use (a Neo4j database keeps its indexes between runs; a new
-        PostgreSQL schema has none): with the dimension of ``GRAPH_EMBEDDING_DIM``, else the data model's."""
+        """A fresh schema is created on first use (an existing database keeps its indexes between runs; a
+        new PostgreSQL schema has none): with the dimension of ``GRAPH_EMBEDDING_DIM``, else the data model's."""
 
         found = await self._execute(
             "SELECT 1 AS present FROM pg_class AS c JOIN pg_namespace AS ns ON ns.oid = c.relnamespace "

@@ -41,7 +41,6 @@ from pydantic_settings import (
 from graph.core import LLMConfig
 from graph.core.errors import ConfigurationError as GraphConfigurationError
 from graph.stores.config import BACKENDS, DEFAULT_BACKEND, StoreConfig
-from logger.logger import WARNING, get_logger, log_event
 
 # Every role loads this module, and only the roles that open the database install SQLAlchemy: the helpers below
 # import it (and ``postgres``, which wraps it) on first use, inside a role that has a database binding.
@@ -439,22 +438,17 @@ class AuthSettings(_MappedSettings):
         return rule == "claim"
 
 
-# GRAPH_STORE_* name -> the NEO4J_* name accepted in its place while GRAPH_STORE is neo4j (one release).
-NEO4J_ALIASES: Final = {
-    "GRAPH_STORE_URI": "NEO4J_URI",
-    "GRAPH_STORE_USER": "NEO4J_USER",
-    "GRAPH_STORE_PASSWORD": "NEO4J_PASSWORD",
-    "GRAPH_STORE_NAME": "NEO4J_DATABASE",
-}
 # The documented default of GRAPH_STORE_NAME per backend; the others leave it to the adapter.
-GRAPH_STORE_DEFAULT_NAMES: Final = {"neo4j": "neo4j", "postgres": "graph"}
-_ALIAS_LOGGER = get_logger("settings")
+GRAPH_STORE_DEFAULT_NAMES: Final = {"postgres": "graph"}
+# The GRAPH_STORE_* values taken when non-blank, and those taken whenever set.
+_GRAPH_STORE_TEXTS: Final = ("GRAPH_STORE_URI", "GRAPH_STORE_USER", "GRAPH_STORE_NAME")
+_GRAPH_STORE_SET: Final = ("GRAPH_STORE_PASSWORD", "GRAPH_STORE_ADMIN_URI", "GRAPH_STORE_POOL_SIZE")
 
 
 class GraphStoreSettings(_MappedSettings):
     """The graph store: which backend and how to reach it. The password may be empty locally, never elsewhere.
 
-    Built by ``_build_graph_store`` (aliases, the PostgreSQL ``DATABASE_*`` reuse), never read from the
+    Built by ``_build_graph_store`` (the PostgreSQL ``DATABASE_*`` reuse), never read from the
     environment directly. ``to_store_config`` maps it onto the graph library's ``StoreConfig``.
     """
 
@@ -465,7 +459,7 @@ class GraphStoreSettings(_MappedSettings):
         "GRAPH_STORE_POOL_SIZE",
     )
 
-    backend: Literal["neo4j", "arcadedb", "postgres", "tigergraph"] = Field(
+    backend: Literal["arcadedb", "postgres", "tigergraph"] = Field(
         default=DEFAULT_BACKEND, validation_alias="GRAPH_STORE"
     )
     uri: Text = Field(validation_alias="GRAPH_STORE_URI")
@@ -1276,39 +1270,15 @@ def _build_bindings(role: str, source: Mapping[str, str], bad: list[str]) -> _Bi
     return found
 
 
-def _graph_store_value(name: str, env: Mapping[str, str], backend: str) -> tuple[str | None, str]:
-    """The value and the variable it came from: ``name``, else its NEO4J_* alias when the backend is neo4j."""
-
-    if env.get(name, "").strip():
-        return env[name], name
-    alias = NEO4J_ALIASES[name]
-    if backend == "neo4j" and env.get(alias, "").strip():
-        return env[alias], alias
-    # A blank password is a value (the guard refuses it outside local); keep it when the name is set.
-    if name == "GRAPH_STORE_PASSWORD":
-        for candidate in (name, alias if backend == "neo4j" else None):
-            if candidate is not None and candidate in env:
-                return env[candidate], candidate
-    return None, name
-
-
-def _graph_store_variable(name: str, env: Mapping[str, str]) -> str:
-    """The variable to name in a refusal about ``name``: the alias when that is where the value came from."""
-
-    backend = env.get("GRAPH_STORE", "").strip() or DEFAULT_BACKEND
-    return _graph_store_value(name, env, backend)[1]
-
-
 def _build_graph_store(
     env: Mapping[str, str], bad: list[str], database: DatabaseSettings | None
 ) -> GraphStoreSettings | None:
     """Build the graph store binding.
 
-    ``GRAPH_STORE`` (default neo4j) picks the backend. For neo4j each ``NEO4J_*`` name stands in for its
-    ``GRAPH_STORE_*`` name when that one is unset (``graph.settings.alias_used`` lists the names, once).
-    For postgres an unset ``GRAPH_STORE_URI`` reuses the ``DATABASE_*`` connection (``GRAPH_STORE_NAME`` is the
-    schema, default ``graph``); user and password are then the app role's, and a ``GRAPH_STORE_USER`` or
-    ``GRAPH_STORE_PASSWORD`` given without a ``GRAPH_STORE_URI`` is ignored. Either URI takes the TLS
+    ``GRAPH_STORE`` (default postgres) picks the backend. For postgres an unset ``GRAPH_STORE_URI`` reuses the
+    ``DATABASE_*`` connection (``GRAPH_STORE_NAME`` is the schema, default ``graph``); user and password are then
+    the app role's, and a ``GRAPH_STORE_USER`` or ``GRAPH_STORE_PASSWORD`` given without a ``GRAPH_STORE_URI`` is
+    ignored. Either URI takes the TLS
     settings of ``PGSSLMODE`` and ``PGSSLROOTCERT`` that it does not set itself (``_with_tls``).
     """
 
@@ -1316,7 +1286,7 @@ def _build_graph_store(
     if backend not in BACKENDS:
         _flag(bad, "GRAPH_STORE")
         return None
-    resolved, used = _graph_store_inputs(env, backend)
+    resolved = _graph_store_inputs(env, backend)
     if backend == "postgres" and "GRAPH_STORE_URI" not in resolved:
         if database is None:  # DATABASE_* are already flagged
             return None
@@ -1329,10 +1299,7 @@ def _build_graph_store(
     problems: list[str] = []
     found = _build(GraphStoreSettings, resolved, problems)
     for name in problems:
-        # A refusal names the variable the operator set (the alias), else the GRAPH_STORE_* name.
-        _flag(bad, _graph_store_value(name, env, backend)[1] if name in NEO4J_ALIASES else name)
-    if used:
-        log_event(_ALIAS_LOGGER, WARNING, "graph.settings.alias_used", aliases=sorted(used))
+        _flag(bad, name)
     return found
 
 
@@ -1355,21 +1322,16 @@ def _with_tls(uri: str, database: DatabaseSettings) -> str:
     return url.update_query_dict(query).render_as_string(hide_password=False) if query else uri
 
 
-def _graph_store_inputs(env: Mapping[str, str], backend: str) -> tuple[dict[str, str], list[str]]:
-    """The ``GRAPH_STORE_*`` values of ``env`` (aliases and per-backend defaults applied) and the aliases used."""
+def _graph_store_inputs(env: Mapping[str, str], backend: str) -> dict[str, str]:
+    """The ``GRAPH_STORE_*`` values of ``env`` (per-backend defaults applied)."""
 
     resolved: dict[str, str] = {"GRAPH_STORE": backend}
-    used: list[str] = []
-    for name in NEO4J_ALIASES:
-        value, source = _graph_store_value(name, env, backend)
-        if source != name:
-            used.append(source)
-        if value is not None:
-            resolved[name] = value
-    resolved.update({name: env[name] for name in ("GRAPH_STORE_ADMIN_URI", "GRAPH_STORE_POOL_SIZE") if name in env})
+    resolved.update({name: env[name] for name in _GRAPH_STORE_TEXTS if env.get(name, "").strip()})
+    # A blank password is a value (the guard refuses it outside local); keep it when the name is set.
+    resolved.update({name: env[name] for name in _GRAPH_STORE_SET if name in env})
     if "GRAPH_STORE_NAME" not in resolved and backend in GRAPH_STORE_DEFAULT_NAMES:
         resolved["GRAPH_STORE_NAME"] = GRAPH_STORE_DEFAULT_NAMES[backend]
-    return resolved, used
+    return resolved
 
 
 def load_graph_store_settings(env: Mapping[str, str] | None = None) -> GraphStoreSettings:
@@ -1491,7 +1453,7 @@ def _apply_guards(
     if auth is not None:
         _guard_deployed_auth(bad, auth, smoke_client=role == "api")
     _guard_deployed_mcp(bad, found.mcp)
-    _guard_deployed_secrets(bad, graph_store, graph_build, env)
+    _guard_deployed_secrets(bad, graph_store, graph_build)
 
 
 def _guard_oidc_env(bad: list[str], env: Mapping[str, str]) -> None:
@@ -1507,12 +1469,11 @@ def _guard_deployed_secrets(
     bad: list[str],
     graph_store: GraphStoreSettings | None,
     graph_build: GraphBuildSettings | None,
-    env: Mapping[str, str],
 ) -> None:
     """The secrets that must be non-empty when ``APP_ENV`` is not ``local``."""
 
     if graph_store is not None and not graph_store.password.get_secret_value().strip():
-        _flag(bad, _graph_store_variable("GRAPH_STORE_PASSWORD", env))
+        _flag(bad, "GRAPH_STORE_PASSWORD")
     if graph_build is not None and not graph_build.llm_gateway_api_key.get_secret_value().strip():
         _flag(bad, "LLM_GATEWAY_API_KEY")
 

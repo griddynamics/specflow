@@ -81,7 +81,7 @@ forbidden_modules = [
     "httpx",
 ]
 
-# The graph package (Neo4j knowledge graph) depends on the logger and nothing else
+# The graph package (the knowledge graph) depends on the logger and nothing else
 # of ours; the service wires it in from api.
 [[tool.importlinter.contracts]]
 name = "The graph package stands alone"
@@ -138,7 +138,6 @@ forbidden_modules = ["graph.stores"]
 ignore_imports = [
     "graph.core.db -> graph.stores.**",
     "graph.core.schema -> graph.stores.**",
-    "graph.core.store -> graph.stores.neo4j",
 ]
 
 # Provider and integration packages are reusable on their own: they know neither the database,
@@ -163,7 +162,7 @@ ignore_imports = [
 
 # Vendor SDKs stay in the package that owns the integration.
 [[tool.importlinter.contracts]]
-name = "Neo4j is confined to graph"
+name = "The Bolt driver is confined to graph"
 id = "graph-sdk-confined"
 type = "forbidden"
 allow_indirect_imports = true
@@ -209,7 +208,7 @@ ignore_imports = ["storage.postgres -> sqlalchemy", "drive.importer -> sqlalchem
 # ignore lists are the allowances; a folder that does not exist yet (its adapter is not shipped) is
 # not an error. The same names are confined per module path by tests/test_graph_structure.py.
 [[tool.importlinter.contracts]]
-name = "The Neo4j SDK stays in the Bolt-speaking graph stores"
+name = "The Bolt driver stays in the Bolt-speaking graph stores"
 id = "graph-neo4j-sdk-confined"
 type = "forbidden"
 allow_indirect_imports = true
@@ -219,8 +218,6 @@ forbidden_modules = ["neo4j"]
 ignore_imports = [
     "graph.stores._bolt -> neo4j",
     "graph.stores._bolt.** -> neo4j",
-    "graph.stores.neo4j -> neo4j",
-    "graph.stores.neo4j.** -> neo4j",
     "graph.stores.arcadedb -> neo4j",
     "graph.stores.arcadedb.** -> neo4j",
 ]

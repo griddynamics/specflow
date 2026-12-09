@@ -423,7 +423,7 @@ async def run_queries(reader: GraphReader, fulltext: GraphReader, project: str, 
 
 
 # The only raw Cypher outside the library's query files (tests/test_graph_probes_structure.py allows exactly
-# this statement): the eval runs on Neo4j only until the library has a delete-project query.
+# this statement): ``--cleanup`` needs a Cypher store until the library has a delete-project query.
 CLEANUP = Query.literal(
     "example.cleanup",
     "MATCH (n {group_id: $project_id}) WITH n LIMIT 2000 DETACH DELETE n RETURN count(*) AS c",
@@ -449,10 +449,10 @@ async def main() -> None:
     store_settings, llm = store_config(), llm_config(env)
     if args.concurrency is not None:
         llm = llm.model_copy(update={"concurrency": args.concurrency})
-    if store_settings.backend != "neo4j":
+    if args.cleanup and store_settings.backend != "arcadedb":
         raise SystemExit(
-            f"graph_eval.py runs on a Neo4j store only (GRAPH_STORE={store_settings.backend}): "
-            "its cleanup is a raw Cypher statement"
+            f"--cleanup needs a Cypher store (GRAPH_STORE=arcadedb, not {store_settings.backend}): "
+            "it is a raw Cypher statement"
         )
     probe = Probe(args.progress)
     ontology, store = load_ontology(), build_store(store_settings)

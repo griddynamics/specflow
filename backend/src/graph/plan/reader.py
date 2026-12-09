@@ -119,10 +119,10 @@ async def load_plan(executor: Executor, project_id: str) -> LoadedPlan:
     return LoadedPlan(await read_current_plan(executor, project_id))
 
 
-def executor_of(source: Any, database: str | None) -> Executor:
-    """The executor of a ``GraphStore``, an executor itself or, deprecated, a Neo4j driver on ``database``."""
+def executor_of(source: Any) -> Executor:
+    """The executor of a ``GraphStore`` or an executor itself."""
 
-    return as_executor(source, database)
+    return as_executor(source)
 
 
 class PlanReader:
@@ -134,13 +134,12 @@ class PlanReader:
         ontology: Ontology,
         rules: PlanRules,
         *,
-        database: str | None = None,
         graph: Any = None,
     ) -> None:
-        self._executor = executor_of(driver_or_executor, database)
+        self._executor = executor_of(driver_or_executor)
         self._ontology = ontology
         self._rules = rules
-        self._graph = graph or GraphReader(self._executor, ontology, database=database)
+        self._graph = graph or GraphReader(self._executor, ontology)
 
     async def plan(self, project_id: str) -> PlanInfo | None:
         """The ``Plan`` node, or None before the first plan run."""

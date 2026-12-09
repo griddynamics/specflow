@@ -61,12 +61,10 @@ class OwnedWriter:
         ontology: Ontology,
         owner: str,
         project_id: str,
-        *,
-        database: str | None = None,
     ) -> None:
         if owner not in OWNERS:
             raise ConfigurationError("unknown_owner", owner=str(owner))
-        self._executor = as_executor(driver_or_executor, database)
+        self._executor = as_executor(driver_or_executor)
         self._multi_statement_tx = multi_statement_tx(driver_or_executor, self._executor)
         self._ontology = ontology
         self._owner = owner

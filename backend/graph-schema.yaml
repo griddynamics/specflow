@@ -1,4 +1,4 @@
-# Graph schema of the Neo4j spec graph, read by validation/cypher (cypher-checks).
+# Graph schema of the Cypher spec graph, read by validation/cypher (cypher-checks).
 # Source of truth: docs/graph/data-model.md and src/graph/core/ontology/spec-ontology.yaml
 # (domain labels and relation names), src/graph/plan/ontology.yaml (plan labels and relation
 # names) and src/graph/gap/ontology.yaml (gap and clarification labels and relation names); constraints and indexes: the
@@ -6,7 +6,7 @@
 # src/graph/core/schema.py (ensure_schema).
 #
 # Every node and relationship also carries `group_id` (= project_id). Uniqueness and range
-# objects in Neo4j are composite `(group_id, <property>)`; the kit declares one property per
+# objects in the Cypher store are composite `(group_id, <property>)`; the kit declares one property per
 # entry, so only the second property is listed (`group_id` is a common property below and the
 # scope key of policy.merge_scope_keys, which parity sets aside in a composite DDL key).
 #

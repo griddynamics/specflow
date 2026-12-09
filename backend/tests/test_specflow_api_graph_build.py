@@ -1,6 +1,6 @@
 """Tier 1: ``POST``/``GET /api/v1/projects/{pid}/graph_build`` and ``GraphBuildSettings``.
 
-The runner is a fake on ``Runtime.graph_builds``; handlers never touch Neo4j, so
+The runner is a fake on ``Runtime.graph_builds``; handlers never touch the graph store, so
 the harness's ``FakeGraphStore`` must see no query.
 """
 

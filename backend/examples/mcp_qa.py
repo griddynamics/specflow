@@ -247,7 +247,7 @@ def parse_args() -> argparse.Namespace:
     commands = parser.add_subparsers(dest="command", required=True)
 
     seeding = commands.add_parser(
-        "seed", help="idempotent seed of the SpecFlow-side fixtures (Postgres, Neo4j); prints ids and counts"
+        "seed", help="idempotent seed of the SpecFlow-side fixtures (PostgreSQL, graph store); prints ids and counts"
     )
     seeding.set_defaults(handler=seed_command)
 

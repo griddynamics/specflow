@@ -18,7 +18,7 @@ DEFAULT_DATABASE: Final = "specflow"
 
 
 class ArcadeDbStore:
-    """One ArcadeDB database reached through a ``neo4j`` async driver (Bolt plugin) and the HTTP admin API.
+    """One ArcadeDB database reached over Bolt with the ``neo4j`` Python driver (Apache 2.0) and the HTTP admin API.
 
     ``ArcadeDbStore(driver, admin, database)`` wraps a driver and an admin client the caller owns
     (``close`` leaves them open); ``ArcadeDbStore.from_config`` creates and owns both. The server version

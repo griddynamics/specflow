@@ -236,7 +236,7 @@ async def owned_project(repo: FakeRepo, email: str, name: str) -> SimpleNamespac
 
 def graph_executor(scenario: str) -> ScriptedExecutor:
     if scenario == "graph_down":
-        return failing_executor(InfrastructureUnavailableError("neo4j_unreachable"))
+        return failing_executor(InfrastructureUnavailableError("store_unreachable"))
     if scenario == "bug":
         return failing_executor(ConfigurationError("unknown_label", label="X"))
     return paged_executor(FEATURE_IDS, "Feature")

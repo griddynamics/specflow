@@ -1,4 +1,4 @@
-"""Live Neo4j first build of the shop corpus with the scripted gateway."""
+"""Live graph-store first build of the shop corpus with the scripted gateway."""
 
 from __future__ import annotations
 

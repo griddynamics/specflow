@@ -84,7 +84,7 @@ def test_fr_gont_04_graph_gap_reach_spec_types_relations_attributes() -> None:
 async def test_fr_gont_05_ensure_gap_schema_create_graph_gap_constraint() -> None:
     """When it runs twice, then the second run returns `()`.
 
-    Offline on the schema driver (``test_graph_gap_schema``); on Neo4j and ArcadeDB in
+    Offline on a schema store stand-in (``test_graph_gap_schema``); on a live store in
     ``test_graph_gap_schema_live``.
     """
 

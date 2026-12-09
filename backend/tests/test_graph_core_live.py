@@ -1,4 +1,4 @@
-"""Live Neo4j tests of the graph core: schema, project isolation, owned writes, reads."""
+"""Live graph-store tests of the graph core: schema, project isolation, owned writes, reads."""
 
 from __future__ import annotations
 

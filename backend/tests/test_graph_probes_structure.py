@@ -1,7 +1,7 @@
 """Structure rule: no Cypher string in the live tests or their support (backend-neutral live suites).
 
 Live graph tests and everything they share talk to the graph through ``graph_probes`` (``GraphProbe``);
-the only Cypher a test file may hold is in ``tests/graph_probes/neo4j*`` (the Neo4j probe) and in the
+the only Cypher a test file may hold is in ``tests/graph_probes/arcadedb.py`` (the Cypher probe) and in the
 library's own query files under ``src/graph``. A new Cypher string anywhere else in ``tests`` fails here
 unless its file is listed in ``DIALECT_TESTS`` (offline tests of the Cypher dialect and the Bolt
 adapter, where the statement text is the subject) with its reason.
@@ -25,7 +25,7 @@ CYPHER: Final = re.compile(
     r"SHOW\s+(\w+\s+)?(INDEXES|CONSTRAINTS)|DROP\s+(INDEX|CONSTRAINT)|CALL\s+(db|dbms)\.|RETURN\s+[\w\[\(\$'\"]+\s+AS\b)",
 )
 
-PROBE_FILES: Final = {"tests/graph_probes/neo4j.py", "tests/graph_probes/arcadedb.py"}
+PROBE_FILES: Final = {"tests/graph_probes/arcadedb.py"}
 
 # Offline tests whose subject is the Cypher dialect, the Bolt adapter or the library's query modules
 # (the text of a statement is what they assert). Live tests and shared support are never listed.
@@ -43,13 +43,10 @@ DIALECT_TESTS: Final = {
 
 # The examples are backend-neutral too: they use the library's queries. The one raw statement allowed is
 # graph_eval.py's cleanup (a batched DETACH DELETE of a project, there is no library delete-project query
-# yet); graph_eval.py refuses a store that is not Neo4j because of it. The statement is matched exactly.
+# yet); graph_eval.py refuses ``--cleanup`` on a store that is not Cypher because of it. Matched exactly.
 EXAMPLES = BACKEND / "examples"
 EXAMPLE_STATEMENTS: Final = {
     "examples/graph_eval.py": {
-        "MATCH (n {group_id: $project_id}) WITH n LIMIT 2000 DETACH DELETE n RETURN count(*) AS c",
-    },
-    "examples/graph_bench.py": {
         "MATCH (n {group_id: $project_id}) WITH n LIMIT 2000 DETACH DELETE n RETURN count(*) AS c",
     },
 }
@@ -87,7 +84,7 @@ def test_the_rule_covers_every_graph_test_file() -> None:
 
 
 def test_the_detector_finds_the_statements_the_probe_runs() -> None:
-    assert cypher_lines(TESTS / "graph_probes" / "neo4j.py")
+    assert cypher_lines(TESTS / "graph_probes" / "arcadedb.py")
     assert CYPHER.search("MATCH (n:SpecNode) WHERE n.group_id = $p RETURN n.spec_id AS s")
     assert CYPHER.search("UNWIND $rows AS row CREATE (n:X)")
     assert CYPHER.search("SHOW VECTOR INDEXES YIELD name")
@@ -101,7 +98,7 @@ GRAPH_FILES: Final = sorted(
 
 
 @pytest.mark.parametrize("path", GRAPH_FILES, ids=relative)
-def test_no_cypher_string_outside_the_neo4j_probe_and_the_dialect_tests(path: Path) -> None:
+def test_no_cypher_string_outside_the_cypher_probe_and_the_dialect_tests(path: Path) -> None:
     name = relative(path)
     if name in PROBE_FILES or name in DIALECT_TESTS:
         return
@@ -127,7 +124,7 @@ def test_live_modules_and_shared_support_are_never_exceptions() -> None:
 
 
 def test_only_probe_names_of_cypher_stores_are_exempt() -> None:
-    assert all(name.startswith(("tests/graph_probes/neo4j", "tests/graph_probes/arcadedb")) for name in PROBE_FILES)
+    assert all(name.startswith("tests/graph_probes/arcadedb") for name in PROBE_FILES)
 
 
 @pytest.mark.parametrize("path", sorted(EXAMPLES.glob("*.py")), ids=relative)

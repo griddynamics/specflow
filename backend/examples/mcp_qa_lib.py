@@ -88,8 +88,6 @@ LOCAL_DEFAULTS = {
     "DATABASE_PORT": "5433",
     "DATABASE_NAME": "specflow",
     "DATABASE_USER": "specflow",
-    "NEO4J_URI": "bolt://localhost:7687",
-    "NEO4J_USER": "neo4j",
 }
 KEYCLOAK_HINT = "run `make env-local`, then recreate keycloak (`... up -d --force-recreate keycloak`)"
 
@@ -473,13 +471,13 @@ def _placeholder_llm_config(environ: Mapping[str, str]) -> LLMConfig:
 
 @asynccontextmanager
 async def graph_store(environ: Mapping[str, str]) -> AsyncIterator[GraphStore]:
-    """The graph store of ``environ`` (``GRAPH_STORE*``; for neo4j the ``NEO4J_*`` names still work)."""
+    """The graph store of ``environ`` (``GRAPH_STORE*``; PostgreSQL without ``GRAPH_STORE_URI``: ``DATABASE_*``)."""
 
     try:
         settings = load_graph_store_settings(environ)
     except ConfigurationError as error:
         raise QaError(
-            f"the graph store is not configured: {error} (apply_local_defaults sets the neo4j host)"
+            f"the graph store is not configured: {error} (apply_local_defaults sets the database host)"
         ) from None
     store = build_store(settings.to_store_config())
     try:

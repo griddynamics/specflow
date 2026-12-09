@@ -124,7 +124,7 @@ RRF_K: Final = 10
 VECTOR_WEIGHT: Final = 2.0
 # Each search list holds up to limit x OVERFETCH project hits.
 OVERFETCH: Final = 1
-# A hit found only by the vector list is dropped below this vector score. Neo4j scores cosine as
+# A hit found only by the vector list is dropped below this vector score. The store scores cosine as
 # (1 + cos) / 2 on both the index and the exact path, so 0.60 is a raw cosine of 0.2 (tuned on
 # text-embedding-3-large; ``GraphReader(vector_floor=...)`` for another model).
 DEFAULT_VECTOR_FLOOR: Final = 0.60
@@ -281,16 +281,15 @@ class GraphReader:
         ontology: Ontology,
         gateway: Any = None,
         *,
-        database: str | None = None,
         vector_floor: float = DEFAULT_VECTOR_FLOOR,
     ) -> None:
-        """``vector_floor``: the lowest vector score (Neo4j's ``(1 + cos) / 2``, 0..1) a hit found
+        """``vector_floor``: the lowest vector score (the store's ``(1 + cos) / 2``, 0..1) a hit found
         only by the vector list may have; it depends on the embedding model."""
 
         if not _is_fraction(vector_floor):
             raise ConfigurationError("invalid_vector_floor")
         self._vector_floor = float(vector_floor)
-        self._executor = as_executor(driver_or_executor, database)
+        self._executor = as_executor(driver_or_executor)
         self._ontology = ontology
         self._gateway = gateway
         self._spec_labels = tuple(label for label in ontology.labels if ontology.owner_of(label) == BUILD)

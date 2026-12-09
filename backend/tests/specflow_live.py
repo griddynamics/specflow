@@ -10,7 +10,7 @@ from typing import Final
 
 import pytest
 
-LIVE_NAMES: Final = ("POSTGRES", "NEO4J", "LLM_GATEWAY", "MCP_E2E", "MCP_CLAUDE")
+LIVE_NAMES: Final = ("POSTGRES", "LLM_GATEWAY", "MCP_E2E", "MCP_CLAUDE")
 
 
 def live_enabled(name: str) -> bool:

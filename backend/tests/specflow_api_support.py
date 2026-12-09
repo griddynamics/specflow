@@ -2,7 +2,7 @@
 
 An in-memory repository stands in for ``db.repositories`` (the real
 queries are covered by the tier-2 tests), the object store is the S3 memory
-store, the parse queue (``FakeParses``) and Neo4j are small fakes, and tokens are real RS256 JWTs signed
+store, the parse queue (``FakeParses``) and the graph store are small fakes, and tokens are real RS256 JWTs signed
 for the run's loopback IdP and checked by the real ``OidcJwtVerifier``.
 """
 

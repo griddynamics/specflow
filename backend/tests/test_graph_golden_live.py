@@ -1,4 +1,4 @@
-"""Live parity of the graph store with the golden data recorded from Neo4j (design open decision 5).
+"""Live parity of the graph store with the golden data of the reference store (design open decision 5).
 
 The scripted scenarios of ``graph_probes.scenarios`` (build, update, infer, verify, renamed ontology) run on
 the store ``SPECFLOW_TEST_GRAPH_STORE`` selects, twice, into separate projects:
@@ -9,11 +9,10 @@ the store ``SPECFLOW_TEST_GRAPH_STORE`` selects, twice, into separate projects:
 - the search rankings of the shop queries must have the same top-5 sets as
   ``golden_live/search_rankings.json`` (rank differences are printed, not failures).
 
-``SPECFLOW_GOLDEN_WRITE=1`` rewrites the golden files from the first run (Neo4j only; a store whose
-probe is not the reference one refuses). Record on an empty Neo4j database (a new container): Lucene's
-fulltext statistics span the whole database, so other projects in it shift the scores and near-ties at the
-top-five cut. Gate: ``SPECFLOW_TEST_GRAPH_STORE=<store>`` (or
-``SPECFLOW_TEST_NEO4J=1``); one run takes a few minutes.
+``SPECFLOW_GOLDEN_WRITE=1`` rewrites the golden files from the first run (the reference store only,
+``graph_probes.golden.REFERENCE_BACKEND``; any other store refuses). Record on an empty database: fulltext
+statistics may span the whole database, so other projects in it shift the scores and near-ties at the
+top-five cut. Gate: ``SPECFLOW_TEST_GRAPH_STORE=<store>``; one run takes a few minutes.
 """
 
 from __future__ import annotations
@@ -147,8 +146,8 @@ def test_a_scenario_graph_equals_the_golden_snapshot(runs: Runs, scenario: str) 
     assert golden["meta"] == outcome.meta
 
 
-# Ids of a golden top five another run may have swapped for others, by store. Neo4j scores text with Lucene BM25
-# per field; ArcadeDB's BM25 differs in how it counts document length and average length, so a close call
+# Ids of a golden top five another run may have swapped for others, by store. The golden rankings score text with
+# BM25 per field; ArcadeDB's BM25 differs in how it counts document length and average length, so a close call
 # between two nodes can flip (adapter docs, "Known differences": one id of a top five at most, never more).
 RANKING_TOLERANCE = {"arcadedb": 1}
 

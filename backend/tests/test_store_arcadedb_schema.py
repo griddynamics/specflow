@@ -156,7 +156,7 @@ def test_a_ddl_that_does_not_cover_the_ontology_is_refused_before_anything_else(
     assert raised.value.code == "schema_ddl_incomplete"
 
 
-def test_a_foreign_label_needs_its_uuid_constraint_like_on_neo4j(tmp_path: Path) -> None:
+def test_a_foreign_label_needs_its_uuid_constraint_like_on_the_cypher_ddl(tmp_path: Path) -> None:
     with pytest.raises(ConfigurationError) as raised:
         schema_objects(load_gap_ontology(tmp_path))
     assert raised.value.code == "schema_ddl_incomplete"

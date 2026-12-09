@@ -129,7 +129,7 @@ class PlanService:
         findings: FindingsReads | None = None,
     ) -> None:
         self._findings = findings
-        executor = executor_of(store_or_executor, None)
+        executor = executor_of(store_or_executor)
         self._claims = StoryClaims(executor, clock=clock)
         self._graph: SpecGraphReads = graph or GraphReader(executor, ontology)
         self._reader = PlanReader(executor, ontology, rules, graph=self._graph)

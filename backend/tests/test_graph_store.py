@@ -65,7 +65,7 @@ async def run(failures: list[bool], *, delays: tuple[float, ...] = (0.1, 0.3)) -
     return result, waits, retried
 
 
-def test_the_default_delays_are_those_of_the_neo4j_executor() -> None:
+def test_the_default_delays_are_those_of_the_bolt_executor() -> None:
     assert RETRY_DELAYS_SECONDS == (0.1, 0.3, 1.0)
 
 
@@ -129,7 +129,7 @@ def test_bind_project_validates_the_project_id() -> None:
 
 
 def test_store_info_defaults_to_a_transactional_store_without_version() -> None:
-    info = StoreInfo("neo4j")
+    info = StoreInfo("postgres")
     assert info.capabilities == StoreCapabilities(multi_statement_tx=True)
     assert info.server_version is None
 

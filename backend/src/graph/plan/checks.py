@@ -25,7 +25,7 @@ logger = get_logger("graph.plan")
 async def check_plan(context: PlanContext, stale_after: timedelta | None = None) -> PlanCheckReport:
     """The plan checks and metrics of ``context``'s project."""
 
-    reader = GraphReader(context.query_executor, context.ontology, database=context.database)
+    reader = GraphReader(context.query_executor, context.ontology)
     return await check_with(context, reader, stale_after=stale_after)
 
 

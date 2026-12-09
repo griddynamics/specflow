@@ -39,7 +39,7 @@ class MemoryProbe(GraphProbe):
         """Nothing to note: the schema setup creates no database the session must remove."""
 
     def __init__(self) -> None:
-        super().__init__(StoreConfig(backend="neo4j", uri="memory://", user="memory", password=SecretStr("")))
+        super().__init__(StoreConfig(backend="postgres", uri="memory://", user="memory", password=SecretStr("")))
         self._ids = itertools.count(1)
         self._nodes: dict[str, tuple[set[str], dict[str, Any]]] = {}
         self._edges: dict[str, tuple[str, str, str, dict[str, Any]]] = {}

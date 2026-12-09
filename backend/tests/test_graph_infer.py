@@ -2280,7 +2280,7 @@ def test_a_hub_no_longer_a_subject_loses_its_edges_beside_a_deferred_hub_sharing
     assert xdoc_swap((h2,), set(), current) == {"a|RELATES_TO|z"}
 
 
-def test_xdoc_pair_cosines_are_on_the_neo4j_scale_per_hub() -> None:
+def test_xdoc_pair_cosines_are_on_the_store_scale_per_hub() -> None:
     """(1 + cos) / 2 of each pair; an end without an embedding or with a zero one gives no score."""
 
     embeddings = {
