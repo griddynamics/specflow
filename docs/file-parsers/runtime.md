@@ -36,7 +36,7 @@ tags: [file-parsers]
 |---|---|
 | Poll | Every 2 s the loop reaps the jobs that no attempt is left for (their documents fail with `internal_error`), claims the next job and runs it; with an empty queue it sleeps 2 s. |
 | Sweep | Once a minute it deletes the bytes that no waiting document needs (bytes older than 15 minutes; a waiting document needs them while it has a job or was updated within 250 minutes). In the same step it touches every waiting document that has a job and was not updated for 30 minutes, so a file that waits behind others in the queue never reads as failed. |
-| Stop | On SIGTERM nothing more is claimed. The running parse gets 15 s, then it is cancelled and the job is given back without counting the attempt. The api kills the parser 20 s after SIGTERM. |
+| Stop | The api first gives its open requests 5 s, then sends the parser SIGTERM: nothing more is claimed. The running parse gets 15 s, then it is cancelled and the job is given back without counting the attempt. The api kills the parser 20 s after SIGTERM. |
 | Crash | A parser that is killed (for example out of memory) stops extending its lease. The lease runs out and the next claim takes the job as the next attempt. |
 | Overrun | A parse that has run 1 minute past the limit of an attempt (120 min) ends the parser process (`worker.attempt.overrun`): a conversion stuck in native code cannot be stopped otherwise, and it would hold up every other parse. The api starts the parser again; the job's next attempt, or the reaper, takes over. |
 

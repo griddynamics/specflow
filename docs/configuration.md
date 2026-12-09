@@ -772,8 +772,9 @@ described in the [file parsers documentation](file-parsers/INDEX.md):
 - A parse that goes over the limit is killed by the platform. On Kubernetes with cgroup v2 this restarts the whole
   api container, which also stops a graph build or an import that runs in it. They are resumed or marked failed, as
   after any restart.
-- Give the api container a termination grace period of 30 s. On a stop the parser waits 15 s for the running parse,
-  then gives the job back without counting the attempt; the api kills the parser after 20 s.
+- Give the api container a termination grace period of 30 s. On a stop the open requests get 5 s (an upload cut off
+  then is uploaded again); then the parser waits 15 s for the running parse, gives the job back without counting the
+  attempt, and the api kills the parser after 20 s. 5 s + 20 s stay inside the 30 s.
 - Egress is not needed: the models are baked into the image and nothing is downloaded at run time.
 - The parser gets only part of the api's environment: the settings of the worker role (`APP_ENV`,
   `WORKER_HEALTH_PORT`, `DATABASE_*`, `PGSSLMODE`, `PGSSLROOTCERT`) and process variables (`PATH`, `HOME`, `TMPDIR`,

@@ -12,13 +12,16 @@ from opentelemetry.sdk.trace import SpanProcessor, TracerProvider
 from api import server
 from api.app import create_app, untraced
 from api.runtime import Runtime
+from api.parser_process import STOP_TIMEOUT
 from health import Readiness
 from settings import load_settings
 from specflow_api_support import FakeGraphStore, FakeRepo, bearer
 from specflow_auth_support import retired_dev_token
 
 
-def test_run_serves_uvicorn_on_all_interfaces_with_the_central_logger_only(monkeypatch, valid_env):
+def served(monkeypatch, env: dict[str, str]) -> dict:
+    """``server.run`` on a fake uvicorn server: the config it was given and whether it ran."""
+
     seen: dict = {}
 
     class FakeServer:
@@ -29,10 +32,25 @@ def test_run_serves_uvicorn_on_all_interfaces_with_the_central_logger_only(monke
             seen["ran"] = True
 
     monkeypatch.setattr(server.uvicorn, "Server", FakeServer)
-    assert server.run(load_settings("api", {**valid_env, "API_PORT": "8123"})) == 0
+    seen["code"] = server.run(load_settings("api", env))
+    return seen
+
+
+def test_run_serves_uvicorn_on_all_interfaces_with_the_central_logger_only(monkeypatch, valid_env):
+    seen = served(monkeypatch, {**valid_env, "API_PORT": "8123"})
+    assert seen["code"] == 0
     config = seen["config"]
     assert (config.host, config.port, config.log_config) == (str(IPv4Address(0)), 8123, None)
     assert seen["ran"] is True
+
+
+def test_requests_get_5_seconds_at_a_stop_so_the_parser_stops_inside_the_grace(monkeypatch, valid_env):
+    """5 s for the open requests + the parser's 20 s stop stay inside the container's 30 s grace period."""
+
+    config = served(monkeypatch, valid_env)["config"]
+
+    assert config.timeout_graceful_shutdown == server.REQUEST_GRACE_SECONDS == 5
+    assert server.REQUEST_GRACE_SECONDS + STOP_TIMEOUT < 30
 
 
 async def lifespan_run(env):
