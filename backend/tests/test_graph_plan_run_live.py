@@ -58,7 +58,7 @@ def _context(
         "project_id": project_id,
         "ontology": ontology,
         "rules": plan_rules(ontology),
-        "driver": graph_project.store,
+        "graph_store": graph_project.store,
         "gateway": gateway,
         "store": store,
         "build_id": "build-1",

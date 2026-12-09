@@ -57,14 +57,14 @@ class OwnedWriter:
 
     def __init__(
         self,
-        driver_or_executor: Any,
+        store_or_executor: Any,
         ontology: Ontology,
         owner: str,
         project_id: str,
     ) -> None:
         if owner not in OWNERS:
             raise ConfigurationError("unknown_owner", owner=str(owner))
-        self._executor = as_executor(driver_or_executor)
+        self._executor = as_executor(store_or_executor)
         self._ontology = ontology
         self._owner = owner
         self._project_id = validate_project_id(project_id)

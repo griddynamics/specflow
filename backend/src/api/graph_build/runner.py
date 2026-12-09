@@ -309,7 +309,7 @@ class GraphBuildRunner:
             ctx = BuildContext(
                 project_id=project_id,
                 ontology=ontology,
-                driver=self._store,  # BuildContext takes the store in its (historic) driver field
+                store=self._store,
                 gateway=gateway,
                 registry=stores.registry,
                 corpus=self._corpus,

@@ -1531,7 +1531,7 @@ class ShopProject:
         ctx = BuildContext(
             project_id=self.project.project_id,
             ontology=ontology or self.project.ontology,
-            driver=self.project.store,
+            store=self.project.store,
             gateway=gateway,
             registry=self.stores.registry,
             corpus=shop_corpus(snapshot, self.root),

@@ -83,7 +83,7 @@ def make_context(**overrides: Any) -> PlanContext:
         "project_id": "project-1",
         "ontology": ontology,
         "rules": load_plan_rules(ontology=ontology),
-        "driver": NO_GRAPH,
+        "graph_store": NO_GRAPH,
         "gateway": FakeGateway(),
         "store": FakeStore(),
         "build_id": "build-1",

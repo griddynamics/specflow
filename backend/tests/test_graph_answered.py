@@ -353,7 +353,7 @@ def context(stores: FileStores, ontology: Ontology = ONT) -> BuildContext:
     return BuildContext(
         project_id=PROJECT,
         ontology=ontology,
-        driver=NO_GRAPH,
+        store=NO_GRAPH,
         gateway=ScriptedGateway(),
         registry=stores.registry,
         corpus=stores.corpus,

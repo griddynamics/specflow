@@ -272,7 +272,7 @@ def test_reader_and_build_context_take_a_store() -> None:
     context = BuildContext(
         project_id="proj-1",
         ontology=shipped_ontology(),
-        driver=store,
+        store=store,
         gateway=object(),
         registry=object(),
         corpus=object(),

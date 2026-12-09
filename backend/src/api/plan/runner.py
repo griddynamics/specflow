@@ -443,7 +443,7 @@ class GraphPlanRunner:
             project_id=project_id,
             ontology=ontology,
             rules=rules,
-            driver=self._store,  # PlanContext takes the store in its (historic) driver field
+            graph_store=self._store,
             gateway=gateway,
             store=self._plans(),
             build_id=build_id,

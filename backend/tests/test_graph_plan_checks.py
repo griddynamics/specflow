@@ -228,7 +228,7 @@ async def test_the_plan_checks_read_the_persisted_plan_and_never_write(tmp_path:
         project_id="shop",
         ontology=ontology,
         rules=view.rules,
-        driver=NO_GRAPH,
+        graph_store=NO_GRAPH,
         gateway=None,
         store=open_plan_store(tmp_path / "check"),
         build_id="build-2",

@@ -29,14 +29,14 @@ class StepServices:
 class BuildContext:
     """Everything a build step needs (api.md "Build"); holds live objects, so it is never serialised.
 
-    ``build_id`` None starts a new build; set, the steps read and resume that build. ``driver`` is the
+    ``build_id`` None starts a new build; set, the steps read and resume that build. ``store`` is the
     ``GraphStore`` of the build (None when ``executor`` is given). ``executor`` None is replaced by the
     store's executor; a test may pass its own.
     """
 
     project_id: str
     ontology: Ontology
-    driver: Any
+    store: Any
     gateway: Gateway
     registry: SpecIdRegistry
     corpus: CorpusSource
@@ -53,7 +53,7 @@ class BuildContext:
         validate_project_id(self.project_id)
         object.__setattr__(self, "retry_lineages", tuple(dict.fromkeys(self.retry_lineages)))
         if self.executor is None:
-            object.__setattr__(self, "executor", as_executor(self.driver))
+            object.__setattr__(self, "executor", as_executor(self.store))
 
     def with_build_id(self, build_id: str) -> BuildContext:
         """The same context bound to ``build_id`` (the executor is shared)."""
