@@ -5,12 +5,18 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import db.session as session_module
+from api.drive_import.runner import FILES_IN_FLIGHT
+from api.imports import box as box_import
+from api.imports import dropbox as dropbox_import
+from api.imports.runner import MAX_CONCURRENT_IMPORTS
 from api import runtime as runtime_module
 from api.parser_process import ParserProcess
 from logger_harness import events, fields
 from settings import load_settings
 from specflow_api_support import PDF, bearer
 from storage.postgres import MAX_WRITERS
+
+UPLOAD_WRITERS = 4  # the writers no import can take
 
 PDF_HEADERS = {"Content-Type": "application/pdf"}
 MUTATIONS = (
@@ -249,3 +255,14 @@ async def test_a_failed_start_queue_is_logged_and_does_not_stop_the_start(monkey
     [failed] = events(caplog, "api.parse.waiting_queue_failed")
     assert fields(failed)["error_type"] == "ConnectionError"
     assert "secret-looking-detail-8830" not in caplog.text
+
+
+def test_the_imports_leave_four_upload_writers_free():
+    """Every file the importers can stream at once holds one writer of the store (Box and Dropbox: their download slots
+    per import times the imports at once; Drive: its files in flight); uploads keep 4. Change one of these numbers and
+    this test fails, instead of uploads waiting behind imports."""
+
+    importers = MAX_CONCURRENT_IMPORTS * max(box_import.DOWNLOAD_SLOTS, dropbox_import.DOWNLOAD_SLOTS) + FILES_IN_FLIGHT
+    assert MAX_WRITERS == importers + UPLOAD_WRITERS
+    assert UPLOAD_WRITERS == 4
+    assert MAX_WRITERS == 16

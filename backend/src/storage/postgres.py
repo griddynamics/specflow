@@ -24,7 +24,10 @@ from storage.keys import validate_key, validate_prefix
 
 _UNIQUE_VIOLATION: Final = "23505"
 #: Writers open at once; each holds a connection and a transaction, so the store's pool needs this many (plus reads).
-MAX_WRITERS: Final = 8
+#: 16 = what the importers can stream at once (2 Box or Dropbox imports x 4 download slots, ``api.imports``, plus the
+#: Drive imports' 4 files in flight, ``api.drive_import.runner.FILES_IN_FLIGHT``) + 4 that only uploads get. A test
+#: pins the sum (``test_specflow_api_rfix``).
+MAX_WRITERS: Final = 16
 #: The pool of the store's own engine (api): the writers plus the reads and deletes, and nothing past it.
 POOL_SIZE: Final = MAX_WRITERS + 2
 POOL_OVERFLOW: Final = 0
