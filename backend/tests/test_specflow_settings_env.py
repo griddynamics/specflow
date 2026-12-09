@@ -84,7 +84,6 @@ OPTIONAL_KEYS = frozenset(
     {
         "GRAPH_STORE",
         "GRAPH_STORE_NAME",
-        "GRAPH_STORE_ADMIN_URI",
         "GRAPH_STORE_POOL_SIZE",
         "GRAPH_LLM_MODEL",
         "GRAPH_SMALL_MODEL",
@@ -183,7 +182,7 @@ def _env_names_read_in_code() -> set[str]:
 def test_the_env_template_has_exactly_the_documented_keys():
     assert set(example_entries()) == REQUIRED_KEYS | OPTIONAL_KEYS | STACK_KEYS
     assert len(REQUIRED_KEYS) == 19
-    assert len(OPTIONAL_KEYS) == 39
+    assert len(OPTIONAL_KEYS) == 38
     assert len(STACK_KEYS) == 7
 
 

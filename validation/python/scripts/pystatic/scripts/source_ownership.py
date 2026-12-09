@@ -31,7 +31,6 @@ SOURCE_EXTENSIONS = (
     ".cjs",
     ".css",
     ".sql",
-    ".cypher",
     ".sh",
 )
 

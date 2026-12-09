@@ -17,31 +17,13 @@ space := $(empty) $(empty)
 empty :=
 WITH ?=
 WITH_LIST := $(subst $(comma), ,$(WITH))
-# The graph store of the local stack is chosen with WITH, next to langfuse:
-# `make up WITH=arcadedb`; with none of them the store is postgres. Each backend owns
-# one section below (docs/configuration.md "Graph store"). It adds its name to GRAPH_STORE_NAMES, its
-# compose profile (when it has a server of its own) to GRAPH_STORE_PROFILES, defines STACK_ENV_<name> (GRAPH_STORE
-# for the containers) and, when the api needs a graph login, STACK_FILES_<name>: the overlay
-# config/compose.graph-<name>.yaml that sets it (it wins over the env file, whose GRAPH_STORE_URI may be a host
-# address for the host tools).
-GRAPH_STORE_NAMES :=
-GRAPH_STORE_PROFILES :=
-# graph-store: arcadedb
-GRAPH_STORE_NAMES += arcadedb
-GRAPH_STORE_PROFILES += arcadedb
-STACK_ENV_arcadedb := GRAPH_STORE=arcadedb
-STACK_FILES_arcadedb := -f config/compose.graph-arcadedb.yaml
-# graph-store: postgres
-# The default store. It needs no profile and no overlay: it lives in the main postgres service, whose pgvector image
-# carries the extension, over the DATABASE_* login. backend/postgres-init creates it on a new data volume; on a
-# volume that exists already run `make postgres-vector` once (an admin step: creating an extension takes the admin login).
-GRAPH_STORE_NAMES += postgres
-STACK_ENV_postgres := GRAPH_STORE=postgres
+# The graph lives in the postgres service (schema graph, the DATABASE_* login): there is no graph engine to choose.
+# The local stack needs the pgvector extension in that database: backend/postgres-init creates it on a new data
+# volume; on a volume that exists already run `make postgres-vector` once (an admin step: creating an extension
+# takes the admin login).
 .PHONY: postgres-vector
 postgres-vector:
 	$(COMPOSE) exec -T postgres sh -c 'psql -U postgres -d "$$DATABASE_NAME" -v ON_ERROR_STOP=1 -c "CREATE EXTENSION IF NOT EXISTS vector"'
-# graph-store: tigergraph
-# end graph-store
 # Postgres over verified TLS, as on Aurora (docs/configuration.md "PostgreSQL over TLS"): `make up WITH=tls` adds
 # config/compose.postgres-tls.yaml and first writes a local CA and server certificate into .postgres-tls/
 # (`make postgres-tls-certs`, scripts/postgres-tls.sh). With WITH=tls the host targets use verify-full too.
@@ -50,28 +32,13 @@ POSTGRES_TLS_DIR := $(CURDIR)/.postgres-tls
 .PHONY: postgres-tls-certs
 postgres-tls-certs:
 	@sh "$(CURDIR)/scripts/postgres-tls.sh" "$(POSTGRES_TLS_DIR)"
-WITH_PROFILES := langfuse $(GRAPH_STORE_PROFILES)
-WITH_NAMES := $(strip $(WITH_PROFILES) $(filter-out $(WITH_PROFILES),$(GRAPH_STORE_NAMES)) tls)
+WITH_PROFILES := langfuse
+WITH_NAMES := $(WITH_PROFILES) tls
 BAD_WITH := $(filter-out $(WITH_NAMES),$(WITH_LIST))
 ifneq ($(BAD_WITH),)
 $(error WITH accepts $(WITH_NAMES) (comma separated), got: $(BAD_WITH))
 endif
-STACK_STORES := $(filter $(GRAPH_STORE_NAMES),$(WITH_LIST))
-ifneq ($(word 2,$(STACK_STORES)),)
-$(error WITH names more than one graph store ($(STACK_STORES)): pick one of $(GRAPH_STORE_NAMES))
-endif
-STACK_STORE := $(or $(STACK_STORES),postgres)
-# For the compose targets, GRAPH_STORE on the command line must agree with WITH (the stack has one store).
-# The host targets (api, worker, test-graph-live, ...) take any GRAPH_STORE.
-COMPOSE_GOALS := up down down-volumes logs ps images postgres-vector
-ifeq ($(origin GRAPH_STORE),command line)
-ifneq ($(filter $(COMPOSE_GOALS),$(MAKECMDGOALS)),)
-ifneq ($(GRAPH_STORE),$(STACK_STORE))
-$(error GRAPH_STORE=$(GRAPH_STORE) does not match the stack store $(STACK_STORE): use WITH=$(GRAPH_STORE))
-endif
-endif
-endif
-# The profiles `up` starts: those of WITH. The default store (postgres) has none.
+# The profiles `up` starts: those of WITH.
 STACK_PROFILES := $(strip $(filter $(WITH_PROFILES),$(WITH_LIST)))
 
 # Local values for the backend run on the host against the local stack (HOST_TARGETS only, so
@@ -83,12 +50,8 @@ $(HOST_TARGETS): export DATABASE_PORT ?= 5433
 $(HOST_TARGETS): export DATABASE_NAME ?= specflow
 $(HOST_TARGETS): export DATABASE_USER ?= specflow
 $(HOST_TARGETS): export DATABASE_AGENT_USER ?= specflow_agent
-# The host tools default to the PostgreSQL graph of the local stack (the DATABASE_* login above). For another
-# store set GRAPH_STORE_URI, _USER and _NAME there: no default applies.
-HOST_STORE := $(or $(GRAPH_STORE),$(call envval,GRAPH_STORE),postgres)
-ifeq ($(HOST_STORE),postgres)
+# The host tools use the PostgreSQL graph of the local stack (the DATABASE_* login above).
 $(HOST_TARGETS): export GRAPH_STORE ?= postgres
-endif
 ifneq ($(STACK_TLS),)
 $(HOST_TARGETS): export PGSSLMODE ?= verify-full
 $(HOST_TARGETS): export PGSSLROOTCERT ?= $(POSTGRES_TLS_DIR)/ca.pem
@@ -101,21 +64,20 @@ LANGFUSE_PUBLIC_KEY_LOCAL = $(or $(call envval,LANGFUSE_PUBLIC_KEY),pk-lf-specfl
 LANGFUSE_SECRET_KEY_LOCAL = $(or $(call envval,LANGFUSE_SECRET_KEY),sk-lf-specflow-local)
 COMPOSE_ENV = env \
 	$(if $(filter langfuse,$(WITH_LIST)),LANGFUSE_BASE_URL=http://specflow-langfuse-web:3000 LANGFUSE_PUBLIC_KEY=$(LANGFUSE_PUBLIC_KEY_LOCAL) LANGFUSE_SECRET_KEY=$(LANGFUSE_SECRET_KEY_LOCAL)) \
-	$(if $(STACK_PROFILES),COMPOSE_PROFILES=$(subst $(space),$(comma),$(STACK_PROFILES))) \
-	$(STACK_ENV_$(STACK_STORE))
-COMPOSE_BASE := docker compose --env-file $(ENV_FILE) -f docker-compose.yml $(STACK_FILES_$(STACK_STORE)) \
+	$(if $(STACK_PROFILES),COMPOSE_PROFILES=$(subst $(space),$(comma),$(STACK_PROFILES)))
+COMPOSE_BASE := docker compose --env-file $(ENV_FILE) -f docker-compose.yml \
 	$(if $(STACK_TLS),-f config/compose.postgres-tls.yaml)
 COMPOSE := $(COMPOSE_ENV) $(COMPOSE_BASE)
 COMPOSE_ALL := env COMPOSE_PROFILES=$(subst $(space),$(comma),$(strip $(WITH_PROFILES))) $(COMPOSE_BASE)
 
 # Static validation kit (validation/README.md): one target per track, `make validate` runs all.
 # Project inputs of each track sit beside the code they describe: backend/ (importlinter.toml,
-# pystatic.toml, archkit.toml, cypher-checks.toml, graph-schema.yaml, sqlcheck.toml,
+# pystatic.toml, archkit.toml, sqlcheck.toml,
 # sql-schema.json, .sqlfluff, .semgrepignore, [tool.deptry] in pyproject.toml) and frontend/.
 # `env -u VIRTUAL_ENV`: the kit tools run in the kit's own environments, not a shell's active venv.
 VALIDATION := $(CURDIR)/validation
 VALIDATE_REPORTS ?= $(CURDIR)/.validation-reports
-VALIDATE_TRACKS := python-lint python-scripts python-arch cypher sql licences typescript-lint typescript-scripts typescript-lint-ui typescript-scripts-ui
+VALIDATE_TRACKS := python-lint python-scripts python-arch sql licences typescript-lint typescript-scripts typescript-lint-ui typescript-scripts-ui
 VALIDATE_TARGETS := $(addprefix validate-,$(VALIDATE_TRACKS))
 KIT_ENV := env -u VIRTUAL_ENV
 
@@ -126,7 +88,7 @@ BACKEND_TARGETS := setup models lint unit-test check test-graph-live graph-bench
 	db-upgrade db-revision \
 	api worker
 
-.PHONY: $(BACKEND_TARGETS) env-local check-keycloak-env check-graph-store-env up down down-volumes logs ps images \
+.PHONY: $(BACKEND_TARGETS) env-local check-keycloak-env up down down-volumes logs ps images \
 	frontend-setup frontend-dev frontend-lint frontend-build e2e e2e-production e2e-all site-lint site-build site-test
 
 $(BACKEND_TARGETS):
@@ -143,25 +105,18 @@ env-local:
 check-keycloak-env:
 	@sh "$(CURDIR)/scripts/env-local.sh" check-keycloak "$(ENV_FILE)"
 
-# The graph login of the stack: GRAPH_STORE_PASSWORD (names only, no value is printed). A store with a server of its
-# own (arcadedb) needs it; the default store (postgres) needs none (the graph uses the DATABASE_* login).
-check-graph-store-env:
-	@if [ "$(STACK_STORE)" != postgres ] && ! grep -Eq '^GRAPH_STORE_PASSWORD=.' "$(ENV_FILE)" 2>/dev/null; then \
-		echo "make up: set GRAPH_STORE_PASSWORD in $(ENV_FILE) (make env-local writes it)" >&2; exit 1; fi
-
 # Needs Docker Compose 2.20 or later (`required: false`).
-# Build and start the stack and wait until all services are healthy: postgres (it holds the graph; `WITH=arcadedb`
-# starts arcadedb and arcadedb-init as well), keycloak (the realm is imported from the env
+# Build and start the stack and wait until all services are healthy: postgres (it holds the graph), keycloak (the realm is imported from the env
 # file), api (with its parser child process), mcp, frontend and site. `WITH=langfuse` adds the bundled Langfuse;
 # `WITH=tls` puts postgres behind verified TLS. Logs are JSON on stdout only (`make logs`).
-up: check-keycloak-env check-graph-store-env $(if $(STACK_TLS),postgres-tls-certs)
+up: check-keycloak-env $(if $(STACK_TLS),postgres-tls-certs)
 	$(COMPOSE) up -d --build --wait --wait-timeout 600
 
 # Stops and removes the containers. The volumes (databases) stay; use `down-volumes` to drop them.
 down:
 	$(COMPOSE_ALL) down --remove-orphans
 
-# Also deletes the named volumes: Postgres, ArcadeDB and Langfuse data are LOST. Uses
+# Also deletes the named volumes: Postgres and Langfuse data are LOST. Uses
 # the same --env-file as `up`, so the ${...} variables resolve (plain `docker compose down -v`
 # fails on the required ones). Asks first; `make down-volumes YES=1` skips the question.
 down-volumes:
@@ -238,7 +193,7 @@ e2e-all:
 # ---- Validation ---------------------------------------------------------------------------
 # make validate                           every track, keeps going after a failure, lists the failed ones
 # make validate TRACKS="python-lint sql"  a subset
-# make validate-<track>                   one track: python-lint python-scripts python-arch cypher sql licences typescript-lint typescript-scripts typescript-lint-ui typescript-scripts-ui
+# make validate-<track>                   one track: python-lint python-scripts python-arch sql licences typescript-lint typescript-scripts typescript-lint-ui typescript-scripts-ui
 # make validate-install                   install the kit tools (uv sync / npm install); once, and after a kit update
 # make validate-install-python-clones     only the jscpd engine of validate-python-scripts' clones step (Node.js 24)
 # make validate-selftest                  the kit's own tests (only after editing a kit rule)
@@ -288,9 +243,6 @@ validate-python-arch:
 	cd backend && $(KIT_ENV) uv run --frozen --with-editable $(VALIDATION)/python/arch \
 		python -m archkit run --config archkit.toml
 
-# Cypher: lint, parity, no-inline-queries, param-names and semgrep (static steps, no Docker).
-validate-cypher:
-	$(KIT_ENV) sh $(VALIDATION)/run-all.sh --project backend --tracks cypher
 
 validate-sql:
 	$(KIT_ENV) sh $(VALIDATION)/run-all.sh --project backend --tracks sql
@@ -339,7 +291,6 @@ validate-install-python:
 	cd $(VALIDATION)/python/lint && $(KIT_ENV) uv sync
 	cd $(VALIDATION)/python/scripts && $(KIT_ENV) uv sync --all-extras
 	cd $(VALIDATION)/python/arch && $(KIT_ENV) uv sync
-	cd $(VALIDATION)/cypher && $(KIT_ENV) uv sync
 	cd $(VALIDATION)/sql && $(KIT_ENV) uv sync
 
 # The jscpd engine of the pystatic `clones` step: the TypeScript kit's pinned @jscpd packages
@@ -352,7 +303,7 @@ validate-install-typescript:
 	cd $(VALIDATION)/typescript/scripts && $(KIT_ENV) npm install --workspaces=false && $(KIT_ENV) uv sync
 
 validate-selftest: validate-ci-selftest
-	$(KIT_ENV) sh $(VALIDATION)/run-all.sh --selftest --tracks python-lint,python-scripts,python-arch,cypher,sql,typescript-lint,typescript-scripts
+	$(KIT_ENV) sh $(VALIDATION)/run-all.sh --selftest --tracks python-lint,python-scripts,python-arch,sql,typescript-lint,typescript-scripts
 
 # The CI report and licence gate scripts' own tests (validation/ci/test_*.py), in the python-lint kit's pytest.
 validate-ci-selftest:

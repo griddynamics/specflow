@@ -1,6 +1,6 @@
 # Validation kit
 
-A standalone, project-agnostic, ready-to-use set of static (and some dynamic) validations for Python, TypeScript/React, Cypher and SQL code bases. It bundles linters, semgrep rule packs, static-check scripts and architecture checks together with the tools that run them, each configured and documented, so an adopter only sets configuration inputs and runs it.
+A standalone, project-agnostic, ready-to-use set of static (and some dynamic) validations for Python, TypeScript/React and SQL code bases. It bundles linters, semgrep rule packs, static-check scripts and architecture checks together with the tools that run them, each configured and documented, so an adopter only sets configuration inputs and runs it.
 
 - **Project-agnostic.** No rule names a product, feature, module, table or document of any particular project. Where a check needs project facts (layers, enums, schemas, routes, tokens, catalogues, banned terms), it reads them from a small input file you supply or build with a shipped step. Neutral examples (users/orders, Person/Movie, `app.api`/`app.domain`) ship alongside.
 - **Design-system-library-free.** No rule or configuration is tied to a specific component library.
@@ -16,17 +16,16 @@ A standalone, project-agnostic, ready-to-use set of static (and some dynamic) va
 | Python architecture | [python/arch](python/arch/README.md) | `archkit`: a configurable pytest suite for the HTTP contract: error-code catalogue, error envelope, request ids, route contract and the OpenAPI snapshot |
 | TypeScript lint | [typescript/lint](typescript/lint/README.md) | ESLint flat config with its plugins and local rules, stylelint, semgrep, knip, Prettier, strict `tsc` base, Size Limit, strict Vitest options |
 | TypeScript scripts | [typescript/scripts](typescript/scripts/README.md) | Node checks: i18n catalogues, tokens, contrast, routes, navigation tree, API contract map, bundle size, unused CSS, clone detection, semgrep wrapper |
-| Cypher | [cypher](cypher/README.md) | `cypher-checks`: schema lint, DDL parity, inline-query and parameter-name checks, semgrep rules for the Bolt driver use |
 | CI report | [ci](ci/README.md) | `ci_report.py`: stdlib-only wrapper that records every check or test step (exit code, SARIF, JUnit) and turns the jobs' reports into one GitHub Actions run summary with annotations; `licence_gate.py`: per-image dependency licence allowlist, forbidden packages and NOTICE completeness, without building images |
 | SQL | [sql](sql/README.md) | `sqlcheck`: SQLFluff, SQL policy rules, Alembic and ORM lint, inline-query check, semgrep rules, schema parity, migration and SQLite pragma checks |
 
-Each track has a `RULES.md` cataloguing every rule. Tracks with a check that depends on your schema and is specified rather than shipped as code keep that spec in `schema-specific/` (python/scripts, typescript/scripts, cypher).
+Each track has a `RULES.md` cataloguing every rule. Tracks with a check that depends on your schema and is specified rather than shipped as code keep that spec in `schema-specific/` (python/scripts, typescript/scripts).
 
 ## Prerequisites
 
 | Need | For |
 |---|---|
-| Python 3.12 or newer and [uv](https://docs.astral.sh/uv/) | every Python track, cypher, sql, and the semgrep install used by the TypeScript tracks (`uv sync`) |
+| Python 3.12 or newer and [uv](https://docs.astral.sh/uv/) | every Python track, sql, and the semgrep install used by the TypeScript tracks (`uv sync`) |
 | Node 24 or newer and npm | TypeScript tracks |
 | semgrep (pinned in each track's `pyproject.toml`; installed by `uv sync`) | semgrep steps |
 | Git | only where a check lists changed files |
@@ -34,8 +33,8 @@ Each track has a `RULES.md` cataloguing every rule. Tracks with a check that dep
 ## Adoption steps
 
 1. **Copy** this folder into your repository (for example as `validation/`), or keep it in a shared location and pass absolute paths. Copy only the tracks you need; they do not depend on each other.
-2. **Install** each track's tools from inside its folder: `uv sync` (Python, cypher, sql), `npm install --workspaces=false` and `uv sync` (TypeScript lint and TypeScript scripts; `uv sync` installs the pinned semgrep). `run-all.sh --install` does this for you.
-3. **Set the configuration** the track documents: root package name and path scopes (python/lint), `pystatic.toml` (python/scripts), `archkit.toml` (python/arch), `kit.config.mjs` and `validation.config.json` (TypeScript), `cypher-checks.toml` and `graph-schema.yaml` (cypher), `sqlcheck.toml` and `.sqlfluff` (sql). Each track ships an example to copy and edit: an `*.example.*` file (python/lint, python/scripts, TypeScript, sql), or its `examples/` folder for cypher (`examples/cypher-checks.toml`, and `examples/schema.yaml` copied to `graph-schema.yaml`) and python/arch (`examples/shop/archkit.toml`).
+2. **Install** each track's tools from inside its folder: `uv sync` (Python, sql), `npm install --workspaces=false` and `uv sync` (TypeScript lint and TypeScript scripts; `uv sync` installs the pinned semgrep). `run-all.sh --install` does this for you.
+3. **Set the configuration** the track documents: root package name and path scopes (python/lint), `pystatic.toml` (python/scripts), `archkit.toml` (python/arch), `kit.config.mjs` and `validation.config.json` (TypeScript), `sqlcheck.toml` and `.sqlfluff` (sql). Each track ships an example to copy and edit: an `*.example.*` file (python/lint, python/scripts, TypeScript, sql), or its `examples/` folder for python/arch (`examples/shop/archkit.toml`).
 4. **Build schema inputs** for the configurable rules. Typical build steps: `sqlcheck build-schema` (declared schema from ORM metadata), `archkit build-catalogue` and `archkit export-openapi` (error-code catalogue and OpenAPI snapshot), `openapi-to-contracts.mjs` (API contracts from an OpenAPI document), `build-banned-terms.mjs` (banned-terms semgrep rule), `pystatic.openapi_snapshot` (OpenAPI snapshot).
 5. **Prove the copy** with `sh run-all.sh --selftest` (or a single track's self-test).
 6. **Run** against your project (see below) and fix findings. The kits are zero-baseline: a finding is a defect, and no inline suppression comment hides it.
@@ -61,13 +60,6 @@ cd typescript/lint    && npm install --workspaces=false && uv sync && node run.m
 cd typescript/scripts && npm install --workspaces=false && uv sync && node run.mjs --root /path/to/project
 ```
 
-**Cypher**
-
-```
-cd cypher && uv sync
-uv run cypher-checks all --config /path/to/project/cypher-checks.toml
-```
-
 **SQL**
 
 ```
@@ -85,7 +77,7 @@ Dynamic SQL steps (`schema-parity`, `migrations`, `sqlite-pragmas`) import your 
 ```
 sh run-all.sh --project /path/to/project                       # all tracks
 sh run-all.sh --project /path/to/project --tracks python-lint,sql
-sh run-all.sh --project /path/to/project --skip cypher
+sh run-all.sh --project /path/to/project --skip sql
 sh run-all.sh --project /path/to/project --install
 sh run-all.sh --selftest                                       # the kit's own tests
 sh run-all.sh --list
@@ -94,12 +86,12 @@ sh run-all.sh --list
 | Flag | Meaning |
 |---|---|
 | `--project DIR` | Project to validate (required unless `--selftest`) |
-| `--tracks LIST` | Comma-separated subset: `python-lint`, `python-scripts`, `python-arch`, `typescript-lint`, `typescript-scripts`, `cypher`, `sql` |
+| `--tracks LIST` | Comma-separated subset: `python-lint`, `python-scripts`, `python-arch`, `typescript-lint`, `typescript-scripts`, `sql` |
 | `--skip LIST` | Tracks to leave out |
 | `--install` | Install each track's tools first |
 | `--selftest` | Run each track's self-test instead of checking a project |
 
-A track whose required input file is missing in the project (`archkit.toml`, `cypher-checks.toml`, `sqlcheck.toml`) is skipped with a notice, not failed. Track-specific switches (for example `KIT_SKIP`, `KIT_SEMGREP_CONFIGURABLE`, `IMPORTLINTER_CONFIG`, `JSONSCHEMA_CHECKS`) are read from the environment; see each track README.
+A track whose required input file is missing in the project (`archkit.toml`, `sqlcheck.toml`) is skipped with a notice, not failed. Track-specific switches (for example `KIT_SKIP`, `KIT_SEMGREP_CONFIGURABLE`, `IMPORTLINTER_CONFIG`, `JSONSCHEMA_CHECKS`) are read from the environment; see each track README.
 
 ## Notes
 

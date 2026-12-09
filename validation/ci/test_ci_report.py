@@ -33,15 +33,15 @@ uv    knip.json  Remove from ignoreBinaries
 knip        fail (exit 1)
 """
 
-RUN_ALL_CYPHER = """\
-== cypher (/work/validation/cypher)
-+ uv run cypher-checks all --config /work/backend/cypher-checks.toml
+RUN_ALL_SQL = """\
+== sql (/work/validation/sql)
++ bash run.sh /work/backend
 == lint
-== parity
+== schema-parity
 skipped: no `ddl` configured
-== param-names
+== migrations
 skipped: no [python] loaders configured
-== cypher: ok
+== sql: ok
 == all selected tracks passed
 """
 
@@ -71,7 +71,7 @@ src/a.py:1:1: R1: first
 src/b.py:2:1: R2: second
 """
 
-SUBSTEP_LOGS = [KNIP_CLEAN, KNIP_ISSUES, RUN_ALL_CYPHER, PYSTATIC_FINDINGS, RUN_MJS_FINDINGS, TWO_STEPS_UNNAMED]
+SUBSTEP_LOGS = [KNIP_CLEAN, KNIP_ISSUES, RUN_ALL_SQL, PYSTATIC_FINDINGS, RUN_MJS_FINDINGS, TWO_STEPS_UNNAMED]
 
 JUNIT = """\
 <?xml version="1.0" encoding="utf-8"?>
@@ -188,10 +188,10 @@ def test_runner_total_is_read_only_from_bracket_logs() -> None:
 
 
 def test_run_all_banners_are_not_tools() -> None:
-    rows = _by_tool(ci_report.parse_substeps(RUN_ALL_CYPHER, "cypher"))
-    assert list(rows) == ["lint", "parity", "param-names"]
-    assert rows["parity"]["detail"] == "skipped: no `ddl` configured"
-    assert rows["param-names"]["detail"] == "skipped: no [python] loaders configured"
+    rows = _by_tool(ci_report.parse_substeps(RUN_ALL_SQL, "sql"))
+    assert list(rows) == ["lint", "schema-parity", "migrations"]
+    assert rows["schema-parity"]["detail"] == "skipped: no `ddl` configured"
+    assert rows["migrations"]["detail"] == "skipped: no [python] loaders configured"
 
 
 def test_summary_only_steps_are_listed() -> None:

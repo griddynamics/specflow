@@ -396,7 +396,7 @@ def test_the_process_environment_never_reaches_an_explicit_mapping(
 def test_the_graph_store_reuses_the_tls_settings(valid_env: dict[str, str], pki: Pki) -> None:
     env = {**valid_env, "PGSSLMODE": "verify-full", "PGSSLROOTCERT": str(pki.ca), "GRAPH_STORE": "postgres"}
     for name in ("GRAPH_STORE_URI", "GRAPH_STORE_USER", "GRAPH_STORE_PASSWORD"):
-        env.pop(name)
+        env.pop(name, None)
 
     worker = load_settings("worker", env)
     assert (worker.database.sslmode, worker.database.sslrootcert) == ("verify-full", str(pki.ca))
@@ -408,6 +408,7 @@ def test_the_graph_store_reuses_the_tls_settings(valid_env: dict[str, str], pki:
 
 def test_a_graph_store_uri_of_its_own_takes_the_tls_it_leaves_out(valid_env: dict[str, str], pki: Pki) -> None:
     env = {**valid_env, "GRAPH_STORE": "postgres", "PGSSLMODE": "verify-full", "PGSSLROOTCERT": str(pki.ca)}
+    env |= {"GRAPH_STORE_USER": "graph-user", "GRAPH_STORE_PASSWORD": "graph-pass"}
 
     def query(uri: str, **over: str) -> dict[str, object]:
         return dict(make_url(load_graph_store_settings({**env, "GRAPH_STORE_URI": uri, **over}).uri).query)
@@ -425,7 +426,7 @@ def test_the_derived_graph_store_uri_is_quoted(valid_env: dict[str, str]) -> Non
     env = {**valid_env, "GRAPH_STORE": "postgres", "PGSSLMODE": "require"}
     env |= {"DATABASE_HOST": "::1", "DATABASE_NAME": "spec?flow"}
     for name in ("GRAPH_STORE_URI", "GRAPH_STORE_USER", "GRAPH_STORE_PASSWORD"):
-        env.pop(name)
+        env.pop(name, None)
 
     store = load_graph_store_settings(env)
     url, args = connection_url(StoreConfig(backend="postgres", uri=store.uri, user="u", password=store.password))

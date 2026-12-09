@@ -23,9 +23,7 @@
     "@jscpd/tokenizer": "4.0.4",
     "@size-limit/file": "13.1.1",
     "postcss-selector-parser": "7.1.4",
-    "prismjs": "1.30.0",
     "purgecss": "7.0.2",
-    "reprism": "0.0.11",
     "size-limit": "13.1.1",
     "typescript": "5.9.3"
   },

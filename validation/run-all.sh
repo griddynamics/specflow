@@ -10,7 +10,7 @@
 #   --project DIR     The project to validate (required unless --selftest).
 #   --tracks LIST     Comma-separated subset, in the order given. Default: all.
 #                     Names: python-lint, python-scripts, python-arch,
-#                            typescript-lint, typescript-scripts, cypher, sql
+#                            typescript-lint, typescript-scripts, sql
 #   --skip LIST       Comma-separated tracks to leave out.
 #   --install         Install each track's tools first (uv sync / npm install).
 #   --selftest        Run each track's own self-test instead of checking a project.
@@ -23,13 +23,12 @@
 #   python-arch         archkit.toml (required); runs with KIT_TARGET_PYTHON, else
 #                       PROJECT/.venv/bin/python, which must have archkit installed
 #   typescript-scripts  validation.config.json (optional; otherwise --root is used)
-#   cypher              cypher-checks.toml (required)
 #   sql                 sqlcheck.toml (required)
 
 set -u
 
 KIT=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-ALL="python-lint python-scripts python-arch typescript-lint typescript-scripts cypher sql"
+ALL="python-lint python-scripts python-arch typescript-lint typescript-scripts sql"
 
 PROJECT=""
 TRACKS=""
@@ -134,13 +133,6 @@ track_typescript_scripts() {
   fi
 }
 
-track_cypher() {
-  [ "$INSTALL" -eq 0 ] || install_track uv || return 1
-  if [ "$SELFTEST" -eq 1 ]; then run uv run pytest; return; fi
-  if [ ! -f "$PROJECT/cypher-checks.toml" ]; then echo "skip cypher: $PROJECT/cypher-checks.toml not found"; return 0; fi
-  run uv run cypher-checks all --config "$PROJECT/cypher-checks.toml"
-}
-
 track_sql() {
   [ "$INSTALL" -eq 0 ] || install_track uv || return 1
   if [ "$SELFTEST" -eq 1 ]; then run bash selftest.sh; return; fi
@@ -155,7 +147,6 @@ folder_of() {
     python-arch) echo python/arch ;;
     typescript-lint) echo typescript/lint ;;
     typescript-scripts) echo typescript/scripts ;;
-    cypher) echo cypher ;;
     sql) echo sql ;;
   esac
 }

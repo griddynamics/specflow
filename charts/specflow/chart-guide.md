@@ -210,8 +210,7 @@ MCP reads through only with them (unset, they answer `503 agent_unavailable` and
 `PGSSLROOTCERT` is optional and only needed when mounting a PostgreSQL CA.
 
 The api profile keeps the graph in PostgreSQL (`GRAPH_STORE` is `postgres`): the store takes its whole login from
-`DATABASE_*`. To use ArcadeDB instead, set `GRAPH_STORE` to `arcadedb` in your copy of the profile and add the entries
-`GRAPH_STORE_URI`, `GRAPH_STORE_USER` and `GRAPH_STORE_PASSWORD`, each from the `specflow-api` Secret.
+`DATABASE_*`: no `GRAPH_STORE_*` login entry is needed.
 
 Create or update the Secrets:
 

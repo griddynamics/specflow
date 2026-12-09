@@ -16,7 +16,7 @@ import pytest
 
 RUN_ALL = Path(__file__).resolve().parent.parent / "run-all.sh"
 SH = shutil.which("sh") or "/bin/sh"
-TRACKS = ["python-lint", "python-scripts", "python-arch", "typescript-lint", "typescript-scripts", "cypher", "sql"]
+TRACKS = ["python-lint", "python-scripts", "python-arch", "typescript-lint", "typescript-scripts", "sql"]
 
 
 def _run_all(*args: str) -> subprocess.CompletedProcess[str]:
@@ -61,17 +61,17 @@ def test_a_project_that_is_not_a_directory_exits_2(tmp_path: Path) -> None:
 
 
 def test_tracks_without_their_input_file_are_skipped_and_the_run_passes(tmp_path: Path) -> None:
-    result = _run_all("--project", str(tmp_path), "--tracks", "python-arch,cypher,sql")
+    result = _run_all("--project", str(tmp_path), "--tracks", "python-arch,sql")
     assert result.returncode == 0, result.stderr
-    for track, needed in [("python-arch", "archkit.toml"), ("cypher", "cypher-checks.toml"), ("sql", "sqlcheck.toml")]:
+    for track, needed in [("python-arch", "archkit.toml"), ("sql", "sqlcheck.toml")]:
         assert f"skip {track}: {tmp_path}/{needed} not found" in result.stdout
         assert f"== {track}: ok" in result.stdout
     assert result.stdout.rstrip().endswith("== all selected tracks passed")
 
 
 def test_a_skipped_track_is_reported_and_not_run(tmp_path: Path) -> None:
-    result = _run_all("--project", str(tmp_path), "--tracks", "sql,cypher", "--skip", "sql")
+    result = _run_all("--project", str(tmp_path), "--tracks", "sql,python-arch", "--skip", "sql")
     assert result.returncode == 0, result.stderr
     assert "== sql: skipped" in result.stdout
     assert "skip sql:" not in result.stdout
-    assert "== cypher: ok" in result.stdout
+    assert "== python-arch: ok" in result.stdout

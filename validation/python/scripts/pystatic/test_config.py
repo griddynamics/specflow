@@ -77,5 +77,5 @@ def test_the_example_tables_parse() -> None:
     assert config_literals._settings(config.section("config-literals")).config_classes
     assert deployment_files._policy(config.section("deployment-files")).allowed_keys
     assert json_schemas.entries()[0].name_field == "kind"
-    assert package_data._settings() == ("src", (".sql", ".cypher", ".json"))
+    assert package_data._settings() == ("src", (".sql", ".json"))
     assert clones.settings(config.section("clones")).tests == ("tests/*",)

@@ -175,7 +175,7 @@ HTTPX (httpx)
 Copyright Encode OSS Ltd.
 Licensed under BSD 3-Clause License
 https://github.com/encode/httpx
-Used by the ArcadeDB graph store adapter (HTTP admin client). It is also a
+Used by the integration clients and the Slack gap notice. It is also a
 dependency of the OpenAI SDK.
 ----------------------------------------------------------------------------
 
@@ -184,14 +184,6 @@ Langfuse (langfuse)
 Copyright Finto Technologies
 Licensed under MIT License
 https://github.com/langfuse/langfuse-python
-----------------------------------------------------------------------------
-
-----------------------------------------------------------------------------
-Neo4j Python Driver (neo4j)
-Copyright Neo4j Sweden AB
-Licensed under Apache License 2.0 (with parts under the Python-2.0 License)
-https://github.com/neo4j/neo4j-python-driver
-Used to reach ArcadeDB over the Bolt protocol.
 ----------------------------------------------------------------------------
 
 ----------------------------------------------------------------------------
@@ -479,17 +471,8 @@ works under their own licences; check the image for its full notices before
 you redistribute it or run it in production.
 
 ----------------------------------------------------------------------------
-ArcadeDB (arcadedata/arcadedb:26.10.2), optional graph store (profile
-"arcadedb")
-Copyright ArcadeData Ltd.
-Licensed under Apache License 2.0
-The image bundles third-party libraries that are under their own licences.
-https://github.com/ArcadeData/arcadedb
-----------------------------------------------------------------------------
-
-----------------------------------------------------------------------------
 pgvector (pgvector/pgvector:0.8.7-pg17), the local PostgreSQL, which also holds
-the graph (the default graph store)
+the graph
 pgvector: Copyright Andrew Kane, licensed under the PostgreSQL License.
 The image also holds PostgreSQL (PostgreSQL License) and the packages of its
 base distribution, each under its own licence.

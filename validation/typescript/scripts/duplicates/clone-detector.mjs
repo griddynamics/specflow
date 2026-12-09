@@ -1,6 +1,6 @@
 /**
  * Token clone detection over the native jscpd engine (`@jscpd/core` +
- * `@jscpd/tokenizer`), with a Cypher grammar registered beside the built-in ones.
+ * `@jscpd/tokenizer`).
  *
  * `implementationSource` blanks (keeping line numbers) what is not
  * implementation before tokenising: import declarations, independent assertion
@@ -15,17 +15,7 @@ import ts from 'typescript';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const { Detector, MemoryStore, getModeByName } = require('@jscpd/core');
-const { Tokenizer, FORMATS } = require('@jscpd/tokenizer');
-const Prism = require('prismjs');
-require('prismjs/components/prism-cypher.js');
-const reprism = require('reprism').default;
-FORMATS.cypher = { exts: ['cypher'] };
-reprism.languages.cypher = {
-  ...Prism.languages.cypher,
-  identifier: /\b\w+\b/u,
-  new_line: /\n/u,
-  empty: /\s+/u,
-};
+const { Tokenizer } = require('@jscpd/tokenizer');
 
 export function implementationSource(file, source) {
   const test = /\.(?:test|spec)\.[cm]?[jt]sx?$/u.test(file);

@@ -19,7 +19,7 @@ The chart has no subcharts and no Argo CD or Flux assumptions. PostgreSQL, the i
 Secrets Store CSI Driver are external dependencies.
 
 The api profile of this chart keeps the graph in PostgreSQL (`GRAPH_STORE` is `postgres`; the store takes its whole
-login from `DATABASE_*`). For ArcadeDB see the comment in `examples/components/api.yaml`. The `api` component also runs the parser, as a child process in its
+login from `DATABASE_*`). The `api` component also runs the parser, as a child process in its
 own container: there is no separate parser release.
 
 ## Prerequisites
@@ -36,16 +36,14 @@ controller before installing. The examples never contain secret values.
 
 ### External service prerequisites
 
-The chart does not install or manage PostgreSQL, ArcadeDB or
+The chart does not install or manage PostgreSQL or
 Langfuse. Provision the required services, databases, accounts,
 network access, TLS material, backups, and availability controls before
-installing Specflow. PostgreSQL is required. ArcadeDB is required only when it is the selected graph
-store; Langfuse is optional.
+installing Specflow. PostgreSQL is required; Langfuse is optional.
 
 | Service | Requirement | Used by |
 | --- | --- | --- |
 | PostgreSQL | Required: application data, the parse queue, a file's bytes until it is parsed; also the graph (`GRAPH_STORE=postgres`, the default) | API and its parser (not MCP) |
-| ArcadeDB | Optional: only when `GRAPH_STORE=arcadedb` | API (not MCP) |
 | Langfuse | Optional | API |
 
 #### PostgreSQL
@@ -65,26 +63,8 @@ store; Langfuse is optional.
   `examples/integrations/mounted-ca.yaml`.
 - PostgreSQL 15 or newer with pgvector 0.8 or newer is needed, because it also holds the graph
   (`GRAPH_STORE=postgres`, the default). Follow the graph-store preparation in the
-  configuration reference. With ArcadeDB as the graph store, pgvector is not needed.
+  configuration reference.
 - Size the database for the files that wait for their parse: the bytes of an uploaded file stay in it until the parse ends.
-
-#### ArcadeDB graph store
-
-- Use ArcadeDB 26.10 or newer with the Bolt plugin enabled. The application
-  uses Bolt for graph queries and the HTTP admin API for server checks and
-  index creation.
-- Create the target database before the first Specflow graph build. The
-  application login must be allowed to create the required types, constraints,
-  and indexes. Size and operate ArcadeDB independently of this chart; the
-  application guidance recommends at least 4 GB of memory.
-- Set `GRAPH_STORE=arcadedb` and supply `GRAPH_STORE_URI`,
-  `GRAPH_STORE_USER`, `GRAPH_STORE_PASSWORD`, and `GRAPH_STORE_NAME` to the
-  API release (MCP reads through the API and needs none of them). Set `GRAPH_STORE_ADMIN_URI` when the
-  admin API cannot be derived from the Bolt host or uses a different port,
-  proxy, or TLS endpoint.
-- Ensure the relevant Pods can reach both the Bolt endpoint and the HTTP admin
-  endpoint. Keep credentials in Kubernetes Secrets; do not place them in a
-  values file.
 
 #### Langfuse (optional)
 
@@ -197,8 +177,7 @@ Common optional pass-through settings are grouped below. They are ordinary
   and a retry, and `/tmp` stays a small volume.
 - Linear integration (the API only, optional): `LINEAR_OAUTH_CLIENT_ID`, `LINEAR_OAUTH_CLIENT_SECRET`,
   `LINEAR_TOKEN_KEY`, `PUBLIC_URL` and, for gap answers, `LINEAR_WEBHOOK_SECRET`.
-- Graph store: `GRAPH_STORE`, `GRAPH_STORE_NAME`, `GRAPH_STORE_ADMIN_URI`,
-  `GRAPH_STORE_POOL_SIZE`.
+- Graph store: `GRAPH_STORE`, `GRAPH_STORE_NAME`, `GRAPH_STORE_POOL_SIZE`.
 - Authentication: `AUTH_JWKS_URL`, `AUTH_API_AUDIENCE`,
   `AUTH_API_CLIENT_IDS`, `AUTH_SUBJECT_CLAIM`, `AUTH_CLIENT_ID_CLAIM`,
   `AUTH_EMAIL_CLAIM`, `AUTH_EMAIL_VERIFIED_CLAIM`, `AUTH_TOKEN_TYPE`,

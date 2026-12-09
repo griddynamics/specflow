@@ -153,8 +153,7 @@ env:
       secretKeyRef:
         name: specflow-api
         key: AUTH_ALLOWED_EMAIL_DOMAINS
-  # The graph is kept in the PostgreSQL of DATABASE_*: the store takes its whole login from there. For ArcadeDB set
-  # `GRAPH_STORE` to `arcadedb` and add the entries GRAPH_STORE_URI, GRAPH_STORE_USER and GRAPH_STORE_PASSWORD (Secret keys).
+  # The graph is kept in the PostgreSQL of DATABASE_*: the store takes its whole login from there.
   - name: GRAPH_STORE
     value: postgres
   - name: LANGFUSE_BASE_URL

@@ -6,8 +6,6 @@
 #
 # Use it through the Makefile: `make up`, `make logs`, `make ps`, `make down`.
 # Default `make up`: postgres, keycloak, api, mcp, frontend, site. The graph lives in the postgres service.
-# The graph store is chosen with WITH: `make up WITH=arcadedb` starts ArcadeDB (and its
-# database) instead; `make up WITH=postgres` is the default.
 # The api uses, when set, LANGFUSE_BASE_URL + keys. `make up WITH=langfuse` also starts the bundled one (profile
 # `langfuse`) and the Makefile points the app at it.
 # `--env-file .env.local` only fills the ${...} values below; no service reads the file.
@@ -16,7 +14,7 @@
 #               the project and its API keys are created on first start from
 #               LANGFUSE_PUBLIC_KEY / LANGFUSE_SECRET_KEY (login: LANGFUSE_INIT_USER_*)
 #
-# Start order: postgres (+ arcadedb + arcadedb-init, when WITH names it) (+ langfuse-web when on) healthy -> api (runs
+# Start order: postgres (+ langfuse-web when on) healthy -> api (runs
 # `specflow migrate`, then serves and starts the parser) healthy -> mcp, frontend.
 name: specflow
 
@@ -45,70 +43,10 @@ services:
       timeout: 5s
       retries: 12
 
-  # The graph store backends. Each backend owns one section (marker lines); postgres is the default
-  # (GRAPH_STORE=postgres). The Makefile picks the store with WITH (`make up WITH=arcadedb`), starts its profile
-  # and adds config/compose.graph-<store>.yaml, which sets the graph login of the api
-  # (docs/configuration.md "Local stack").
-  # graph-store: arcadedb
-  # ArcadeDB 26.10 with the Bolt plugin (`make up WITH=arcadedb`: the api then uses it).
-  # The root password is GRAPH_STORE_PASSWORD, handed over as a file
-  # (arcadedb.server.rootPasswordPath), never as a Java option (JAVA_OPTS shows in `docker inspect`).
-  # The Bolt port of ArcadeDB on the host is 7688 (ARCADEDB_BOLT_HOST_PORT).
-  arcadedb:
-    image: arcadedata/arcadedb:26.10.2
-    container_name: specflow-arcadedb
-    profiles: ["arcadedb"]
-    mem_limit: 4g
-    ports:
-      - "127.0.0.1:${ARCADEDB_BOLT_HOST_PORT:-7688}:7687"   # Bolt
-      - "127.0.0.1:${ARCADEDB_HTTP_HOST_PORT:-2480}:2480"   # HTTP API and Studio
-    environment:
-      JAVA_OPTS: "-Darcadedb.server.rootPasswordPath=/run/secrets/arcadedb_root_password -Darcadedb.server.plugins=Bolt:com.arcadedb.bolt.BoltProtocolPlugin"
-    secrets:
-      - arcadedb_root_password
-    volumes:
-      - specflow-arcadedb-data:/home/arcadedb/databases
-    healthcheck:
-      test: ["CMD-SHELL", "wget -q --spider http://localhost:2480/api/v1/ready || exit 1"]
-      interval: 10s
-      timeout: 5s
-      retries: 12
-      start_period: 30s
-
-  # Creates the database (ARCADEDB_DATABASE, default `specflow`) once; the app creates the schema.
-  arcadedb-init:
-    image: arcadedata/arcadedb:26.10.2
-    container_name: specflow-arcadedb-init
-    profiles: ["arcadedb"]
-    mem_limit: 128m
-    restart: "no"
-    environment:
-      ARCADEDB_DATABASE: "${ARCADEDB_DATABASE:-specflow}"
-    secrets:
-      - arcadedb_root_password
-    entrypoint:
-      - sh
-      - -c
-      - >-
-        AUTH=$$(printf 'root:%s' "$$(cat /run/secrets/arcadedb_root_password)" | base64 -w0);
-        BASE=http://arcadedb:2480/api/v1;
-        if wget -q -O- --header "Authorization: Basic $$AUTH" $$BASE/exists/$$ARCADEDB_DATABASE | grep -q true; then
-        echo "arcadedb-init: database $$ARCADEDB_DATABASE exists"; exit 0; fi;
-        wget -q -O- --header "Authorization: Basic $$AUTH" --header "Content-Type: application/json"
-        --post-data "{\"command\":\"create database $$ARCADEDB_DATABASE\"}" $$BASE/server
-    depends_on:
-      arcadedb:
-        condition: service_healthy
-
-  # graph-store: postgres
-  # No service of its own: the PostgreSQL graph store (the default) lives in the schema `graph` of the main
+  # No service for the graph: it lives in the schema `graph` of the main
   # postgres service above, whose image (pgvector/pgvector, PostgreSQL 17) carries the vector extension, over the
   # DATABASE_* login. backend/postgres-init creates it on a new data volume; `make postgres-vector` does it on
   # an existing one (docs/configuration.md "PostgreSQL").
-
-  # graph-store: tigergraph
-
-  # end graph-store
 
   # Local only: Langfuse v3 and its stores. Dev-only secrets; never reuse them elsewhere.
   langfuse-postgres:
@@ -330,7 +268,7 @@ services:
       SLACK_WORKFLOW_PROJECTS: "${SLACK_WORKFLOW_PROJECTS:-}"
       SLACK_BOT_TOKEN: "${SLACK_BOT_TOKEN:-}"   # optional: the Slack app in Socket Mode, with SLACK_APP_TOKEN
       SLACK_APP_TOKEN: "${SLACK_APP_TOKEN:-}"
-      GRAPH_STORE: "${GRAPH_STORE:-postgres}"   # PostgreSQL over the DATABASE_* login; `make up WITH=arcadedb` adds an overlay with the graph login (docs/configuration.md "Local stack")
+      GRAPH_STORE: "${GRAPH_STORE:-postgres}"   # PostgreSQL over the DATABASE_* login
       # POST /projects/{pid}/graph_build runs the graph build in this process: off while the
       # GRAPH_*_MODEL variables are blank. The build state (spec_id registry, build records,
       # stored extraction) must survive a restart, so it lives on the specflow-graph-state volume.
@@ -392,9 +330,6 @@ services:
         condition: service_healthy
       postgres:
         condition: service_healthy
-      arcadedb-init:   # only when the arcadedb profile is on
-        condition: service_completed_successfully
-        required: false
       langfuse-web:   # only when the langfuse profile is on
         condition: service_healthy
         required: false
@@ -510,20 +445,7 @@ volumes:
     name: specflow-langfuse-minio-data
   specflow-postgres-data:
     name: specflow-postgres-data
-  # graph-store: arcadedb
-  specflow-arcadedb-data:
-    name: specflow-arcadedb-data
-  # graph-store: postgres
-  # (none: the PostgreSQL graph store uses specflow-postgres-data)
-  # graph-store: tigergraph
-  # end graph-store
   specflow-graph-state:
     name: specflow-graph-state
   specflow-api-tmp:
     name: specflow-api-tmp
-
-# Secrets of the graph store backends (a value of the env file, mounted as a file: never a Java option or env var).
-secrets:
-  # graph-store: arcadedb
-  arcadedb_root_password:
-    environment: GRAPH_STORE_PASSWORD
