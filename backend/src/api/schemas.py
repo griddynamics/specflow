@@ -1010,7 +1010,6 @@ class ProjectRepositoryOut(BaseModel):
     head_sha: str | None
     file_count: int | None
     size_bytes: int | None
-    snapshot_bytes: int | None
     checked_at: datetime | None
     cloned_at: datetime | None
     created_at: datetime

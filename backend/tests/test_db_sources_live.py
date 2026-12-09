@@ -423,7 +423,7 @@ async def test_insert_connection_document_inserts_with_origin_connection(session
         "# Doc",
         None,
     )
-    assert (row.version, row.summarization_status) == (1, "none")
+    assert row.version == 1
 
 
 async def test_a_duplicate_hash_returns_the_existing_row(session: AsyncSession, world: World) -> None:

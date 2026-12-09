@@ -47,7 +47,6 @@ def test_documents_has_the_spec_columns_plus_the_hello_stack_columns() -> None:
         "size_bytes",
         "origin",
         "original_key",
-        "markdown_key",
         "parser",
         "version",
         "previous_revision_id",
@@ -58,11 +57,6 @@ def test_documents_has_the_spec_columns_plus_the_hello_stack_columns() -> None:
         "created_at",
         "updated_at",
         "markdown",
-        "summarization",
-        "summarization_status",
-        "summarization_model",
-        "summarization_error",
-        "summarized_at",
         "source_id",
     }
 
@@ -75,7 +69,6 @@ def test_documents_has_the_spec_columns_plus_the_hello_stack_columns() -> None:
     ("column", "default"),
     [
         ("status", "'uploaded'"),
-        ("summarization_status", "'none'"),
         ("version", "1"),
         ("skipped_fragments", "0"),
     ],
@@ -90,9 +83,7 @@ def test_documents_check_constraints_list_the_allowed_values() -> None:
     assert found["ck_documents_status"] == (
         "status IN ('uploaded', 'processing', 'parsed', 'failed', 'ingested', 'partially_ingested')"
     )
-    assert found["ck_documents_summarization_status"] == (
-        "summarization_status IN ('none', 'running', 'succeeded', 'failed')"
-    )
+    assert "ck_documents_summarization_status" not in found  # the summariser is gone (revision 0018)
     assert "ck_documents_origin" in found
     assert found["ck_documents_content_hash_sha256"] == "content_hash ~ '^[0-9a-f]{64}$'"
 

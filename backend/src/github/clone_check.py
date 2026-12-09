@@ -59,8 +59,8 @@ class SnapshotRows(Protocol):
 
     async def finish(
         self, project_id: uuid.UUID, repository_id: uuid.UUID, snapshot: Snapshot, *, now: datetime
-    ) -> tuple[bool, str | None]:
-        """``cloned``: (the row still exists, the snapshot key it replaced)."""
+    ) -> bool:
+        """``cloned``; false when the repository is gone."""
 
     async def fail(self, project_id: uuid.UUID, repository_id: uuid.UUID, code: str, *, now: datetime) -> bool:
         """``failed`` with ``code`` (the last good facts stay); false when the repository is gone."""
@@ -82,11 +82,9 @@ class SessionSnapshotRows:
 
     async def finish(
         self, project_id: uuid.UUID, repository_id: uuid.UUID, snapshot: Snapshot, *, now: datetime
-    ) -> tuple[bool, str | None]:
+    ) -> bool:
         async with self._transaction() as session:
-            if await lock_repository(session, project_id, repository_id) is None:
-                return False, None
-            return True, await finish_clone(session, project_id, repository_id, snapshot, now=now)
+            return await finish_clone(session, project_id, repository_id, snapshot, now=now)
 
     async def fail(self, project_id: uuid.UUID, repository_id: uuid.UUID, code: str, *, now: datetime) -> bool:
         async with self._transaction() as session:
@@ -184,10 +182,8 @@ class CloneCheck:
             head_sha=cloned.head_sha,
             file_count=stats.file_count,
             size_bytes=stats.size_bytes,
-            snapshot_key=None,
-            snapshot_bytes=None,
         )
-        found, _replaced = await self._rows.finish(project_id, repository_id, facts, now=self._options.now())
+        found = await self._rows.finish(project_id, repository_id, facts, now=self._options.now())
         if not found:  # removed while it was cloned
             return
         log_event(

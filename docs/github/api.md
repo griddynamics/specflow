@@ -53,11 +53,11 @@ removes the repository and adds it again (the add starts the clone check).
 
 `ProjectRepositoryOut`: `id`, `github_repo_id`, `full_name`, `html_url`, `private`, `added_by_name` (the Specflow display
 name, null once that user is gone), `added_by_me`, `clone_state`, `failure_code`, `default_branch`, `head_sha`,
-`file_count`, `size_bytes`, `snapshot_bytes`, `checked_at`, `cloned_at`, `created_at`.
+`file_count`, `size_bytes`, `checked_at`, `cloned_at`, `created_at`.
 
 ## Log events
 
 `api.github.add_refused` (`project_id`, `code`), `api.github.repository_added` (`project_id`, `repository_id`),
 `api.github.repository_removed` (`repository_id`), `api.github.snapshot.started` /
-`api.github.snapshot.start_failed` (`repository_id`, `error` type). Ids and codes only. `snapshot_bytes` is null: the check
-keeps no archive ([clone.md](clone.md)).
+`api.github.snapshot.start_failed` (`repository_id`, `error` type). Ids and codes only. The check keeps no archive
+([clone.md](clone.md)).

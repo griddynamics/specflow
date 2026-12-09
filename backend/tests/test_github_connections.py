@@ -390,7 +390,7 @@ async def test_disconnect_deletes_the_row_and_revokes_the_grant_and_works_withou
 
 
 def test_the_failure_codes_of_the_table_follow_the_github_codes() -> None:
-    assert (*CLONE_FAILURE_CODES, "storage_failed") == REPOSITORY_FAILURE_CODES  # migration 0007 still allows it
+    assert CLONE_FAILURE_CODES == REPOSITORY_FAILURE_CODES
 
 
 def test_nothing_secret_is_in_a_repr() -> None:

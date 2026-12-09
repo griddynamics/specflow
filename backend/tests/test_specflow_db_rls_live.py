@@ -53,7 +53,6 @@ def document(project_id: uuid.UUID, label: str, **extra: object) -> Document:
         origin="upload",
         original_key=f"projects/{project_id}/documents/x/original.pdf",
         markdown=f"markdown of {label}",
-        summarization=f"summary of {label}",
         **extra,
     )
 
@@ -153,8 +152,8 @@ async def test_the_scope_does_not_leak_to_the_next_transaction(
         "SELECT id FROM projects",
         "SELECT project_id FROM project_members",
         "SELECT id FROM users",
-        "SELECT summarization FROM documents",
-        "SELECT summarization_model FROM documents",
+        "SELECT content_hash FROM documents",
+        "SELECT error FROM documents",
         "SELECT * FROM documents",
         "INSERT INTO documents (id) VALUES (gen_random_uuid())",
         "UPDATE documents SET status = 'failed'",
@@ -190,12 +189,12 @@ async def test_the_test_role_has_the_required_flags(
 async def test_the_app_role_is_not_affected_by_rls(app_factory: async_sessionmaker[AsyncSession], seed: Seed) -> None:
     async with app_factory() as session, session.begin():
         ids = set((await session.scalars(text("SELECT id FROM documents"))).all())
-        summaries = (await session.scalars(text("SELECT summarization FROM documents"))).all()
+        markdowns = (await session.scalars(text("SELECT markdown FROM documents"))).all()
         updated = await session.execute(text("UPDATE documents SET error = NULL"))
         projects = (await session.scalars(text("SELECT id FROM projects"))).all()
 
     assert ids == {seed.doc_a, seed.doc_b}
-    assert sorted(summaries) == ["summary of alpha", "summary of bravo"]
+    assert sorted(markdowns) == ["markdown of alpha", "markdown of bravo"]
     assert updated.rowcount == 2
     assert len(projects) == 2
 
@@ -225,7 +224,6 @@ async def test_the_same_content_twice_in_one_project_is_rejected(
     ("field", "value", "constraint"),
     [
         ("status", "done", "ck_documents_status"),
-        ("summarization_status", "queued", "ck_documents_summarization_status"),
         ("content_hash", "A" * 64, "ck_documents_content_hash_sha256"),
     ],
 )
@@ -244,10 +242,10 @@ async def test_check_constraints_reject_unknown_values(
     assert constraint in str(error.orig)
 
 
-async def test_new_documents_default_to_uploaded_and_no_summary(
+async def test_new_documents_default_to_uploaded_and_version_1(
     app_factory: async_sessionmaker[AsyncSession], seed: Seed
 ) -> None:
     async with app_factory() as session:
         row = await session.get(Document, seed.doc_a)
         assert row is not None
-        assert (row.status, row.summarization_status, row.version) == ("uploaded", "none", 1)
+        assert (row.status, row.version) == ("uploaded", 1)

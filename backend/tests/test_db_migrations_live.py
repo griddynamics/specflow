@@ -106,7 +106,8 @@ HEAD_0013 = "0013_dropbox"
 HEAD_0014 = "0014_notion"
 HEAD_0015 = "0015_drawio_source"
 HEAD_0016 = "0016_pending_originals"
-HEAD = "0017_parse_jobs"
+HEAD_0017 = "0017_parse_jobs"
+HEAD = "0018_drop_unused_columns"
 # The member who resolves a gap, added by revision 0004.
 ASSIGNMENT = "gap_assignment"
 # The Jira target and the node-to-issue map, added by revision 0005.
@@ -1460,3 +1461,86 @@ def test_l37_0015_accepts_the_drawio_kind_and_its_downgrade_deletes_those_source
     assert run_app(scratch_database, "SELECT count(*) FROM connection_items") == [0]
     assert run_app(scratch_database, "DELETE FROM connections WHERE kind = 'upload' RETURNING 1") == [1]
     assert fingerprint(scratch_database) == before
+
+
+COLUMNS_SQL = (
+    "SELECT table_name || '.' || column_name FROM information_schema.columns WHERE table_schema = 'public' "
+    "AND table_name IN ('documents', 'project_repositories') ORDER BY 1"
+)
+DROPPED_0018 = {
+    "documents.markdown_key",
+    "documents.summarization",
+    "documents.summarization_error",
+    "documents.summarization_model",
+    "documents.summarization_status",
+    "documents.summarized_at",
+    "project_repositories.snapshot_bytes",
+    "project_repositories.snapshot_key",
+}
+
+
+def test_l38_0018_drops_the_unused_columns_with_rows_present_and_its_downgrade_brings_them_back_empty(
+    scratch_database: DatabaseSettings, agent_role: AgentRole
+) -> None:
+    cfg = alembic_config(scratch_database, agent_role.name)
+    command.upgrade(cfg, HEAD_0017)
+    ana = insert_user(scratch_database, "ana@example.com")
+    project = insert_project(scratch_database, ana, role="owner")
+    document = uuid.uuid4()
+    run_app(
+        scratch_database,
+        "INSERT INTO documents (id, project_id, content_hash, original_filename, media_type, size_bytes, origin, "
+        "original_key, markdown_key, markdown, status, summarization, summarization_status, summarization_model, "
+        "summarized_at) VALUES (:d, :p, :h, 'a.pdf', 'application/pdf', 1, 'upload', 'projects/x/documents/y/a.pdf', "
+        "'projects/x/documents/y/a.md', '# A', 'parsed', 'summary', 'succeeded', 'm', now())",
+        d=document,
+        p=project,
+        h="c" * 64,
+    )
+    repository = (
+        "INSERT INTO project_repositories (id, project_id, github_repo_id, full_name, html_url, private, clone_state, "
+        "failure_code, size_bytes, snapshot_key, snapshot_bytes) VALUES (gen_random_uuid(), :p, :r, 'o/r', "
+        "'https://github.com/o/r', true, :state, :code, 3400, :key, :bytes)"
+    )
+    run_app(scratch_database, repository, p=project, r=1, state="cloned", code=None, key="projects/x/r.tgz", bytes=900)
+    run_app(scratch_database, repository, p=project, r=2, state="failed", code="storage_failed", key=None, bytes=None)
+    run_app(
+        scratch_database, repository, p=project, r=3, state="failed", code="github_clone_timeout", key=None, bytes=None
+    )
+    before = set(run_app(scratch_database, COLUMNS_SQL))
+    assert before >= DROPPED_0018
+
+    command.upgrade(cfg, HEAD)
+
+    assert stamped_versions(scratch_database) == [HEAD]
+    assert set(run_app(scratch_database, COLUMNS_SQL)) == before - DROPPED_0018
+    assert run_app(scratch_database, "SELECT markdown || ' ' || status FROM documents") == ["# A parsed"]
+    assert run_app(
+        scratch_database,
+        "SELECT github_repo_id || ' ' || clone_state || ' ' || COALESCE(failure_code, '-') || ' ' || size_bytes "
+        "FROM project_repositories ORDER BY github_repo_id",
+    ) == ["1 cloned - 3400", "2 failed github_clone_failed 3400", "3 failed github_clone_timeout 3400"]
+    with pytest.raises(IntegrityError):  # the value is gone from the check
+        run_app(
+            scratch_database,
+            repository.replace(", snapshot_key, snapshot_bytes", "").replace(", :key, :bytes", ""),
+            p=project,
+            r=4,
+            state="failed",
+            code="storage_failed",
+        )
+    assert agent_grants(scratch_database) == ["documents SELECT"]  # the agent's column grant is unchanged
+
+    command.downgrade(cfg, HEAD_0017)
+
+    assert stamped_versions(scratch_database) == [HEAD_0017]
+    assert set(run_app(scratch_database, COLUMNS_SQL)) == before
+    assert run_app(
+        scratch_database,
+        "SELECT summarization_status || ' ' || COALESCE(summarization, '-') || ' ' || COALESCE(markdown_key, '-') "
+        "FROM documents",
+    ) == ["none - -"]
+    assert run_app(scratch_database, "SELECT count(*) FROM project_repositories WHERE snapshot_key IS NOT NULL") == [0]
+    run_app(scratch_database, repository, p=project, r=5, state="failed", code="storage_failed", key=None, bytes=None)
+    command.upgrade(cfg, HEAD)
+    assert stamped_versions(scratch_database) == [HEAD]

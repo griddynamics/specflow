@@ -263,9 +263,6 @@
         "original_key": {
           "type": "text"
         },
-        "markdown_key": {
-          "type": "text"
-        },
         "parser": {
           "type": "text"
         },
@@ -295,21 +292,6 @@
         },
         "markdown": {
           "type": "text"
-        },
-        "summarization": {
-          "type": "text"
-        },
-        "summarization_status": {
-          "type": "text"
-        },
-        "summarization_model": {
-          "type": "text"
-        },
-        "summarization_error": {
-          "type": "text"
-        },
-        "summarized_at": {
-          "type": "timestamp"
         },
         "created_at": {
           "type": "timestamp"
@@ -1610,12 +1592,6 @@
           "type": "int"
         },
         "size_bytes": {
-          "type": "int"
-        },
-        "snapshot_key": {
-          "type": "text"
-        },
-        "snapshot_bytes": {
           "type": "int"
         },
         "checked_at": {

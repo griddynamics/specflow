@@ -65,8 +65,7 @@ export function snapshotFacts(r: ProjectRepository): string {
   const parts: string[] = [];
   if (r.headSha !== null) parts.push(shortSha(r.headSha));
   if (r.fileCount !== null) parts.push(filesText(r.fileCount));
-  const bytes = r.snapshotBytes ?? r.sizeBytes;
-  if (bytes !== null) parts.push(bytesText(bytes));
+  if (r.sizeBytes !== null) parts.push(bytesText(r.sizeBytes));
   return parts.join(" · ");
 }
 

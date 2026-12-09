@@ -300,16 +300,16 @@ def selected_columns(sql: str) -> set[str]:
     return set(re.findall(r"documents\.(\w+)", head))
 
 
-LARGE = {"markdown", "summarization"}
+LARGE = {"markdown"}
 
 
-async def test_the_document_list_query_selects_neither_markdown_nor_summarization() -> None:
+async def test_the_document_list_query_does_not_select_the_markdown() -> None:
     session = CapturingSession()
 
     await repositories.list_documents(session, PID, 50)
 
     columns = selected_columns(session.sql())
-    assert {"id", "status", "summarization_status", "markdown_key", "created_at"} <= columns
+    assert {"id", "status", "parser", "created_at"} <= columns
     assert not LARGE & columns
 
 

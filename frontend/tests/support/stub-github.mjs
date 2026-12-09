@@ -164,7 +164,6 @@ export function createGitHubModel(roleOf, displayName = "dev") {
           head_sha: "3f9c2e1d4b5a69788766554433221100ffeeddcc",
           file_count: 1204,
           size_bytes: 9_437_184,
-          snapshot_bytes: null, // no archive is kept: the UI shows the repository size
           checked_at: now,
           cloned_at: now,
         });
@@ -196,7 +195,6 @@ export function createGitHubModel(roleOf, displayName = "dev") {
       head_sha: null,
       file_count: null,
       size_bytes: null,
-      snapshot_bytes: null,
       checked_at: null,
       cloned_at: null,
       created_at: new Date().toISOString(),
@@ -251,7 +249,6 @@ export function createGitHubModel(roleOf, displayName = "dev") {
           head_sha: null,
           file_count: null,
           size_bytes: null,
-          snapshot_bytes: null,
           checked_at: null,
           cloned_at: null,
           created_at: "2026-11-20T09:30:00Z",

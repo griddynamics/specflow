@@ -2,8 +2,7 @@
 
 Columns follow the data-model schema and the hello-stack
 deviations: ``documents`` drops ``connection_id``/``source_item_id`` (DEV-13),
-adds ``markdown`` (C7) and the ``summarization*`` columns (C8), and starts in
-status ``uploaded`` (DEV-4). Primary keys are uuid4 values generated in Python;
+adds ``markdown`` (C7) and starts in status ``uploaded`` (DEV-4). Primary keys are uuid4 values generated in Python;
 enums are ``text`` plus a CHECK constraint.
 
 The gap tables (docs/graph/gap/data-model.md "Relational store") hold the relational rows of
@@ -49,7 +48,6 @@ DOCUMENT_STATUSES: Final = (
     "partially_ingested",
 )
 DOCUMENT_ORIGINS: Final = ("upload", "connection", "todo_answer")
-SUMMARIZATION_STATUSES: Final = ("none", "running", "succeeded", "failed")
 
 # Sources (migration 0001_initial; INT-GDUI-0002, DATA-GDUI-0001, DATA-SRC-0001).
 # The Drive-related values mirror
@@ -221,10 +219,6 @@ class Document(Base):
     __table_args__ = (
         UniqueConstraint("project_id", "content_hash", name="uq_documents_project_id_content_hash"),
         CheckConstraint(_one_of("status", DOCUMENT_STATUSES), name="status"),
-        CheckConstraint(
-            _one_of("summarization_status", SUMMARIZATION_STATUSES),
-            name="summarization_status",
-        ),
         CheckConstraint(_one_of("origin", DOCUMENT_ORIGINS), name="origin"),
         CheckConstraint("content_hash ~ '^[0-9a-f]{64}$'", name="content_hash_sha256"),
         CheckConstraint(
@@ -250,7 +244,6 @@ class Document(Base):
     size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
     origin: Mapped[str] = mapped_column(Text, nullable=False)
     original_key: Mapped[str] = mapped_column(Text, nullable=False)
-    markdown_key: Mapped[str | None] = mapped_column(Text, nullable=True)
     parser: Mapped[str | None] = mapped_column(Text, nullable=True)
     version: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("1"))
     previous_revision_id: Mapped[uuid.UUID | None] = mapped_column(
@@ -263,11 +256,6 @@ class Document(Base):
     # The one source that holds this content (DATA-SRC-0002); NULL until adopted.
     source_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("connections.id"), nullable=True)
     markdown: Mapped[str | None] = mapped_column(Text, nullable=True)
-    summarization: Mapped[str | None] = mapped_column(Text, nullable=True)
-    summarization_status: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'none'"))
-    summarization_model: Mapped[str | None] = mapped_column(Text, nullable=True)
-    summarization_error: Mapped[str | None] = mapped_column(Text, nullable=True)
-    summarized_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = _created_at()
     updated_at: Mapped[datetime] = _updated_at()
 
@@ -421,7 +409,6 @@ REPOSITORY_FAILURE_CODES: Final = (
     "github_auth_failed",
     "github_clone_failed",
     "github_clone_timeout",
-    "storage_failed",  # migration 0007 still allows it; the application no longer writes it
 )
 
 
@@ -829,8 +816,8 @@ class DropboxConnection(Base):
 
 class ProjectRepository(Base):
     """A GitHub repository of a project and its last clone check (migration ``0007_github``). ``added_by`` is the
-    owner whose GitHub connection every clone uses; null once that user is no longer a member. The snapshot fields keep
-    the last good clone after a later failure."""
+    owner whose GitHub connection every clone uses; null once that user is no longer a member. The facts of the last
+    good clone (branch, head, file count, size) stay after a later failure."""
 
     __tablename__ = "project_repositories"
     __table_args__ = (
@@ -855,8 +842,6 @@ class ProjectRepository(Base):
     head_sha: Mapped[str | None] = mapped_column(Text, nullable=True)
     file_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
     size_bytes: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
-    snapshot_key: Mapped[str | None] = mapped_column(Text, nullable=True)
-    snapshot_bytes: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     cloned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = _created_at()

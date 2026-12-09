@@ -67,7 +67,8 @@ HEAD_0013 = "0013_dropbox"
 HEAD_0014 = "0014_notion"
 HEAD_0015 = "0015_drawio_source"
 HEAD_0016 = "0016_pending_originals"
-HEAD = "0017_parse_jobs"
+HEAD_0017 = "0017_parse_jobs"
+HEAD = "0018_drop_unused_columns"
 # SHA-256 of versions/0001_initial.py as 2.0.0 shipped it; a mismatch means a frozen revision was edited.
 FROZEN_0001_SHA256 = "ebc6d2e0f6ca8eef9bcbc5acde990ed151fe17fbc1945c75e5d6289a455948dc"
 INITIAL_TABLES = (
@@ -192,6 +193,7 @@ def test_the_migration_history_is_the_initial_the_collaborators_the_gap_and_the_
     assert script.get_bases() == [FIRST]
     assert [revision.revision for revision in script.walk_revisions()] == [
         HEAD,
+        HEAD_0017,
         HEAD_0016,
         HEAD_0015,
         HEAD_0014,
@@ -225,7 +227,8 @@ def test_the_migration_history_is_the_initial_the_collaborators_the_gap_and_the_
     assert script.get_revision(HEAD_0014).down_revision == HEAD_0013
     assert script.get_revision(HEAD_0015).down_revision == HEAD_0014
     assert script.get_revision(HEAD_0016).down_revision == HEAD_0015
-    assert script.get_revision(HEAD).down_revision == HEAD_0016
+    assert script.get_revision(HEAD_0017).down_revision == HEAD_0016
+    assert script.get_revision(HEAD).down_revision == HEAD_0017
 
 
 # T9 ------------------------------------------------------------------------
@@ -1292,7 +1295,7 @@ def test_the_downgrade_of_0016_drops_the_tables_and_leaves_the_documents_failed(
 def test_0017_creates_the_parse_jobs_and_queues_nothing() -> None:
     cfg, buffer = offline_config()
 
-    command.upgrade(cfg, f"{HEAD_0016}:{HEAD}", sql=True)
+    command.upgrade(cfg, f"{HEAD_0016}:{HEAD_0017}", sql=True)
 
     sql = buffer.getvalue()
     assert re.findall(r"CREATE TABLE (\w+)", sql) == [PARSE_JOBS]
@@ -1310,8 +1313,65 @@ def test_0017_creates_the_parse_jobs_and_queues_nothing() -> None:
 def test_the_downgrade_of_0017_drops_the_queue() -> None:
     cfg, buffer = offline_config()
 
-    command.downgrade(cfg, f"{HEAD}:{HEAD_0016}", sql=True)
+    command.downgrade(cfg, f"{HEAD_0017}:{HEAD_0016}", sql=True)
 
     sql = buffer.getvalue()
     assert re.findall(r"DROP TABLE (\w+)", sql) == [PARSE_JOBS]
     assert "UPDATE alembic_version SET version_num='0016_pending_originals'" in sql
+
+
+# The columns of removed features, dropped by revision 0018 on top of 0017 --------------------------------------------
+
+
+def test_0018_drops_the_unused_columns_and_moves_storage_failed_to_the_clone_failure() -> None:
+    cfg, buffer = offline_config()
+
+    command.upgrade(cfg, f"{HEAD_0017}:{HEAD}", sql=True)
+
+    sql = buffer.getvalue()
+    assert re.findall(r"ALTER TABLE (\w+) DROP COLUMN (\w+)", sql) == [
+        ("documents", "markdown_key"),
+        ("documents", "summarization"),
+        ("documents", "summarization_status"),
+        ("documents", "summarization_model"),
+        ("documents", "summarization_error"),
+        ("documents", "summarized_at"),
+        ("project_repositories", "snapshot_key"),
+        ("project_repositories", "snapshot_bytes"),
+    ]
+    assert "ALTER TABLE documents DROP CONSTRAINT ck_documents_summarization_status" in sql
+    moved = (
+        "UPDATE project_repositories SET failure_code='github_clone_failed' "
+        "WHERE project_repositories.failure_code = 'storage_failed'"
+    )
+    narrowed = "ALTER TABLE project_repositories ADD CONSTRAINT ck_project_repositories_failure_code CHECK"
+    assert moved in sql and sql.index(moved) < sql.index(narrowed)
+    assert "storage_failed" not in sql[sql.index(narrowed) :]
+    assert "CREATE TABLE" not in sql and "GRANT" not in sql and "POLICY" not in sql
+    assert sql.index("-- lock_timeout skipped (offline)") < sql.index("ALTER TABLE")
+    assert "UPDATE alembic_version SET version_num='0018_drop_unused_columns'" in sql
+
+
+def test_the_downgrade_of_0018_brings_the_columns_back_empty_and_allows_storage_failed_again() -> None:
+    cfg, buffer = offline_config()
+
+    command.downgrade(cfg, f"{HEAD}:{HEAD_0017}", sql=True)
+
+    sql = buffer.getvalue()
+    assert re.findall(r"ALTER TABLE (\w+) ADD COLUMN (\w+)", sql) == [
+        ("project_repositories", "snapshot_key"),
+        ("project_repositories", "snapshot_bytes"),
+        ("documents", "markdown_key"),
+        ("documents", "summarization"),
+        ("documents", "summarization_status"),
+        ("documents", "summarization_model"),
+        ("documents", "summarization_error"),
+        ("documents", "summarized_at"),
+    ]
+    assert "summarization_status TEXT DEFAULT 'none' NOT NULL" in sql
+    assert "'github_clone_timeout', 'storage_failed')" in sql
+    assert "summarization_status IN ('none', 'running', 'succeeded', 'failed')" in sql
+    assert "UPDATE project_repositories" not in sql
+    assert "UPDATE alembic_version SET version_num='0017_parse_jobs'" in sql
+    doc = (ALEMBIC_INI.parent / "migrations" / "versions" / "0018_drop_unused_columns.py").read_text("utf-8")
+    assert "the columns come back EMPTY" in doc

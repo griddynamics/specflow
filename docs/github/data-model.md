@@ -40,7 +40,6 @@ One row per GitHub repository a project member added.
 | `failure_code` | text | a clone failure code ([oauth.md](oauth.md#codes)); set exactly when `clone_state` is `failed` |
 | `default_branch`, `head_sha` | text | of the last good check |
 | `file_count`, `size_bytes` | int, bigint | of the last good check's working tree |
-| `snapshot_key`, `snapshot_bytes` | text, bigint | null: the check keeps no archive ([clone.md](clone.md)); rows written before that keep their old values, which nothing reads |
 | `checked_at` | timestamptz | the end of the last check, good or failed |
 | `cloned_at` | timestamptz | the end of the last good check; kept after a later failure |
 | `created_at`, `updated_at` | timestamptz | not null |

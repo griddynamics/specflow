@@ -109,7 +109,6 @@ export function toProjectRepository(v: unknown): ProjectRepository {
     headSha: textOrNull(v.head_sha),
     fileCount: countOrNull(v.file_count),
     sizeBytes: countOrNull(v.size_bytes),
-    snapshotBytes: countOrNull(v.snapshot_bytes),
     checkedAt: whenOrNull(v.checked_at),
     clonedAt: whenOrNull(v.cloned_at),
     createdAt,

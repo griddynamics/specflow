@@ -463,7 +463,7 @@ async def _read_document(
     lock: bool = False,
 ) -> tuple[Document, bool] | None:
     """The project's document with this content and whether it is stale (older than
-    ``UPLOAD_STALE_AFTER``); the large columns stay deferred."""
+    ``UPLOAD_STALE_AFTER``); the large column stays deferred."""
 
     statement = (
         select(Document, Document.updated_at < func.now() - UPLOAD_STALE_AFTER)

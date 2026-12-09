@@ -10686,17 +10686,6 @@
               }
             ],
             "title": "Size Bytes"
-          },
-          "snapshot_bytes": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Snapshot Bytes"
           }
         },
         "required": [
@@ -10713,7 +10702,6 @@
           "head_sha",
           "file_count",
           "size_bytes",
-          "snapshot_bytes",
           "checked_at",
           "cloned_at",
           "created_at"

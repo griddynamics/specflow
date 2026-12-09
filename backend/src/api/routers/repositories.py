@@ -60,7 +60,6 @@ def _out(found: RepositoryRow, user_id: uuid.UUID) -> ProjectRepositoryOut:
             "head_sha": row.head_sha,
             "file_count": row.file_count,
             "size_bytes": row.size_bytes,
-            "snapshot_bytes": row.snapshot_bytes,
             "checked_at": row.checked_at,
             "cloned_at": row.cloned_at,
             "created_at": row.created_at,

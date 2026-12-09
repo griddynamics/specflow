@@ -133,11 +133,7 @@ async def test_documents_insert_duplicate_find_list_and_get(session: AsyncSessio
     in_b = await add_document(session, b.id, "alpha")
 
     assert caught.value.existing.id == doc.id
-    assert (doc.status, doc.summarization_status, doc.media_type) == (
-        "uploaded",
-        "none",
-        "application/pdf",
-    )
+    assert (doc.status, doc.media_type) == ("uploaded", "application/pdf")
     assert (await repo.find_by_hash(session, a.id, doc.content_hash)).id == doc.id
     assert [d.id for d in (await repo.list_documents(session, a.id, 10)).items] == [doc.id]
     assert await repo.get_document(session, a.id, in_b.id) is None
@@ -267,7 +263,7 @@ async def test_list_and_status_reads_do_not_load_the_large_columns(session: Asyn
     state = await repo.get_document_state(session, project.id, doc.id)
     for row in (listed, state):
         unloaded = attributes.instance_state(row).unloaded
-        assert {"markdown", "summarization"} <= unloaded
+        assert "markdown" in unloaded
         assert row.status == "parsed"
     session.expunge_all()
     detail = await repo.get_document(session, project.id, doc.id)

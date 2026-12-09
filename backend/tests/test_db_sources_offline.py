@@ -134,7 +134,6 @@ def test_documents_gets_only_the_holder_column() -> None:
         "size_bytes",
         "origin",
         "original_key",
-        "markdown_key",
         "parser",
         "version",
         "previous_revision_id",
@@ -145,11 +144,6 @@ def test_documents_gets_only_the_holder_column() -> None:
         "created_at",
         "updated_at",
         "markdown",
-        "summarization",
-        "summarization_status",
-        "summarization_model",
-        "summarization_error",
-        "summarized_at",
         "source_id",
     }
 

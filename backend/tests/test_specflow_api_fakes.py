@@ -317,11 +317,6 @@ class FakeRepo:
             updated_at=datetime.now(UTC),
             error=None,
             markdown=None,
-            summarization=None,
-            summarization_status="none",
-            summarization_model=None,
-            summarization_error=None,
-            summarized_at=None,
             created_at=_stamp(),
         )
         self.documents[document_id] = doc

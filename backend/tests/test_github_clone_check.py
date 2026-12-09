@@ -344,7 +344,7 @@ class FakeRows:
     async def finish(self, _project_id, _repository_id, snapshot: Snapshot, *, now):
         assert now == NOW
         self.events.append(("finish", snapshot))
-        return (not self.vanish_at_finish), None
+        return not self.vanish_at_finish
 
     async def fail(self, _project_id, _repository_id, code, *, now):
         assert now == NOW
@@ -408,7 +408,6 @@ async def test_a_good_clone_records_the_facts_and_stores_no_object(origin, tmp_p
     assert facts.head_sha == _git(origin, "rev-parse", "HEAD").strip()
     assert (facts.default_branch, facts.file_count) == ("trunk", 3)
     assert facts.size_bytes == len("# demo\n") + len("print('hi')\n") + len("#!/bin/sh\necho hi\n")
-    assert (facts.snapshot_key, facts.snapshot_bytes) == (None, None)
     assert store.objects == {}
     assert _temp_left(tmp_path) == []  # the working tree is gone when the check ends
 

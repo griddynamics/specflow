@@ -132,8 +132,8 @@ async def test_the_repository_rows_follow_a_clone_check_and_keep_the_last_snapsh
         assert await github.start_clone(session, project, rid) is True
         assert await github.request_clone(session, project, rid) is True  # cloning stays cloning
     async with factory() as session, session.begin():
-        snapshot = Snapshot("main", SHA, 12, 3400, f"projects/{project}/repositories/{rid}/{SHA}.tar.gz", 900)
-        assert await github.finish_clone(session, project, rid, snapshot, now=NOW) is None
+        snapshot = Snapshot("main", SHA, 12, 3400)
+        assert await github.finish_clone(session, project, rid, snapshot, now=NOW) is True
     async with factory() as session, session.begin():
         assert await github.fail_clone(session, project, rid, "github_clone_timeout", now=LATER) is True
     async with factory() as session:
@@ -151,12 +151,13 @@ async def test_the_repository_rows_follow_a_clone_check_and_keep_the_last_snapsh
 
     async with factory() as session, session.begin():
         assert await github.request_clone(session, project, rid) is True
-        newer = Snapshot("main", "d" * 40, 13, 3500, f"projects/{project}/repositories/{rid}/{'d' * 40}.tar.gz", 901)
-        assert await github.finish_clone(session, project, rid, newer, now=LATER) == snapshot.snapshot_key
+        newer = Snapshot("main", "d" * 40, 13, 3500)
+        assert await github.finish_clone(session, project, rid, newer, now=LATER) is True
     async with factory() as session, session.begin():
         assert await github.delete_repository(session, project, rid) is True
         assert await github.delete_repository(session, project, rid) is False
         assert await github.start_clone(session, project, rid) is False
+        assert await github.finish_clone(session, project, rid, newer, now=LATER) is False
         assert await github.request_clone(session, project, rid) is False
 
 
@@ -174,8 +175,8 @@ async def test_a_clone_check_keeps_no_archive_and_a_restart_ends_the_open_ones(f
     async with factory() as session, session.begin():
         assert await github.start_clone(session, project, ids["cloning"]) is True
         assert await github.start_clone(session, project, ids["cloned"]) is True
-        facts = Snapshot("main", SHA, 12, 3400, None, None)  # no archive is kept
-        assert await github.finish_clone(session, project, ids["cloned"], facts, now=NOW) is None
+        facts = Snapshot("main", SHA, 12, 3400)  # no archive is kept
+        assert await github.finish_clone(session, project, ids["cloned"], facts, now=NOW) is True
 
     async with factory() as session, session.begin():
         assert await github.fail_open_clones(session, now=LATER) >= 2  # other tests' rows may be open too
@@ -188,6 +189,5 @@ async def test_a_clone_check_keeps_no_archive_and_a_restart_ends_the_open_ones(f
     assert rows["cloning"].checked_at == rows["pending"].checked_at == LATER
     cloned = rows["cloned"]
     assert (cloned.clone_state, cloned.failure_code, cloned.head_sha, cloned.checked_at) == ("cloned", None, SHA, NOW)
-    assert (cloned.snapshot_key, cloned.snapshot_bytes) == (None, None)
     async with factory() as session, session.begin():
         assert await github.fail_open_clones(session, now=LATER) == 0  # nothing is open any more
