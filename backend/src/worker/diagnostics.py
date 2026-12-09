@@ -1,4 +1,4 @@
-"""TEMPORARY worker diagnostics for the worker-parse freeze (2026-10-20).
+"""TEMPORARY worker diagnostics for the parser freeze (2026-10-20).
 
 DEBUG ONLY: revert the whole commit that added this module once the root cause
 is known. Production showed a worker process that stopped heartbeating and was

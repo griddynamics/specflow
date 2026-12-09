@@ -145,7 +145,7 @@ ask_graph_models() {
 		answer=""
 		if [ -t 0 ]; then
 			case $name in GRAPH_LLM_MODEL) hint="the graph build's main model";; *) hint="the graph build's small model";; esac
-			printf 'env-local: %s (%s; Enter = %s): ' "$name" "$hint" "skip" >&2
+			printf 'env-local: %s (%s; Enter = skip): ' "$name" "$hint" >&2
 			IFS= read -r answer || answer=""
 		fi
 		if [ -z "$answer" ]; then missing="$missing $name"; continue; fi

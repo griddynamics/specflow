@@ -4,7 +4,7 @@ version = "2.0.0"
 description = "Add your description here"
 readme = "README.md"
 requires-python = ">=3.12"
-# What every role imports at startup (settings, cloud profile, logger). Everything else is an extra of the role that
+# What every role imports at startup (settings, logger). Everything else is an extra of the role that
 # imports it: the images install the base and their role's extras only (docs/mcp-server/architecture.md, Package layout).
 dependencies = [
     "pydantic>=2.14.1",

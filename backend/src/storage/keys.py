@@ -21,7 +21,7 @@ def validate_key(key: str) -> str:
 
     Rejected: empty, a leading ``/``, an empty segment (``a//b``, trailing ``/``),
     a ``.`` or ``..`` segment, a backslash, control characters, a key that is
-    not encodable as UTF-8, and one longer than 1024 UTF-8 bytes (GCS limit).
+    not encodable as UTF-8, and one longer than 1024 UTF-8 bytes.
 
     Not checked on purpose: whitespace-padded segments and slash look-alike
     characters; callers build keys from uuid ids.

@@ -166,7 +166,7 @@ class ImportWriter:
     ) -> Literal["added", "duplicate"]:
         """Store one binary original that the parser reads (decision B12): stream ``chunks`` to the originals
         (``storage.keys.document_original``) while hashing them (SHA-256), insert the document ``processing`` with no
-        parser and no Markdown, finish the item ``processed``, then start the parse (``ParseStarter``; ``worker-parse``
+        parser and no Markdown, finish the item ``processed``, then start the parse (``ParseStarter``; the parser
         gets the bytes, never a token). The same bytes already in the project (any source) are ``duplicate``: the
         object is dropped, the item links the other document and no parse starts. ``OriginalTooLargeError`` when
         ``chunks`` pass ``max_bytes`` (the object is dropped, nothing is stored); ``SourceGoneError`` when the source

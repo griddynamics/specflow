@@ -163,9 +163,9 @@ check-graph-store-env:
 
 # Needs Docker Compose 2.20 or later (`required: false`).
 # Build and start the stack and wait until all services are healthy: postgres (it holds the graph; `WITH=neo4j`
-# starts neo4j, `WITH=arcadedb` arcadedb and arcadedb-init as well), keycloak (the realm is imported from the env file), api (with its parser child process), mcp,
-# frontend. `WITH=langfuse` adds the bundled Langfuse; `WITH=tls` puts
-# postgres behind verified TLS. Logs are JSON on stdout only (`make logs`).
+# starts neo4j, `WITH=arcadedb` arcadedb and arcadedb-init as well), keycloak (the realm is imported from the env
+# file), api (with its parser child process), mcp, frontend and site. `WITH=langfuse` adds the bundled Langfuse;
+# `WITH=tls` puts postgres behind verified TLS. Logs are JSON on stdout only (`make logs`).
 # An env file written before GRAPH_STORE_PASSWORD existed has only NEO4J_PASSWORD. The services fall back to it in
 # docker-compose.yml; the ArcadeDB root password secret is read from the environment, so it gets the same fallback here
 # (exported to the recipe, never printed).

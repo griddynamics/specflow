@@ -16,7 +16,7 @@ from storage.keys import validate_key, validate_prefix
 
 
 class InMemoryObjectStore:
-    """Dict-backed store with the same create-only and abort semantics as GCS."""
+    """Dict-backed store with the same create-only and abort semantics as the PostgreSQL store."""
 
     def __init__(self, *, app_env: str) -> None:
         if app_env != "local":

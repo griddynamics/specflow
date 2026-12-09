@@ -153,7 +153,7 @@ class DoclingEngine:
     """Converts with one long-lived Docling converter per format (and, for PDF, per ``images`` setting).
 
     Models: ``artifacts_path`` when given; else Docling's own ``DOCLING_ARTIFACTS_PATH`` setting (the
-    worker-parse image and the CI prefetch set it); else the Hugging Face cache.
+    api image and the CI prefetch set it); else the Hugging Face cache.
     """
 
     formats = frozenset(spec.media_type for spec in FORMATS if spec.format in INPUT_FORMATS)
