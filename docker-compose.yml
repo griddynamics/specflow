@@ -400,7 +400,7 @@ services:
       NOTION_OAUTH_CLIENT_SECRET: "${NOTION_OAUTH_CLIENT_SECRET:-}"
       NOTION_TOKEN_KEY: "${NOTION_TOKEN_KEY:-}"
       NOTION_REQUESTS_PER_MINUTE: "${NOTION_REQUESTS_PER_MINUTE:-}"
-      WORKER_HEALTH_PORT: "8001"   # the parser's liveness port, inside the container only (not published, not probed)
+      WORKER_HEALTH_PORT: "8001"   # the parser's liveness port, inside the container only (not published; the api checks it to restart a parser that stops answering)
       LOGS_STDOUT_LEVEL: "INFO"
       LOGS_LEVEL: "${LOGS_LEVEL:-INFO}"
     volumes:

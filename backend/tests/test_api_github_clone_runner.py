@@ -18,6 +18,7 @@ from api.github_clone import runner as runner_module
 from api.github_clone.runner import ATTEMPT_TIMEOUT_SECONDS, MAX_ATTEMPTS, RETRY_DELAY_SECONDS, CloneCheckRunner
 from github.clone_check import CLONE_PREFIX, CloneCheck, CloneCheckError
 from settings import load_settings
+from github_support import CLIENT_CANARY
 from test_specflow_api_rfix import stub_runtime_services
 
 PID, RID = uuid.uuid4(), uuid.uuid4()
@@ -227,7 +228,7 @@ async def test_aclose_cancels_the_running_checks_and_refuses_new_ones(rows):
 
 GITHUB_ENV = {
     "GITHUB_APP_CLIENT_ID": "Iv23-client-1",
-    "GITHUB_APP_CLIENT_SECRET": "gh-secret-canary-7c1d",
+    "GITHUB_APP_CLIENT_SECRET": CLIENT_CANARY,
     "GITHUB_APP_SLUG": "specflow-local",
     "GITHUB_TOKEN_KEY": base64.urlsafe_b64encode(bytes(range(1, 33))).decode(),
     "PUBLIC_URL": "http://localhost:3001/",
