@@ -219,4 +219,5 @@ tests:
       service.global: {}
     asserts:
       - failedTemplate:
-          errorPattern: additional properties 'global' not allowed
+          # Two wordings: the schema library of helm-unittest 0.6 and that of 1.0.
+          errorPattern: "(?i)additional propert(y|ies) '?global'? (is )?not allowed"
