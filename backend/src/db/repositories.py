@@ -41,7 +41,7 @@ PARSE_ERROR_CODES: Final = frozenset(
         "document_parse_failed",
         "document_not_found",
         "original_not_found",
-        "workflow_start_failed",
+        "workflow_start_failed",  # the parse could not be queued; the name is historical (stored rows, API, UI)
         "internal_error",
     }
 )

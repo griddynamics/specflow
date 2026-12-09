@@ -19,7 +19,7 @@ from typing import Any, Final
 from fastapi import APIRouter
 from pydantic import TypeAdapter
 
-from api import source_views, workflows
+from api import source_views
 from api.contained import Contained
 from api.deps import RuntimeDep, UserDep
 from api.errors import ApiError, required
@@ -351,7 +351,10 @@ async def save_drive_folder(
             created = await _create_source(runtime, pid, user.id, folder_id, folder.name)
             connection_id = created.source.id
             try:
-                await workflows.start_drive_import(runtime, pid, connection_id, body.exclude)
+                # The import runs as a task of this process; ``exclude`` stays in its memory.
+                required(runtime.drive_imports, "the Drive imports run in the api").start(
+                    pid, connection_id, body.exclude
+                )
             except Exception as error:
                 log_event(
                     logger,

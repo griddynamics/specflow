@@ -12,7 +12,6 @@ from typing import Any
 
 from fastapi import FastAPI
 
-from api import workflows
 from api.batch_files import start_parse_or_mark_failed
 from api.contained import Contained
 from api.drive_import.runner import DriveImportRunner
@@ -62,7 +61,7 @@ from api.routers import (
     sources,
     users,
 )
-from api.runtime import DriveTimeoutError, Runtime, RuntimeFactory, build_runtime
+from api.runtime import DriveTimeoutError, Runtime, RuntimeFactory, build_runtime, queue_parse
 from api.slack.app import start_slack
 from auth.dependencies import AGENT_VERIFIER_STATE_ATTR, VERIFIER_STATE_ATTR
 from auth.jwks import JwksCache
@@ -139,9 +138,7 @@ async def start_drive_imports(runtime: Runtime, app_env: str) -> None:
     runtime.cleanups.append(functools.partial(asyncio.to_thread, pool.shutdown, wait=False))
     drive = build_drive_gateway(app_env, role="worker")
     importer = DriveImporter(runtime.session_factory, runtime.store, drive, pool)
-    runner = DriveImportRunner(
-        importer, functools.partial(workflows.start_parse, runtime), transaction=runtime.transaction
-    )
+    runner = DriveImportRunner(importer, functools.partial(queue_parse, runtime), transaction=runtime.transaction)
     runtime.drive_imports = runner
     runtime.cleanups.append(runner.aclose)
     await runner.start_recovery()

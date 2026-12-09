@@ -384,6 +384,14 @@ async def queue_waiting_documents(runtime: Runtime) -> None:
         log_event(logger, INFO, "api.parse.waiting_queued", count=queued)
 
 
+async def queue_parse(runtime: Runtime, project_id: uuid.UUID, document_id: uuid.UUID) -> bool:
+    """Queue the document's parse (``db.parse_jobs``; the parser child works it off) in its own transaction; ``False``
+    when its job exists already (queued or running). A failure to queue raises."""
+
+    async with runtime.transaction() as session:
+        return await parse_jobs.enqueue(session, project_id, document_id)
+
+
 async def project_name(session_factory: Any, project_id: str) -> str | None:
     """The project's name for the gap notice; ``None`` when the project is gone."""
 
