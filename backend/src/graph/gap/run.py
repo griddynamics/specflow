@@ -81,7 +81,7 @@ from graph.gap.run_store import GapRunRecord, GapRunStore
 from graph.gap.settings import GapLimits
 from graph.gap.steps.batch import BatchInvestigator, BatchRun
 from graph.gap.steps.check import Checked, Checker, CheckRun
-from graph.gap.steps.close import CloseRun, close_gaps
+from graph.gap.steps.close import CloseRun, answer_lines, close_gaps
 from graph.gap.steps.detect import DetectOutcome, Seed, detect
 from graph.gap.steps.investigate import Investigated, InvestigateRun, investigate_site
 from graph.gap.steps.record import (
@@ -498,6 +498,7 @@ class _Run:
             relevance=relevance,
             build=self.ctx.build,
             project_id=self.project_id,
+            answers=answer_lines(await self.gaps()),
         )
         return detection_payload(detection, noise_report(relevance, detection.removed))
 
@@ -1309,7 +1310,14 @@ async def estimate_gap(ctx: GapContext, *, mode: Literal["update", "full"] = "up
         use_model=False,
         persist=False,
     )
-    detection = detect(snapshot, rules=ctx.rules, relevance=relevance, build=ctx.build, project_id=ctx.project_id)
+    detection = detect(
+        snapshot,
+        rules=ctx.rules,
+        relevance=relevance,
+        build=ctx.build,
+        project_id=ctx.project_id,
+        answers=answer_lines(gaps),
+    )
     sites: SitesOutcome = await form_sites(
         snapshot,
         detection,

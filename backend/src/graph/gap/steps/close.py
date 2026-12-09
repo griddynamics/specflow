@@ -42,7 +42,7 @@ Every transition is a ``gap_event`` row with the run as actor (FR-GCLS-06); logs
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Final
@@ -164,6 +164,20 @@ def answer_text(text: str, gap: str) -> str:
     return _plain("\n".join(kept))
 
 
+def answer_lines(gaps: Iterable[StoredGap]) -> frozenset[str]:
+    """The normalised lines applied answers wrote into the corpus: the text of every clarification that is ``applied``
+    or was sent to a build, and its gap's answer marker; the line detectors skip them (``detect.DetectInput``)."""
+
+    found: set[str] = set()
+    for gap in gaps:
+        for props in gap.clarifications:
+            if props.get("status") == APPLIED or (props.get("status") == PENDING and props.get(APPLY_MARK)):
+                found |= {normalise_quote(line) for line in str(props.get("text") or "").split("\n")}
+                found.add(normalise_quote(marker(gap.gap_id)))
+    found.discard("")
+    return frozenset(found)
+
+
 def still_fires(
     gap: StoredGap, seeds: Sequence[Seed], snapshot: GraphSnapshot, rules: GapRules, *, facts: bool = True
 ) -> bool | None:
@@ -240,6 +254,7 @@ class Closer:
                 relevance=relevance,
                 build=self.run.build,
                 project_id=self.run.project_id,
+                answers=answer_lines(self.gaps),
             )
             self._seeds = found.seeds
         return self._seeds

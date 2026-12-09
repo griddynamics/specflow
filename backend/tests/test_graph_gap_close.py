@@ -17,6 +17,7 @@ from gap_acceptance_support import Planted, corpus_text
 from gap_answer_support import MEMBER, ORDERS_LINEAGE, answer_world
 from gap_close_support import (
     PLACE_HEADING,
+    NewNode,
     answer_and_apply,
     apply_build,
     cancel_answered_and_built,
@@ -41,6 +42,7 @@ from graph.gap.corpus import (
 from graph.gap.gaps import StoredGap, read_gaps
 from graph.gap.identity import gap_id
 from graph.gap.models import AmendmentRow, AnswerInput
+from graph.gap.prompts import RELEVANCE_PROMPT
 from graph.gap.settings import GapSettings
 from graph.gap.steps.close import answer_text, follow_up_signature, still_fires
 from graph.gap.steps.detect import Seed, detect
@@ -347,3 +349,32 @@ async def test_a_follow_up_keeps_its_site_in_the_next_run() -> None:
     page = await rig.service.list_gaps(rig.project_id, about=[Planted.STATED_QUESTION], status="open")
     assert [item.gap_id for item in page.gaps] == [item.gap_id for item in opened.gaps] != [gap.gap_id]
     assert again.counts["gaps_new"]["by_kind"].get("open_question", 0) == 0
+
+
+async def test_the_words_of_an_applied_answer_open_no_text_gap() -> None:
+    rig = await answer_world()
+    gap = await rig.cancel_gap()
+    text = "Support decides each cancellation of a paid order; the cancellation fee is TBD."
+    await answer_and_apply(rig, gap, own_text=text, placement="document")
+    lineage = clarifications_lineage(rig.project_id)
+    # The build extracts a requirement from the answer, as a real build does (the line has a node to be about).
+    heading = f"{gap.title} ({gap.gap_id})"
+    fee = NewNode("REQ::FR::SUPPORT_DECIDES", "FunctionalRequirement", "Support decides", lineage, heading, text)
+    rebuilt = await apply_build(rig.world, remove=[Planted.STATED_QUESTION], add=[fee])
+    spec = {"sections": [{"section": "S1", "relevance": "spec", "signal": "states behaviour"}]}
+    rig.world.gateway.handle(RELEVANCE_PROMPT, lambda _request: spec)  # the new clarifications section
+
+    run = await update_run(rig.world, rebuilt)
+
+    gaps = await read_gaps(rig.world.executor, rig.project_id, rig.world.ontology)
+    on_answer = [
+        (item.props.get("detector"), item.gap_id)
+        for item in gaps
+        for cite in item.cites
+        if rig.world.executor.fragments.get(cite.fragment_id) == lineage
+    ]
+    # The line detectors skip the answer's words; a structure detector still reads the node made from them.
+    assert [detector for detector, _ in on_answer] == ["MS-CRITERIA"]
+    assert "strong" not in run.counts["seeds_by_detector"].get("OQ-TBD", {})
+    assert run.counts["gaps_new"]["by_kind"].get("open_question", 0) == 0
+    assert (await rig.service.get_gap(rig.project_id, gap.gap_id)).resolution == "answered"

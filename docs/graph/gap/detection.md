@@ -167,6 +167,12 @@ host converts both from the build result into `GapContext.build` (`BuildFacts`),
 sections (the word section or chapter, or the section sign, before a dotted number, against headings that
 start with that number) and document names (against document paths and titles).
 
+`placeholder_markers` and `dangling_reference` read the owner's text, not the answers to gaps: they skip every line
+of the clarifications document and every line an applied answer wrote into an amended text, with its answer marker
+(the lines of the text of each clarification that is `applied` or was sent to a build, matched after whitespace and
+quote normalisation). So an answer's own words never open an OQ-TBD or MS-REF gap; the structure detectors still read
+the nodes a build extracts from them.
+
 Detectors read one in-memory snapshot of the persisted graph (spec nodes, domain edges with inferred ones,
 documents, active fragments), read once per run through the core reader, so detection time grows with the
 graph and not with the number of detector questions (NFR-GPERF-01). Detector slices: the run executes the
