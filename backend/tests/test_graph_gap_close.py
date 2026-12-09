@@ -26,6 +26,7 @@ from gap_close_support import (
     seed_investigator,
     update_run,
 )
+from gap_detection_support import build_facts
 from graph.gap import run_gap
 from graph.gap.answers import marker
 from graph.gap.corpus import (
@@ -256,7 +257,7 @@ async def test_still_fires_reads_the_detector_and_its_rules() -> None:
     gap_nodes = await rig.service.list_gaps(rig.project_id)
     stored = {gap.gap_id: gap for gap in await read_gaps(world.executor, rig.project_id, world.ontology)}
     snapshot = await read_snapshot(world.reader, rig.project_id, world.ontology)
-    seeds = detect(snapshot, rules=world.rules, relevance=RelevanceOutcome(sections={})).seeds
+    seeds = detect(snapshot, rules=world.rules, relevance=RelevanceOutcome(sections={}), build=build_facts()).seeds
     cancel = stored[(await rig.cancel_gap()).gap_id]
     raised = StoredGap(gap_id="GAP::R", props={**cancel.props, "origin": "person"}, about=cancel.about)
     unknown = StoredGap(gap_id="GAP::U", props={**cancel.props, "detector": "XX-NONE"}, about=cancel.about)
