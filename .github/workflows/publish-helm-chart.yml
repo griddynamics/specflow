@@ -56,7 +56,8 @@ jobs:
           helm dependency build "$STACK_PATH"
           helm lint --strict "$STACK_PATH"
           helm template specflow "$STACK_PATH" --namespace specflow >/dev/null
-          if helm template specflow "$STACK_PATH" --namespace specflow --set site.enabled=false | grep -q 'specflow-site'; then
+          rendered="$(helm template specflow "$STACK_PATH" --namespace specflow --set site.enabled=false)"
+          if grep -q 'specflow-site' <<<"$rendered"; then
             echo "::error::site.enabled=false still renders the landing page"
             exit 1
           fi

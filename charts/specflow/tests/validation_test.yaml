@@ -213,3 +213,10 @@ tests:
     asserts:
       - failedTemplate:
           errorMessage: volumeMounts contains duplicate or persistence-owned mountPath /var/lib/specflow/graph
+
+  - it: refuses an unknown key below the top level of the schema
+    set:
+      service.global: {}
+    asserts:
+      - failedTemplate:
+          errorPattern: additional properties 'global' not allowed
