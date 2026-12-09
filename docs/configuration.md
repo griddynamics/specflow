@@ -501,9 +501,9 @@ so a deployment that still sets `AUTH_MODE=oidc` keeps starting. `AUTH_DEV_SIGNI
 `MCP_AUTH_*` and `MCP_OIDC_*` compose variables are not read: delete them from `.env.local`. If you used the dev
 login before, see [Upgrading from the dev login](../QUICKSTART.md#upgrading-from-the-dev-login).
 
-The settings of the removed services (`TEMPORAL_*`, `WORKER_QUEUES`, `AGENT_MODEL`, `STORAGE_*`, `AWS_*`,
-`SPECFLOW_CONFIG_FILE` and others) are not read any more, and one that is still set is ignored. What an installation
-that used them must do is in [Upgrade: fewer services](upgrade-fewer-services.md).
+A variable that no setting of this page names is not read, and one that is still set is ignored. This holds for the
+variables of the former workflow engine, storage and cloud profile. What an existing installation must do is in
+[Upgrade: fewer services](upgrade-fewer-services.md).
 
 ### Web app on the host
 

@@ -46,7 +46,7 @@ These are constants in the code, not settings.
 | A stop of the api | Gives the job back without counting the attempt |
 | An upload still `uploaded` or `processing` after | 250 min reads as failed (`unknown_error`) |
 | Drive import, one file | 30 min (3 attempts) |
-| Drive import, listing a folder tree | 20 min |
+| Drive import, listing a folder tree | Ends as too slow after 15 min; one attempt is also bounded at 20 min; 3 attempts, 5 s apart |
 | Drive import, soft deadline and hard stop, from the time the source was added | 11 h and 12 h |
 
 - The longest allowed parse, a PDF at the page cap of [limits.md](limits.md#parse-limits), takes about 28 min

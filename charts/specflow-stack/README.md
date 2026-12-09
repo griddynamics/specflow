@@ -95,4 +95,4 @@ one namespace; move to it by removing those releases first (the api's claim is k
 
 `specflow-stack` and `specflow` (the component chart) are released together: this chart depends on the component
 chart of the same version, and the publish workflow packages it with that dependency vendored, so it installs from
-the registry alone. The six separate component releases of the `specflow` chart keep working.
+the registry alone. The separate component releases of the `specflow` chart (one per component: api, frontend, mcp, site) keep working.

@@ -13,7 +13,7 @@ the containers `worker-parse` and `worker-agents`, and the document summariser. 
 | | Before | Now |
 |---|---|---|
 | Our containers | `api`, `frontend`, `mcp`, `site`, `worker-parse`, `worker-agents` | `api` (it runs the parser as its child process), `frontend`, `mcp`; optional: `site` |
-| Services you provide | PostgreSQL, a graph database, Temporal, a bucket, an identity provider, a model gateway | PostgreSQL, an identity provider, a model endpoint |
+| Services you provide | PostgreSQL, a graph database, Temporal, a bucket, an identity provider, a model endpoint (`LLM_GATEWAY_URL`) | PostgreSQL, an identity provider, the model endpoint |
 | Parse queue | Temporal | The table `parse_jobs` in PostgreSQL |
 | Bytes of an uploaded file | The bucket, kept | PostgreSQL, until the parse ends, then deleted |
 | Helm | One release per component, one Secret each | The same still works; the new stack chart installs everything with one release and one Secret |
@@ -41,7 +41,7 @@ Parsed documents are not affected: their text is in PostgreSQL, and nothing but 
 
 ## The upgrade
 
-3. **Roll out the new images**: `api`, `frontend` and `mcp` (and `site`). The `api` image now holds Docling, PyTorch, the
+3. **Roll out the new images**: `api`, `frontend` and `mcp` (and `site`), or the stack chart `specflow-stack` version 0.3.0 (create the Secret `specflow` first; see "Optional" below). The `api` image now holds Docling, PyTorch, the
    models and `git` (about 3.3 GB unpacked); check the free disk of your nodes.
 4. **Give the api container what the parser had.** The parser runs inside the api container and shares its limits.
    - Memory 4 GiB and CPU 4 (the request can be 2). The Helm example profile `examples/components/api.yaml` sets this.
@@ -52,39 +52,40 @@ Parsed documents are not affected: their text is in PostgreSQL, and nothing but 
      failed, as after any restart). Without the `TMPDIR` volume the GitHub clone checks fail. With a grace period under
      30 s the chart refuses to render.
 5. **Remove the old workers.** Delete the release, the Secret and the values of `worker-parse` and `worker-agents`
-   (`helm uninstall`, `kubectl delete secret`). No image is built for them any more.
+   (the example profiles named them `specflow-worker-parse` and `specflow-worker-agent`, or your own names:
+   `helm uninstall`, `kubectl delete secret`). No image is built for them any more.
    - Skipped, the old Pods keep running their old image and do nothing the app uses, and they keep their memory.
 6. **Remove the settings of the removed services** from the api Secret, your values and your compose files:
    `TEMPORAL_ADDRESS`, `TEMPORAL_NAMESPACE`, `TEMPORAL_API_KEY`, `TEMPORAL_TLS_CERT`, `TEMPORAL_TLS_KEY`,
    `TEMPORAL_QUEUE_PARSE`, `TEMPORAL_QUEUE_AGENTS`, `WORKER_QUEUES`, `AGENT_MODEL`, `AGENT_TRACE_SENSITIVE_DATA`,
-   `STORAGE_BACKEND`, `STORAGE_BUCKET`, `STORAGE_PREFIX`, `STORAGE_S3_ADDRESSING`, `AWS_ENDPOINT_URL_S3`, `AWS_REGION`, the
+   `STORAGE_BACKEND`, `STORAGE_BUCKET`, `STORAGE_PREFIX`, `STORAGE_S3_ADDRESSING`, `AWS_ENDPOINT_URL_S3`, `AWS_REGION`, the other
    `AWS_*` keys, `GOOGLE_CLOUD_PROJECT` and `SPECFLOW_CONFIG_FILE` (with the cloud profile file that it named and its
    mount). `DATABASE_AGENT_PASSWORD` is not read at run time any more; keep the second PostgreSQL role
    (`DATABASE_AGENT_USER`), because the migrations still create policies for it.
    - Skipped, a leftover variable is ignored. A leftover `secretKeyRef` in your own values whose key you deleted from the
      Secret leaves the Pod in `CreateContainerConfigError`.
-7. **Keep the api volume and the one-replica rule.** The run files of a graph build stay on the api's volume. Nothing
-   changes here.
 
 ## After the upgrade
 
-8. **Check the installation.** Run the preflight: `helm test <release>` on the stack chart, or start a Pod from the api image
+7. **Check the installation.** Run the preflight: `helm test <release>` on the stack chart, or start a Pod from the api image
    with the api's environment and run `specflow preflight`. It checks the database, the graph store, the identity provider
    and, when the graph models are set, the model endpoint, and names the one that fails.
-9. **Update monitors that read `/readyz` by name.** The checks `temporal` and `storage` are gone. It has two checks:
+8. **Update monitors that read `/readyz` by name.** The checks `temporal` and `storage` are gone. It has two checks:
    `database` and `graph`. It does not depend on the parser.
    - Skipped, a monitor that waits for `temporal` or `storage` in the answer reports an error.
-10. **Repair what step 1 could not protect.** Open the sources of each project. Upload again every file that reads Failed with
+9. **Repair what step 1 could not protect.** Open the sources of each project. Upload again every file that reads Failed with
     `original_not_found`, and add again every source that reads Failed.
-11. **Clean up Temporal.** Terminate its open workflows, or delete the namespace (`specflow-local` by default). Nothing connects to
+10. **Clean up Temporal.** Terminate its open workflows, or delete the namespace (`specflow-local` by default). Nothing connects to
     it any more. Remove the service when nobody else uses it.
-12. **Clean up the bucket.** Remove the app's permissions on it. Delete the bucket when you want to. The upgrade does not touch
+11. **Clean up the bucket.** Remove the app's permissions on it. Delete the bucket when you want to. The upgrade does not touch
     it, and the app has no code that reads it.
-13. **Size the database for files that wait.** The bytes of a file stay in PostgreSQL until its parse ends (a parse attempt is limited
+12. **Size the database for files that wait.** The bytes of a file stay in PostgreSQL until its parse ends (a parse attempt is limited
     to 120 minutes), then they are deleted. A sweep that runs once a minute deletes leftovers.
 
-Optional: move to the stack chart. It installs the api, frontend, mcp and site with one release and one Secret, and
-`helm test` runs the preflight. Remove the separate releases first; the api's volume claim is kept when a release is
+The api's volume and the one-replica rule do not change: the run files of a graph build stay on the api's volume.
+
+Optional: move to the stack chart (`specflow-stack`, version 0.3.0). Create the Secret `specflow` first, then it installs the api, frontend, mcp and site with one release and one Secret, and
+`helm test` runs the preflight. Each existing installation has one release per component (api, frontend, mcp and site; the worker releases are removed in step 5). Remove those releases first; the api's volume claim is kept when a release is
 removed, and `api.persistence.existingClaim` reuses it. See [chart-guide.md](../charts/specflow/chart-guide.md).
 
 ### What stays as it is

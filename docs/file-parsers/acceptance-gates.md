@@ -30,7 +30,7 @@ A change of the engine, its configuration, its version or the structure pass pas
 ## Status
 
 Measured when Docling became the default ([decisions/docling-replaces-pymupdf.md](decisions/docling-replaces-pymupdf.md)).
-The container gates ran in the image that held only the parser (then called `worker-parse`) with `--network none
+The container gates ran in an image that held only the parser, with `--network none
 --read-only --tmpfs /tmp --user 10001:10001 --memory 3g --cpus 2`, on a 4-vCPU development machine limited to 2 CPUs, not on the target node; the design-time measurements are in
 [benchmarks/docling-vs-pymupdf4llm.md](benchmarks/docling-vs-pymupdf4llm.md). The parser now runs in the api image with the
 same code; its smoke test measured a peak of 2.25 GB on a 40-page PDF.
@@ -42,8 +42,8 @@ same code; its smoke test measured a peak of 2.25 GB on a 40-page PDF.
 | G3 | open | waits for the owner's files |
 | G4 | met | 721.5, 699.2 and 723.5 s; median 12.0 min |
 | G5 | borderline | peak RSS 2338, 2575 and 2150 MiB: the median (2.45 GB) meets 2.5 GB, one run reached 2.70 GB; no run reached the 3 GiB limit |
-| G6 | met | api 103 and the parser image 154 packages clean; a set with pymupdf4llm fails |
+| G6 | met | api 103 and the parser-only image 154 packages clean; a set with pymupdf4llm fails |
 | G7, G10 | met | the spec PDF, a 96 MB image-heavy PDF, an XLSX with 199,980 cells, a 49 MB DOCX and a 500-slide PPTX converted under the limits; no fetch, no OOM kill |
 | G9, G11 | met | CI tests pass; G11 rests on generated fixtures |
 | G12 | met | parser, upload and Drive paths in CI; not run against a live API |
-| G13 | met | a 501-page PDF and a 501-slide PPTX end as `document_too_large` through the real parse (then a workflow with S3-compatible storage; now the parse job and PostgreSQL) |
+| G13 | met | a 501-page PDF and a 501-slide PPTX end as `document_too_large` through the real parse of a workflow run with S3-compatible storage |

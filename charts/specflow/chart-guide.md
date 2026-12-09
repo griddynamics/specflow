@@ -15,7 +15,7 @@ An installation that already runs separate releases of the component chart keeps
 | Kubernetes 1.25 or newer and Helm 3 | A default StorageClass, or one you name in your values (the api keeps a 5 GiB volume) |
 | PostgreSQL 15 or newer with pgvector 0.8 or newer | It holds the application data, the graph, the parse queue and the bytes of a file until it is parsed |
 | An identity provider | Keycloak or any OpenID Connect provider. Only Keycloak has been run against the product |
-| A model endpoint | An OpenAI-compatible gateway that serves the three graph models |
+| A model endpoint | An OpenAI-compatible endpoint (`LLM_GATEWAY_URL`) that serves the three graph models |
 
 Nothing else: no workflow engine, no object storage bucket, no graph server.
 

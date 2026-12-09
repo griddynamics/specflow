@@ -23,9 +23,8 @@ Decisions D1–D8: [decisions/docling-replaces-pymupdf.md](decisions/docling-rep
 
 ## Engine choice per deployment
 
-Today there is one engine and no config key. With a second engine, `services.document_parsing` joins the cloud
-profile, with the rules of `services.object_storage` (`cloud_profile.py`: an unknown key or value stops the
-start-up; the environment variable wins), and one adapter:
+Today there is one engine and no config key. With a second engine, a setting `services.document_parsing` would be added (an unknown key or value stops the
+start-up; the environment variable wins), with one adapter:
 
 ```yaml
 services:

@@ -15,9 +15,13 @@ four independent Helm releases to run the complete application (the last is opti
 | `specflow-mcp` | `mcp` | Optional, port 8002 |
 | `specflow-site` | `site` | Optional, port 8080 (the public landing page, no Secret) |
 
-The chart has no subcharts and no Argo CD or Flux assumptions. PostgreSQL
-(which also holds the graph by default), the identity provider, the model endpoint, External Secrets Operator and
-Secrets Store CSI Driver are external dependencies. The `api` component also runs the parser, as a child process in its
+The chart has no subcharts and no Argo CD or Flux assumptions. PostgreSQL, the identity provider, the model endpoint, External Secrets Operator and
+Secrets Store CSI Driver are external dependencies.
+
+The graph in PostgreSQL is the default of the stack chart only. The api profile of this chart sets no `GRAPH_STORE`, so
+the code default, Neo4j, applies, and the profile requires the keys `GRAPH_STORE_URI`, `GRAPH_STORE_USER` and
+`GRAPH_STORE_PASSWORD`. To keep the graph in PostgreSQL, delete those three entries from your copy of the profile and add
+`GRAPH_STORE` with the value `postgres` (see the comment in `examples/components/api.yaml`). The `api` component also runs the parser, as a child process in its
 own container: there is no separate parser release.
 
 ## Prerequisites
@@ -42,8 +46,8 @@ store; Langfuse is optional.
 
 | Service | Requirement | Used by |
 | --- | --- | --- |
-| PostgreSQL | Required: application data, the graph (by default), the parse queue, a file's bytes until it is parsed | API and its parser (not MCP) |
-| ArcadeDB or Neo4j | Required when `GRAPH_STORE` selects it | API (not MCP) |
+| PostgreSQL | Required: application data, the parse queue, a file's bytes until it is parsed; also the graph when `GRAPH_STORE=postgres` | API and its parser (not MCP) |
+| Neo4j or ArcadeDB | Required with the shipped api profile, which keeps the graph in Neo4j (`GRAPH_STORE` unset); ArcadeDB when `GRAPH_STORE=arcadedb` | API (not MCP) |
 | Langfuse | Optional | API |
 
 #### PostgreSQL
