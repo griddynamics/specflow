@@ -194,26 +194,19 @@ async def test_hanging_reparse_starts_stop_at_the_budget_are_logged_and_the_answ
     key = "projects/p/documents/d/original.pdf"
     harness.store.objects[key] = PDF
     ids = reparse_removal(monkeypatch, 5, keys=["projects/p/documents/d/"])
-    monkeypatch.setattr(source_removal, "DELETE_BUDGET_SECONDS", 0.2)
-    monkeypatch.setattr(source_removal, "LEFTOVER_BUDGET_SECONDS", 0.2)  # the background delete ends too
+    monkeypatch.setattr(source_removal, "REPARSE_BUDGET_SECONDS", 0.2)
 
     async def hanging(session, project_id, document_id):
         await asyncio.Event().wait()
 
-    async def stuck_delete(prefix):
-        await asyncio.Event().wait()
-
     monkeypatch.setattr(harness.parses, "enqueue", hanging)
-    monkeypatch.setattr(harness.store, "delete_by_prefix", stuck_delete)
     with caplog.at_level("INFO"):
         response = await asyncio.wait_for(delete(harness, pid, uuid.uuid4()), 5)
     assert response.status_code == 204
     [left] = events(caplog, "api.source.reparse_left")
     assert fields(left)["failed_count"] == 5
     assert set(fields(left)["document_ids"]) == {str(i) for i in ids}
-    # the budget is shared: the deletes got what was left (nothing): the prefix goes on in the background
-    inline, background = events(caplog, "api.source.objects_left")
-    assert (fields(inline)["failed_count"], fields(background)["failed_count"]) == (1, 1)
+    assert key not in harness.store.objects  # the waiting file is deleted after the re-reads
     assert len(events(caplog, "api.source.removed")) == 1
 
 

@@ -3,7 +3,7 @@
 Requirements: INT-SRC-0003, FR-SRC-0016/0017/0019, NFR-REL-0003, NFR-PERF-0003,
 NFR-SEC-0002, NFR-MAIN-0002. The removal rows are ``FakeBatches`` (the real hand-over
 and key rules are covered by ``test_db_removal_*``); what is tested here is the router:
-the order of the steps, the retry, the budget and the answers.
+the order of the steps, the retry, the deletes and the answers.
 """
 
 from __future__ import annotations
@@ -17,7 +17,6 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from api.routers import source_removal
 from db import removal
 from db.batches import LockTimeoutError
 from db.removal import RevisionChainError
@@ -256,41 +255,16 @@ async def test_a_reparse_start_that_fails_marks_the_document_failed_and_still_20
     assert (shared.status, shared.error) == ("failed", "workflow_start_failed")
 
 
-# ---- the 20 second budget -------------------------------------------------------------
+# ---- the deletes of the waiting files ----------------------------------------------------
 
 
-def test_the_budget_and_the_concurrency_are_the_specified_numbers():
-    assert source_removal.DELETE_BUDGET_SECONDS == 20.0 and source_removal.DELETE_CONCURRENCY == 16
-    assert source_removal.LEFTOVER_BUDGET_SECONDS == 600.0
-
-
-def stuck_once(harness, monkeypatch, stuck):
-    """Every prefix in ``stuck`` hangs at its first delete and works at the next."""
-
-    real, hung = harness.store.delete_by_prefix, set()
-
-    async def delete_object(prefix):
-        if prefix in stuck and prefix not in hung:
-            hung.add(prefix)
-            await asyncio.Event().wait()  # never ends inside the budget
-        return await real(prefix)
-
-    monkeypatch.setattr(harness.store, "delete_by_prefix", delete_object)
-
-
-async def test_prefixes_left_at_the_budget_are_deleted_after_the_answer(harness, monkeypatch, caplog):
+async def test_the_waiting_files_are_deleted_before_the_answer(harness, monkeypatch):
     pid = await project(harness)
-    source = await batch_of(harness, pid, 6)
-    monkeypatch.setattr(source_removal, "DELETE_BUDGET_SECONDS", 0.2)
-    docs = list(harness.repo.documents.values())
+    source = await batch_of(harness, pid, 3)
     order: list[str] = []
     real = harness.store.delete_by_prefix
-    hung: set[str] = set()
 
     async def delete_object(prefix):
-        if prefix not in hung:
-            hung.add(prefix)
-            await asyncio.Event().wait()  # every first delete outlasts the budget
         await real(prefix)
         order.append("deleted")
 
@@ -304,34 +278,13 @@ async def test_prefixes_left_at_the_budget_are_deleted_after_the_answer(harness,
 
     monkeypatch.setattr(harness.store, "delete_by_prefix", delete_object)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=watched), base_url="http://test") as client:
-        with caplog.at_level("INFO"):
-            response = await asyncio.wait_for(client.delete(url(pid, f"/{source.id}"), headers=bearer(ALICE)), 5)
+        response = await client.delete(url(pid, f"/{source.id}"), headers=bearer(ALICE))
     assert response.status_code == 204
-    assert order == ["answer:204", *["deleted"] * len(docs)]  # the answer first, then every prefix
+    assert order == [*["deleted"] * 3, "answer:204"]  # one delete per file, then the answer
     assert not harness.store.objects
-    [left] = events(caplog, "api.source.objects_left")
-    assert (fields(left)["failed_count"], fields(left)["source_id"]) == (6, str(source.id))
 
 
-async def test_slow_deletes_stop_at_the_budget_and_finish_in_the_background(harness, monkeypatch, caplog):
-    pid = await project(harness)
-    source = await batch_of(harness, pid, 6)
-    monkeypatch.setattr(source_removal, "DELETE_BUDGET_SECONDS", 0.2)
-    docs = sorted(harness.repo.documents.values(), key=lambda d: prefix_of(pid, d))[:2]
-    stuck_once(harness, monkeypatch, {prefix_of(pid, d) for d in docs})
-    with caplog.at_level("INFO"):
-        response = await asyncio.wait_for(delete(harness, pid, source.id), 5)
-    assert response.status_code == 204
-    assert not harness.store.objects  # the two hung ones were deleted by the background task
-    [left] = events(caplog, "api.source.objects_left")
-    assert (fields(left)["failed_count"], fields(left)["source_id"]) == (2, str(source.id))
-    assert source.id not in harness.batches.sources
-    assert len(events(caplog, "api.source.removed")) == 1
-
-
-async def test_a_background_delete_that_fails_is_logged_with_counts_only_and_the_answer_stays_204(
-    harness, monkeypatch, caplog
-):
+async def test_a_delete_that_fails_is_logged_with_counts_only_and_the_answer_stays_204(harness, monkeypatch, caplog):
     pid = await project(harness)
     source = await batch_of(harness, pid, 3)
     real = harness.store.delete_by_prefix
@@ -339,49 +292,19 @@ async def test_a_background_delete_that_fails_is_logged_with_counts_only_and_the
 
     async def delete_object(prefix):
         if prefix == first:
-            raise OSError("store 503")  # the inline attempt and the background one both fail
+            raise OSError("store 503")
         return await real(prefix)
 
     monkeypatch.setattr(harness.store, "delete_by_prefix", delete_object)
     with caplog.at_level("INFO"):
         assert (await delete(harness, pid, source.id)).status_code == 204
-    inline, background = events(caplog, "api.source.objects_left")
-    assert fields(inline)["budget_seconds"] <= source_removal.DELETE_BUDGET_SECONDS
-    assert fields(background)["budget_seconds"] == source_removal.LEFTOVER_BUDGET_SECONDS
-    for record in (inline, background):
-        assert fields(record)["failed_count"] == 1
-        assert fields(record)["source_id"] == str(source.id) and fields(record)["project_id"] == pid
+    [failed] = events(caplog, "api.source.delete_failed")
+    assert (fields(failed)["failed_count"], fields(failed)["error_type"]) == (1, "OSError")
+    assert fields(failed)["source_id"] == str(source.id) and fields(failed)["project_id"] == pid
     assert "store 503" not in caplog.text and first not in caplog.text
-    [left_over] = harness.store.objects  # only the one the store keeps failing on is left
+    [left_over] = harness.store.objects  # the others were deleted; the sweep takes this one
     assert left_over.startswith(first)
-
-
-async def test_deletes_run_sixteen_at_a_time(harness):
-    running = peak = 0
-
-    class Store:
-        async def delete_by_prefix(self, _prefix):
-            nonlocal running, peak
-            running += 1
-            peak = max(peak, running)
-            await asyncio.sleep(0)
-            running -= 1
-            return 0
-
-    left = await source_removal.delete_objects(Store(), [f"k{n}" for n in range(60)], budget=5, concurrency=16)
-    assert (left, peak) == ([], 16)
-    assert await source_removal.delete_objects(Store(), [], budget=1, concurrency=16) == []
-
-
-async def test_delete_objects_returns_the_prefixes_it_did_not_delete():
-    class Store:
-        async def delete_by_prefix(self, prefix):
-            if prefix == "bad":
-                raise OSError("down")
-            return 0
-
-    left = await source_removal.delete_objects(Store(), ["ok", "bad", "bad"], budget=5, concurrency=4)
-    assert left == ["bad"]
+    assert len(events(caplog, "api.source.removed")) == 1
 
 
 # ---- errors ----------------------------------------------------------------------------
