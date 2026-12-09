@@ -171,3 +171,19 @@ async def test_without_langfuse_the_runtime_traces_nothing_and_closes_cleanly(mo
     [configured] = events(caplog, "tracing.configured")
     assert fields(configured)["enabled"] is False
     assert exporters == []
+
+
+async def test_the_parser_is_built_with_the_parser_environment_only(monkeypatch, valid_env):
+    """The child (Docling on uploaded files) never holds the api's integration secrets."""
+
+    stub_runtime_services(monkeypatch)
+    monkeypatch.setenv("GITHUB_TOKEN_KEY", "github-key-2")
+    monkeypatch.setenv("DATABASE_PASSWORD", "db-pass-2")
+    runtime = await runtime_module.build_runtime(load_settings("api", valid_env))
+    try:
+        environment = runtime.parser._env
+        assert environment is not None
+        assert "GITHUB_TOKEN_KEY" not in environment
+        assert environment["DATABASE_PASSWORD"] == "db-pass-2"
+    finally:
+        await runtime.aclose()

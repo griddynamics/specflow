@@ -5,8 +5,9 @@ thread: Docling and PyTorch hold the interpreter for long stretches and can cras
 event loop free, gives its memory back when it is restarted, and the api process imports no Docling (this module
 imports nothing of ``worker`` or ``file_parsers``).
 
-- The child gets the api's environment (or ``env``); its stdout and stderr are the api's (no pipe that can fill), so
-  its JSON log lines go where the api's go.
+- The child gets ``env`` (the runtime passes ``api.runtime.parser_environment``: the worker role's settings and the
+  process variables, no integration secret); its stdout and stderr are the api's (no pipe that can fill), so its JSON
+  log lines go where the api's go.
 - A child that exits for any reason while the api runs is started again after ``RESTART_DELAY``; the delay doubles up
   to ``RESTART_DELAY_MAX`` and goes back to ``RESTART_DELAY`` after a child ran ``STEADY_RUN`` seconds. A child that
   cannot be started (``OSError``) is logged and tried again the same way: the api keeps serving (``/readyz`` does not

@@ -8,6 +8,7 @@ duration: ``until`` re-checks its condition whenever the parser logs or the fake
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import signal
 import subprocess
@@ -20,6 +21,8 @@ import pytest
 
 from api import parser_process
 from api.parser_process import ParserProcess
+from api.runtime import parser_environment
+from settings import worker_variables
 
 SLEEPER = (sys.executable, "-c", "import time; time.sleep(60)")
 EXITS_3 = (sys.executable, "-c", "raise SystemExit(3)")
@@ -239,22 +242,26 @@ async def test_a_child_that_cannot_be_started_is_logged_and_tried_again(caplog, 
     assert len(failed) >= 2 and failed[0].error_type == "FileNotFoundError"
 
 
-async def test_the_child_gets_the_environment(tmp_path: Path, caplog, wake):
-    out = tmp_path / "x_test"
+async def test_the_child_gets_only_what_it_is_given(tmp_path: Path, caplog, wake, monkeypatch):
+    monkeypatch.setenv("X_PARENT_ONLY", "parent")
+    out = tmp_path / "environment.json"
     writer = (
         sys.executable,
         "-c",
-        "import os, pathlib, sys; pathlib.Path(sys.argv[1]).write_text(os.environ['X_TEST'])",
+        "import json, os, pathlib, sys; pathlib.Path(sys.argv[1]).write_text(json.dumps(dict(os.environ)))",
         str(out),
     )
     caplog.set_level("INFO", logger=LOGGER)
-    parser = ParserProcess(argv=writer, env={"X_TEST": "1", **os.environ}, sleep=FakeSleep(wake, returns=0))
+    given = {"X_TEST": "1", "PATH": os.environ.get("PATH", "")}
+    parser = ParserProcess(argv=writer, env=given, sleep=FakeSleep(wake, returns=0))
     async with running(parser):
         await until(wake, lambda: events(caplog, "api.parser.exited"))  # it exits once it wrote the file
 
     [exited] = events(caplog, "api.parser.exited")
     assert exited.return_code == 0
-    assert out.read_text() == "1"
+    seen = json.loads(out.read_text())
+    assert seen["X_TEST"] == "1"
+    assert "X_PARENT_ONLY" not in seen  # nothing of the api's own environment
 
 
 def test_the_timings_are_the_documented_ones():
@@ -274,3 +281,51 @@ def test_the_default_command_is_specflow_worker(valid_env):
         [*parser_process.WORKER_ARGV, "--check-config"], env={**env, "DATABASE_PASSWORD": ""}, timeout=60, check=False
     )
     assert refused.returncode == 2
+
+
+# ------------------------------------------------------------------------------------------- the parser's environment
+INTEGRATION_SECRETS = {
+    "GITHUB_TOKEN_KEY": "github-key-1",
+    "GITHUB_APP_CLIENT_SECRET": "github-secret-1",
+    "SLACK_BOT_TOKEN": "xoxb-secret-1",
+    "SLACK_APP_TOKEN": "xapp-secret-1",
+    "LINEAR_TOKEN_KEY": "linear-key-1",
+    "BOX_OAUTH_CLIENT_ID": "box-client-1",
+    "BOX_OAUTH_CLIENT_SECRET": "box-secret-1",
+    "ATLASSIAN_TOKEN_KEY": "atlassian-key-1",
+    "LANGFUSE_SECRET_KEY": "langfuse-secret-1",
+}
+
+
+def api_environment(valid_env: dict[str, str]) -> dict[str, str]:
+    """A complete api environment: the valid settings, every integration secret and the process variables."""
+
+    return {**os.environ, **valid_env, **INTEGRATION_SECRETS, "LOGS_LEVEL": "ERROR"}
+
+
+def test_the_parser_environment_holds_no_integration_secret(valid_env):
+    environment = parser_environment(api_environment(valid_env))
+
+    assert not set(INTEGRATION_SECRETS) & set(environment)
+    # The api's own secrets the parser does not read stay out too.
+    assert not {"LLM_GATEWAY_API_KEY", "GRAPH_STORE_PASSWORD", "OIDC_ISSUER"} & set(environment)
+
+
+def test_the_parser_environment_keeps_what_the_worker_role_reads():
+    names = worker_variables()
+    assert {"APP_ENV", "WORKER_HEALTH_PORT", "DATABASE_PASSWORD", "PGSSLMODE", "DATABASE_AGENT_USER"} <= set(names)
+    source = {name: f"value-{n}" for n, name in enumerate(names)}
+    runtime = {"PATH": "/usr/bin", "LC_ALL": "C.UTF-8", "HF_HUB_OFFLINE": "1", "OMP_NUM_THREADS": "4"}
+
+    environment = parser_environment({**source, **runtime, "UNRELATED": "y"})
+
+    assert environment == {**source, **runtime}
+    assert "WORKER_HEALTH_PORT" not in parser_environment({"PATH": "/usr/bin"})  # an unset name is absent
+
+
+def test_the_worker_configuration_is_valid_under_the_parser_environment(valid_env):
+    environment = parser_environment(api_environment(valid_env))
+
+    done = subprocess.run([*parser_process.WORKER_ARGV, "--check-config"], env=environment, timeout=60, check=False)
+
+    assert done.returncode == 0

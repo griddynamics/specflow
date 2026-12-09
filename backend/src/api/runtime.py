@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import os
 import time
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass, field
@@ -56,7 +57,14 @@ from jira.http import HttpJiraGateway
 from logger.correlation import run_in_context
 from logger.logger import INFO, WARNING, get_logger, log_event
 from notion.connections import NotionConnections
-from settings import GRAPH_BUILD_SWITCHES, AtlassianOAuthSettings, GraphBuildSettings, JiraModeSettings, RoleSettings
+from settings import (
+    GRAPH_BUILD_SWITCHES,
+    AtlassianOAuthSettings,
+    GraphBuildSettings,
+    JiraModeSettings,
+    RoleSettings,
+    worker_variables,
+)
 from storage.postgres import POOL_OVERFLOW, POOL_SIZE, PostgresObjectStore
 
 logger = get_logger("api.runtime")
@@ -64,6 +72,37 @@ logger = get_logger("api.runtime")
 DRIVE_POOL_SIZE: Final = 8  # threads of the API's own Drive pool
 DRIVE_IDENTITY_POOL_SIZE: Final = 2  # identity reads never queue behind folder calls
 DRIVE_TEST_CONCURRENCY: Final = 4  # Drive calls in flight per process (B4)
+#: The process and runtime variables the parser child gets besides its role's settings (``worker_variables``), by exact
+#: name: the interpreter's search path and home, the temporary directory, the time zone and the CA bundles.
+PARSER_RUNTIME_NAMES: Final = (
+    "PATH",
+    "HOME",
+    "TMPDIR",
+    "LANG",
+    "TZ",
+    "MALLOC_ARENA_MAX",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "REQUESTS_CA_BUNDLE",
+    "VIRTUAL_ENV",
+    "WORKER_DIAG_STATE",  # worker.diagnostics.STATE_ENV: the TEMPORARY diagnostics' state file
+)
+#: ... and by prefix: locale, the interpreter, Hugging Face and Docling (the baked models, offline), the thread counts
+#: of the math libraries and torch, libpq's TLS names (the worker role refuses the unsupported ones as the api does),
+#: uv, and the central logger's ``LOGS_*`` (logger.config).
+PARSER_RUNTIME_PREFIXES: Final = (
+    "LC_",
+    "PYTHON",
+    "HF_",
+    "DOCLING_",
+    "OMP_",
+    "MKL_",
+    "OPENBLAS_",
+    "TORCH_",
+    "PG",
+    "UV_",
+    "LOGS_",
+)
 
 
 def agent_error(error: Exception) -> ApiError | None:
@@ -239,6 +278,17 @@ class Runtime:
 RuntimeFactory = Callable[[RoleSettings], Awaitable[Runtime]]
 
 
+def parser_environment(environ: Mapping[str, str] | None = None) -> dict[str, str]:
+    """The environment of the parser child: what the worker role's settings read (``settings.worker_variables``) and
+    the process variables of ``PARSER_RUNTIME_NAMES`` and ``PARSER_RUNTIME_PREFIXES``, taken from ``environ`` (default:
+    this process's). Nothing else: the parser runs native code on uploaded files, so it never holds the integration
+    keys, OAuth secrets or model keys of the api. A name that is unset stays absent."""
+
+    source = os.environ if environ is None else environ
+    names = {*worker_variables(), *PARSER_RUNTIME_NAMES}
+    return {name: value for name, value in source.items() if name in names or name.startswith(PARSER_RUNTIME_PREFIXES)}
+
+
 async def build_runtime(settings: RoleSettings) -> Runtime:
     """Tracing, the engine, the object store on its own engine, the graph store, the parser child (not started: the
     app's lifespan starts it) and, when configured, the graph build runner.
@@ -273,7 +323,7 @@ async def build_runtime(settings: RoleSettings) -> Runtime:
             store=store,
             graph_store=graph_store,
             readiness=readiness,
-            parser=ParserProcess(),
+            parser=ParserProcess(env=parser_environment()),
         )
         if settings.jira is not None:
             _add_jira(runtime, settings.jira, settings, stack)

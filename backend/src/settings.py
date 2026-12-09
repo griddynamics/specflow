@@ -1235,6 +1235,16 @@ def _build_notion(role: str, source: Mapping[str, str], bad: list[str]) -> Notio
     return _build(NotionSettings, source, bad)
 
 
+def worker_variables() -> tuple[str, ...]:
+    """Every variable the ``worker`` role's settings read (``_build_bindings``): ``AppSettings``, ``DatabaseSettings``
+    and ``AgentDatabaseSettings``. The api gives its parser child these (``api.runtime.parser_environment``)."""
+
+    database = tuple(
+        str(field.validation_alias or f"DATABASE_{name.upper()}") for name, field in DatabaseSettings.model_fields.items()
+    )
+    return (*AppSettings.variables(), *database, *AgentDatabaseSettings.variables())
+
+
 def _build_bindings(role: str, source: Mapping[str, str], bad: list[str]) -> _Bindings:
     """Build every binding ``role`` needs, flagging each refused variable in ``bad``."""
 
