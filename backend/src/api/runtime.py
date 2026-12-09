@@ -59,16 +59,16 @@ from jira.http import HttpJiraGateway
 from logger.correlation import run_in_context
 from logger.logger import INFO, WARNING, get_logger, log_event
 from notion.connections import NotionConnections
+from parser import health_server
 from settings import (
     GRAPH_BUILD_SWITCHES,
     AtlassianOAuthSettings,
     GraphBuildSettings,
     JiraModeSettings,
     RoleSettings,
-    worker_variables,
+    parser_variables,
 )
 from storage.postgres import POOL_OVERFLOW, POOL_SIZE, PostgresObjectStore
-from worker import health_server
 
 logger = get_logger("api.runtime")
 
@@ -76,7 +76,7 @@ DRIVE_POOL_SIZE: Final = 8  # threads of the API's own Drive pool
 DRIVE_IDENTITY_POOL_SIZE: Final = 2  # identity reads never queue behind folder calls
 DRIVE_TEST_CONCURRENCY: Final = 4  # Drive calls in flight per process (B4)
 LOOPBACK: Final = "127.0.0.1"  # the parser child's health port is read inside the container
-#: The process and runtime variables the parser child gets besides its role's settings (``worker_variables``), by exact
+#: The process and runtime variables the parser child gets besides its role's settings (``parser_variables``), by exact
 #: name: the interpreter's search path and home, the temporary directory, the time zone and the CA bundles.
 PARSER_RUNTIME_NAMES: Final = (
     "PATH",
@@ -89,10 +89,9 @@ PARSER_RUNTIME_NAMES: Final = (
     "SSL_CERT_DIR",
     "REQUESTS_CA_BUNDLE",
     "VIRTUAL_ENV",
-    "WORKER_DIAG_STATE",  # worker.diagnostics.STATE_ENV: the TEMPORARY diagnostics' state file
 )
 #: ... and by prefix: locale, the interpreter, Hugging Face and Docling (the baked models, offline), the thread counts
-#: of the math libraries and torch, libpq's TLS names (the worker role refuses the unsupported ones as the api does),
+#: of the math libraries and torch, libpq's TLS names (the parser role refuses the unsupported ones as the api does),
 #: uv, and the central logger's ``LOGS_*`` (logger.config).
 PARSER_RUNTIME_PREFIXES: Final = (
     "LC_",
@@ -183,7 +182,7 @@ class Runtime:
     imports: Any = None
     # api.agent_reads.AgentReads, loaded on the first agent read; independent of the graph build switches
     agent_reads: Any = None
-    # api.parser_process.ParserProcess: the parser child (``specflow worker``); built here, started and stopped by the
+    # api.parser_process.ParserProcess: the parser child (``specflow parser``); built here, started and stopped by the
     # app's lifespan. None = no parser (the tests' runtimes)
     parser: Any = None
     cleanups: list[Callable[[], Awaitable[None]]] = field(default_factory=list)
@@ -283,13 +282,13 @@ RuntimeFactory = Callable[[RoleSettings], Awaitable[Runtime]]
 
 
 def parser_environment(environ: Mapping[str, str] | None = None) -> dict[str, str]:
-    """The environment of the parser child: what the worker role's settings read (``settings.worker_variables``) and
+    """The environment of the parser child: what the parser role's settings read (``settings.parser_variables``) and
     the process variables of ``PARSER_RUNTIME_NAMES`` and ``PARSER_RUNTIME_PREFIXES``, taken from ``environ`` (default:
     this process's). Nothing else: the parser runs native code on uploaded files, so it never holds the integration
     keys, OAuth secrets or model keys of the api. A name that is unset stays absent."""
 
     source = os.environ if environ is None else environ
-    names = {*worker_variables(), *PARSER_RUNTIME_NAMES}
+    names = {*parser_variables(), *PARSER_RUNTIME_NAMES}
     return {name: value for name, value in source.items() if name in names or name.startswith(PARSER_RUNTIME_PREFIXES)}
 
 
@@ -329,7 +328,7 @@ async def build_runtime(settings: RoleSettings) -> Runtime:
             readiness=readiness,
             parser=ParserProcess(
                 env=parser_environment(),
-                health=HealthCheck(f"http://{LOOPBACK}:{settings.app.worker_health_port}{health_server.PATH}"),
+                health=HealthCheck(f"http://{LOOPBACK}:{settings.app.parser_health_port}{health_server.PATH}"),
             ),
         )
         if settings.jira is not None:
@@ -383,6 +382,14 @@ async def queue_waiting_documents(runtime: Runtime) -> None:
         log_event(logger, WARNING, "api.parse.waiting_queue_failed", error_type=queue.error_type)
     else:
         log_event(logger, INFO, "api.parse.waiting_queued", count=queued)
+
+
+async def queue_parse(runtime: Runtime, project_id: uuid.UUID, document_id: uuid.UUID) -> bool:
+    """Queue the document's parse (``db.parse_jobs``; the parser child works it off) in its own transaction; ``False``
+    when its job exists already (queued or running). A failure to queue raises."""
+
+    async with runtime.transaction() as session:
+        return await parse_jobs.enqueue(session, project_id, document_id)
 
 
 async def project_name(session_factory: Any, project_id: str) -> str | None:

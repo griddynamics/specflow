@@ -188,7 +188,7 @@ make frontend-setup  # one `npm ci` at the root for the npm workspace (packages/
 |---|---|
 | `make up`, `make down` | Start and stop the stack |
 | `make logs`, `make ps` | Follow the logs; list the services and their health |
-| `make api`, `make worker` | Run the API (it starts the parser itself) or the parser alone on your machine against the local stack |
+| `make api`, `make parser` | Run the API (it starts the parser itself) or the parser alone on your machine against the local stack |
 | `make preflight` | Check the database, the graph store, the identity provider and the model endpoint |
 | `make check` | Backend lint and offline tests |
 | `make frontend-lint frontend-build` | Frontend lint and build |

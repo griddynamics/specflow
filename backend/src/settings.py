@@ -235,9 +235,9 @@ def _describe(error: ValidationError) -> str:
 
 # --- Role bindings ---------------------------------------------------------
 
-Role = Literal["api", "worker", "migrate", "mcp"]
-DatabaseRole = Literal["api", "worker", "migrate"]  # the roles that load ``RoleSettings`` (all but mcp)
-ROLES: Final[tuple[str, ...]] = ("api", "worker", "migrate", "mcp")
+Role = Literal["api", "parser", "migrate", "mcp"]
+DatabaseRole = Literal["api", "parser", "migrate"]  # the roles that load ``RoleSettings`` (all but mcp)
+ROLES: Final[tuple[str, ...]] = ("api", "parser", "migrate", "mcp")
 APP_ENVIRONMENTS: Final = ("local", "dev", "prod")
 SMOKE_CLIENT_ID: Final = "specflow-smoke"
 
@@ -254,9 +254,9 @@ RESERVED_MARKER_CLAIMS: Final = frozenset(
     {"iss", "sub", "aud", "exp", "nbf", "iat", "jti", "azp", "client_id", "email", "email_verified"}
     | {"acr", "amr", "sid", "auth_time", "nonce", "at_hash", "c_hash", "s_hash"}
 )
-# The documented defaults of API_PORT and WORKER_HEALTH_PORT.
+# The documented defaults of API_PORT and PARSER_HEALTH_PORT.
 API_PORT: Final = 8000
-WORKER_HEALTH_PORT: Final = 8001
+PARSER_HEALTH_PORT: Final = 8001
 # The MCP role (FR-MCP-OPS-01): default port, the one endpoint path, the default client.
 MCP_PORT: Final = 8002
 MCP_PATH: Final = "/mcp"
@@ -365,14 +365,14 @@ class _MappedSettings(BaseSettings):
 
 
 class AppSettings(_MappedSettings):
-    """``APP_ENV`` (required, no default), ``API_PORT`` and ``WORKER_HEALTH_PORT``."""
+    """``APP_ENV`` (required, no default), ``API_PORT`` and ``PARSER_HEALTH_PORT``."""
 
-    blank_is_unset: ClassVar[tuple[str, ...]] = ("API_PORT", "WORKER_HEALTH_PORT")
+    blank_is_unset: ClassVar[tuple[str, ...]] = ("API_PORT", "PARSER_HEALTH_PORT")
 
     app_env: Literal["local", "dev", "prod"] = Field(validation_alias="APP_ENV")
     api_port: int = Field(default=API_PORT, ge=1, le=65535, validation_alias="API_PORT")
-    # Liveness-only HTTP port of a worker process (GET /healthz).
-    worker_health_port: int = Field(default=WORKER_HEALTH_PORT, ge=1, le=65535, validation_alias="WORKER_HEALTH_PORT")
+    # Liveness-only HTTP port of the parser process (GET /healthz).
+    parser_health_port: int = Field(default=PARSER_HEALTH_PORT, ge=1, le=65535, validation_alias="PARSER_HEALTH_PORT")
 
 
 class AgentDatabaseSettings(_MappedSettings):
@@ -1224,8 +1224,8 @@ def _build_notion(role: str, source: Mapping[str, str], bad: list[str]) -> Notio
     return _build(NotionSettings, source, bad)
 
 
-def worker_variables() -> tuple[str, ...]:
-    """Every variable the ``worker`` role's settings read (``_build_bindings``): ``AppSettings``, ``DatabaseSettings``
+def parser_variables() -> tuple[str, ...]:
+    """Every variable the ``parser`` role's settings read (``_build_bindings``): ``AppSettings``, ``DatabaseSettings``
     and ``AgentDatabaseSettings``. The api gives its parser child these (``api.runtime.parser_environment``)."""
 
     fields = DatabaseSettings.model_fields.items()
@@ -1426,7 +1426,7 @@ def _apply_guards(
     database, agent_database, auth = found.database, found.agent_database, found.auth
     graph_store, langfuse, graph_build = found.graph_store, found.langfuse, found.graph_build
     if (
-        role == "worker"
+        role == "parser"
         and database is not None
         and agent_database is not None
         and agent_database.user.lower() == database.user.lower()

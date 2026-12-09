@@ -369,7 +369,7 @@ async def test_a_failed_stream_aborts_the_writer_so_no_partial_object_stays(monk
             yield b"first chunk"
             raise DriveError(Reason.DRIVE_UNAVAILABLE)
 
-    importer, drive = build(store, pool, Dies(app_env="local", file_delay_s=0, role="worker"))
+    importer, drive = build(store, pool, Dies(app_env="local", file_delay_s=0, role="import"))
     pdf = fake_item_of(drive, "application/pdf")
     item = make_item(file_id=pdf.id)
     Repo(monkeypatch, item)

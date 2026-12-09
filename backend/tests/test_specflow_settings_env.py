@@ -141,7 +141,6 @@ ENV_READERS = (
     "src/cli.py",
     "src/db/migrate.py",
     "src/logger/config.py",
-    "src/worker/diagnostics.py",
     "src/agent_runtime/tracing.py",
     "src/llm/tracing/langfuse_urls.py",
     "src/drive/select.py",
@@ -319,9 +318,9 @@ def test_the_site_url_must_be_an_https_origin(valid_env, url):
 
 
 def test_only_the_api_role_reads_the_atlassian_account(valid_env):
-    worker = load_settings("worker", {**valid_env, **JIRA_ENV, "ATLASSIAN_EMAIL": ""})
+    parser = load_settings("parser", {**valid_env, **JIRA_ENV, "ATLASSIAN_EMAIL": ""})
 
-    assert worker.jira is None
+    assert parser.jira is None
 
 
 def test_the_token_is_not_in_the_repr_of_the_settings(valid_env):
@@ -394,7 +393,7 @@ def test_the_oauth_secrets_are_not_in_the_repr_of_the_settings(valid_env):
 
 
 def test_only_the_api_role_reads_the_oauth_settings(valid_env):
-    assert load_settings("worker", {**valid_env, **OAUTH_ENV, "PUBLIC_URL": ""}).jira is None
+    assert load_settings("parser", {**valid_env, **OAUTH_ENV, "PUBLIC_URL": ""}).jira is None
 
 
 # GitHub integration (docs/github/oauth.md "Settings") -----------------------------------------------------------------
@@ -460,7 +459,7 @@ def test_only_the_api_role_reads_the_github_settings(valid_env):
     env = {**valid_env, **GITHUB_ENV}
 
     assert load_settings("api", env).github is not None  # the clone check runs in the api
-    assert load_settings("worker", {**env, "PUBLIC_URL": ""}).github is None
+    assert load_settings("parser", {**env, "PUBLIC_URL": ""}).github is None
     assert load_settings("migrate", {**env, "PUBLIC_URL": ""}).github is None
 
 
@@ -498,7 +497,7 @@ def test_linear_is_off_without_the_client_id_and_in_the_other_roles(valid_env):
     off = {**valid_env, **LINEAR_ENV, "LINEAR_OAUTH_CLIENT_ID": "  ", "LINEAR_TOKEN_KEY": "x"}
 
     assert load_settings("api", off).linear is None
-    assert load_settings("worker", {**valid_env, **LINEAR_ENV}).linear is None
+    assert load_settings("parser", {**valid_env, **LINEAR_ENV}).linear is None
 
 
 @pytest.mark.parametrize("missing", ["LINEAR_OAUTH_CLIENT_SECRET", "LINEAR_TOKEN_KEY", "PUBLIC_URL"])
@@ -577,7 +576,7 @@ def test_a_bad_box_key_is_refused_and_the_box_secrets_are_not_in_the_repr(valid_
 def test_only_the_api_role_reads_the_box_settings(valid_env):
     env = {**valid_env, **BOX_ENV}
 
-    assert load_settings("worker", {**env, "PUBLIC_URL": ""}).box is None
+    assert load_settings("parser", {**env, "PUBLIC_URL": ""}).box is None
     assert load_settings("migrate", {**env, "PUBLIC_URL": ""}).box is None
 
 
@@ -629,7 +628,7 @@ def test_a_bad_dropbox_key_is_refused_and_the_dropbox_secrets_are_not_in_the_rep
 def test_only_the_api_role_reads_the_dropbox_settings(valid_env):
     env = {**valid_env, **DROPBOX_ENV}
 
-    assert load_settings("worker", {**env, "PUBLIC_URL": ""}).dropbox is None
+    assert load_settings("parser", {**env, "PUBLIC_URL": ""}).dropbox is None
     assert load_settings("migrate", {**env, "PUBLIC_URL": ""}).dropbox is None
 
 
@@ -690,4 +689,4 @@ def test_the_notion_secrets_are_not_in_the_repr_and_only_the_api_role_reads_them
 
     text = repr(settings) + repr(settings.notion) + str(settings.notion)
     assert "notion-secret-canary" not in text and NOTION_ENV["NOTION_TOKEN_KEY"] not in text
-    assert load_settings("worker", {**env, "PUBLIC_URL": ""}).notion is None
+    assert load_settings("parser", {**env, "PUBLIC_URL": ""}).notion is None

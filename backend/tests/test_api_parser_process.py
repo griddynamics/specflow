@@ -22,8 +22,8 @@ import pytest
 from api import parser_process
 from api.parser_process import HealthCheck, ParserProcess
 from api.runtime import parser_environment
-from settings import worker_variables
-from worker import health_server
+from parser import health_server
+from settings import parser_variables
 
 SLEEPER = (sys.executable, "-c", "import time; time.sleep(60)")
 EXITS_3 = (sys.executable, "-c", "raise SystemExit(3)")
@@ -271,15 +271,15 @@ def test_the_timings_are_the_documented_ones():
     assert parser_process.STEADY_RUN == 60.0
 
 
-def test_the_default_command_is_specflow_worker(valid_env):
-    """The default argv runs the ``specflow`` console script's entry point with the ``worker`` role."""
+def test_the_default_command_is_specflow_parser(valid_env):
+    """The default argv runs the ``specflow`` console script's entry point with the ``parser`` role."""
 
-    assert ParserProcess()._argv == parser_process.WORKER_ARGV
+    assert ParserProcess()._argv == parser_process.PARSER_ARGV
     env = {"PATH": os.environ.get("PATH", ""), **valid_env, "LOGS_LEVEL": "ERROR"}
-    done = subprocess.run([*parser_process.WORKER_ARGV, "--check-config"], env=env, timeout=60, check=False)
+    done = subprocess.run([*parser_process.PARSER_ARGV, "--check-config"], env=env, timeout=60, check=False)
     assert done.returncode == 0
     refused = subprocess.run(
-        [*parser_process.WORKER_ARGV, "--check-config"], env={**env, "DATABASE_PASSWORD": ""}, timeout=60, check=False
+        [*parser_process.PARSER_ARGV, "--check-config"], env={**env, "DATABASE_PASSWORD": ""}, timeout=60, check=False
     )
     assert refused.returncode == 2
 
@@ -312,22 +312,22 @@ def test_the_parser_environment_holds_no_integration_secret(valid_env):
     assert not {"LLM_GATEWAY_API_KEY", "GRAPH_STORE_PASSWORD", "OIDC_ISSUER"} & set(environment)
 
 
-def test_the_parser_environment_keeps_what_the_worker_role_reads():
-    names = worker_variables()
-    assert {"APP_ENV", "WORKER_HEALTH_PORT", "DATABASE_PASSWORD", "PGSSLMODE", "DATABASE_AGENT_USER"} <= set(names)
+def test_the_parser_environment_keeps_what_the_parser_role_reads():
+    names = parser_variables()
+    assert {"APP_ENV", "PARSER_HEALTH_PORT", "DATABASE_PASSWORD", "PGSSLMODE", "DATABASE_AGENT_USER"} <= set(names)
     source = {name: f"value-{n}" for n, name in enumerate(names)}
     runtime = {"PATH": "/usr/bin", "LC_ALL": "C.UTF-8", "HF_HUB_OFFLINE": "1", "OMP_NUM_THREADS": "4"}
 
     environment = parser_environment({**source, **runtime, "UNRELATED": "y"})
 
     assert environment == {**source, **runtime}
-    assert "WORKER_HEALTH_PORT" not in parser_environment({"PATH": "/usr/bin"})  # an unset name is absent
+    assert "PARSER_HEALTH_PORT" not in parser_environment({"PATH": "/usr/bin"})  # an unset name is absent
 
 
-def test_the_worker_configuration_is_valid_under_the_parser_environment(valid_env):
+def test_the_parser_configuration_is_valid_under_the_parser_environment(valid_env):
     environment = parser_environment(api_environment(valid_env))
 
-    done = subprocess.run([*parser_process.WORKER_ARGV, "--check-config"], env=environment, timeout=60, check=False)
+    done = subprocess.run([*parser_process.PARSER_ARGV, "--check-config"], env=environment, timeout=60, check=False)
 
     assert done.returncode == 0
 
@@ -429,7 +429,7 @@ async def test_without_a_health_check_nothing_is_polled():
         assert not [task for task in asyncio.all_tasks() if task.get_name() == "api-parser-health"]
 
 
-async def test_the_default_fetch_reads_the_worker_health_port():
+async def test_the_default_fetch_reads_the_parser_health_port():
     health = health_server.start(0, host="127.0.0.1")
     assert health is not None
     try:

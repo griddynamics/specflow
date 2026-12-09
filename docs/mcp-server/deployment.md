@@ -11,7 +11,7 @@ tags: [mcp, deployment]
 
 | Item | Value |
 |---|---|
-| Container | its own (compose service `mcp`, its own deployment) from its own image `specflow-mcp` (`backend/docker/mcp/Dockerfile`, only the `mcp` dependency extra; Docker Hub `griddynamics/specflow-mcp`); part of every SpecFlow deployment, like `api` and the workers |
+| Container | its own (compose service `mcp`, its own deployment) from its own image `specflow-mcp` (`backend/docker/mcp/Dockerfile`, only the `mcp` dependency extra; Docker Hub `griddynamics/specflow-mcp`); part of every SpecFlow deployment, like `api` |
 | Command | `specflow mcp` (the image's default command) |
 | Port | `MCP_PORT` ([architecture.md](architecture.md#settings)) |
 | Replicas | stateless; any number behind a load balancer, no affinity |

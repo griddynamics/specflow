@@ -51,7 +51,7 @@ tests:
       - contains:
           path: spec.template.spec.containers[0].env
           content:
-            name: WORKER_HEALTH_PORT
+            name: PARSER_HEALTH_PORT
             value: "8001"
         template: deployment.yaml
       - contains:

@@ -128,7 +128,7 @@ def test_enabled_installs_a_provider_with_the_langfuse_exporter(lf_env, recorder
 
 
 def test_the_worker_role_builds_no_langfuse_binding_and_traces_nothing(lf_env, recorder):
-    settings = load_settings("worker", lf_env)
+    settings = load_settings("parser", lf_env)
 
     assert settings.langfuse is None
     assert tracing.configure(settings).enabled is False

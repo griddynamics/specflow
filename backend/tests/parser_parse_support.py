@@ -12,7 +12,7 @@ from uuid import UUID
 from db.parse_jobs import ParseJob
 from db.repositories import PARSE_ERROR_CODES
 from file_parsers import formats
-from worker import parse as worker_parse
+from parser import parse as parser_parse
 
 
 class FakeSession:
@@ -32,7 +32,7 @@ class FakeSessions:
 
 
 class FakeQueue:
-    """The six functions of ``db.parse_jobs`` the worker calls; records every call."""
+    """The six functions of ``db.parse_jobs`` the parser calls; records every call."""
 
     def __init__(self, *, complete_returns: bool = True, reaped: list[ParseJob] | None = None) -> None:
         self.complete_returns = complete_returns
@@ -73,7 +73,7 @@ class FakeQueue:
 
 
 class FakeRows:
-    """Stand-ins for the ``repositories`` functions the worker calls."""
+    """Stand-ins for the ``repositories`` functions the parser calls."""
 
     def __init__(self, *, original_key: str, media_type: str = formats.PDF_MEDIA_TYPE) -> None:
         self.exists = True
@@ -111,11 +111,11 @@ class FakeRows:
 
 
 def install_queue(monkeypatch: Any, queue: FakeQueue) -> FakeQueue:
-    monkeypatch.setattr(worker_parse, "parse_jobs", queue)
+    monkeypatch.setattr(parser_parse, "parse_jobs", queue)
     return queue
 
 
 def install_rows(monkeypatch: Any, rows: FakeRows) -> FakeRows:
     for name in ("get_document", "mark_parsed", "mark_failed"):
-        monkeypatch.setattr(worker_parse.repositories, name, getattr(rows, name))
+        monkeypatch.setattr(parser_parse.repositories, name, getattr(rows, name))
     return rows

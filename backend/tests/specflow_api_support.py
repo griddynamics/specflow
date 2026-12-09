@@ -11,15 +11,14 @@ from __future__ import annotations
 import time
 import uuid
 from dataclasses import dataclass, field
-from types import SimpleNamespace
 from typing import Any
 
 import httpx
 import pytest_asyncio
 
-from api import workflows
 from api.app import create_app
 from api.runtime import Runtime
+from db import parse_jobs
 from health import Readiness
 from settings import RoleSettings, load_settings
 from specflow_auth_support import session_idp
@@ -55,8 +54,9 @@ def bearer(email: str = "alice@example.com", **claims: Any) -> dict[str, str]:
 
 @dataclass
 class FakeParses:
-    """The parse queue of the API tests (``db.parse_jobs.enqueue`` as ``api.workflows`` calls it): ``calls`` holds the
-    queued documents in order, one per job; ``attempts`` counts every enqueue; ``fail`` makes the next ones raise.
+    """The parse queue of the API tests (``db.parse_jobs.enqueue`` as ``api.runtime.queue_parse`` calls it): ``calls``
+    holds the queued documents in order, one per job; ``attempts`` counts every enqueue; ``fail`` makes the next ones
+    raise.
 
     Like the table, a document whose job exists already is not queued again (``enqueue`` answers ``False``).
     """
@@ -76,25 +76,30 @@ class FakeParses:
         return True
 
     def install(self, monkeypatch: Any) -> None:
-        """``api.workflows`` calls ``self.enqueue`` as it is at the call: a test may replace it on the instance."""
+        """``api.runtime.queue_parse`` calls ``self.enqueue`` as it is at the call: a test may replace it on the
+        instance."""
 
         async def enqueue(session: Any, project_id: uuid.UUID, document_id: uuid.UUID) -> bool:
             return bool(await self.enqueue(session, project_id, document_id))
 
-        monkeypatch.setattr(workflows, "parse_jobs", SimpleNamespace(enqueue=enqueue))
+        monkeypatch.setattr(parse_jobs, "enqueue", enqueue)
 
 
 class FakeDriveImports:
     """``Runtime.drive_imports`` of the API tests: records the starts and the cancels; ``running`` holds the sources
-    whose import still runs (a start adds one), ``cancel_error`` is raised by every cancel."""
+    whose import still runs (a start adds one), ``start_error`` is raised by every start, ``cancel_error`` by every
+    cancel."""
 
     def __init__(self) -> None:
         self.started: list[tuple[uuid.UUID, uuid.UUID, list[str]]] = []
         self.cancelled: list[uuid.UUID] = []
         self.running: set[uuid.UUID] = set()
+        self.start_error: Exception | None = None
         self.cancel_error: Exception | None = None
 
     def start(self, project_id: uuid.UUID, connection_id: uuid.UUID, exclude: Any = ()) -> None:
+        if self.start_error is not None:
+            raise self.start_error
         self.started.append((project_id, connection_id, list(exclude)))
         self.running.add(connection_id)
 

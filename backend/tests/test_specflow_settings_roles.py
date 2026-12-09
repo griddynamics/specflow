@@ -29,7 +29,7 @@ GATEWAY = ("LLM_GATEWAY_URL", "LLM_GATEWAY_API_KEY")  # read by the graph build 
 REQUIRED = {
     "migrate": ("APP_ENV", *DATABASE),
     "api": ("APP_ENV", *DATABASE, *AUTH),
-    "worker": ("APP_ENV", *DATABASE),
+    "parser": ("APP_ENV", *DATABASE),
 }
 # What a role must not need: removing it keeps the role loadable.
 NOT_NEEDED = {
@@ -40,11 +40,11 @@ NOT_NEEDED = {
         # optional: a default exists
         "DATABASE_PORT",
     ),
-    "worker": (*AUTH, *GRAPH_STORE_LOGIN, *GATEWAY, "DATABASE_AGENT_PASSWORD", "DATABASE_PORT"),
+    "parser": (*AUTH, *GRAPH_STORE_LOGIN, *GATEWAY, "DATABASE_AGENT_PASSWORD", "DATABASE_PORT"),
 }
 
 
-@pytest.mark.parametrize("role", ["api", "worker", "migrate"])
+@pytest.mark.parametrize("role", ["api", "parser", "migrate"])
 def test_each_role_loads_from_a_valid_environment(role, valid_env):
     settings = load_settings(role, valid_env)
 
@@ -56,16 +56,16 @@ def test_each_role_loads_from_a_valid_environment(role, valid_env):
 
 def test_bindings_present_per_role(valid_env):
     api = load_settings("api", valid_env)
-    worker = load_settings("worker", valid_env)
+    parser = load_settings("parser", valid_env)
     migrate = load_settings("migrate", valid_env)
 
     assert api.auth and api.graph_store and api.langfuse
     assert api.agent_database is None
-    assert worker.agent_database and worker.auth is None
-    assert (worker.graph_store, worker.langfuse) == (None, None)  # the parser opens no graph store and traces nothing
+    assert parser.agent_database and parser.auth is None
+    assert (parser.graph_store, parser.langfuse) == (None, None)  # the parser opens no graph store and traces nothing
     assert migrate.agent_database is not None
     assert (migrate.auth, migrate.graph_store, migrate.langfuse) == (None,) * 3
-    assert not any(hasattr(settings, "temporal") for settings in (api, worker, migrate))
+    assert not any(hasattr(settings, "temporal") for settings in (api, parser, migrate))
 
 
 @pytest.mark.parametrize(
@@ -91,7 +91,7 @@ def test_a_binding_the_role_does_not_need_may_be_absent(role, variable, valid_en
     load_settings(role, valid_env)
 
 
-@pytest.mark.parametrize("role", ["api", "worker", "migrate"])
+@pytest.mark.parametrize("role", ["api", "parser", "migrate"])
 def test_everything_wrong_is_reported_in_one_error(role):
     with pytest.raises(ConfigurationError) as raised:
         load_settings(role, {})
@@ -187,16 +187,16 @@ def test_blank_optional_variables_fall_back_to_their_defaults(valid_env):
     assert api.langfuse.secret_key is None
 
 
-def test_the_worker_does_not_need_the_graph_store(valid_env):
+def test_the_parser_does_not_need_the_graph_store(valid_env):
     # a store on its own server (GRAPH_STORE_URI) whose own login (GRAPH_STORE_USER, _PASSWORD) is not set
     valid_env["GRAPH_STORE_URI"] = "postgresql://graph.example.test:5432/graphs"
     with pytest.raises(ConfigurationError) as raised:
         load_settings("api", valid_env)
     assert set(GRAPH_STORE_LOGIN[1:]) <= set(raised.value.variables)
 
-    worker = load_settings("worker", valid_env)
+    parser = load_settings("parser", valid_env)
 
-    assert worker.graph_store is None
+    assert parser.graph_store is None
 
 
 def test_no_role_reads_the_agent_password_or_the_removed_summariser_settings(valid_env):
@@ -204,14 +204,14 @@ def test_no_role_reads_the_agent_password_or_the_removed_summariser_settings(val
     assert not hasattr(settings_module, "AgentSettings")
     assert not hasattr(settings_module.AgentDatabaseSettings, "as_database_settings")
     assert set(settings_module.AgentDatabaseSettings.model_fields) == {"user"}
-    for role in ("api", "worker", "migrate"):
+    for role in ("api", "parser", "migrate"):
         bindings = vars(load_settings(role, valid_env))
         assert "agent_run" not in bindings and "agent" not in bindings
 
 
 def test_the_agent_database_role_name_is_all_a_role_keeps(valid_env):
     assert load_settings("migrate", valid_env).agent_database.user == "agent_user"
-    assert load_settings("worker", valid_env).agent_database.user == "agent_user"
+    assert load_settings("parser", valid_env).agent_database.user == "agent_user"
     assert load_settings("api", valid_env).agent_database is None
 
 

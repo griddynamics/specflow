@@ -295,7 +295,7 @@ def test_the_graph_build_settings_map_to_the_library_config(valid_env):
 def test_graph_build_settings_are_api_only(valid_env):
     env = {**valid_env, **GRAPH_ENV}
 
-    assert load_settings("worker", env).graph_build is None
+    assert load_settings("parser", env).graph_build is None
     assert load_settings("migrate", env).graph_build is None
 
 

@@ -20,7 +20,7 @@ import pytest_asyncio
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
-from api import workflows
+from api.runtime import queue_parse
 from db import parse_jobs
 from db import repositories as repo
 from db.models import Document, ParseJobRow, PendingOriginal
@@ -28,11 +28,11 @@ from db.parse_jobs import ParseJob
 from db.session import build_engine, build_session_factory
 from db.sources import DocumentFile
 from file_parsers.convert import ParsedMarkdown
+from parser.parse import ParseWorker
 from settings import DatabaseSettings
 from specflow_live import requires_live
 from storage.keys import document_original
 from storage.postgres import PostgresObjectStore
-from worker.parse import ParseWorker
 
 pytestmark = requires_live("POSTGRES")
 
@@ -404,9 +404,9 @@ async def test_the_sweep_keeps_young_bytes_of_any_document(sessions, store, proj
     assert await call(sessions, parse_jobs.sweep_originals, older_than=timedelta(0)) == 1
 
 
-# --------------------------------------------------------------------------------------------- start_parse, end to end
+# --------------------------------------------------------------------------------------------- queue_parse, end to end
 class _Runtime:
-    """What ``api.workflows.start_parse`` reads of the api runtime: one session and transaction per call."""
+    """What ``api.runtime.queue_parse`` reads of the api runtime: one session and transaction per call."""
 
     def __init__(self, sessions) -> None:
         self._sessions = sessions
@@ -418,7 +418,7 @@ class _Runtime:
 
 
 async def test_an_uploaded_document_is_parsed_through_the_queue(sessions, store, project_id):
-    """``start_parse`` through the real ``enqueue``, one claim and ``ParseWorker.run_one`` with a fake conversion: the
+    """``queue_parse`` through the real ``enqueue``, one claim and ``ParseWorker.run_one`` with a fake conversion: the
     document is parsed with the Markdown, its job is gone and none of its bytes are kept."""
 
     did = await add_document(sessions, project_id, status="processing")
@@ -431,8 +431,8 @@ async def test_an_uploaded_document_is_parsed_through_the_queue(sessions, store,
         return ParsedMarkdown(markdown="# Parsed", parser="fake@1")
 
     runtime = _Runtime(sessions)
-    assert await workflows.start_parse(runtime, project_id, did) is True
-    assert await workflows.start_parse(runtime, project_id, did) is False  # queued already: started once
+    assert await queue_parse(runtime, project_id, did) is True
+    assert await queue_parse(runtime, project_id, did) is False  # queued already: started once
     job = await claim(sessions)
     assert job == ParseJob(document_id=did, project_id=project_id, attempt=1)
     with ThreadPoolExecutor(max_workers=1) as executor:
