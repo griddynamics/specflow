@@ -151,7 +151,8 @@ allow_indirect_imports = true
 source_modules = ["auth", "drive", "jira", "github", "box", "dropbox", "integrations", "linear", "notion", "llm", "storage", "file_parsers"]
 forbidden_modules = ["api", "db", "temporal", "agent_runtime", "agent_contracts", "graph", "mcp_server"]
 # The PostgreSQL object store writes the tables of its own two models (pending_originals, migration 0016).
-ignore_imports = ["storage.postgres -> db.models"]
+# The clone check records its result through db.github (its row store, SessionSnapshotRows).
+ignore_imports = ["storage.postgres -> db.models", "github.clone_check -> db.github"]
 
 # Vendor SDKs stay in the package that owns the integration.
 [[tool.importlinter.contracts]]
@@ -341,7 +342,6 @@ forbidden_modules = ["db.session", "graph.stores", "postgres"]
 ignore_imports = [
     "api.runtime -> db.session",
     "api.runtime -> graph.stores",
-    "temporal.github.registration -> db.session",
     "temporal.documents.registration -> db.session",
 ]
 

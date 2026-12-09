@@ -122,7 +122,7 @@ def test_an_override_must_match_an_installed_package_at_its_pinned_version(confi
     assert gone == [f"override {licence_gate.normalise(pinned[0]['Name'])} matches no installed package: drop it from the config"]
 
 
-DOCKERFILES = {role: f"docker/{role}/Dockerfile" for role in ("api", "worker-agents", "worker-parse", "mcp")}
+DOCKERFILES = {role: f"docker/{role}/Dockerfile" for role in ("api", "worker-parse", "mcp")}
 
 
 @pytest.mark.parametrize("role", DOCKERFILES)
@@ -168,7 +168,7 @@ def test_notice_names_match_on_word_boundaries() -> None:
 
 
 def test_main_fails_when_a_role_holds_pymupdf(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    """Scenario: api and worker-agents are clean, worker-parse gains pymupdf4llm and an AGPL package -> exit 1, both named.
+    """Scenario: api and mcp are clean, worker-parse gains pymupdf4llm and an AGPL package -> exit 1, both named.
 
     gate -> uv sync (stubbed) -> pip-licenses (stubbed rows) -> allowlist and forbidden checks -> findings on stderr
     """

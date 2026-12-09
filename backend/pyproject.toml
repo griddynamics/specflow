@@ -14,7 +14,8 @@ dependencies = [
 
 [project.optional-dependencies]
 # The api role (also runs `migrate`): web framework, database, graph drivers, Temporal client, Drive, and the LLM SDKs and
-# tracing of the in-process graph build and plan runs. httpx is the ArcadeDB admin client of the graph stores.
+# tracing of the in-process graph build and plan runs. httpx is the ArcadeDB admin client of the graph stores and the
+# GitHub client; cryptography is the GitHub token refresh (the clone check runs in the api).
 api = [
     "aiohttp>=3.13.0",  # the transport of slack-bolt's async Socket Mode handler (api.slack)
     "alembic>=1.20.1",
@@ -38,8 +39,7 @@ api = [
     "temporalio-openai-agents[openinference]>=1.1,<2",
     "uvicorn>=0.54.0",
 ]
-# The worker role (agents and parse queues): Temporal worker, agent SDK, database, graph drivers, Drive, tracing.
-# cryptography and httpx: the GitHub token refresh of the clone check (agents queue).
+# The worker role (the parse queue): Temporal worker, agent SDK, database, graph drivers, Drive, tracing.
 # anthropic, claude-agent-sdk, langfuse and dotenv serve `llm`, which only the parse queue's file_parsers use: see `parse`.
 worker = [
     "asyncpg>=0.32.0",
@@ -66,7 +66,7 @@ mcp = [
 ]
 # The TigerGraph graph store (GRAPH_STORE=tigergraph), imported lazily by graph/stores/tigergraph only.
 tigergraph = ["pyTigerGraph==2.0.5"]
-# The document parser (worker-parse image and dev/CI only; never the api or worker-agents image).
+# The document parser (worker-parse image and dev/CI only; never the api image).
 # Docling pin and set of format packages: docs/file-parsers/engines/docling.md, 'Packages'.
 # opencv-python-headless: imported by docling_ibm_models (TableFormer v1) without being declared by docling-slim.
 # docling-core, pypdfium2, defusedxml: imported directly by file_parsers (docling-core is also a dependency of docling-slim;

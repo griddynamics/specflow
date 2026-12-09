@@ -30,7 +30,7 @@ GATEWAY = ("LLM_GATEWAY_URL", "LLM_GATEWAY_API_KEY")  # read by the graph build 
 REQUIRED = {
     "migrate": ("APP_ENV", *DATABASE),
     "api": ("APP_ENV", *DATABASE, *AUTH, *TEMPORAL, *NEO4J),
-    "worker": ("APP_ENV", *DATABASE, *TEMPORAL, *NEO4J),
+    "worker": ("APP_ENV", *DATABASE, *TEMPORAL),
 }
 # What a role must not need: removing it keeps the role loadable.
 NOT_NEEDED = {
@@ -42,7 +42,7 @@ NOT_NEEDED = {
         # optional: a default exists
         "DATABASE_PORT",
     ),
-    "worker": (*AUTH, *GATEWAY, "AGENT_MODEL", "DATABASE_AGENT_PASSWORD", "DATABASE_PORT"),
+    "worker": (*AUTH, *NEO4J, *GATEWAY, "AGENT_MODEL", "DATABASE_AGENT_PASSWORD", "DATABASE_PORT"),
 }
 
 
@@ -63,7 +63,8 @@ def test_bindings_present_per_role(valid_env):
 
     assert api.auth and api.temporal and api.graph_store
     assert api.agent_database is None
-    assert worker.temporal and worker.graph_store and worker.agent_database and worker.auth is None
+    assert worker.temporal and worker.agent_database and worker.auth is None
+    assert worker.graph_store is None  # the parse worker opens no graph store
     assert migrate.agent_database is not None
     assert (migrate.auth, migrate.temporal, migrate.graph_store) == (None,) * 3
 
@@ -146,7 +147,7 @@ def test_without_a_mapping_the_process_environment_is_used(clean_specflow_env, v
 
 
 def test_secrets_are_secret_strings_and_never_render(valid_env):
-    settings = load_settings("worker", valid_env)
+    settings = load_settings("api", valid_env)
 
     assert isinstance(settings.database.password, SecretStr)
     assert isinstance(settings.graph_store.password, SecretStr)
@@ -159,14 +160,13 @@ def test_defaults(valid_env):
     settings = load_settings("worker", valid_env)
 
     assert settings.temporal.queue_parse == "specflow-parse"
-    assert settings.temporal.queue_agents == "specflow-agents"
-    assert settings.temporal.worker_queues == ("parse", "agents")
-    assert settings.graph_store.name == "neo4j"
+    assert settings.temporal.worker_queues == ("parse",)
     api = load_settings("api", {k: v for k, v in valid_env.items() if k != "AUTH_JWKS_URL"})
     assert api.auth.api_audience == "specflow-api"
     assert api.auth.api_client_ids == ("specflow-web",)
     assert api.auth.allowed_email_domains == ("example.com",)
     assert api.auth.jwks_url is None
+    assert api.graph_store.name == "neo4j"
 
 
 def test_blank_optional_variables_fall_back_to_their_defaults(valid_env):
@@ -190,10 +190,9 @@ def test_blank_optional_variables_fall_back_to_their_defaults(valid_env):
     assert api.temporal.api_key is None
 
 
-def test_the_worker_without_the_agents_queue_does_not_need_the_graph_store(valid_env):
+def test_the_worker_does_not_need_the_graph_store(valid_env):
     for name in NEO4J:
         del valid_env[name]
-    valid_env["WORKER_QUEUES"] = "parse"
 
     worker = load_settings("worker", valid_env)
 
@@ -201,16 +200,14 @@ def test_the_worker_without_the_agents_queue_does_not_need_the_graph_store(valid
 
 
 def test_queue_options_replace_worker_queues(valid_env):
-    valid_env["WORKER_QUEUES"] = "agents"
-    for name in NEO4J:
-        del valid_env[name]
+    valid_env["WORKER_QUEUES"] = "parse,parse"
 
     worker = load_settings("worker", valid_env, queues=["parse"])
 
     assert worker.temporal.worker_queues == ("parse",)
     with pytest.raises(ConfigurationError) as raised:
         load_settings("worker", valid_env, queues=["agents"])
-    assert "GRAPH_STORE_URI" in raised.value.variables
+    assert "WORKER_QUEUES" in raised.value.variables
 
 
 def test_no_role_reads_the_agent_password_or_the_removed_summariser_settings(valid_env):

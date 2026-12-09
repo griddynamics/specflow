@@ -19310,7 +19310,7 @@
     },
     "/api/v1/projects/{pid}/repositories/{rid}": {
       "delete": {
-        "description": "Remove the repository and its snapshots (a snapshot a running check stores after this is deleted by it).",
+        "description": "Remove the repository; a check that is running for it ends quietly (its row is gone).",
         "operationId": "remove_project_repository_api_v1_projects__pid__repositories__rid__delete",
         "parameters": [
           {

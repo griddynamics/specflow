@@ -79,46 +79,28 @@ def _registrations(events: list[str]) -> dict[str, Registration]:
 
         return close
 
-    return {
-        "parse": Registration(workflows=[dict], activities=[len], close=closer("parse")),
-        "agents": Registration(workflows=[list], activities=[_async_activity], close=closer("agents")),
-    }
+    return {"parse": Registration(workflows=[dict], activities=[len], close=closer("parse"))}
 
 
-def test_each_queue_with_sync_activities_gets_its_own_one_thread_executor(valid_env, fake_workers):
+def test_a_queue_with_sync_activities_gets_its_own_one_thread_executor(valid_env, fake_workers):
     settings = load_settings("worker", valid_env)
     registrations = _registrations([])
-    registrations["agents2"] = Registration(workflows=[], activities=[len])  # a second sync queue
+    registrations["async-only"] = Registration(workflows=[], activities=[_async_activity])
     executors = worker.build_executors(registrations)
 
-    assert executors["parse"] is not None and executors["agents2"] is not None
-    assert executors["parse"] is not executors["agents2"]
-    assert executors["agents"] is None  # async only: no executor
-    assert executors["parse"]._max_workers == executors["agents2"]._max_workers == 1
+    assert executors["parse"] is not None and executors["parse"]._max_workers == 1
+    assert executors["async-only"] is None  # async only: no executor
     workers = worker.build_workers("client", settings, registrations, executors, worker_factory=FakeWorker)
 
-    assert [w.kwargs["task_queue"] for w in workers] == ["specflow-parse", "specflow-agents"]
+    assert [w.kwargs["task_queue"] for w in workers] == ["specflow-parse"]  # only the polled queues are built
     assert all(w.client == "client" for w in workers)
     assert workers[0].kwargs["activity_executor"] is executors["parse"]
-    assert "activity_executor" not in workers[1].kwargs
-    assert all(w.kwargs["graceful_shutdown_timeout"] == timedelta(seconds=130) for w in workers)
+    assert workers[0].kwargs["graceful_shutdown_timeout"] == timedelta(seconds=130)
     assert workers[0].kwargs["workflows"] == [dict]
     assert workers[0].kwargs["activities"] == [len]
-    assert workers[1].kwargs["workflows"] == [list]
     for executor in executors.values():
         if executor is not None:
             executor.shutdown()
-
-
-def test_build_workers_only_builds_the_polled_queues(valid_env, fake_workers):
-    settings = load_settings("worker", valid_env, queues=["agents"])
-    registrations = _registrations([])
-
-    workers = worker.build_workers(
-        "c", settings, registrations, worker.build_executors(registrations), worker_factory=FakeWorker
-    )
-
-    assert [w.kwargs["task_queue"] for w in workers] == ["specflow-agents"]
 
 
 def test_graceful_shutdown_is_130_seconds():
@@ -165,7 +147,7 @@ async def test_sigterm_runs_worker_shutdown_then_tracing_and_leaves_the_logger_o
     """AC-11.4 with fake workers and a real SIGTERM delivered to the loop."""
 
     task = asyncio.create_task(worker.run(load_settings("worker", runner_env.env)))
-    await _until(runner_env.events, lambda: len(FakeWorker.events) >= 3 and "run:specflow-agents" in FakeWorker.events)
+    await _until(runner_env.events, lambda: "run:specflow-parse" in FakeWorker.events)
     assert signal.getsignal(signal.SIGTERM) not in _UNHANDLED, "the runner did not install its SIGTERM handler"
 
     os.kill(os.getpid(), signal.SIGTERM)
@@ -173,18 +155,12 @@ async def test_sigterm_runs_worker_shutdown_then_tracing_and_leaves_the_logger_o
 
     events = runner_env.events
     assert code == 0
-    assert runner_env.loaded == ["parse", "agents"]
+    assert runner_env.loaded == ["parse"]
     last = [e for e in events if e.startswith(("shutdown:", "registration.close", "tracing"))]
-    assert last == [
-        "shutdown:specflow-parse",
-        "shutdown:specflow-agents",
-        "registration.close:parse",
-        "registration.close:agents",
-        "tracing.shutdown",
-    ]
+    assert last == ["shutdown:specflow-parse", "registration.close:parse", "tracing.shutdown"]
     assert events[0] == "open_connection"
     assert events[-1] == "tracing.shutdown"
-    assert len(FakeWorker.instances) == 2
+    assert len(FakeWorker.instances) == 1
 
 
 async def test_a_worker_that_stops_by_itself_fails_the_process_but_still_shuts_down(runner_env):
@@ -206,7 +182,7 @@ async def test_the_runner_polls_only_the_requested_queue(runner_env):
     assert [w.kwargs["task_queue"] for w in FakeWorker.instances] == ["specflow-parse"]
 
 
-async def test_executors_are_distinct_per_queue_and_closed_on_shutdown(runner_env, monkeypatch):
+async def test_the_executor_is_closed_on_shutdown(runner_env, monkeypatch):
     created: list = []
     real = worker.build_executors
 
@@ -221,7 +197,7 @@ async def test_executors_are_distinct_per_queue_and_closed_on_shutdown(runner_en
     await asyncio.wait_for(worker.run(load_settings("worker", runner_env.env)), 5)
 
     executors = created[0]
-    assert executors["parse"] is not None and executors["agents"] is None
+    assert executors["parse"] is not None
     assert executors["parse"]._shutdown is True
 
 
@@ -258,8 +234,7 @@ async def test_a_signal_during_a_slow_connect_still_runs_the_cleanup_order(runne
 
     assert code == 0
     assert FakeWorker.instances == []
-    assert runner_env.events[-1] == "registration.close:agents"  # no connection, no tracing
-    assert "registration.close:parse" in runner_env.events
+    assert runner_env.events[-1] == "registration.close:parse"  # no connection, no tracing
 
 
 async def test_the_runner_never_closes_the_logger_the_entrypoint_does(runner_env, monkeypatch):
@@ -274,13 +249,11 @@ async def test_the_runner_never_closes_the_logger_the_entrypoint_does(runner_env
     assert not hasattr(worker, "close_logger")
 
 
-async def test_a_failing_second_registration_cleans_up_the_first_logs_and_exits_1(runner_env, monkeypatch, caplog):
+async def test_a_failing_registration_logs_the_type_and_exits_1(runner_env, monkeypatch, caplog):
     """R-code LOW 9: registrations load inside the try."""
 
     def load(queue, settings):
-        if queue == "agents":
-            raise RuntimeError("secret-looking-detail-5530")
-        return _registrations(runner_env.events)[queue]
+        raise RuntimeError("secret-looking-detail-5530")
 
     monkeypatch.setattr(worker, "load_registration", load)
     caplog.set_level("ERROR", logger="temporal.worker")
@@ -289,7 +262,6 @@ async def test_a_failing_second_registration_cleans_up_the_first_logs_and_exits_
 
     assert code == 1
     assert "open_connection" not in runner_env.events  # never got as far as connecting
-    assert "registration.close:parse" in runner_env.events  # the first one is released
     record = next(r for r in caplog.records if r.getMessage() == "worker.run.failed")
     assert record.error_type == "RuntimeError"
     assert "secret-looking-detail-5530" not in caplog.text

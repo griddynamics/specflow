@@ -53,6 +53,7 @@ from drive.convert import to_markdown
 from drive.gateway import DriveError, DriveGateway
 from drive.model import summarize
 from drive.reasons import FileErrorReason, Reason
+from logger.containment import Contain
 from logger.logger import ERROR, INFO, WARNING, get_logger, log_event
 from storage import ObjectAlreadyExistsError, ObjectStore, ObjectStoreError
 from storage.keys import (
@@ -60,7 +61,6 @@ from storage.keys import (
     document_original_bin,
     document_original_json,
 )
-from temporal.containment import Contain
 from temporal.ids import drive_document_id
 from temporal.sources import workflows as wf
 from temporal.sources.models import (

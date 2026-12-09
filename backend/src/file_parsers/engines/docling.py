@@ -18,8 +18,8 @@ activity names the file ``original<extension>`` (``temporal.documents.conversion
 the extension's format for text without magic bytes, before any content sniffing.
 
 This module imports Docling at the top (eager). Only worker-parse code imports it, through
-``file_parsers.convert`` from ``temporal.documents.activities``; the api and worker-agents processes never
-do (lazy queue registration), and their images do not carry the ``parse`` extra.
+``file_parsers.convert`` from ``temporal.documents.activities``; the api process never
+does (lazy queue registration), and its image does not carry the ``parse`` extra.
 """
 
 from __future__ import annotations

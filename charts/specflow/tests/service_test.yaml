@@ -36,13 +36,6 @@ tests:
           path: spec.ports[0].nodePort
           value: 30800
 
-  - it: renders no Service for worker-agent
-    values:
-      - ../examples/components/worker-agent.yaml
-    asserts:
-      - hasDocuments:
-          count: 0
-
   - it: renders no Service for worker-parse
     values:
       - ../examples/components/worker-parse.yaml

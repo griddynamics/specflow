@@ -10,7 +10,7 @@ import pytest
 
 from file_parsers.formats import FORMATS
 from storage.base import InvalidObjectKeyError, ObjectStore
-from storage.keys import document_original, document_prefix, repository_prefix, repository_snapshot, validate_prefix
+from storage.keys import document_original, document_prefix, repository_prefix, validate_prefix
 from storage.memory import InMemoryObjectStore
 
 PID, DID = (
@@ -128,21 +128,11 @@ async def test_memory_refuses_a_prefix_without_a_trailing_slash(prefix):
     assert len(store.objects) == 6
 
 
-SHA = "a" * 40
-
-
-def test_the_repository_keys_live_under_their_own_prefix_which_a_prefix_delete_accepts():
+def test_the_repository_prefix_is_one_a_prefix_delete_accepts():
     prefix = repository_prefix(PID, DID)
 
     assert prefix == f"projects/{PID}/repositories/{DID}/"
     assert validate_prefix(prefix) == prefix
-    assert repository_snapshot(PID, DID, SHA) == f"{prefix}{SHA}.tar.gz"
-
-
-@pytest.mark.parametrize("sha", ["", "abc", "A" * 40, "g" * 40, "../" + "a" * 37, "a" * 41])
-def test_a_snapshot_key_needs_a_full_hex_commit_id(sha):
-    with pytest.raises(InvalidObjectKeyError):
-        repository_snapshot(PID, DID, sha)
 
 
 @pytest.mark.parametrize("ids", [("a/b", DID), (PID, "../x"), ("", DID), (PID, "")])

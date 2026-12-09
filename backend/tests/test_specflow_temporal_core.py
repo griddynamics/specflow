@@ -37,44 +37,38 @@ def test_queue_names_come_from_settings_and_take_a_prefix(valid_env):
     temporal = load_settings("worker", valid_env).temporal
 
     assert queues.queue_name(temporal, "parse") == "specflow-parse"
-    assert queues.queue_name(temporal, "agents") == "specflow-agents"
+    with pytest.raises(ValueError, match="Unknown queue"):
+        queues.queue_name(temporal, "agents")  # the clone check runs in the api: there is no agents queue
     assert queues.queue_name(temporal, "parse", prefix="pytest-1-") == "pytest-1-specflow-parse"
     with pytest.raises(ValueError, match="Unknown queue"):
         queues.queue_name(temporal, "diagnostics")
 
 
 def test_queue_names_honour_the_configured_overrides(valid_env):
-    env = {**valid_env, "TEMPORAL_QUEUE_PARSE": "q-parse", "TEMPORAL_QUEUE_AGENTS": "q-agents"}
+    env = {**valid_env, "TEMPORAL_QUEUE_PARSE": "q-parse"}
     temporal = load_settings("worker", env).temporal
 
-    assert queues.polled_queues(temporal) == (("parse", "q-parse"), ("agents", "q-agents"))
+    assert queues.polled_queues(temporal) == (("parse", "q-parse"),)
 
 
-@pytest.mark.parametrize(
-    ("worker_queues", "expected"),
-    [
-        ("parse,agents", ("parse", "agents")),
-        ("agents", ("agents",)),
-        ("parse", ("parse",)),
-    ],
-)
-def test_polled_queues_follow_worker_queues(valid_env, worker_queues, expected):
+@pytest.mark.parametrize("worker_queues", ["parse", " parse,parse "])
+def test_polled_queues_follow_worker_queues(valid_env, worker_queues):
     temporal = load_settings("worker", {**valid_env, "WORKER_QUEUES": worker_queues}).temporal
 
-    assert tuple(name for name, _ in queues.polled_queues(temporal)) == expected
+    assert tuple(name for name, _ in queues.polled_queues(temporal)) == ("parse",)
 
 
 def test_the_queue_option_replaces_worker_queues(valid_env):
-    temporal = load_settings("worker", valid_env, queues=["agents"]).temporal
+    temporal = load_settings("worker", {**valid_env, "WORKER_QUEUES": "parse"}, queues=["parse"]).temporal
 
-    assert queues.polled_queues(temporal) == (("agents", "specflow-agents"),)
+    assert queues.polled_queues(temporal) == (("parse", "specflow-parse"),)
 
 
 def test_sandbox_modules_do_not_pull_sqlalchemy_google_or_neo4j():
     code = (
         "import sys\n"
         "import temporal.ids, temporal.queues\n"
-        "import temporal.documents.models, temporal.github.models\n"
+        "import temporal.documents.models\n"
         "bad = [m for m in ('sqlalchemy', 'google', 'neo4j', 'settings') if m in sys.modules]\n"
         "assert not bad, bad\n"
     )
@@ -116,10 +110,7 @@ def _registration() -> Registration:
 
 
 def test_registry_maps_queues_to_the_registration_modules():
-    assert registry.REGISTRATION_MODULES == {
-        "parse": "temporal.documents.registration",
-        "agents": "temporal.github.registration",
-    }
+    assert registry.REGISTRATION_MODULES == {"parse": "temporal.documents.registration"}
 
 
 def test_registry_imports_the_queue_module_lazily_and_calls_register(valid_env):
@@ -131,8 +122,8 @@ def test_registry_imports_the_queue_module_lazily_and_calls_register(valid_env):
         imported.append(name)
         return types.SimpleNamespace(register=lambda s: expected if s is settings else None)
 
-    assert registry.load_registration("agents", settings, import_module=fake_import) is expected
-    assert imported == ["temporal.github.registration"]
+    assert registry.load_registration("parse", settings, import_module=fake_import) is expected
+    assert imported == ["temporal.documents.registration"]
 
 
 def test_registry_reports_a_missing_registration_module_clearly(valid_env):
@@ -189,23 +180,20 @@ def test_the_real_registry_gives_a_clear_error_until_the_modules_exist(valid_env
 
 
 def test_the_plugin_adds_the_model_activity_to_every_worker(valid_env):
-    """AC-8.5 (L1): each queue runs its own workflows and activities, and the
+    """AC-8.5 (L1): the queue runs its own workflows and activities, and the
     plugin registers ``invoke_model_activity`` on every worker built from it."""
 
     settings = load_settings("worker", valid_env)
     plugin = plugin_module.build_plugin(settings)
     parse = Registration(workflows=[], activities=[len])
-    agents = Registration(workflows=[], activities=[abs])
 
-    for registration in (parse, agents):
-        config = plugin.configure_worker(
-            {
-                "activities": list(registration.activities),
-                "workflow_runner": SandboxedWorkflowRunner(),
-                "client": types.SimpleNamespace(config=lambda **_kwargs: {}),
-            }
-        )
-        names = {getattr(a, "__name__", "") for a in config["activities"]}
-        assert {"invoke_model_activity", "invoke_model_activity_streaming"} <= names
-    parse_only = {getattr(a, "__name__", "") for a in parse.activities}
-    assert "abs" not in parse_only
+    config = plugin.configure_worker(
+        {
+            "activities": list(parse.activities),
+            "workflow_runner": SandboxedWorkflowRunner(),
+            "client": types.SimpleNamespace(config=lambda **_kwargs: {}),
+        }
+    )
+    names = {getattr(a, "__name__", "") for a in config["activities"]}
+    assert {"invoke_model_activity", "invoke_model_activity_streaming"} <= names
+    assert "len" in names  # the queue's own activity stays beside the plugin's

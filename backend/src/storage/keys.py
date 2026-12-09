@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import re
-
 from file_parsers.formats import PDF_MEDIA_TYPE, format_for_media_type
 from storage.base import InvalidObjectKeyError
 
@@ -113,11 +111,3 @@ def repository_prefix(project_id: str, repository_id: str) -> str:
 
     key = f"projects/{_segment('project_id', project_id)}/repositories/{_segment('repository_id', repository_id)}/x"
     return validate_key(key)[: -len("x")]
-
-
-def repository_snapshot(project_id: str, repository_id: str, head_sha: str) -> str:
-    """``projects/{pid}/repositories/{rid}/{sha}.tar.gz``: the snapshot of one commit; ``head_sha`` is 40 or 64 hex."""
-
-    if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", head_sha or ""):
-        raise InvalidObjectKeyError("head_sha must be a full hex commit id")
-    return validate_key(f"{repository_prefix(project_id, repository_id)}{head_sha}.tar.gz")

@@ -52,22 +52,19 @@ def test_the_store_binding_reads_its_own_names_and_defaults_to_neo4j(valid_env):
     assert "graph-pass-1d2e" not in repr(store)
 
 
-@pytest.mark.parametrize("role_env", [{}, {"WORKER_QUEUES": "agents"}])
-def test_a_deployment_with_only_neo4j_names_starts_unchanged_for_api_and_worker_agents(valid_env, role_env):
-    valid_env.update(role_env)
+def test_a_deployment_with_only_neo4j_names_starts_unchanged_for_the_api(valid_env):
     _aliased(valid_env)
     valid_env["NEO4J_DATABASE"] = "graphs"
-    for role in ("api", "worker"):
-        config = load_settings(role, valid_env).graph_store.to_store_config()
+    config = load_settings("api", valid_env).graph_store.to_store_config()
 
-        assert isinstance(config, StoreConfig)
-        assert (config.backend, config.uri, config.user, config.name) == (
-            "neo4j",
-            "bolt://localhost:7687",
-            "neo4j",
-            "graphs",
-        )
-        assert config.password.get_secret_value() == "neo-pass-4e8a"
+    assert isinstance(config, StoreConfig)
+    assert (config.backend, config.uri, config.user, config.name) == (
+        "neo4j",
+        "bolt://localhost:7687",
+        "neo4j",
+        "graphs",
+    )
+    assert config.password.get_secret_value() == "neo-pass-4e8a"
 
 
 def test_a_graph_store_name_wins_over_its_alias(valid_env):
@@ -169,7 +166,7 @@ def test_postgres_reuse_takes_the_schema_name_and_an_explicit_role(valid_env):
         }
     )
 
-    config = load_settings("worker", valid_env).graph_store.to_store_config()
+    config = load_settings("api", valid_env).graph_store.to_store_config()
 
     assert (config.user, config.name) == ("graph_role", "graph2")
     assert config.password.get_secret_value() == "graph-pass-1d2e"
@@ -189,24 +186,22 @@ def test_postgres_reuse_does_not_hide_the_database_refusal(valid_env):
     assert refused("api", valid_env) == ("DATABASE_HOST",)
 
 
-@pytest.mark.parametrize("role", ["api", "worker"])
 @pytest.mark.parametrize("variable", ["GRAPH_STORE_PASSWORD", "NEO4J_PASSWORD"])
-def test_a_blank_store_password_is_refused_outside_local_by_the_name_in_use(role, variable, valid_env):
+def test_a_blank_store_password_is_refused_outside_local_by_the_name_in_use(variable, valid_env):
     env = deployed(valid_env if variable.startswith("GRAPH") else _aliased(valid_env))
     env[variable] = ""
 
-    assert refused(role, env) == (variable,)
+    assert refused("api", env) == (variable,)
 
 
 def test_a_blank_store_password_is_accepted_locally(valid_env):
-    load_settings("worker", _primary(valid_env, {"GRAPH_STORE_PASSWORD": ""}))
-    load_settings("worker", {**_aliased(valid_env), "NEO4J_PASSWORD": ""})
+    load_settings("api", _primary(valid_env, {"GRAPH_STORE_PASSWORD": ""}))
+    load_settings("api", {**_aliased(valid_env), "NEO4J_PASSWORD": ""})
 
 
 def test_the_store_is_required_exactly_where_neo4j_was(valid_env):
     for name in ("URI", "USER", "PASSWORD"):
         del valid_env[f"GRAPH_STORE_{name}"]
     assert set(refused("api", valid_env)) == {"GRAPH_STORE_URI", "GRAPH_STORE_USER", "GRAPH_STORE_PASSWORD"}
-    assert set(refused("worker", {**valid_env, "WORKER_QUEUES": "agents"})) >= {"GRAPH_STORE_URI"}
-    assert load_settings("worker", {**valid_env, "WORKER_QUEUES": "parse"}).graph_store is None
+    assert load_settings("worker", valid_env).graph_store is None
     assert load_settings("migrate", valid_env).graph_store is None

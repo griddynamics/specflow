@@ -99,7 +99,14 @@ def test_help_lists_exactly_the_four_roles(capsys, spy):
 
 @pytest.mark.parametrize(
     "argv",
-    [[], ["check"], ["bogus"], ["worker", "--queue", "other"], ["migrate", "--check-config"]],
+    [
+        [],
+        ["check"],
+        ["bogus"],
+        ["worker", "--queue", "agents"],
+        ["worker", "--queue", "other"],
+        ["migrate", "--check-config"],
+    ],
 )
 def test_bad_command_lines_exit_2(argv, spy, capsys):
     with pytest.raises(SystemExit) as raised:
@@ -109,10 +116,10 @@ def test_bad_command_lines_exit_2(argv, spy, capsys):
 
 
 def test_worker_accepts_repeated_queues_and_check_flags(env, work, spy):
-    parsed = cli._parser().parse_args(["worker", "--queue", "parse", "--queue", "agents", "--check", "--check-config"])
+    parsed = cli._parser().parse_args(["worker", "--queue", "parse", "--queue", "parse", "--check", "--check-config"])
 
     assert (parsed.queue, parsed.check, parsed.check_config) == (
-        ["parse", "agents"],
+        ["parse", "parse"],
         True,
         True,
     )
@@ -192,12 +199,12 @@ def test_a_refusal_without_a_hint_logs_the_event_name_as_the_message(env, work, 
     assert spy.messages == [None]
 
 
-def test_the_worker_check_config_honours_queue_options(env, work, spy):
+def test_the_worker_check_config_needs_no_graph_store(env, work, spy):
     for name in ("GRAPH_STORE_URI", "GRAPH_STORE_USER", "GRAPH_STORE_PASSWORD"):
         env.delenv(name)
 
     assert cli.main(["worker", "--queue", "parse", "--check-config"]) == 0
-    assert cli.main(["worker", "--check-config"]) == 2
+    assert cli.main(["worker", "--check-config"]) == 0
 
 
 # --- running a role -------------------------------------------------------

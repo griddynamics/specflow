@@ -1,21 +1,19 @@
-"""The hardened shallow clone and the snapshot of its working tree (docs/github/clone.md "Clone", "Snapshot").
+"""The hardened shallow clone and the facts of its working tree (docs/github/clone.md "Clone", "Check").
 
-No Temporal here: the activity drives these steps. The token reaches git only through ``GIT_CONFIG_*`` environment
-entries (an ``http.extraHeader``), never argv, the remote URL, ``.git/config``, a log line or an error. git's stderr
-is read only to pick a closed code and is never logged or returned. The process gets a minimal environment, so no
-secret of the worker leaks into git or its helpers.
+The clone check drives these steps; no archive of the tree is written. The token reaches git only through
+``GIT_CONFIG_*`` environment entries (an ``http.extraHeader``), never argv, the remote URL, ``.git/config``, a log line
+or an error. git's stderr is read only to pick a closed code and is never logged or returned. The process gets a minimal
+environment, so no secret of the api leaks into git or its helpers.
 """
 
 from __future__ import annotations
 
 import asyncio
 import base64
-import gzip
 import os
 import re
 import signal
 import stat
-import tarfile
 from collections.abc import Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
@@ -33,11 +31,7 @@ READ_CHUNK: Final = 64 * 1024
 MAX_TREE_BYTES: Final = 1024**3  # the checked-out files, as the 1 GiB cap of GitHub's ``size``
 MAX_TREE_FILES: Final = 200_000
 DEFAULT_PATH: Final = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-SNAPSHOT_CONTENT_TYPE: Final = "application/gzip"
 _SHA: Final = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
-_FILE_MODE: Final = 0o644
-_EXEC_MODE: Final = 0o755
-_GZIP_LEVEL: Final = 6
 
 # Lower-case pieces of git's stderr (git and libcurl texts, LANG=C) -> a closed code. Access first: a 403 or 404
 # also says "unable to access".
@@ -266,7 +260,7 @@ class TreeStats:
 
 def _walk(root: Path) -> tuple[list[Path], int]:
     """Every regular file under ``root`` except ``.git``, sorted by path, and the number of symlinks left out. Never
-    follows a link: a symlink (to a file or a directory) is not part of a snapshot at all, so no chain of links can
+    follows a link: a symlink (to a file or a directory) is not counted at all, so no chain of links can
     point a reader out of the tree."""
 
     found: list[Path] = []
@@ -298,38 +292,3 @@ def check_limits(stats: TreeStats) -> None:
 
     if stats.size_bytes > MAX_TREE_BYTES or stats.file_count > MAX_TREE_FILES:
         raise GitHubError(GitHubCode.REPO_TOO_LARGE)
-
-
-def _tar_info(root: Path, path: Path) -> tarfile.TarInfo | None:
-    name = path.relative_to(root).as_posix()
-    if name.startswith("/") or ".." in name.split("/"):
-        return None
-    info = path.lstat()
-    if not stat.S_ISREG(info.st_mode):  # a file replaced since the walk
-        return None
-    member = tarfile.TarInfo(name)
-    member.mtime = 0
-    member.uid = member.gid = 0
-    member.uname = member.gname = ""
-    member.type = tarfile.REGTYPE
-    member.size = info.st_size
-    member.mode = _EXEC_MODE if info.st_mode & stat.S_IXUSR else _FILE_MODE
-    return member
-
-
-def write_snapshot(root: Path, destination: Path) -> int:
-    """A deterministic ``tar.gz`` of the working tree at ``destination``: regular files only, sorted, mtime 0, uid/gid
-    0, no ``.git``, no symlink, no absolute or ``..`` names. Blocking; returns its size in bytes."""
-
-    files, _links = _walk(root)
-    with (
-        destination.open("wb") as raw,
-        gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0, compresslevel=_GZIP_LEVEL) as packed,
-        tarfile.open(fileobj=packed, mode="w", format=tarfile.PAX_FORMAT) as archive,
-    ):
-        for path in files:
-            member = _tar_info(root, path)
-            if member is not None:
-                with path.open("rb") as content:
-                    archive.addfile(member, content)
-    return destination.stat().st_size

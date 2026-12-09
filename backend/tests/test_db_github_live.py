@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -157,3 +158,36 @@ async def test_the_repository_rows_follow_a_clone_check_and_keep_the_last_snapsh
         assert await github.delete_repository(session, project, rid) is False
         assert await github.start_clone(session, project, rid) is False
         assert await github.request_clone(session, project, rid) is False
+
+
+async def test_a_clone_check_keeps_no_archive_and_a_restart_ends_the_open_ones(factory) -> None:
+    owner = await new_user(factory, "Ada")
+    project = await new_project(factory, owner)
+    ids = {}
+    for name, repo in (
+        ("cloning", REPO),
+        ("pending", replace(REPO, id=REPO.id + 1)),
+        ("cloned", replace(REPO, id=REPO.id + 2)),
+    ):
+        async with factory() as session, session.begin():
+            ids[name] = await github.add_repository(session, project, repo, added_by=owner)
+    async with factory() as session, session.begin():
+        assert await github.start_clone(session, project, ids["cloning"]) is True
+        assert await github.start_clone(session, project, ids["cloned"]) is True
+        facts = Snapshot("main", SHA, 12, 3400, None, None)  # no archive is kept
+        assert await github.finish_clone(session, project, ids["cloned"], facts, now=NOW) is None
+
+    async with factory() as session, session.begin():
+        assert await github.fail_open_clones(session, now=LATER) >= 2  # other tests' rows may be open too
+    async with factory() as session:
+        rows = {name: (await github.get_repository(session, project, rid)).repository for name, rid in ids.items()}
+
+    assert [(r.clone_state, r.failure_code) for r in (rows["cloning"], rows["pending"])] == [
+        ("failed", "github_clone_failed")
+    ] * 2
+    assert rows["cloning"].checked_at == rows["pending"].checked_at == LATER
+    cloned = rows["cloned"]
+    assert (cloned.clone_state, cloned.failure_code, cloned.head_sha, cloned.checked_at) == ("cloned", None, SHA, NOW)
+    assert (cloned.snapshot_key, cloned.snapshot_bytes) == (None, None)
+    async with factory() as session, session.begin():
+        assert await github.fail_open_clones(session, now=LATER) == 0  # nothing is open any more

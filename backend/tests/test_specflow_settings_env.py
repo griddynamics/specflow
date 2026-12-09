@@ -555,10 +555,10 @@ def test_the_github_secrets_are_not_in_the_repr_of_the_settings(valid_env):
     assert "gh-secret-canary" not in text and GITHUB_ENV["GITHUB_TOKEN_KEY"] not in text
 
 
-def test_the_agents_worker_reads_the_github_settings_and_the_parse_worker_does_not(valid_env):
+def test_only_the_api_role_reads_the_github_settings(valid_env):
     env = {**valid_env, **GITHUB_ENV}
 
-    assert load_settings("worker", env, queues=["agents"]).github is not None
+    assert load_settings("api", env).github is not None  # the clone check runs in the api
     assert load_settings("worker", {**env, "PUBLIC_URL": ""}, queues=["parse"]).github is None
     assert load_settings("migrate", {**env, "PUBLIC_URL": ""}).github is None
 
@@ -676,7 +676,6 @@ def test_a_bad_box_key_is_refused_and_the_box_secrets_are_not_in_the_repr(valid_
 def test_only_the_api_role_reads_the_box_settings(valid_env):
     env = {**valid_env, **BOX_ENV}
 
-    assert load_settings("worker", env, queues=["agents"]).box is None
     assert load_settings("worker", {**env, "PUBLIC_URL": ""}, queues=["parse"]).box is None
     assert load_settings("migrate", {**env, "PUBLIC_URL": ""}).box is None
 
@@ -729,7 +728,6 @@ def test_a_bad_dropbox_key_is_refused_and_the_dropbox_secrets_are_not_in_the_rep
 def test_only_the_api_role_reads_the_dropbox_settings(valid_env):
     env = {**valid_env, **DROPBOX_ENV}
 
-    assert load_settings("worker", env, queues=["agents"]).dropbox is None
     assert load_settings("worker", {**env, "PUBLIC_URL": ""}, queues=["parse"]).dropbox is None
     assert load_settings("migrate", {**env, "PUBLIC_URL": ""}).dropbox is None
 
@@ -791,4 +789,4 @@ def test_the_notion_secrets_are_not_in_the_repr_and_only_the_api_role_reads_them
 
     text = repr(settings) + repr(settings.notion) + str(settings.notion)
     assert "notion-secret-canary" not in text and NOTION_ENV["NOTION_TOKEN_KEY"] not in text
-    assert load_settings("worker", {**env, "PUBLIC_URL": ""}, queues=["agents"]).notion is None
+    assert load_settings("worker", {**env, "PUBLIC_URL": ""}, queues=["parse"]).notion is None

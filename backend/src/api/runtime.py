@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from api.errors import ApiError, database_unavailable, graph_unavailable, required
 from api.gap.notice import GapNotice
 from api.gap.runner import GapRunner
+from api.github_clone.runner import CloneCheckRunner
 from api.github_projects.runner import GitHubProjectsRunner
 from api.graph_build.runner import GraphBuildRunner
 from api.imports import ImportRunner
@@ -41,6 +42,7 @@ from db.models import Project
 from db.notion import connection_store as notion_connection_store
 from db.session import is_database_unreachable
 from dropbox.connections import DropboxConnections
+from github.clone_check import CloneCheck, SessionSnapshotRows
 from github.connections import GitHubConnections
 from graph.core import InfrastructureUnavailableError
 from graph.core.store import as_executor
@@ -113,6 +115,8 @@ class Runtime:
     slack: Any = None
     # github.connections.GitHubConnections; None = the GitHub integration is off (503); GITHUB_APP_CLIENT_ID sets it.
     github: Any = None
+    # api.github_clone.runner.CloneCheckRunner: the clone checks that run in this process; None when GitHub is off
+    github_clones: Any = None
     # box.connections.BoxConnections; None = the Box integration is off (503); BOX_OAUTH_CLIENT_ID sets it.
     box: Any = None
     # dropbox.connections.DropboxConnections; None = the Dropbox integration is off (503); DROPBOX_OAUTH_CLIENT_ID
@@ -278,6 +282,11 @@ async def build_runtime(settings: RoleSettings) -> Runtime:
             log_event(logger, INFO, "api.github.mode", mode="on")
             runtime.github = GitHubConnections(settings.github, store=connection_store(runtime.transaction))
             stack.push_async_callback(runtime.github.aclose)
+            runtime.github_clones = CloneCheckRunner(
+                CloneCheck(SessionSnapshotRows(runtime.transaction), runtime.github), transaction=runtime.transaction
+            )
+            stack.push_async_callback(runtime.github_clones.aclose)
+            await runtime.github_clones.start_recovery()
         linear_wiring.add_linear(runtime, settings.linear, stack)  # LINEAR S1
         if settings.box is not None:
             log_event(logger, INFO, "api.box.mode", mode="on")

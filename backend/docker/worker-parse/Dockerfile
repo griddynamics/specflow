@@ -1,6 +1,6 @@
 # Worker image for the parse queue: `specflow worker` with WORKER_QUEUES=parse (worker-parse).
 # It is the only image that installs the `parse` extra (Docling, torch CPU, OpenCV, PDFium) and
-# carries the Docling models, so the api and worker-agents images stay free of them.
+# carries the Docling models, so the api image stays free of them.
 # Port 8001 is liveness only (GET /healthz, WORKER_HEALTH_PORT); readiness is the exec
 # probe `specflow worker --check`. No migrations here: the API image runs them.
 # Build context: backend/ (the last stage is the image; no --target needed):

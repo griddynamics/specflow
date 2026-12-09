@@ -115,7 +115,6 @@ def test_a_jwks_url_on_the_issuer_host_is_accepted(valid_env):
     ("role", "variable"),
     [
         ("api", "GRAPH_STORE_PASSWORD"),
-        ("worker", "GRAPH_STORE_PASSWORD"),
     ],
 )
 def test_an_empty_secret_is_refused_outside_local(role, variable, valid_env):
@@ -244,19 +243,17 @@ def test_the_issuer_is_required_for_every_role_that_reads_auth(valid_env):
     ("raw", "expected"),
     [
         ("parse", ("parse",)),
-        ("agents", ("agents",)),
-        ("parse,agents", ("parse", "agents")),
-        (" agents , parse ", ("agents", "parse")),
+        (" parse ", ("parse",)),
         ("parse,parse", ("parse",)),
     ],
 )
-def test_worker_queues_accepts_parse_and_agents_or_a_subset(raw, expected, valid_env):
+def test_worker_queues_accepts_parse_alone_and_collapses_duplicates(raw, expected, valid_env):
     valid_env["WORKER_QUEUES"] = raw
 
     assert load_settings("worker", valid_env).temporal.worker_queues == expected
 
 
-@pytest.mark.parametrize("raw", ["other", "parse,other", "specflow-parse", ",", "PARSE"])
+@pytest.mark.parametrize("raw", ["other", "parse,other", "specflow-parse", ",", "PARSE", "agents", "parse,agents"])
 def test_worker_queues_refuses_anything_else(raw, valid_env):
     valid_env["WORKER_QUEUES"] = raw
 

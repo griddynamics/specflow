@@ -28,6 +28,9 @@ env:
     value: "8000"
   - name: GRAPH_STATE_DIR
     value: /var/lib/specflow/graph
+  # The GitHub clone checks write their temporary clones here (the volume below), not to the RAM-backed /tmp.
+  - name: TMPDIR
+    value: /var/tmp/specflow
   - name: AUTH_TOKEN_TYPE
     value: keycloak
   - name: DRIVE_IDENTITY_EMAIL
@@ -337,9 +340,15 @@ persistence:
 volumes:
   - name: tmp
     emptyDir: {}
+  # TMPDIR of the GitHub clone checks: a clone (1 GiB cap) at once, plus one retry.
+  - name: clones
+    emptyDir:
+      sizeLimit: 4Gi
 volumeMounts:
   - name: tmp
     mountPath: /tmp
+  - name: clones
+    mountPath: /var/tmp/specflow
 
 routing:
   type: none

@@ -66,10 +66,6 @@ name = "api"
 extras = ["api"]
 
 [[roles]]
-name = "worker-agents"
-extras = ["worker"]
-
-[[roles]]
 name = "worker-parse"
 extras = ["worker", "parse"]
 

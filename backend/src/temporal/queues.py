@@ -1,4 +1,4 @@
-"""Task-queue builders: logical queue name (``parse``/``agents``) to Temporal name."""
+"""Task-queue builders: logical queue name (``parse``) to Temporal name."""
 
 from __future__ import annotations
 
@@ -17,15 +17,11 @@ class TemporalSettings(Protocol):
     def queue_parse(self) -> str: ...
 
     @property
-    def queue_agents(self) -> str: ...
-
-    @property
     def worker_queues(self) -> Sequence[str]: ...
 
 
-Queue = Literal["parse", "agents"]
+Queue = Literal["parse"]
 PARSE: Final = "parse"
-AGENTS: Final = "agents"
 
 
 def queue_name(temporal: TemporalSettings, queue: str, *, prefix: str = "") -> str:
@@ -33,8 +29,6 @@ def queue_name(temporal: TemporalSettings, queue: str, *, prefix: str = "") -> s
 
     if queue == PARSE:
         return f"{prefix}{temporal.queue_parse}"
-    if queue == AGENTS:
-        return f"{prefix}{temporal.queue_agents}"
     raise ValueError(f"Unknown queue: {queue!r}")
 
 

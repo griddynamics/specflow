@@ -4,7 +4,7 @@
 # Lines marked "local only" exist only here.
 #
 # Use it through the Makefile: `make up`, `make logs`, `make ps`, `make down`.
-# Default `make up`: postgres, neo4j, keycloak, api, mcp, worker-parse, worker-agents, frontend.
+# Default `make up`: postgres, neo4j, keycloak, api, mcp, worker-parse, frontend.
 # The graph store is chosen with WITH: `make up WITH=arcadedb` starts ArcadeDB (and its database) instead of
 # neo4j; `make up WITH=postgres` keeps the graph in the postgres service (no other server).
 # The services use TEMPORAL_ADDRESS (default host.docker.internal:7233) and, when set,
@@ -18,7 +18,7 @@
 #               LANGFUSE_PUBLIC_KEY / LANGFUSE_SECRET_KEY (login: LANGFUSE_INIT_USER_*)
 #
 # Start order: postgres + the graph store (neo4j, or arcadedb + arcadedb-init) (+ temporal, langfuse-web when on) healthy -> api (runs
-# `specflow migrate`, then serves) healthy -> mcp, worker-parse, worker-agents, frontend.
+# `specflow migrate`, then serves) healthy -> mcp, worker-parse, frontend.
 name: specflow
 
 services:
@@ -47,7 +47,7 @@ services:
       retries: 12
 
   # The graph store backends. Each backend owns one section (marker lines); neo4j is the default
-  # (GRAPH_STORE=neo4j). The api and worker-agents env below says which one they use; the Makefile picks
+  # (GRAPH_STORE=neo4j). The api env below says which one it uses; the Makefile picks
   # the store with WITH (`make up WITH=arcadedb`), starts its profile and sets the GRAPH_STORE* values
   # of the containers (docs/configuration.md "Local stack").
   # graph-store: neo4j
@@ -345,14 +345,14 @@ services:
       retries: 12
       start_period: 60s
 
-  # Runs `specflow migrate`, then the API on port 8000. Starts the Temporal workflows.
+  # Runs `specflow migrate`, then the API on port 8000. Starts the Temporal workflows and runs the GitHub clone check.
   api:
     build:
       context: ./backend
       dockerfile: docker/api/Dockerfile
     image: specflow-api:local
     container_name: specflow-api
-    # Read-only root filesystem, as on Kubernetes: the service writes no files (logs go to stdout).
+    # Read-only root filesystem, as on Kubernetes: the only writable path is TMPDIR, a disk volume for the GitHub clones.
     read_only: true
     mem_limit: 768m
     extra_hosts:
@@ -382,7 +382,6 @@ services:
       TEMPORAL_ADDRESS: "${TEMPORAL_ADDRESS:-host.docker.internal:7233}"
       TEMPORAL_NAMESPACE: "${TEMPORAL_NAMESPACE:-specflow-local}"
       TEMPORAL_QUEUE_PARSE: "specflow-parse"
-      TEMPORAL_QUEUE_AGENTS: "specflow-agents"
       GRAPH_STORE: "${GRAPH_STORE:-neo4j}"   # the store of the stack: `make up WITH=arcadedb` or `WITH=postgres` (docs/configuration.md "Local stack")
       GRAPH_STORE_URI: "${GRAPH_STORE_URI:-bolt://specflow-neo4j:7687}"
       GRAPH_STORE_USER: "${GRAPH_STORE_USER:-neo4j}"
@@ -399,6 +398,7 @@ services:
       GRAPH_EMBEDDING_DIM: "${GRAPH_EMBEDDING_DIM:-1536}"
       GRAPH_LLM_CONCURRENCY: "${GRAPH_LLM_CONCURRENCY:-8}"
       GRAPH_STATE_DIR: "/var/lib/specflow/graph"
+      TMPDIR: "/var/tmp/specflow"   # the GitHub clone checks (up to 1 GiB each): a disk volume, not RAM
       LANGFUSE_BASE_URL: "${LANGFUSE_BASE_URL:-}"
       LANGFUSE_PUBLIC_KEY: "${LANGFUSE_PUBLIC_KEY:-}"
       LANGFUSE_SECRET_KEY: "${LANGFUSE_SECRET_KEY:-}"
@@ -410,7 +410,7 @@ services:
       ATLASSIAN_OAUTH_CLIENT_ID: "${ATLASSIAN_OAUTH_CLIENT_ID:-}"
       ATLASSIAN_OAUTH_CLIENT_SECRET: "${ATLASSIAN_OAUTH_CLIENT_SECRET:-}"
       ATLASSIAN_TOKEN_KEY: "${ATLASSIAN_TOKEN_KEY:-}"
-      # GitHub integration: the client ID turns it on (docs/configuration.md "GitHub integration"); worker-agents too.
+      # GitHub integration: the client ID turns it on (docs/configuration.md "GitHub integration"); the clone check runs in the api.
       GITHUB_APP_CLIENT_ID: "${GITHUB_APP_CLIENT_ID:-}"
       GITHUB_APP_CLIENT_SECRET: "${GITHUB_APP_CLIENT_SECRET:-}"
       GITHUB_APP_SLUG: "${GITHUB_APP_SLUG:-}"
@@ -439,6 +439,9 @@ services:
       - type: volume   # graph build state (GRAPH_STATE_DIR)
         source: specflow-graph-state
         target: /var/lib/specflow/graph
+      - type: volume   # TMPDIR: the temporary clones of the GitHub clone checks
+        source: specflow-api-tmp
+        target: /var/tmp/specflow
     depends_on:
       keycloak:
         condition: service_healthy
@@ -532,7 +535,6 @@ services:
       TEMPORAL_ADDRESS: "${TEMPORAL_ADDRESS:-host.docker.internal:7233}"
       TEMPORAL_NAMESPACE: "${TEMPORAL_NAMESPACE:-specflow-local}"
       TEMPORAL_QUEUE_PARSE: "specflow-parse"
-      TEMPORAL_QUEUE_AGENTS: "specflow-agents"
       LOGS_STDOUT_LEVEL: "INFO"
       LOGS_LEVEL: "${LOGS_LEVEL:-INFO}"
     depends_on:
@@ -540,67 +542,6 @@ services:
         condition: service_healthy
     healthcheck:
       # Readiness: database and Temporal; exit 0 = ok. Liveness is GET /healthz on 8001.
-      test: ["CMD", "specflow", "worker", "--check"]
-      interval: 30s
-      timeout: 25s
-      retries: 3
-      start_period: 30s
-
-  # Polls the Temporal queue specflow-agents: the GitHub clone check (graph store, Langfuse).
-  worker-agents:
-    build:
-      context: ./backend
-      dockerfile: docker/worker-agents/Dockerfile
-    image: specflow-worker-agents:local
-    container_name: specflow-worker-agents
-    # Read-only root filesystem, as on Kubernetes; /tmp (the pod's emptyDir) and TMPDIR (a disk volume) are writable.
-    read_only: true
-    tmpfs:
-      - /tmp:size=256m
-    mem_limit: 2g
-    extra_hosts:
-      - "host.docker.internal:host-gateway"   # reaches a Temporal or Langfuse on the host (Linux)
-    stop_grace_period: 150s   # on SIGTERM, running activities finish for up to 130 s
-    environment:
-      APP_ENV: "${APP_ENV:-local}"
-      WORKER_QUEUES: "agents"
-      TMPDIR: "/var/tmp/specflow"   # the GitHub clone checks (up to 1 GiB each): a disk volume, not the RAM tmpfs
-      WORKER_HEALTH_PORT: "8001"
-      DATABASE_HOST: "specflow-postgres"
-      DATABASE_PORT: "5432"
-      DATABASE_NAME: "specflow"
-      DATABASE_USER: "specflow"
-      DATABASE_PASSWORD: "${DATABASE_PASSWORD:?set DATABASE_PASSWORD in .env.local}"
-      DATABASE_AGENT_USER: "specflow_agent"
-      TEMPORAL_ADDRESS: "${TEMPORAL_ADDRESS:-host.docker.internal:7233}"
-      TEMPORAL_NAMESPACE: "${TEMPORAL_NAMESPACE:-specflow-local}"
-      TEMPORAL_QUEUE_PARSE: "specflow-parse"
-      TEMPORAL_QUEUE_AGENTS: "specflow-agents"
-      GRAPH_STORE: "${GRAPH_STORE:-neo4j}"   # the store of the stack: `make up WITH=arcadedb` or `WITH=postgres` (docs/configuration.md "Local stack")
-      GRAPH_STORE_URI: "${GRAPH_STORE_URI:-bolt://specflow-neo4j:7687}"
-      GRAPH_STORE_USER: "${GRAPH_STORE_USER:-neo4j}"
-      GRAPH_STORE_PASSWORD: "${GRAPH_STORE_PASSWORD:-${NEO4J_PASSWORD:-}}"   # an older .env.local with only NEO4J_PASSWORD still works; make up checks that one is set
-      GRAPH_STORE_NAME: "${GRAPH_STORE_NAME:-neo4j}"
-      LANGFUSE_BASE_URL: "${LANGFUSE_BASE_URL:-}"
-      LANGFUSE_PUBLIC_KEY: "${LANGFUSE_PUBLIC_KEY:-}"
-      LANGFUSE_SECRET_KEY: "${LANGFUSE_SECRET_KEY:-}"
-      # GitHub integration: the clone check refreshes the user's token with the same app (docs/github/clone.md).
-      GITHUB_APP_CLIENT_ID: "${GITHUB_APP_CLIENT_ID:-}"
-      GITHUB_APP_CLIENT_SECRET: "${GITHUB_APP_CLIENT_SECRET:-}"
-      GITHUB_APP_SLUG: "${GITHUB_APP_SLUG:-}"
-      GITHUB_TOKEN_KEY: "${GITHUB_TOKEN_KEY:-}"
-      PUBLIC_URL: "${PUBLIC_URL:-http://localhost:3001}"
-      LOGS_STDOUT_LEVEL: "INFO"
-      LOGS_LEVEL: "${LOGS_LEVEL:-INFO}"
-    volumes:
-      - type: volume   # TMPDIR: the temporary clones and snapshot archives of the GitHub clone checks
-        source: specflow-worker-agents-tmp
-        target: /var/tmp/specflow
-    depends_on:
-      api:
-        condition: service_healthy
-    healthcheck:
-      # Readiness: database, Temporal and the graph store; exit 0 = ok. Liveness is GET /healthz on 8001.
       test: ["CMD", "specflow", "worker", "--check"]
       interval: 30s
       timeout: 25s
@@ -687,8 +628,8 @@ volumes:
   # end graph-store
   specflow-graph-state:
     name: specflow-graph-state
-  specflow-worker-agents-tmp:
-    name: specflow-worker-agents-tmp
+  specflow-api-tmp:
+    name: specflow-api-tmp
 
 # Secrets of the graph store backends (a value of the env file, mounted as a file: never a Java option or env var).
 secrets:

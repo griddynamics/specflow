@@ -240,7 +240,7 @@ Role = Literal["api", "worker", "migrate", "mcp"]
 DatabaseRole = Literal["api", "worker", "migrate"]  # the roles that load ``RoleSettings`` (all but mcp)
 ROLES: Final[tuple[str, ...]] = ("api", "worker", "migrate", "mcp")
 APP_ENVIRONMENTS: Final = ("local", "dev", "prod")
-WORKER_QUEUE_NAMES: Final = ("parse", "agents")
+WORKER_QUEUE_NAMES: Final = ("parse",)
 SMOKE_CLIENT_ID: Final = "specflow-smoke"
 
 # Claim profile defaults (FR-MCP-AUTH-07): provider neutral; one source for
@@ -445,7 +445,6 @@ class TemporalSettings(_MappedSettings):
 
     blank_is_unset: ClassVar[tuple[str, ...]] = (
         "TEMPORAL_QUEUE_PARSE",
-        "TEMPORAL_QUEUE_AGENTS",
         "WORKER_QUEUES",
     )
 
@@ -455,10 +454,7 @@ class TemporalSettings(_MappedSettings):
     tls_cert: OptionalSecret = Field(default=None, validation_alias="TEMPORAL_TLS_CERT")
     tls_key: OptionalSecret = Field(default=None, validation_alias="TEMPORAL_TLS_KEY")
     queue_parse: Text = Field(default="specflow-parse", validation_alias="TEMPORAL_QUEUE_PARSE")
-    queue_agents: Text = Field(default="specflow-agents", validation_alias="TEMPORAL_QUEUE_AGENTS")
-    worker_queues: tuple[Literal["parse", "agents"], ...] = Field(
-        default=("parse", "agents"), validation_alias="WORKER_QUEUES"
-    )
+    worker_queues: tuple[Literal["parse"], ...] = Field(default=("parse",), validation_alias="WORKER_QUEUES")
 
     # WORKER_QUEUES is lenient: empty entries are dropped and duplicates collapse.
     @field_validator("worker_queues", mode="before")
@@ -897,7 +893,7 @@ _GITHUB_SLUG: Final = re.compile(r"[a-z0-9][a-z0-9-]{0,99}")
 
 
 class GitHubSettings(_MappedSettings):
-    """The GitHub App of the GitHub integration (docs/github/oauth.md "Settings"; api and worker-agents roles): the
+    """The GitHub App of the GitHub integration (docs/github/oauth.md "Settings"; api role): the
     client ID turns it on and needs the secret, the app slug, the token key and ``PUBLIC_URL``."""
 
     client_id: Text = Field(validation_alias="GITHUB_APP_CLIENT_ID")
@@ -1103,7 +1099,7 @@ class RoleSettings:
     jira: JiraModeSettings | None = None  # api only; None = Jira sync off (none of the ``ATLASSIAN_*`` set)
     slack_notice: SlackNoticeSettings | None = None  # api only, with gap; on when SLACK_WORKFLOW_WEBHOOK_URL is set
     slack_app: SlackAppSettings | None = None  # api only, with gap; on when a SLACK_*_TOKEN is set
-    github: GitHubSettings | None = None  # api and worker-agents; None = GitHub off (``GITHUB_APP_CLIENT_ID`` unset)
+    github: GitHubSettings | None = None  # api; None = GitHub off (``GITHUB_APP_CLIENT_ID`` unset)
     linear: LinearSettings | None = None  # api only; None = Linear off (``LINEAR_OAUTH_CLIENT_ID`` unset)
     box: BoxSettings | None = None  # api only; None = Box off (``BOX_OAUTH_CLIENT_ID`` unset)
     dropbox: DropboxSettings | None = None  # api only; None = Dropbox off (``DROPBOX_OAUTH_CLIENT_ID`` unset)
@@ -1225,10 +1221,10 @@ def _build_jira(role: str, source: Mapping[str, str], bad: list[str]) -> JiraMod
 
 
 def _build_github(role: str, source: Mapping[str, str], bad: list[str]) -> GitHubSettings | None:
-    """The GitHub App of the api role and of a worker that polls the agents queue (the clone check); ``None`` when
-    ``GITHUB_APP_CLIENT_ID`` is unset (the GitHub routes answer 503)."""
+    """The GitHub App of the api role (the routes and the clone check); ``None`` when ``GITHUB_APP_CLIENT_ID`` is unset
+    (the GitHub routes answer 503)."""
 
-    if role != "api" and not (role == "worker" and "agents" in _worker_queues(source)):
+    if role != "api":
         return None
     if not GitHubSettings.configured_in(source):
         return None
@@ -1298,7 +1294,7 @@ def _build_bindings(role: str, source: Mapping[str, str], bad: list[str]) -> _Bi
         found.gap = _build_gap(source, bad)
         found.slack_notice = _build_slack_notice(source, bad)
         found.slack_app = _build_slack_app(source, bad)
-    if role == "api" or (role == "worker" and "agents" in _worker_queues(source)):
+    if role == "api":
         found.graph_store = _build_graph_store(source, bad, found.database)
     return found
 
@@ -1480,10 +1476,6 @@ def load_settings(
         dropbox=found.dropbox,
         notion=found.notion,
     )
-
-
-def _worker_queues(env: Mapping[str, str]) -> tuple[str, ...]:
-    return _csv(env.get("WORKER_QUEUES", "")) or WORKER_QUEUE_NAMES
 
 
 def _origin(url: str) -> tuple[str, int] | None:

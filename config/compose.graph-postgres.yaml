@@ -12,10 +12,3 @@ services:
       GRAPH_STORE_USER: !reset null
       GRAPH_STORE_PASSWORD: !reset null
       GRAPH_STORE_NAME: !reset null
-  worker-agents:
-    environment:
-      GRAPH_STORE: "postgres"
-      GRAPH_STORE_URI: !reset null
-      GRAPH_STORE_USER: !reset null
-      GRAPH_STORE_PASSWORD: !reset null
-      GRAPH_STORE_NAME: !reset null

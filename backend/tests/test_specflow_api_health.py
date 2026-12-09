@@ -105,7 +105,7 @@ async def test_the_graph_probe_wraps_the_raising_store_check():
     assert report["graph"].ok is False and report["graph"].detail == "unavailable"
 
 
-async def test_run_checks_for_the_worker_covers_db_temporal_and_graph_only_with_agents(monkeypatch, valid_env):
+async def test_run_checks_for_the_worker_covers_the_database_and_temporal(monkeypatch, valid_env):
 
     async def ok() -> None:
         return None
@@ -116,21 +116,13 @@ async def test_run_checks_for_the_worker_covers_db_temporal_and_graph_only_with_
         async def dispose(self) -> None:
             closed.append("engine")
 
-    class Store:
-        async def close(self) -> None:
-            closed.append("graph")
-
     monkeypatch.setattr("db.session.build_engine", lambda _settings: Engine())
-    monkeypatch.setattr(health, "build_store", lambda _config: Store())
     monkeypatch.setattr(health, "database_probe", lambda _engine: ok)
     monkeypatch.setattr(health, "_temporal_check", lambda _settings: ok)
-    monkeypatch.setattr(health, "graph_probe", lambda _store: ok)
 
-    both = await run_checks("worker", settings=load_settings("worker", valid_env))
-    assert set(both) == {"database", "temporal", "graph"} and int(both) == 0
-    assert closed == ["engine", "graph"]
-    parse_only = await run_checks("worker", settings=load_settings("worker", valid_env, queues=["parse"]))
-    assert set(parse_only) == {"database", "temporal"}
+    report = await run_checks("worker", settings=load_settings("worker", valid_env))
+    assert set(report) == {"database", "temporal"} and int(report) == 0
+    assert closed == ["engine"]
 
 
 async def test_run_checks_exit_code_is_one_when_a_dependency_is_down(monkeypatch, valid_env):
@@ -178,7 +170,7 @@ async def test_run_checks_reports_a_store_that_cannot_be_built_as_unavailable_wi
     monkeypatch.setattr(health, "build_store", refuse)
     valid_env["GRAPH_STORE"] = "arcadedb"
 
-    report = await run_checks("worker", settings=load_settings("worker", valid_env))
+    report = await run_checks("api", settings=load_settings("api", valid_env))
 
     assert int(report) == 1
     assert (report["graph"].ok, report["graph"].detail) == (False, f"unavailable ({code})")

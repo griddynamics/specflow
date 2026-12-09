@@ -1,7 +1,6 @@
 """Per-queue worker registration, imported lazily.
 
-Contract for the step that provides a queue (parse: ``documents``, agents:
-``github``, the clone check). The module ``temporal.<documents|github>.registration``
+Contract for the step that provides a queue (parse: ``documents``). The module ``temporal.documents.registration``
 defines::
 
     def register(settings: RoleSettings) -> Registration
@@ -16,13 +15,10 @@ connect to anything the worker can still refuse to start without.
 Executors: a ``def`` (sync) activity runs on a thread pool. The runner gives
 every queue that has at least one sync activity its OWN one-thread executor,
 never shared with another queue, and queues with only ``async def`` activities
-get none. Prefer ``async def`` activities: the ``agents`` queue is expected to
-hold only those, and a long sync activity (``parse_document``, up to 45 min)
-occupies its queue's single thread, so other sync activities of that queue
-wait behind it.
+get none. A long sync activity (``parse_document``, up to 45 min) occupies its
+queue's single thread, so other sync activities of that queue wait behind it.
 
-The module is imported only when its queue is polled, so a process that polls
-one queue never imports the other's dependencies (sqlalchemy, neo4j, ...).
+The module is imported only when its queue is polled.
 """
 
 from __future__ import annotations
@@ -37,7 +33,6 @@ from settings import RoleSettings
 
 REGISTRATION_MODULES: Final[dict[str, str]] = {
     "parse": "temporal.documents.registration",
-    "agents": "temporal.github.registration",
 }
 REGISTER_FUNCTION: Final = "register"
 

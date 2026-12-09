@@ -45,10 +45,10 @@ from db import repositories
 from file_parsers.convert import ParsedMarkdown, PdfParseError
 from file_parsers.engines.port import UnsupportedFormatError
 from file_parsers.limits import DocumentParseFailedError, DocumentTooLargeError
+from logger.containment import Contain
 from logger.logger import ERROR, INFO, WARNING, get_logger, log_event
 from storage import ObjectNotFoundError, ObjectStore
 from temporal import diagnostics  # TEMPORARY (freeze investigation)
-from temporal.containment import Contain
 from temporal.documents.conversion import ParseFunction, Progress, convert, local_name
 from temporal.documents.models import (
     MarkFailedInput,

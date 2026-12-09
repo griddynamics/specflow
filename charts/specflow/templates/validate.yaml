@@ -14,7 +14,7 @@
   {{- end -}}
 {{- end -}}
 
-{{- if or (eq $component "worker-agent") (eq $component "worker-parse") -}}
+{{- if eq $component "worker-parse" -}}
   {{- if .Values.service.enabled -}}
     {{- fail (printf "%s must set service.enabled=false; the health port is internal to the Pod" $component) -}}
   {{- end -}}

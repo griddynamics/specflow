@@ -61,9 +61,6 @@ jobs:
           - image: specflow-worker-parse
             context: backend
             dockerfile: backend/docker/worker-parse/Dockerfile
-          - image: specflow-worker-agents
-            context: backend
-            dockerfile: backend/docker/worker-agents/Dockerfile
           - image: specflow-frontend
             context: .
             dockerfile: frontend/Dockerfile

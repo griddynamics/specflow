@@ -16,13 +16,13 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from db.session import build_engine, build_session_factory
 from drive.gateway import DriveGateway
 from drive.select import build_drive_gateway
+from logger.containment import Contain
 from logger.logger import INFO, WARNING, get_logger, log_event
 from settings import RoleSettings
 from storage import ObjectStore
 from storage.postgres import PostgresObjectStore
 from temporal.cleanup.activities import SourceCleanupActivities
 from temporal.cleanup.workflows import SourceCleanupWorkflow
-from temporal.containment import Contain
 from temporal.documents.activities import ParseActivities
 from temporal.documents.workflows import ParseDocumentWorkflow
 from temporal.registry import Registration

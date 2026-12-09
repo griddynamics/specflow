@@ -8,7 +8,7 @@ from __future__ import annotations
 
 # Role -> (entrypoint modules that import, distributions that must be installed, distributions that must be absent).
 # Absence is checked by DISTRIBUTION name, not by module: `opentelemetry`, `httpx2`, `anyio` and the module `dotenv`
-# (distribution `python-dotenv`, pulled in by pydantic-settings) are legitimately present in mcp and worker-agents.
+# (distribution `python-dotenv`, pulled in by pydantic-settings) are legitimately present in mcp and the parse worker.
 # `dotenv` below is the separate PyPI distribution of that name, which only the parse extra installs; Docling's
 # distribution is `docling-slim`. `mcp` and `uvicorn` are not in the absent sets of the other roles: openai-agents
 # requires `mcp`, which requires `uvicorn`.
@@ -17,11 +17,6 @@ ROLE_IMAGE_CONTENT = {
         ("api.server", "api.app", "db.migrate", "health"),
         ("fastapi", "uvicorn", "sqlalchemy", "alembic", "asyncpg", "temporalio", "openai-agents", "numpy", "neo4j"),
         ("anthropic", "claude-agent-sdk", "langfuse", "dotenv", "docling-slim", "docling-core"),
-    ),
-    "worker-agents": (
-        ("temporal.github.registration", "temporal.worker", "health"),
-        ("temporalio", "openai", "openai-agents", "sqlalchemy", "asyncpg", "neo4j"),
-        ("anthropic", "claude-agent-sdk", "langfuse", "dotenv", "docling-slim", "docling-core", "fastapi"),
     ),
     "worker-parse": (
         ("temporal.documents.registration", "temporal.worker", "health"),

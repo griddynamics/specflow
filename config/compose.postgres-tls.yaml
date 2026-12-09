@@ -37,7 +37,6 @@ services:
         target: /etc/postgresql/pg_hba.conf
   api: *tls-client
   worker-parse: *tls-client
-  worker-agents: *tls-client
 
 configs:
   postgres-tls-hba:

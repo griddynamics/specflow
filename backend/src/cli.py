@@ -1,7 +1,7 @@
 """The ``specflow`` command: one entrypoint per deployment role.
 
 ``specflow api [--check-config]`` ·
-``specflow worker [--queue parse|agents]... [--check] [--check-config]`` ·
+``specflow worker [--queue parse]... [--check] [--check-config]`` ·
 ``specflow migrate`` · ``specflow mcp [--check-config]``. A role's work lives in a module that is imported only
 when its command runs, so ``--check-config`` and ``--help`` never depend on it.
 Each work module exposes ``run(settings: RoleSettings)`` returning an exit

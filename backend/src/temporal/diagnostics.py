@@ -37,8 +37,8 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Final
 
+from logger.containment import Contain
 from logger.logger import INFO, WARNING, get_logger, log_event
-from temporal.containment import Contain
 
 logger = get_logger("temporal.diagnostics")
 
@@ -237,7 +237,7 @@ def with_rates(current: dict[str, Any], previous: dict[str, Any] | None) -> dict
 def state_path() -> Path:
     """``WORKER_DIAG_STATE``, else the state file in the temp folder, looked up at start (not at import).
 
-    A read-only root filesystem without a writable ``/tmp`` (worker-agents on Kubernetes) has no temp
+    A read-only root filesystem without a writable ``/tmp`` (a worker on Kubernetes) has no temp
     folder: the worker must still start, so the name alone is returned, its writes fail and
     ``write_state`` reports ``worker.diag.state_unwritable`` once.
     """

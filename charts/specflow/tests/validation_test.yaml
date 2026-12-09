@@ -38,12 +38,12 @@ tests:
 
   - it: rejects a worker Service
     values:
-      - ../examples/components/worker-agent.yaml
+      - ../examples/components/worker-parse.yaml
     set:
       service.enabled: true
     asserts:
       - failedTemplate:
-          errorMessage: worker-agent must set service.enabled=false; the health port is internal to the Pod
+          errorMessage: worker-parse must set service.enabled=false; the health port is internal to the Pod
 
   - it: rejects a short worker termination grace period
     values:

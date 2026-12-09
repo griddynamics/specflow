@@ -190,7 +190,7 @@ def test_the_role_entrypoints_import_with_only_the_roles_extras_installed(role: 
     [
         ("mcp", [], ("mcp_server.server",), "mcp"),  # the mcp role without its extra
         ("api", [], ("api.server",), "fastapi"),  # the api role with only the base install
-        ("worker-agents", [], ("temporal.worker",), "temporalio"),
+        ("worker-parse", [], ("temporal.worker",), "temporalio"),
     ],
 )
 def test_withholding_a_roles_extra_fails_the_import_so_the_check_can_fail(
@@ -245,7 +245,6 @@ def test_the_child_refuses_to_run_when_a_blocked_module_is_already_imported() ->
 # role -> the module its CLI command runs (src/cli.py), as the entrypoints each image must import
 CLI_TARGETS = {
     "api": ("api.server", "db.migrate"),
-    "worker-agents": ("temporal.worker",),
     "worker-parse": ("temporal.worker",),
     "mcp": ("mcp_server.server",),
 }
@@ -280,7 +279,6 @@ def test_the_role_entrypoint_lists_are_pinned() -> None:
     assert {role: modules for role, (_service, modules) in ROLES.items()} == {
         "base": ("cli", "settings", "auth"),
         "api": ("api.server", "api.app", "db.migrate", "health"),
-        "worker-agents": ("temporal.github.registration", "temporal.worker", "health"),
         "worker-parse": ("temporal.documents.registration", "temporal.worker", "health"),
         "mcp": ("mcp_server.server", "mcp_server.app"),
     }

@@ -21,18 +21,23 @@ RUN uv sync --frozen --no-dev --no-install-project --extra api
 COPY src ./src
 RUN uv sync --frozen --no-dev --no-editable --extra api
 
-# runtime: uid 10001, a HOME dir, the venv, alembic.ini and migrations/. Writes no files
-# (logs go to stdout), so it runs on a read-only root filesystem.
+# runtime: uid 10001, a HOME dir, the venv, alembic.ini and migrations/, and git (the GitHub clone check,
+# docs/github/clone.md). Logs go to stdout; the only files it writes are the temporary clones under TMPDIR
+# (/var/tmp/specflow: compose and the chart mount a disk volume there), so it runs on a read-only root filesystem.
 FROM python:3.12.13-slim-bookworm
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     PATH="/app/.venv/bin:${PATH}" \
     HOME=/home/specflow \
     ALEMBIC_CONFIG=/app/alembic.ini
+RUN apt-get update \
+    && apt-get install --yes --no-install-recommends git ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
 RUN groupadd --gid 10001 specflow \
     && useradd --uid 10001 --gid 10001 --create-home --home-dir /home/specflow \
         --shell /usr/sbin/nologin specflow \
-    && install -d -o 10001 -g 10001 /var/lib/specflow/graph   # graph build state (GRAPH_STATE_DIR)
+    && install -d -o 10001 -g 10001 /var/lib/specflow/graph \
+    && install -d -o 10001 -g 10001 -m 0700 /var/tmp/specflow   # graph build state (GRAPH_STATE_DIR); TMPDIR
 WORKDIR /app
 COPY --from=build /app/.venv /app/.venv
 COPY alembic.ini ./

@@ -1,5 +1,6 @@
-"""Tier 1: the GitHub clone check (docs/github/clone.md): git environment and argv, error codes, the snapshot
-archive, the activity over fakes, and the workflow's last-resort paths.
+"""Tier 1: the GitHub clone check (docs/github/clone.md): git environment and argv, error codes, the facts of a
+clone, and the check over fakes (no object is stored, a closed failure is recorded, an unexpected error is raised
+before the last attempt).
 
 A real ``git`` builds a local repository and clones it through a ``file://`` remote that only these tests inject;
 production always clones ``https://github.com/{owner}/{name}.git``.
@@ -9,48 +10,28 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import dataclasses
-import gzip
-import io
 import os
 import shutil
 import subprocess
-import sys
-import tarfile
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
-from temporalio import workflow
-from temporalio.exceptions import ActivityError, ApplicationError
-from temporalio.testing import ActivityEnvironment
 
 from db.github import Snapshot
+from github import clone as git
 from github.client import SIZE_LIMIT_KB, Repository
+from github.clone_check import CloneCheck, CloneCheckError, CloneCheckOptions, Target
 from github.codes import CLONE_FAILURE_CODES, GitHubCode, GitHubError
-from storage.keys import repository_snapshot
 from storage.memory import InMemoryObjectStore
-from temporal.github import clone as git
-from temporal.github import registration as github_registration
-from temporal.github import workflows as wf
-from temporal.github.activities import GitHubSnapshotActivities, SnapshotOptions, Target
-from temporal.github.models import (
-    EXECUTION_TIMEOUT,
-    WORKFLOW_NAME,
-    GitHubSnapshotFailInput,
-    GitHubSnapshotInput,
-    GitHubSnapshotResult,
-)
 
 pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="git is not installed")
 
 GRANT = "ghu_fake-grant-value"  # a fake user access token the tests look for
 NOW = datetime(2026, 11, 23, 12, 0, tzinfo=UTC)
 PID, RID, USER = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
-DATA = GitHubSnapshotInput(project_id=PID, repository_id=RID)
-CLONE_FAILED = "github_clone_failed"
 _COMMIT_ENV = {
     "GIT_AUTHOR_NAME": "t",
     "GIT_AUTHOR_EMAIL": "t@example.com",
@@ -277,7 +258,7 @@ async def test_run_git_kills_the_process_group_on_a_timeout(tmp_path, monkeypatc
     assert len(killed) == 1
 
 
-# The real clone and the archive ---------------------------------------------------------------------------------------
+# The real clone and its facts -------------------------------------------------------------------------------------
 
 
 async def test_a_real_clone_gives_the_commit_branch_and_stats(origin, tmp_path):
@@ -291,47 +272,17 @@ async def test_a_real_clone_gives_the_commit_branch_and_stats(origin, tmp_path):
     assert stats == git.TreeStats(file_count=3, size_bytes=sizes, links_skipped=3)  # links are not files
 
 
-def _names(archive: Path) -> dict[str, tarfile.TarInfo]:
-    with tarfile.open(archive, "r:gz") as tar:
-        return {member.name: member for member in tar.getmembers()}
-
-
-async def test_the_snapshot_is_deterministic_and_safe(origin, tmp_path):
-    archives = []
-    for run in ("one", "two"):
-        work = tmp_path / run
-        work.mkdir()
-        cloned = await git.clone(_file_remote(origin), None, work)
-        archive = work / "s.tar.gz"
-        size = git.write_snapshot(cloned.path, archive)
-        assert size == archive.stat().st_size
-        archives.append(archive.read_bytes())
-    assert archives[0] == archives[1]
-
-    members = _names(tmp_path / "one" / "s.tar.gz")
-    assert sorted(members) == ["README.md", "run.sh", "src/pkg/app.py"]  # no symlink, even an in-tree one
-    assert all(m.mtime == 0 and m.uid == 0 and m.gid == 0 and not m.uname and not m.gname for m in members.values())
-    assert members["run.sh"].mode == 0o755 and members["README.md"].mode == 0o644
-    assert all(member.isreg() for member in members.values())
-    header = gzip.GzipFile(fileobj=io.BytesIO(archives[0]))
-    header.read(1)
-    assert header.mtime == 0
-
-
-def test_the_snapshot_leaves_out_git_and_non_regular_files(tmp_path):
+def test_the_stats_leave_out_git_and_non_regular_files(tmp_path):
     root = tmp_path / "tree"
     (root / ".git").mkdir(parents=True)
     (root / ".git" / "config").write_text("[http]\nextraheader = secret\n")
     (root / "keep.txt").write_text("x")
     os.mkfifo(root / "pipe")
     (root / "dirlink").symlink_to("..")
-    archive = tmp_path / "s.tar.gz"
-    git.write_snapshot(root, archive)
-    assert sorted(_names(archive)) == ["keep.txt"]
     assert git.tree_stats(root) == git.TreeStats(file_count=1, size_bytes=1, links_skipped=1)
 
 
-def test_chained_links_that_resolve_out_of_the_tree_are_not_in_the_snapshot(tmp_path):
+def test_chained_links_that_resolve_out_of_the_tree_are_not_counted(tmp_path):
     """``p/q/a -> ../..`` and ``p/q/s -> a/..``: each looks harmless alone, together ``s`` leaves the root."""
 
     root = tmp_path / "tree"
@@ -339,10 +290,7 @@ def test_chained_links_that_resolve_out_of_the_tree_are_not_in_the_snapshot(tmp_
     (root / "p" / "q" / "a").symlink_to("../..")
     (root / "p" / "q" / "s").symlink_to("a/..")
     (root / "p" / "q" / "file.txt").write_text("ok")
-    archive = tmp_path / "s.tar.gz"
-    git.write_snapshot(root, archive)
 
-    assert sorted(_names(archive)) == ["p/q/file.txt"]
     assert git.tree_stats(root) == git.TreeStats(file_count=1, size_bytes=2, links_skipped=2)
 
 
@@ -371,16 +319,23 @@ async def test_run_git_keeps_at_most_the_limit_of_a_pipe(tmp_path):
     assert result.stdout == b"done\n"
 
 
-# The activity ---------------------------------------------------------------------------------------------------------
+# The check ---------------------------------------------------------------------------------------------------------
 
 
 class FakeRows:
-    def __init__(self, target: Target | None = None, *, vanish_at_finish: bool = False, previous: str | None = None):
+    def __init__(self, target: Target | None = None, *, vanish_at_finish: bool = False):
         self.target = target if target is not None else Target(added_by=USER, github_repo_id=7)
         self.gone = False
         self.vanish_at_finish = vanish_at_finish
-        self.previous = previous
         self.events: list[tuple[str, Any]] = []
+
+    @property
+    def finished(self) -> Snapshot:
+        return next(value for event, value in self.events if event == "finish")
+
+    @property
+    def failed(self) -> str | None:
+        return next((value for event, value in self.events if event == "fail"), None)
 
     async def start(self, project_id, repository_id):
         self.events.append(("start", (project_id, repository_id)))
@@ -389,9 +344,7 @@ class FakeRows:
     async def finish(self, _project_id, _repository_id, snapshot: Snapshot, *, now):
         assert now == NOW
         self.events.append(("finish", snapshot))
-        if self.vanish_at_finish:
-            return False, None
-        return True, self.previous
+        return (not self.vanish_at_finish), None
 
     async def fail(self, _project_id, _repository_id, code, *, now):
         assert now == NOW
@@ -421,84 +374,57 @@ class FakeConnections:
         )
 
 
-class FailingStore(InMemoryObjectStore):
-    async def open_writer(self, _key, *, content_type):
-        raise OSError(content_type)
-
-
-def _activities(
+def _check(
     origin: Path | None,
     *,
     rows: FakeRows | None = None,
     connections: Any = "default",
-    store: InMemoryObjectStore | None = None,
     runner: Any = None,
     tmp: Path,
-) -> tuple[GitHubSnapshotActivities, FakeRows, InMemoryObjectStore]:
+) -> tuple[CloneCheck, FakeRows]:
     rows = rows or FakeRows()
-    store = store or InMemoryObjectStore(app_env="local")
-    remotes: list[str] = []
 
     def remote(full_name: str) -> git.Remote:
-        remotes.append(full_name)
         git.github_remote(full_name)  # the production rule still applies to the name
         return _file_remote(origin) if origin is not None else git.github_remote(full_name)
 
-    options = SnapshotOptions(
-        remote=remote, runner=runner or git.run_git, heartbeat_interval=0.01, temp_root=str(tmp), now=lambda: NOW
-    )
-    acts = GitHubSnapshotActivities(
-        rows, store, FakeConnections() if connections == "default" else connections, options
-    )
-    return acts, rows, store
-
-
-async def _run(acts: GitHubSnapshotActivities, *, attempt: int = 1) -> GitHubSnapshotResult:
-    env = ActivityEnvironment()
-    env.info = dataclasses.replace(env.info, attempt=attempt)
-    return await env.run(acts.github_snapshot, DATA)
+    options = CloneCheckOptions(remote=remote, runner=runner or git.run_git, temp_root=str(tmp), now=lambda: NOW)
+    check = CloneCheck(rows, FakeConnections() if connections == "default" else connections, options)
+    return check, rows
 
 
 def _temp_left(tmp: Path) -> list[str]:
-    return [p.name for p in tmp.iterdir() if p.name.startswith("gh-snapshot-")]
+    return [p.name for p in tmp.iterdir() if p.name.startswith("gh-clone-")]
 
 
-async def test_a_check_stores_the_snapshot_and_marks_the_row_cloned(origin, tmp_path):
-    scratch = tmp_path / "scratch"
-    scratch.mkdir()
-    acts, rows, store = _activities(origin, rows=FakeRows(previous="projects/p/repositories/r/old.tar.gz"), tmp=scratch)
-    old = await store.open_writer("projects/p/repositories/r/old.tar.gz", content_type="application/gzip")
-    await old.write(b"old")
-    await old.close()
+async def test_a_good_clone_records_the_facts_and_stores_no_object(origin, tmp_path):
+    store = InMemoryObjectStore(app_env="local")
+    check, rows = _check(origin, tmp=tmp_path)
 
-    result = await _run(acts)
+    assert await check.run(PID, RID, last_attempt=False) is None
 
-    assert result == GitHubSnapshotResult(code=None, ended=True)
-    (start, finish) = rows.events
-    assert start[0] == "start"
-    snapshot: Snapshot = finish[1]
-    assert snapshot.default_branch == "trunk"
-    assert snapshot.file_count == 3
-    assert snapshot.snapshot_key == repository_snapshot(str(PID), str(RID), snapshot.head_sha)
-    assert await store.exists(snapshot.snapshot_key)
-    assert not await store.exists("projects/p/repositories/r/old.tar.gz")
-    assert snapshot.snapshot_bytes > 0
-    assert _temp_left(scratch) == []
+    assert [event for event, _ in rows.events] == ["start", "finish"]
+    facts = rows.finished
+    assert facts.head_sha == _git(origin, "rev-parse", "HEAD").strip()
+    assert (facts.default_branch, facts.file_count) == ("trunk", 3)
+    assert facts.size_bytes == len("# demo\n") + len("print('hi')\n") + len("#!/bin/sh\necho hi\n")
+    assert (facts.snapshot_key, facts.snapshot_bytes) == (None, None)
+    assert store.objects == {}
+    assert _temp_left(tmp_path) == []  # the working tree is gone when the check ends
 
 
-async def test_a_repository_removed_during_the_check_drops_the_new_snapshot(origin, tmp_path):
-    acts, rows, store = _activities(origin, rows=FakeRows(vanish_at_finish=True), tmp=tmp_path)
-    result = await _run(acts)
-    assert result == GitHubSnapshotResult(code=None, ended=False)
-    snapshot: Snapshot = rows.events[-1][1]
-    assert not await store.exists(snapshot.snapshot_key)
+async def test_a_repository_removed_during_the_check_ends_quietly(origin, tmp_path):
+    check, rows = _check(origin, rows=FakeRows(vanish_at_finish=True), tmp=tmp_path)
+    assert await check.run(PID, RID, last_attempt=False) is None
+    assert rows.failed is None
+    assert _temp_left(tmp_path) == []
 
 
 async def test_a_repository_gone_at_the_start_ends_quietly(tmp_path):
     rows = FakeRows()
     rows.gone = True
-    acts, rows, _ = _activities(None, rows=rows, tmp=tmp_path)
-    assert await _run(acts) == GitHubSnapshotResult(code=None, ended=False)
+    check, rows = _check(None, rows=rows, tmp=tmp_path)
+    assert await check.run(PID, RID, last_attempt=False) is None
     assert [event for event, _ in rows.events] == ["start"]
 
 
@@ -515,158 +441,55 @@ async def test_a_repository_gone_at_the_start_ends_quietly(tmp_path):
         ({"connections": FakeConnections(full_name="octo/../x")}, "github_clone_failed"),
         ({"runner": RecordingRunner(git.GitResult(128, b"", b"Repository not found"))}, "github_repo_not_accessible"),
         ({"runner": RecordingRunner(TimeoutError())}, "github_clone_timeout"),
-        ({"store": FailingStore(app_env="local")}, "storage_failed"),
     ],
 )
-async def test_every_closed_failure_is_recorded_and_returned(origin, tmp_path, setup, code, caplog):
-    acts, rows, _ = _activities(origin, tmp=tmp_path, **setup)
-    result = await _run(acts)
-    assert result == GitHubSnapshotResult(code=code, ended=True)
-    assert rows.events[-1] == ("fail", code)
+async def test_a_closed_failure_is_recorded_and_returned(origin, tmp_path, setup, code, caplog):
+    check, rows = _check(origin, tmp=tmp_path, **setup)
+    assert await check.run(PID, RID, last_attempt=False) == code  # returned, not raised, even before the last attempt
+    assert rows.failed == code
     assert code in CLONE_FAILURE_CODES
     assert _temp_left(tmp_path) == []
     assert GRANT not in caplog.text and "octo/demo" not in caplog.text
 
 
-async def test_a_tree_over_the_cap_after_the_clone_is_too_large(origin, tmp_path, monkeypatch):
+async def test_a_tree_over_the_limit_is_refused(origin, tmp_path, monkeypatch):
     monkeypatch.setattr(git, "MAX_TREE_BYTES", 10)  # GitHub's ``size`` said small; the checkout is not
-    acts, rows, store = _activities(origin, tmp=tmp_path)
-    assert await _run(acts) == GitHubSnapshotResult(code="github_repo_too_large", ended=True)
-    assert rows.events[-1] == ("fail", "github_repo_too_large")
-    assert store.objects == {}
+    check, rows = _check(origin, tmp=tmp_path)
+    assert await check.run(PID, RID, last_attempt=False) == "github_repo_too_large"
+    assert rows.failed == "github_repo_too_large"
+    assert [event for event, _ in rows.events] == ["start", "fail"]
     assert _temp_left(tmp_path) == []
 
 
-async def test_an_unexpected_error_is_retried_then_recorded_on_the_last_attempt(origin, tmp_path, monkeypatch):
-    acts, rows, _ = _activities(origin, tmp=tmp_path)
-
+def _crash(monkeypatch):
     def broken(_root):
         raise RuntimeError("SELECT secret FROM somewhere")
 
     monkeypatch.setattr(git, "tree_stats", broken)
-    with pytest.raises(ApplicationError) as error:
-        await _run(acts, attempt=1)
-    assert error.value.message == "internal_error" and error.value.__cause__ is None
-    assert ("fail", "github_clone_failed") not in rows.events
 
-    assert await _run(acts, attempt=wf.SNAPSHOT_MAX_ATTEMPTS) == GitHubSnapshotResult(
-        code="github_clone_failed", ended=True
-    )
-    assert rows.events[-1] == ("fail", "github_clone_failed")
+
+async def test_an_unexpected_error_is_raised_before_the_last_attempt(origin, tmp_path, monkeypatch):
+    _crash(monkeypatch)
+    check, rows = _check(origin, tmp=tmp_path)
+    with pytest.raises(CloneCheckError) as error:
+        await check.run(PID, RID, last_attempt=False)
+    assert "SELECT" not in str(error.value) and error.value.__cause__ is None and error.value.__suppress_context__
+    assert rows.failed is None
     assert _temp_left(tmp_path) == []
 
 
-async def test_the_fail_activity_accepts_only_clone_codes(tmp_path):
-    acts, rows, _ = _activities(None, tmp=tmp_path)
-    env = ActivityEnvironment()
-    await env.run(acts.github_snapshot_fail, GitHubSnapshotFailInput(project_id=PID, repository_id=RID, code="x"))
-    await env.run(
-        acts.github_snapshot_fail,
-        GitHubSnapshotFailInput(project_id=PID, repository_id=RID, code="github_clone_timeout"),
-    )
-    assert rows.events == [("fail", "github_clone_failed"), ("fail", "github_clone_timeout")]
+async def test_an_unexpected_error_on_the_last_attempt_is_recorded(origin, tmp_path, monkeypatch, caplog):
+    _crash(monkeypatch)
+    check, rows = _check(origin, tmp=tmp_path)
+    assert await check.run(PID, RID, last_attempt=True) == "github_clone_failed"
+    assert rows.failed == "github_clone_failed"
+    assert "SELECT" not in caplog.text
+    assert _temp_left(tmp_path) == []
 
 
-# The workflow -----------------------------------------------------------------------------------------------------
-
-
-def test_the_workflow_module_imports_no_infrastructure_packages():
-    code = (
-        "import sys\n"
-        "import temporal.github.workflows\n"
-        "bad = [m for m in ('sqlalchemy', 'asyncpg', 'httpx', 'cryptography', 'settings', 'db', 'storage', 'github',"
-        " 'temporal.github.activities', 'temporal.github.clone') if m in sys.modules]\n"
-        "print(','.join(bad))\n"
-    )
-    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
-    assert result.stdout.strip() == ""
-
-
-def test_the_workflow_policies_fit_the_execution_timeout():
-    definition = workflow._Definition.must_from_class(wf.GithubSnapshotWorkflow)
-    assert definition.name == WORKFLOW_NAME
-    assert definition.name == "GithubSnapshotWorkflow"
-    assert wf.SNAPSHOT_RETRY.maximum_attempts == wf.SNAPSHOT_MAX_ATTEMPTS == 2
-    assert wf.SNAPSHOT_START_TO_CLOSE * wf.SNAPSHOT_MAX_ATTEMPTS + wf.FAIL_START_TO_CLOSE < EXECUTION_TIMEOUT
-    assert wf.SNAPSHOT_START_TO_CLOSE.total_seconds() > git.CLONE_TIMEOUT_SECONDS
-
-
-class ScriptedActivities:
-    def __init__(self, first: Any) -> None:
-        self.first = first
-        self.calls: list[tuple[str, Any]] = []
-
-    async def __call__(self, name, arg, **_options):
-        self.calls.append((name, arg))
-        if name == wf.SNAPSHOT_ACTIVITY:
-            if isinstance(self.first, BaseException):
-                raise self.first
-            return self.first
-        return True
-
-
-def _activity_error() -> ActivityError:
-    return ActivityError(
-        "activity failed",
-        scheduled_event_id=1,
-        started_event_id=2,
-        identity="worker",
-        activity_type=wf.SNAPSHOT_ACTIVITY,
-        activity_id="1",
-        retry_state=None,
-    )
-
-
-async def test_the_workflow_returns_the_activity_result(monkeypatch):
-    scripted = ScriptedActivities(GitHubSnapshotResult(code="github_repo_too_large"))
-    monkeypatch.setattr(workflow, "execute_activity", scripted)
-    result = await wf.GithubSnapshotWorkflow().run(DATA)
-    assert result.code == "github_repo_too_large"
-    assert [name for name, _ in scripted.calls] == [wf.SNAPSHOT_ACTIVITY]
-
-
-@pytest.mark.parametrize("failure", [_activity_error(), asyncio.CancelledError()])
-async def test_a_failed_or_cancelled_check_still_ends_the_row_failed(monkeypatch, failure):
-    scripted = ScriptedActivities(failure)
-    monkeypatch.setattr(workflow, "execute_activity", scripted)
-    expected = asyncio.CancelledError if isinstance(failure, asyncio.CancelledError) else ApplicationError
-    with pytest.raises(expected) as error:
-        await wf.GithubSnapshotWorkflow().run(DATA)
-    names = [name for name, _ in scripted.calls]
-    assert names == [wf.SNAPSHOT_ACTIVITY, wf.FAIL_ACTIVITY]
-    assert scripted.calls[1][1] == GitHubSnapshotFailInput(project_id=PID, repository_id=RID, code=CLONE_FAILED)
-    if expected is ApplicationError:
-        assert error.value.non_retryable and error.value.__cause__ is None
-
-
-# Registration -----------------------------------------------------------------------------------------------------
-
-
-class _Engine:
-    disposed = False
-
-    async def dispose(self) -> None:
-        self.disposed = True
-
-
-async def test_the_agents_queue_registers_the_clone_check_and_nothing_else(monkeypatch):
-    monkeypatch.setattr(github_registration, "build_session_factory", lambda _engine: object())
-    engine = _Engine()
-    store = InMemoryObjectStore(app_env="local")
-
-    built = github_registration.build_registration(engine, store)
-
-    assert list(built.workflows) == [wf.GithubSnapshotWorkflow]
-    names = {getattr(a, "__temporal_activity_definition").name for a in built.activities}
-    assert names == {wf.SNAPSHOT_ACTIVITY, wf.FAIL_ACTIVITY}
-    assert built.close is not None
-    await built.close()
-    assert engine.disposed is True
-
-
-async def test_a_cancelled_check_kills_nothing_late_and_leaves_no_temp_dir(origin, tmp_path):
-    acts, rows, _ = _activities(origin, tmp=tmp_path, runner=RecordingRunner(asyncio.CancelledError()))
+async def test_a_cancelled_check_propagates_and_leaves_no_temp_dir(origin, tmp_path):
+    check, rows = _check(origin, tmp=tmp_path, runner=RecordingRunner(asyncio.CancelledError()))
     with pytest.raises(asyncio.CancelledError):
-        await _run(acts)
-    assert [event for event, _ in rows.events] == ["start"]  # the workflow ends the row, not the activity
+        await check.run(PID, RID, last_attempt=True)
+    assert [event for event, _ in rows.events] == ["start"]  # the row is ended by the runner or the next start
     assert _temp_left(tmp_path) == []

@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from db.models import GitHubConnection, ProjectRepository, User
 from github.client import GitHubUser, Repository
+from github.codes import GitHubCode
 from github.connections import ACTIVE, EXPIRED, StoredConnection, StoreTransaction
 
 PENDING: Final = "pending"
@@ -259,14 +260,14 @@ async def start_clone(session: AsyncSession, project_id: uuid.UUID, repository_i
 
 @dataclass(frozen=True)
 class Snapshot:
-    """What a successful clone check found and stored."""
+    """What a successful clone check found. No archive of the tree is kept: its key and size stay ``None``."""
 
     default_branch: str | None
     head_sha: str
     file_count: int
     size_bytes: int
-    snapshot_key: str
-    snapshot_bytes: int
+    snapshot_key: str | None
+    snapshot_bytes: int | None
 
 
 async def finish_clone(
@@ -300,3 +301,16 @@ async def fail_clone(
         .returning(ProjectRepository.id)
     )
     return (await session.execute(statement)).first() is not None
+
+
+async def fail_open_clones(session: AsyncSession, *, now: datetime) -> int:
+    """Every repository still ``pending`` or ``cloning`` ends ``failed`` with ``github_clone_failed``: the process that
+    held its check stopped (a check lives in the api process). Returns how many rows it ended."""
+
+    statement = (
+        update(ProjectRepository)
+        .where(ProjectRepository.clone_state.in_((PENDING, CLONING)))
+        .values(clone_state=FAILED, failure_code=GitHubCode.CLONE_FAILED.value, checked_at=now)
+        .returning(ProjectRepository.id)
+    )
+    return len((await session.execute(statement)).all())

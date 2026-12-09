@@ -18,12 +18,12 @@ from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
 from db import source_files
+from logger.containment import Contain
 from logger.logger import ERROR, INFO, get_logger, log_event
 from storage import ObjectStore
 from storage.keys import document_prefix
 from temporal.cleanup import workflows as wf
 from temporal.cleanup.models import SweepInput, SweepResult
-from temporal.containment import Contain
 
 logger = get_logger("temporal.cleanup.activities")
 

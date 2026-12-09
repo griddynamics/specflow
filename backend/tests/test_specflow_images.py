@@ -32,13 +32,11 @@ OWNED = [
     ROOT / "Makefile",
     ROOT / "backend" / "Makefile",
     ROOT / "backend" / "docker" / "api" / "Dockerfile",
-    ROOT / "backend" / "docker" / "worker-agents" / "Dockerfile",
     ROOT / "backend" / "docker" / "worker-parse" / "Dockerfile",
     ROOT / "backend" / "docker" / "mcp" / "Dockerfile",
     ROOT / "backend" / ".dockerignore",
 ]
 API_IMAGE = os.environ.get("SPECFLOW_API_IMAGE", "specflow-api:local")
-WORKER_IMAGE = os.environ.get("SPECFLOW_WORKER_AGENTS_IMAGE", "specflow-worker-agents:local")
 WORKER_PARSE_IMAGE = os.environ.get("SPECFLOW_WORKER_PARSE_IMAGE", "specflow-worker-parse:local")
 MCP_IMAGE = os.environ.get("SPECFLOW_MCP_IMAGE", "specflow-mcp:local")
 FRONTEND_IMAGE = os.environ.get("SPECFLOW_FRONTEND_IMAGE", "specflow-frontend:local")
@@ -47,7 +45,6 @@ FRONTEND_IMAGE = os.environ.get("SPECFLOW_FRONTEND_IMAGE", "specflow-frontend:lo
 BUILT = {
     "api": ("./backend", "docker/api/Dockerfile"),
     "worker-parse": ("./backend", "docker/worker-parse/Dockerfile"),
-    "worker-agents": ("./backend", "docker/worker-agents/Dockerfile"),
     "mcp": ("./backend", "docker/mcp/Dockerfile"),
     "frontend": (".", "frontend/Dockerfile"),
     "site": (".", "site/Dockerfile"),
@@ -67,15 +64,14 @@ LOCAL_PLATFORM = {
     "langfuse-worker",
     "langfuse-web",
 }
-BACKEND_SERVICES = ("api", "worker-parse", "worker-agents")
+BACKEND_SERVICES = ("api", "worker-parse")
 KEYCLOAK_ISSUER = "http://localhost:8180/realms/specflow"
 KEYCLOAK_JWKS_URL = "http://specflow-keycloak:8080/realms/specflow/protocol/openid-connect/certs"
 MCP_SERVICE = "mcp"  # its own image with `specflow mcp`; no Temporal, storage or LLM variables
-DOCKERFILES = ("api", "worker-agents", "worker-parse", "mcp")  # service = directory under backend/docker/
+DOCKERFILES = ("api", "worker-parse", "mcp")  # service = directory under backend/docker/
 # The extras each Dockerfile syncs, in order (the licence gate roles in backend/licence-gate.toml are the same lists).
 ROLE_EXTRAS = {
     "api": ["api"],
-    "worker-agents": ["worker"],
     "worker-parse": ["worker", "parse"],
     "mcp": ["mcp"],
 }
@@ -167,7 +163,6 @@ DEFAULT_SERVICES = {
     "api",
     "mcp",
     "worker-parse",
-    "worker-agents",
     "frontend",
     "site",
 }
@@ -194,10 +189,9 @@ def test_the_app_reaches_an_external_temporal_and_langfuse_by_default():
         assert env["TEMPORAL_ADDRESS"] == "${TEMPORAL_ADDRESS:-host.docker.internal:7233}", name
         assert "host.docker.internal:host-gateway" in svc["extra_hosts"], name
         assert env["TEMPORAL_NAMESPACE"] == "${TEMPORAL_NAMESPACE:-specflow-local}", name
-    for name in ("api", "worker-agents"):  # tracing off while both keys are empty
-        env = env_of(services()[name])
-        for key in ("LANGFUSE_BASE_URL", "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY"):
-            assert env[key] == f"${{{key}:-}}", (name, key)
+    env = env_of(services()["api"])  # tracing off while the keys are empty
+    for key in ("LANGFUSE_BASE_URL", "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY"):
+        assert env[key] == f"${{{key}:-}}", key
 
 
 def test_make_up_with_selects_the_profiles_and_points_the_app_at_them():
@@ -271,13 +265,12 @@ def test_in_network_values_use_the_deployment_host_names():
         assert env["DATABASE_HOST"] == "specflow-postgres", name
         assert env["DATABASE_NAME"] == env["DATABASE_USER"] == "specflow", name
     assert not {"DATABASE_HOST", "DATABASE_PASSWORD"} & set(env_of(services()["mcp"]))  # the router holds no database
-    for name in ("api", "worker-agents"):
-        env = env_of(services()[name])
-        # The defaults are the neo4j of the stack; `make up WITH=<store>` passes the values of another store.
-        assert env["GRAPH_STORE"] == "${GRAPH_STORE:-neo4j}", name
-        assert env["GRAPH_STORE_URI"] == "${GRAPH_STORE_URI:-bolt://specflow-neo4j:7687}", name
-        assert env["GRAPH_STORE_USER"] == "${GRAPH_STORE_USER:-neo4j}", name
-        assert env["GRAPH_STORE_NAME"] == "${GRAPH_STORE_NAME:-neo4j}", name
+    env = env_of(services()["api"])
+    # The defaults are the neo4j of the stack; `make up WITH=<store>` passes the values of another store.
+    assert env["GRAPH_STORE"] == "${GRAPH_STORE:-neo4j}"
+    assert env["GRAPH_STORE_URI"] == "${GRAPH_STORE_URI:-bolt://specflow-neo4j:7687}"
+    assert env["GRAPH_STORE_USER"] == "${GRAPH_STORE_USER:-neo4j}"
+    assert env["GRAPH_STORE_NAME"] == "${GRAPH_STORE_NAME:-neo4j}"
     assert env_of(services()["frontend"])["API_INTERNAL_URL"] == "http://specflow-api:8000"
 
 
@@ -292,8 +285,8 @@ def test_secret_variables_reach_only_their_roles():
     assert holders("DATABASE_AGENT_PASSWORD") == {"postgres"}  # only the role script creates the role
     # The api runs the graph build in-process (POST /projects/{pid}/graph_build).
     assert holders("LLM_GATEWAY_API_KEY") == {"api"}
-    assert holders("GRAPH_STORE_PASSWORD") == {"api", "worker-agents"}
-    assert holders("DATABASE_PASSWORD") == {"postgres", "api", "worker-parse", "worker-agents"}
+    assert holders("GRAPH_STORE_PASSWORD") == {"api"}
+    assert holders("DATABASE_PASSWORD") == {"postgres", "api", "worker-parse"}
     assert holders("POSTGRES_PASSWORD") == {"postgres", "langfuse-postgres"}  # the latter is its own store
     assert holders("AUTH_DEV_SIGNING_KEY") == set()
     assert holders("AUTH_MODE") == set()
@@ -358,8 +351,8 @@ def test_no_adc_no_storage_and_no_log_files_for_the_backend_services():
         assert forbidden not in text, forbidden
     for name in BACKEND_SERVICES:
         svc = services()[name]
-        # The api keeps the graph build state on a named volume; worker-agents its TMPDIR (GitHub clone checks).
-        expected = 1 if name in ("api", "worker-agents") else 0
+        # The api keeps the graph build state and its TMPDIR (the GitHub clone checks) on named volumes.
+        expected = 2 if name == "api" else 0
         assert len(svc.get("volumes", [])) == expected, name
         assert env_of(svc)["LOGS_STDOUT_LEVEL"] == "INFO", name
 
@@ -458,7 +451,11 @@ def test_the_backend_services_run_on_a_read_only_root_filesystem():
     assert svcs["worker-parse"]["tmpfs"] == [f"{PurePosixPath('/', 'tmp')}:size=1g"]
     assert svcs["worker-parse"]["mem_limit"] == "3g"  # Docling; the 1 GB tmpfs counts against it
     assert svcs["worker-parse"]["image"] == "specflow-worker-parse:local"
-    assert svcs["worker-agents"]["tmpfs"] == [f"{PurePosixPath('/', 'tmp')}:size=256m"]
+    assert "worker-agents" not in svcs  # the GitHub clone check runs in the api
+    # The clone check writes its clones under TMPDIR, a disk volume (the root filesystem is read-only).
+    clones = str(PurePosixPath("/", "var", "tmp", "specflow"))
+    assert env_of(svcs["api"])["TMPDIR"] == clones
+    assert {"type": "volume", "source": "specflow-api-tmp", "target": clones} in svcs["api"]["volumes"]
     assert "tmpfs" not in svcs["api"]
     assert "tmpfs" not in svcs[MCP_SERVICE]
     assert not (ROOT / "docker-compose.readonly.yml").exists()
@@ -478,8 +475,7 @@ def test_the_start_order_follows_the_blueprint():
         "temporal": {"condition": "service_healthy", "required": False},
         "langfuse-web": {"condition": "service_healthy", "required": False},
     }
-    for name in ("worker-parse", "worker-agents"):
-        assert svcs[name]["depends_on"] == {"api": {"condition": "service_healthy"}}, name
+    assert svcs["worker-parse"]["depends_on"] == {"api": {"condition": "service_healthy"}}
     healthy = {"condition": "service_healthy"}  # api has migrated; keycloak holds the realm they check tokens against
     assert svcs["frontend"]["depends_on"] == {"api": healthy, "keycloak": healthy}
     assert svcs[MCP_SERVICE]["depends_on"] == {  # no database or graph store: everything goes through the api
@@ -488,16 +484,14 @@ def test_the_start_order_follows_the_blueprint():
     }
 
 
-def test_each_worker_polls_one_queue_and_drains_on_stop():
+def test_the_worker_polls_one_queue_and_drains_on_stop():
     svcs = services()
     assert env_of(svcs["worker-parse"])["WORKER_QUEUES"] == "parse"
-    assert env_of(svcs["worker-agents"])["WORKER_QUEUES"] == "agents"
-    for name in ("worker-parse", "worker-agents"):
-        assert svcs[name]["stop_grace_period"] == "150s", name
+    assert svcs["worker-parse"]["stop_grace_period"] == "150s"
     for name in BACKEND_SERVICES:
         env = env_of(svcs[name])
         assert env["TEMPORAL_QUEUE_PARSE"] == "specflow-parse", name
-        assert env["TEMPORAL_QUEUE_AGENTS"] == "specflow-agents", name
+        assert "TEMPORAL_QUEUE_AGENTS" not in env, name  # there is no agents queue
 
 
 def test_no_host_absolute_path_in_the_files_this_step_owns():
@@ -534,9 +528,11 @@ def test_the_backend_dockerfiles_have_the_runtime_contract():
     api = dockerfile_of("api").read_text()
     assert 'CMD ["sh", "-c", "specflow migrate && exec specflow api"]' in api
     assert "COPY alembic.ini" in api and "COPY migrations" in api
-    for name in ("worker-agents", "worker-parse"):
-        worker = dockerfile_of(name).read_text()
-        assert 'CMD ["specflow", "worker"]' in worker and "EXPOSE 8001" in worker, name
+    assert (
+        "git" in api and "install -d -o 10001 -g 10001 -m 0700 /var/tmp/specflow" in api
+    )  # the clone check's tool and folder
+    worker = dockerfile_of("worker-parse").read_text()
+    assert 'CMD ["specflow", "worker"]' in worker and "EXPOSE 8001" in worker
     mcp = dockerfile_of("mcp").read_text()
     assert 'CMD ["specflow", "mcp"]' in mcp and "EXPOSE 8002" in mcp
     code = "\n".join(line for line in mcp.splitlines() if not line.startswith("#"))
@@ -546,7 +542,7 @@ def test_the_backend_dockerfiles_have_the_runtime_contract():
 def test_only_the_worker_parse_image_installs_the_parse_extra():
     """Per-role images: Docling, torch and PyMuPDF reach no other image through any extra."""
 
-    for name in ("api", "worker-agents", "mcp"):
+    for name in ("api", "mcp"):
         text = dockerfile_of(name).read_text()
         assert "--extra parse" not in text and "--all-extras" not in text, name
     parse = dockerfile_of("worker-parse").read_text()
@@ -651,15 +647,14 @@ def test_the_backend_control_runs_pass_check_config():
     env = {**DEPLOYED_BACKEND_ENV, "AUTH_MODE": "oidc"}
     result = docker_run(API_IMAGE, env, "specflow", "api", "--check-config")
     assert result.returncode == 0, shown(result)[-400:]
-    for queues, image in (("parse", WORKER_PARSE_IMAGE), ("agents", WORKER_IMAGE)):
-        worker = docker_run(
-            image,
-            {**env, "WORKER_QUEUES": queues},
-            "specflow",
-            "worker",
-            "--check-config",
-        )
-        assert worker.returncode == 0, (queues, shown(worker)[-400:])
+    worker = docker_run(
+        WORKER_PARSE_IMAGE,
+        {**env, "WORKER_QUEUES": "parse"},
+        "specflow",
+        "worker",
+        "--check-config",
+    )
+    assert worker.returncode == 0, shown(worker)[-400:]
 
 
 MCP_ONLY_ENV = {
@@ -698,7 +693,7 @@ def test_the_frontend_control_run_passes_check_env():
 
 
 @needs_docker
-@pytest.mark.parametrize("image", [API_IMAGE, WORKER_IMAGE, WORKER_PARSE_IMAGE, MCP_IMAGE])
+@pytest.mark.parametrize("image", [API_IMAGE, WORKER_PARSE_IMAGE, MCP_IMAGE])
 def test_the_backend_image_layout_and_user(image):
     """AC-14: non-root 10001, no tests, no env files, no deploy/, no /app/logs, specflow importable."""
 
@@ -712,7 +707,7 @@ def test_the_backend_image_layout_and_user(image):
 
 
 @needs_docker
-@pytest.mark.parametrize("image", [API_IMAGE, WORKER_IMAGE, WORKER_PARSE_IMAGE, MCP_IMAGE])
+@pytest.mark.parametrize("image", [API_IMAGE, WORKER_PARSE_IMAGE, MCP_IMAGE])
 def test_the_backend_image_logs_json_to_stdout_on_a_read_only_filesystem(image):
     """AC-14: --read-only, no network: bootstrap, log one event, rc 0, JSON line, no logger stderr."""
 
@@ -736,8 +731,8 @@ def test_the_api_image_carries_the_migrations_and_the_three_roles():
 
 
 @needs_docker
-@pytest.mark.parametrize("image", [API_IMAGE, WORKER_IMAGE, MCP_IMAGE])
-def test_the_api_worker_agents_and_mcp_images_carry_no_parser_packages(image):
+@pytest.mark.parametrize("image", [API_IMAGE, MCP_IMAGE])
+def test_the_api_and_mcp_images_carry_no_parser_packages(image):
     """Per-role images: Docling, torch, PyMuPDF, OpenCV and pypdfium2 are not installed (and `pip list` agrees)."""
 
     code = (
@@ -753,7 +748,7 @@ def test_the_api_worker_agents_and_mcp_images_carry_no_parser_packages(image):
     assert not [n for n in names if n.startswith(("docling", "torch", "pymupdf", "nvidia", "opencv"))], names
 
 
-ROLE_IMAGES = {"api": API_IMAGE, "worker-agents": WORKER_IMAGE, "worker-parse": WORKER_PARSE_IMAGE, "mcp": MCP_IMAGE}
+ROLE_IMAGES = {"api": API_IMAGE, "worker-parse": WORKER_PARSE_IMAGE, "mcp": MCP_IMAGE}
 ROLE_PROBE = """
 import importlib, importlib.metadata as md, json, sys
 modules, present, absent = (json.loads(arg) for arg in sys.argv[1:4])
@@ -826,9 +821,8 @@ def test_the_graph_store_password_falls_back_to_the_older_env_file_name():
     fallback = "${GRAPH_STORE_PASSWORD:-${NEO4J_PASSWORD:-}}"
 
     assert "${NEO4J_PASSWORD:?" not in text
-    assert text.count(fallback) == 3  # the neo4j login, api and worker-agents
-    for name in ("api", "worker-agents"):
-        assert fallback in env_of(services()[name])["GRAPH_STORE_PASSWORD"]
+    assert text.count(fallback) == 2  # the neo4j login and the api
+    assert fallback in env_of(services()["api"])["GRAPH_STORE_PASSWORD"]
     assert fallback in env_of(services()["neo4j"])["NEO4J_AUTH"]
 
 
@@ -940,13 +934,13 @@ def test_make_up_refuses_two_stores_and_a_graph_store_that_disagrees_with_with()
 def test_the_postgres_override_leaves_the_graph_connection_to_the_database_settings() -> None:
     text = POSTGRES_OVERRIDE.read_text()
     override = yaml.safe_load(text.replace("!reset null", "null"))["services"]  # `!reset null` reads as null
-    assert set(override) == {"api", "worker-agents"}
+    assert set(override) == {"api"}
     reset = ("GRAPH_STORE_URI", "GRAPH_STORE_USER", "GRAPH_STORE_PASSWORD", "GRAPH_STORE_NAME")
     for name, svc in override.items():
         env = svc["environment"]
         assert env["GRAPH_STORE"] == "postgres", name
         assert {key for key, value in env.items() if value is None} == set(reset), name
-    assert text.count("!reset null") == 2 * len(reset)
+    assert text.count("!reset null") == len(reset)
 
 
 @needs_compose_cli
@@ -983,7 +977,7 @@ def test_compose_config_resolves_for_each_store_with_synthetic_values(selection:
     resolved = json.loads(shell.stdout)["services"]
     store, _, uri = STORE_SELECTIONS[selection]
     assert ("neo4j" in resolved) is (store == "neo4j") and ("arcadedb" in resolved) is (store == "arcadedb")
-    for name in ("api", "worker-agents"):
+    for name in ("api",):
         env = resolved[name]["environment"]
         assert env["GRAPH_STORE"] == store, name
         assert env.get("GRAPH_STORE_URI") == uri, name

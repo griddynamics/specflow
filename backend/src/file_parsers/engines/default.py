@@ -1,8 +1,8 @@
 """The engine used when a caller names none: one ``DoclingEngine`` per process.
 
 Importing this module imports Docling and torch (the ``parse`` extra, worker-parse only). Only the parse
-activity imports ``file_parsers.convert``, and only the worker-parse image runs that activity; the api and
-worker-agents images never import this package's parser modules.
+activity imports ``file_parsers.convert``, and only the worker-parse image runs that activity; the api
+image never imports this package's parser modules.
 """
 
 from __future__ import annotations

@@ -38,7 +38,6 @@ from temporal.registry import Registration
 
 pytestmark = requires_live("TEMPORAL")
 CONNECT_SECONDS = 1.0
-UNPOLLED_SECONDS = 1.5
 
 
 def _env(valid_env, queue: str) -> dict[str, str]:
@@ -47,7 +46,6 @@ def _env(valid_env, queue: str) -> dict[str, str]:
         "TEMPORAL_ADDRESS": os.environ.get("TEMPORAL_ADDRESS", "localhost:7233").strip(),
         "TEMPORAL_NAMESPACE": "specflow-local",
         "TEMPORAL_QUEUE_PARSE": f"{queue}-parse",
-        "TEMPORAL_QUEUE_AGENTS": f"{queue}-agents",
     }
 
 
@@ -112,12 +110,11 @@ def _sigterm_handler_installed() -> bool:
 
 
 async def test_worker_polls_the_configured_queues_and_stops_gracefully(temporal_live, run_worker):
-    """AC-2.2: both queues are polled; SIGTERM lets a running activity finish."""
+    """AC-2.2: the queue is polled; SIGTERM lets a running activity finish."""
 
     STATE.update(slow_started=asyncio.Event(), slow_cancelled=False, slow_finished=False)
     registrations = {
-        "parse": Registration(workflows=[EchoWorkflow], activities=[echo_activity]),
-        "agents": Registration(workflows=[SlowWorkflow], activities=[slow_activity]),
+        "parse": Registration(workflows=[EchoWorkflow, SlowWorkflow], activities=[echo_activity, slow_activity]),
     }
     settings, task = await run_worker(registrations)
     assert _sigterm_handler_installed()
@@ -132,9 +129,9 @@ async def test_worker_polls_the_configured_queues_and_stops_gracefully(temporal_
     )
     assert await asyncio.wait_for(parse.result(), 20) == "echo:parse"
 
-    slow_id = ids.github_snapshot_workflow_id(uuid4(), prefix=prefix)
+    slow_id = ids.parse_workflow_id(uuid4(), prefix=prefix)
     temporal_live.track(
-        await client.start_workflow(SlowWorkflow.run, 2.0, id=slow_id, task_queue=f"{temporal_live.task_queue}-agents")
+        await client.start_workflow(SlowWorkflow.run, 2.0, id=slow_id, task_queue=f"{temporal_live.task_queue}-parse")
     )
     await asyncio.wait_for(STATE["slow_started"].wait(), 20)
 
@@ -145,44 +142,7 @@ async def test_worker_polls_the_configured_queues_and_stops_gracefully(temporal_
     assert STATE["slow_finished"] is True
     assert STATE["slow_cancelled"] is False
     assert parse_id.startswith(prefix) and slow_id.startswith(prefix)
-    assert settings.temporal.worker_queues == ("parse", "agents")
-
-
-async def test_a_queue_option_polls_only_that_queue(temporal_live, run_worker):
-    """Only the requested queue gets a poller: the other one never runs a task."""
-
-    registrations = {
-        "parse": Registration(workflows=[EchoWorkflow], activities=[echo_activity]),
-        "agents": Registration(workflows=[EchoWorkflow], activities=[echo_activity]),
-    }
-    _, task = await run_worker(registrations, queues=["parse"])
-    client = temporal_live.client
-
-    polled = temporal_live.track(
-        await client.start_workflow(
-            EchoWorkflow.run,
-            "x",
-            id=ids.parse_workflow_id(uuid4(), prefix=temporal_live.id_prefix),
-            task_queue=f"{temporal_live.task_queue}-parse",
-        )
-    )
-    unpolled = temporal_live.track(
-        await client.start_workflow(
-            EchoWorkflow.run,
-            "x",
-            id=ids.github_snapshot_workflow_id(uuid4(), prefix=temporal_live.id_prefix),
-            task_queue=f"{temporal_live.task_queue}-agents",
-        )
-    )
-    assert await asyncio.wait_for(polled.result(), 20) == "echo:x"
-    await asyncio.sleep(UNPOLLED_SECONDS)  # long enough for a poller to have picked it up
-    description = await unpolled.describe()
-    assert description.status.name == "RUNNING"
-    history = [e async for e in unpolled.fetch_history_events()]
-    assert not any(e.HasField("workflow_task_completed_event_attributes") for e in history)
-
-    os.kill(os.getpid(), signal.SIGTERM)
-    assert await asyncio.wait_for(task, 30) == 0
+    assert settings.temporal.worker_queues == ("parse",)
 
 
 # AC-11.2 (live).
