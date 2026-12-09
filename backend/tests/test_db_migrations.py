@@ -1255,7 +1255,7 @@ def test_the_downgrade_of_0015_deletes_the_drawio_sources_and_says_what_is_lost(
 # The pending originals, added by revision 0016 on top of 0015 -------------------------------------------------------
 
 
-def test_0016_creates_the_pending_originals_and_fails_the_documents_whose_bytes_are_in_the_bucket() -> None:
+def test_0016_creates_the_pending_originals_and_fails_the_documents_not_parsed_yet() -> None:
     cfg, buffer = offline_config()
 
     command.upgrade(cfg, f"{HEAD_0015}:{HEAD_0016}", sql=True)

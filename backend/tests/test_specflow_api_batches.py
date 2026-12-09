@@ -438,7 +438,7 @@ async def test_a_failing_object_delete_after_the_commit_does_not_change_the_answ
     await add(harness, pid, sid)
 
     async def boom(key):
-        raise OSError("gcs down")
+        raise OSError("store down")
 
     monkeypatch.setattr(harness.store, "delete", boom)
     again = await add(harness, pid, sid, name="again.pdf")

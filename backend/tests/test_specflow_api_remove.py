@@ -344,7 +344,7 @@ async def test_a_background_delete_that_fails_is_logged_with_counts_only_and_the
 
     async def delete_object(prefix):
         if prefix == first:
-            raise OSError("gcs 503")  # the inline attempt and the background one both fail
+            raise OSError("store 503")  # the inline attempt and the background one both fail
         return await real(prefix)
 
     monkeypatch.setattr(harness.store, "delete_by_prefix", delete_object)
@@ -356,7 +356,7 @@ async def test_a_background_delete_that_fails_is_logged_with_counts_only_and_the
     for record in (inline, background):
         assert fields(record)["failed_count"] == 1
         assert fields(record)["source_id"] == str(source.id) and fields(record)["project_id"] == pid
-    assert "gcs 503" not in caplog.text and first not in caplog.text
+    assert "store 503" not in caplog.text and first not in caplog.text
     [left_over] = harness.store.objects  # only the one the store keeps failing on is left
     assert left_over.startswith(first)
 

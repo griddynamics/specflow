@@ -376,7 +376,7 @@ async def list_documents(
     statement = (
         select(Document)
         .where(Document.project_id == project_id)
-        .options(*_defer_large())  # the list view shows neither (DocumentOut)
+        .options(*_defer_large())  # a list reads neither large column
     )
     return await _page(session, statement, Document, limit, cursor)
 

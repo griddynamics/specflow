@@ -4,7 +4,7 @@ import importlib.util
 import os
 from pathlib import Path
 
-# The Docling models come from the local Hugging Face cache or DOCLING_ARTIFACTS_PATH (the worker-parse
+# The Docling models come from the local Hugging Face cache or DOCLING_ARTIFACTS_PATH (the api
 # image, the CI prefetch); a test never downloads them.
 os.environ.setdefault("HF_HUB_OFFLINE", "1")
 
@@ -62,7 +62,7 @@ def pytest_configure() -> None:
 
 @pytest.fixture(autouse=True)
 def _worker_diagnostics_state(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """TEMPORARY (worker-parse freeze investigation): the worker runner's
+    """TEMPORARY (parser freeze investigation): the parser's
     diagnostics state file goes to the test's tmp dir, never to /tmp."""
 
     monkeypatch.setenv("WORKER_DIAG_STATE", str(tmp_path / "worker-diag-state.json"))
@@ -105,7 +105,6 @@ _SPECFLOW_ENV_PREFIXES = (
     "GOOGLE_",
     "WORKER_",
     "GRAPH_STORE",
-    "AGENT_",
     "LLM_GATEWAY_",
     "LANGFUSE_",
     "KUBERNETES_",

@@ -7,8 +7,8 @@ from pathlib import Path
 from typing import Protocol, runtime_checkable
 
 MiB = 1024 * 1024
-#: Resumable-upload chunk size. 8 MiB grew RSS by ~120 MiB per 200 MiB on macOS
-#: (SP-B); 4 MiB stays flat. Must be a multiple of 256 KiB.
+#: Chunk size of the pending_original_chunks rows. 8 MiB grew RSS by ~120 MiB per 200 MiB on macOS
+#: (SP-B); 4 MiB stays flat.
 CHUNK_SIZE = 4 * MiB
 
 

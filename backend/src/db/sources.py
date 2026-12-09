@@ -314,7 +314,7 @@ async def claim_item(
     """Start one file: ``pending|processing`` -> ``processing``; the row, or ``None``.
 
     ``None`` when the source is gone or no longer ``importing`` (removed, failed)
-    or the file already has a final state. A retry of the activity claims a
+    or the file already has a final state. A retry of the file claims a
     ``processing`` file again. The source row stays locked ``FOR SHARE`` until the
     transaction ends.
     """

@@ -76,7 +76,6 @@ from settings import RoleSettings
 
 logger = get_logger("api.app")
 
-PRIME_TIMEOUT_SECONDS = 5.0
 DRIVE_IMPORT_THREADS = 4  # the blocking Drive calls and conversions of the imports (not the requests' Drive pool)
 UNTRACED_PATHS = frozenset({"/healthz", "/readyz"})
 
@@ -88,25 +87,6 @@ def untraced(scope: MutableMapping[str, Any]) -> bool:
     """
 
     return scope.get("path") in UNTRACED_PATHS
-
-
-async def prime_storage(runtime: Runtime) -> None:
-    """Warm the storage client once so the first ``/readyz`` is not a cold start.
-
-    Best effort and bounded: it never fails or delays the startup beyond the timeout.
-    """
-
-    with Contained() as prime:  # any failure, including TimeoutError and a missing store
-        await asyncio.wait_for(runtime.store.check(), PRIME_TIMEOUT_SECONDS)
-    if prime.failed:
-        log_event(
-            logger,
-            WARNING,
-            "api.startup.storage_prime_failed",
-            error_type=prime.error_type,
-        )
-    else:
-        log_event(logger, INFO, "api.startup.storage_primed")
 
 
 DRIVE_IDENTITY_TIMEOUT_SECONDS = 5.0
@@ -201,7 +181,6 @@ def create_app(settings: RoleSettings, *, runtime_factory: RuntimeFactory = buil
                 exc_info=True,
             )
             raise
-        await prime_storage(app.state.runtime)
         imports = getattr(app.state.runtime, "imports", None)
         if imports is not None:  # the importers that store binary originals (Box, Dropbox) start the parse through this
             imports.use_parse_starter(functools.partial(start_parse_or_mark_failed, app.state.runtime, None))

@@ -114,30 +114,6 @@ class ProjectOut(BaseModel):
     created_at: datetime
 
 
-class DocumentOut(BaseModel):
-    id: uuid.UUID
-    original_filename: str
-    size_bytes: int
-    status: str
-    error: str | None
-    summarization_status: str
-    created_at: datetime
-
-
-class DocumentDetailOut(DocumentOut):
-    markdown: str | None
-    markdown_truncated: bool
-    summarization: str | None
-    summarization_model: str | None
-    summarization_error: str | None
-    summarized_at: datetime | None
-
-
-class UploadOut(BaseModel):
-    outcome: str | None = None
-    document: DocumentOut
-
-
 class GraphBuildRequest(BaseModel):
     """Optional body of ``POST /graph_build``; the level is only validated and logged."""
 

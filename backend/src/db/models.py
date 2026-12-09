@@ -421,7 +421,7 @@ REPOSITORY_FAILURE_CODES: Final = (
     "github_auth_failed",
     "github_clone_failed",
     "github_clone_timeout",
-    "storage_failed",
+    "storage_failed",  # migration 0007 still allows it; the application no longer writes it
 )
 
 

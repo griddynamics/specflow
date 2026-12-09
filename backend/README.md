@@ -86,10 +86,10 @@ variable is `1`, and need the stack and `--env-file ../.env.local`:
 | `SPECFLOW_TEST_LLM_GATEWAY=1` | spends real model calls (a few per run) |
 | `SPECFLOW_TEST_IMAGES=1` | built images (`make images` from the root runs these) |
 
-Run one live test, for example the project-isolation canary:
+Run one live test, for example the row-level security checks:
 
 ```shell
-SPECFLOW_TEST_POSTGRES=1 uv run --env-file ../.env.local pytest tests/test_specflow_canary.py -q
+SPECFLOW_TEST_POSTGRES=1 uv run --env-file ../.env.local pytest tests/test_specflow_db_rls_live.py -q
 ```
 
 The live tests that call the model are deliberately few; do not loop them. CI runs the PostgreSQL live suites in the

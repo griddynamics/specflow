@@ -4,8 +4,6 @@
 
 # ---------------------------------------------------------------- blocking-in-async
 [blocking-in-async]
-# Sync GCS entry points beyond the default set.
-extra-calls = ["get_bucket", "list_blobs"]
 
 # ---------------------------------------------------------------- no-dict-schemas
 [no-dict-schemas]

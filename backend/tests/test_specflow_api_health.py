@@ -83,10 +83,10 @@ async def test_probe_details_are_fixed_codes():
 
 def test_the_report_exit_code_is_zero_only_when_every_check_is_ok():
     ok = CheckResult("database", ok=True, detail="ok", duration_ms=1)
-    bad = CheckResult("storage", ok=False, detail="timeout", duration_ms=2000)
+    bad = CheckResult("graph", ok=False, detail="timeout", duration_ms=2000)
     assert int(CheckReport({"database": ok})) == 0
-    assert int(CheckReport({"database": ok, "storage": bad})) == 1
-    assert CheckReport({"database": ok}).all_ok and not CheckReport({"storage": bad}).all_ok
+    assert int(CheckReport({"database": ok, "graph": bad})) == 1
+    assert CheckReport({"database": ok}).all_ok and not CheckReport({"graph": bad}).all_ok
 
 
 def test_readyz_has_two_checks():

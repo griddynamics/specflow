@@ -1,6 +1,6 @@
 """Shared tier-2 fixture: the API on a real, migrated scratch database (no tests in here).
 
-Object storage is the in-memory store; the parse queue is the real table (``LiveParses`` records what it queued).
+Pending originals use the in-memory store; the parse queue is the real table (``LiveParses`` records what it queued).
 ``live`` is registered for the
 whole suite through ``conftest.pytest_plugins``.
 """

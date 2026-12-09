@@ -1,7 +1,7 @@
 """The conversion step of ``parse_document``: limits first, then ``file_to_markdown``.
 
-Kept apart from ``activities`` so the activity module stays small and tests can swap the whole step
-(``ParseActivities(parse=...)``). It runs in the parse executor thread and is blocking. Importing it
+Kept apart from ``worker.parse`` so that module stays small and tests can swap the whole step
+(``ParseWorker(parse=...)``). It runs in the parse executor thread and is blocking. Importing it
 imports Docling (``file_parsers.convert``): only the parser process (``specflow worker``) does.
 """
 
@@ -19,7 +19,7 @@ from file_parsers.formats import DocumentFormat, format_for_media_type
 from file_parsers.limits import DocumentTooLargeError, check_pdf_file
 
 ParseFunction = Callable[[Path, str, ProgressCallback | None], ParsedMarkdown]
-"""``(path, media_type, on_progress)``: the blocking conversion the activity runs in its executor."""
+"""``(path, media_type, on_progress)``: the blocking conversion the parse job runs in its executor."""
 
 STEM: Final = "original"
 

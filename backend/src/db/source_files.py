@@ -151,7 +151,7 @@ RULE_STATE: Final = {
 PARSED_STATUSES: Final = ("parsed", "ingested", "partially_ingested")
 WAITING_OR_PROCESSING_RULES: Final = (2, 3, 7, 8)
 # Document errors shown as the reason ``read_failed``: a PDF that cannot be read, a document over a
-# limit and a non-PDF that cannot be parsed (the parse activity's three non-retryable parse codes).
+# limit and a non-PDF that cannot be parsed (the parse job's three non-retryable parse codes).
 READ_FAILED_DOCUMENT_ERRORS: Final = ("pdf_parse_failed", "document_too_large", "document_parse_failed")
 # Reason of a Drive file in ``error`` by its stored file error; anything else is ``unknown``.
 ERROR_REASON_CODE: Final = {

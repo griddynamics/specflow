@@ -61,7 +61,7 @@ LOCAL_PLATFORM = {
 BACKEND_SERVICES = ("api",)  # the api container runs the api process and its child, the parser
 KEYCLOAK_ISSUER = "http://localhost:8180/realms/specflow"
 KEYCLOAK_JWKS_URL = "http://specflow-keycloak:8080/realms/specflow/protocol/openid-connect/certs"
-MCP_SERVICE = "mcp"  # its own image with `specflow mcp`; no Temporal, storage or LLM variables
+MCP_SERVICE = "mcp"  # its own image with `specflow mcp`; no database or LLM variables
 DOCKERFILES = ("api", "mcp")  # service = directory under backend/docker/
 # The extras each Dockerfile syncs, in order (the licence gate roles in backend/licence-gate.toml are the same lists).
 ROLE_EXTRAS = {

@@ -1,4 +1,4 @@
-"""In-memory store: same contract as GCS, local only (AC-4.3, AC-4.4, AC-4.6)."""
+"""In-memory store: same contract as the PostgreSQL store, local only (AC-4.3, AC-4.4, AC-4.6)."""
 
 from __future__ import annotations
 

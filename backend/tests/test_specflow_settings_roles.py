@@ -33,15 +33,14 @@ REQUIRED = {
 }
 # What a role must not need: removing it keeps the role loadable.
 NOT_NEEDED = {
-    "migrate": ("DATABASE_PORT", *AUTH, *GRAPH_STORE_LOGIN, *GATEWAY, "AGENT_MODEL", "DATABASE_AGENT_PASSWORD"),
+    "migrate": ("DATABASE_PORT", *AUTH, *GRAPH_STORE_LOGIN, *GATEWAY, "DATABASE_AGENT_PASSWORD"),
     "api": (
         "DATABASE_AGENT_PASSWORD",
-        "AGENT_MODEL",
         *GATEWAY,
         # optional: a default exists
         "DATABASE_PORT",
     ),
-    "worker": (*AUTH, *GRAPH_STORE_LOGIN, *GATEWAY, "AGENT_MODEL", "DATABASE_AGENT_PASSWORD", "DATABASE_PORT"),
+    "worker": (*AUTH, *GRAPH_STORE_LOGIN, *GATEWAY, "DATABASE_AGENT_PASSWORD", "DATABASE_PORT"),
 }
 
 

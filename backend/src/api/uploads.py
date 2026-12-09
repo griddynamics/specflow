@@ -7,7 +7,7 @@ with it (or be one of the browser quirks the table lists).
 The stream checks only what the first bytes show (``%PDF-``, ZIP magic ``PK\\x03\\x04`` for
 OOXML, UTF-8 and no NUL for text) and counts the bytes against the byte cap of the format
 (N2: PDF 100 MB, OOXML 50 MB, HTML/Markdown/CSV 10 MB; 413 when exceeded). Deep checks (ZIP
-inflation, cells, pages) belong to the parse activity.
+inflation, cells, pages) belong to the parse job.
 
 No size is buffered beyond one 4 MiB buffer, no temp file, no multipart: SHA-256 and the size
 are computed over the same bytes that are written. A body over the cap is refused as soon as
