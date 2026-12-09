@@ -129,6 +129,13 @@ class ParseWorker:
         finally:
             diagnostics.clear_activity()
 
+    async def refund(self, job: ParseJob) -> bool:
+        """Give the job back without counting the attempt (``parse_jobs.refund``); the document stays ``processing``
+        and its bytes stay. ``False``: the lease is lost."""
+
+        async with self._sessions() as session, session.begin():
+            return await parse_jobs.refund(session, job)
+
     async def reap(self) -> int:
         """Fail the documents of the jobs no attempt is left for and delete their bytes; returns how many."""
 

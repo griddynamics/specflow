@@ -68,6 +68,7 @@ class FakeWorker:
         self.tick = 0.0  # seconds the fake clock moves on per claim
         self.during_reap: Any = None  # called inside reap()
         self.during_sweep: Any = None  # called inside sweep()
+        self.refunded: list[ParseJob] = []
 
     async def sweep(self) -> int:
         self.sweeps.append(self.clock)
@@ -96,9 +97,18 @@ class FakeWorker:
 
     async def run_one(self, job: ParseJob) -> None:
         self.events.append(f"start:d{job.document_id.int}")
-        if self.hold:
-            await self.finish.wait()
-        self.events.append(f"end:d{job.document_id.int}")
+        try:
+            if self.hold:
+                await self.finish.wait()
+        except asyncio.CancelledError:
+            self.events.append(f"cancelled:d{job.document_id.int}")
+            raise
+        self.events.append(f"end:d{job.document_id.int}")  # the real run_one completes or releases the job here
+
+    async def refund(self, job: ParseJob) -> bool:
+        self.events.append(f"refund:d{job.document_id.int}")
+        self.refunded.append(job)
+        return True
 
 
 @pytest.fixture
@@ -149,9 +159,9 @@ async def test_the_loop_claims_until_stopped(loop_env):
 async def test_a_stop_signal_waits_for_the_running_job(loop_env, monkeypatch):
     real_drain = worker_run._drain
 
-    async def drain(running):
+    async def drain(parser, job, running):
         loop_env.events.append("drain")
-        await real_drain(running)
+        await real_drain(parser, job, running)
 
     monkeypatch.setattr(worker_run, "_drain", drain)
     loop_env.worker.jobs, loop_env.worker.hold = [_job(1)], True
@@ -198,22 +208,46 @@ async def test_a_stop_signal_during_the_reap_or_the_sweep_claims_nothing(loop_en
     assert loop_env.worker.jobs == [_job(1)]  # no attempt was spent
 
 
-async def test_a_job_still_running_after_the_grace_period_is_left_to_its_lease(loop_env, monkeypatch):
+async def test_a_stop_gives_the_running_job_back_without_spending_the_attempt(loop_env, monkeypatch):
     monkeypatch.setattr(worker_run, "GRACEFUL_SHUTDOWN", timedelta(seconds=0.05))
-    loop_env.worker.jobs, loop_env.worker.hold = [_job(1)], True
+    loop_env.worker.jobs, loop_env.worker.hold = [_job(1)], True  # a job that never ends
     task = asyncio.create_task(worker_run.run(loop_env.settings))
     await _until(loop_env.events, lambda: "start:d1" in loop_env.events)
 
     _sigterm()
     code = await asyncio.wait_for(task, UNTIL_SECONDS)
 
+    events = loop_env.events
     assert code == 0
-    assert "end:d1" not in loop_env.events  # cancelled: its lease runs out and another attempt takes it
-    assert loop_env.events[-1] == "close"
+    assert loop_env.worker.refunded == [_job(1)]
+    assert events.index("cancelled:d1") < events.index("refund:d1") < events.index("close")
+    assert "end:d1" not in events  # neither completed nor released: run_one never reached its end
 
 
-def test_graceful_shutdown_is_130_seconds_the_poll_2_and_the_sweep_60():
-    assert timedelta(seconds=130) == worker_run.GRACEFUL_SHUTDOWN
+async def test_a_job_that_ends_within_the_grace_is_completed(loop_env, monkeypatch):
+    real_drain = worker_run._drain
+
+    async def drain(parser, job, running):
+        loop_env.events.append("drain")
+        await real_drain(parser, job, running)
+
+    monkeypatch.setattr(worker_run, "_drain", drain)
+    loop_env.worker.jobs, loop_env.worker.hold = [_job(1)], True
+    task = asyncio.create_task(worker_run.run(loop_env.settings))
+    await _until(loop_env.events, lambda: "start:d1" in loop_env.events)
+
+    _sigterm()
+    await _until(loop_env.events, lambda: "drain" in loop_env.events)  # inside the grace
+    loop_env.worker.finish.set()
+    code = await asyncio.wait_for(task, UNTIL_SECONDS)
+
+    assert code == 0
+    assert "end:d1" in loop_env.events
+    assert loop_env.worker.refunded == [] and "cancelled:d1" not in loop_env.events
+
+
+def test_graceful_shutdown_is_15_seconds_the_poll_2_and_the_sweep_60():
+    assert timedelta(seconds=15) == worker_run.GRACEFUL_SHUTDOWN
     assert worker_run.POLL_SECONDS == 2.0
     assert worker_run.SWEEP_INTERVAL_SECONDS == 60.0
 

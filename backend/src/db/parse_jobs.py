@@ -3,13 +3,14 @@
 One row per document whose parse is open. The api queues it (``enqueue``); the parser process (``specflow worker``)
 takes the oldest job nobody holds (``claim``: one statement, ``FOR UPDATE SKIP LOCKED``, so two parsers never get the
 same job), holds it with a lease it extends while it parses (``extend``), and deletes the row when the parse ends
-(``complete``) or puts it back for another attempt after ``RETRY_DELAY`` (``release``). A parser that dies stops
+(``complete``) or puts it back for another attempt after ``RETRY_DELAY`` (``release``). A parser that is stopped
+while it parses gives the job back without counting the attempt (``refund``). A parser that dies stops
 extending: its lease runs out and the next claim takes the job again as the next attempt. A job whose last attempt's
 lease ran out is taken off the queue by ``reap`` (the parser then fails its document).
 
-``extend``, ``complete`` and ``release`` name the attempt: a parser whose lease was lost (another attempt claimed the
-job, or it was reaped) changes nothing and gets ``False``. Every time comparison uses the database clock (``now()``).
-The caller owns the session and its transaction.
+``extend``, ``complete``, ``release`` and ``refund`` name the attempt: a parser whose lease was lost (another attempt
+claimed the job, or it was reaped) changes nothing and gets ``False``. Every time comparison uses the database clock
+(``now()``). The caller owns the session and its transaction.
 
 ``sweep_originals`` is the net under "no file is kept": it deletes the bytes no open parse needs.
 """
@@ -130,6 +131,19 @@ async def release(session: AsyncSession, job: ParseJob, *, delay: timedelta = RE
         update(ParseJobRow)
         .where(_this_attempt(job))
         .values(leased_until=func.now() + delay)
+        .returning(ParseJobRow.document_id)
+    )
+    return (await session.scalar(statement)) is not None
+
+
+async def refund(session: AsyncSession, job: ParseJob) -> bool:
+    """Give the job back as if this attempt was never claimed (the parser was stopped, the parse did not fail): the
+    attempt is not counted, the job is claimable at once and its progress is cleared; ``False``: the lease is lost."""
+
+    statement = (
+        update(ParseJobRow)
+        .where(_this_attempt(job))
+        .values(attempts=ParseJobRow.attempts - 1, leased_until=None, pages_done=None, pages_total=None)
         .returning(ParseJobRow.document_id)
     )
     return (await session.scalar(statement)) is not None

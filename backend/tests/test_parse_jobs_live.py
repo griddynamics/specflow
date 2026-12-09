@@ -285,6 +285,36 @@ async def test_a_released_job_waits_for_its_delay(sessions, project_id):
     assert retried is not None and retried.attempt == job.attempt + 1
 
 
+async def test_a_refunded_job_is_claimed_again_with_the_same_attempt_number(sessions, project_id):
+    (did,) = await queued(sessions, project_id)
+    job = await claim(sessions)
+    assert await call(sessions, parse_jobs.extend, job, pages_done=3, pages_total=9) is True
+
+    assert await call(sessions, parse_jobs.refund, job) is True
+
+    (row,) = await job_rows(sessions)
+    assert (row.attempts, row.leased_until, row.pages_done, row.pages_total) == (0, None, None, None)
+    assert await claim(sessions) == ParseJob(document_id=did, project_id=project_id, attempt=1)
+
+
+async def test_a_refund_of_a_lost_attempt_changes_nothing(sessions, project_id):
+    await queued(sessions, project_id)
+    stale = await claim(sessions, lease=EXPIRED)
+    current = await claim(sessions)
+    assert await call(sessions, parse_jobs.extend, current, pages_done=2, pages_total=5) is True
+    (before,) = await job_rows(sessions)
+
+    assert await call(sessions, parse_jobs.refund, stale) is False
+
+    (after,) = await job_rows(sessions)
+    assert (after.attempts, after.leased_until, after.pages_done, after.pages_total) == (
+        2,
+        before.leased_until,
+        2,
+        5,
+    )
+
+
 async def test_a_stale_attempt_cannot_release(sessions, project_id):
     await queued(sessions, project_id)
     stale = await claim(sessions, lease=EXPIRED)

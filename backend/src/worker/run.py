@@ -7,10 +7,12 @@ them gone faster than ``parse_jobs.ORPHAN_AFTER``; a failed sweep is logged and 
 One job at a time: the next is claimed only when the running one ended. A failed poll (the database is out of reach)
 is logged with its type and tried again at the next round.
 
-On a stop signal nothing more is claimed; the running job gets up to ``GRACEFUL_SHUTDOWN`` to end, then it is
-cancelled and ``run`` returns: its lease runs out and another attempt takes the job. The conversion thread cannot be
-interrupted, so the interpreter lives until it ends; the platform kills the process at its own grace period (set
-``terminationGracePeriodSeconds`` above 130 s plus a margin).
+On a stop signal nothing more is claimed; the running job gets up to ``GRACEFUL_SHUTDOWN`` to end. A job still running
+then is cancelled and given back without counting its attempt (``ParseWorker.refund``): a stop of the api (which starts
+this process, ``api.parser_process``) never spends one of the ``MAX_ATTEMPTS``. A failed refund leaves the job to its
+lease. A process that is killed (SIGKILL, out of memory) still spends its attempt through the lease. The conversion
+thread cannot be interrupted, so the interpreter lives until it ends; the api kills the process after its
+``STOP_TIMEOUT``.
 
 The liveness port (``health_server``) is up from the start until the loop has ended. The process entrypoint
 (``cli.main``) calls ``logger.close()`` exactly once, after ``run`` returned; this module never closes the logger.
@@ -27,6 +29,7 @@ from contextlib import suppress
 from datetime import timedelta
 from typing import Final
 
+from db.parse_jobs import ParseJob
 from db.session import build_engine, build_session_factory
 from logger.containment import Contain
 from logger.logger import ERROR, INFO, WARNING, get_logger, log_event
@@ -39,7 +42,7 @@ logger = get_logger("worker.run")
 
 POLL_SECONDS: Final = 2.0
 SWEEP_INTERVAL_SECONDS: Final = 60.0
-GRACEFUL_SHUTDOWN: Final = timedelta(seconds=130)
+GRACEFUL_SHUTDOWN: Final = timedelta(seconds=15)
 PARSE_THREAD_PREFIX: Final = "parse-cpu"
 SINGLE_THREAD: Final = 1  # one conversion at a time per process
 EXIT_OK: Final = 0
@@ -99,17 +102,29 @@ async def _wait_for_job(running: asyncio.Task[None], stop: asyncio.Event) -> boo
     return running.done()
 
 
-async def _drain(running: asyncio.Task[None]) -> None:
-    """After a stop signal: the running job gets ``GRACEFUL_SHUTDOWN``, then it is cancelled."""
+async def _drain(parser: ParseWorker, job: ParseJob, running: asyncio.Task[None]) -> None:
+    """After a stop signal: the running job gets ``GRACEFUL_SHUTDOWN``, then it is cancelled and given back without
+    counting its attempt."""
 
     done, _ = await asyncio.wait([running], timeout=GRACEFUL_SHUTDOWN.total_seconds())
     if done:
         await running
         return
-    log_event(logger, WARNING, "worker.shutdown.job_left", grace_s=GRACEFUL_SHUTDOWN.total_seconds())
     running.cancel()
     with suppress(asyncio.CancelledError):
         await running
+    refunded = False
+    with Contain() as contained:
+        refunded = await parser.refund(job)
+    log_event(
+        logger,
+        WARNING,
+        "worker.shutdown.job_refunded" if refunded else "worker.shutdown.job_left",
+        document_id=str(job.document_id),
+        attempt=job.attempt,
+        grace_s=GRACEFUL_SHUTDOWN.total_seconds(),
+        error_type=contained.error_type,
+    )
 
 
 async def work(parser: ParseWorker, stop: asyncio.Event) -> None:
@@ -139,7 +154,7 @@ async def work(parser: ParseWorker, stop: asyncio.Event) -> None:
         if await _wait_for_job(running, stop):
             await running
             continue
-        await _drain(running)
+        await _drain(parser, job, running)
         return
 
 
