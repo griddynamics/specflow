@@ -133,7 +133,7 @@ def call_name(node: ast.Call) -> str | None:
 
 def test_graph_package_has_modules() -> None:
     rels = {module.rel for module in modules()}
-    assert {"core/queries.py", "core/db.py", "core/writer.py", "core/reader.py"} <= rels
+    assert {"core/queries.py", "core/store.py", "core/writer.py", "core/reader.py"} <= rels
 
 
 # I1,: imports
@@ -183,7 +183,7 @@ def test_i2_vendor_sdks_confined() -> None:
         ("stores/postgres/schema.py", True),
         ("stores/postgres_helpers.py", False),  # a folder entry never matches a sibling that shares its prefix
         ("stores/__init__.py", False),
-        ("core/db.py", False),
+        ("core/store.py", False),
     ],
 )
 def test_a_folder_entry_allows_only_its_own_modules(rel: str, *, allowed: bool) -> None:

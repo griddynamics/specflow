@@ -9,8 +9,8 @@ import pytest
 
 from graph.build.models import BuildResult, ChangedEdge, ChangedNode, ChangeReport
 from graph.core import load_ontology
-from graph.core.db import Executor
 from graph.core.errors import ConfigurationError
+from graph.core.store import Executor
 from graph.plan.models import (
     BuildChangeReport,
     ChangedSpecEdge,

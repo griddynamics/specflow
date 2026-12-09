@@ -136,15 +136,13 @@ def test_the_store_is_built_from_the_config() -> None:
         "graph.stores",
         "graph.stores.config",
         "graph.core",
-        "graph.core.db",
-        "graph.core.schema",
         "graph.core.store",
         "graph.stores.postgres",
         "graph.build",
     ],
 )
 def test_every_module_imports_first_in_a_fresh_interpreter(module: str) -> None:
-    """The shims and the stores import each other: no entry point may hit a circular import."""
+    """The core and the stores import each other: no entry point may hit a circular import."""
 
     env = {**os.environ, "PYTHONPATH": str(SRC)}
     done = subprocess.run(
