@@ -7,8 +7,10 @@ for, at most ``PARSE_CONCURRENCY`` at once; then the source is ``done``. A file 
 fails the import. The listing is tried ``LIST_ATTEMPTS`` times ``LIST_RETRY_SECONDS`` apart, ``LIST_TIMEOUT`` each; a
 file ``ITEM_MAX_ATTEMPTS`` times, ``ITEM_RETRY_SECONDS`` then doubled, ``ITEM_ATTEMPT_TIMEOUT`` each; a database step
 ``DB_ATTEMPTS`` times ``DB_RETRY_SECONDS`` apart. The soft deadline is ``SOFT_DEADLINE`` after the source's
-``created_at`` on the database clock, checked before every batch and every file; when it passes, or on any other error
-that is not a cancellation, the import fails (``drive_fail_import``: the source ``failed``, its open files ``error``).
+``created_at`` on the database clock, checked before every batch and every file. The hard deadline
+(``HARD_DEADLINE``, the same instant for a resumed import) stops the work in flight: the files and parse waits running
+then are cancelled and waited for. When either passes, or on any other error that is not a cancellation, the import
+fails (``drive_fail_import``: the source ``failed``, its open files ``error``).
 A cancellation (the source was removed, or the process stops) ends the task and writes nothing.
 
 A restart ends the tasks, so at startup (``start_recovery``) a source still ``listing`` and not touched since this
@@ -52,9 +54,11 @@ __all__ = ["BATCH_SIZE", "ITEM_MAX_ATTEMPTS", "DriveImportRunner", "DriveImportR
 ITEM_CONCURRENCY: Final = 4
 #: Parses started and waited for at once per import.
 PARSE_CONCURRENCY: Final = 2
-#: The soft deadline after the source's ``created_at``; ``db.sources.DRIVE_IMPORT_EXECUTION_TIMEOUT`` (12 h) is the
-#: hard one, after which the source reads as failed whatever its row says.
+#: The soft deadline after the source's ``created_at``: no new batch, file or parse starts after it.
 SOFT_DEADLINE: Final = timedelta(hours=11)
+#: The hard deadline after the source's ``created_at``: the work in flight is stopped (= the 12 h after which
+#: ``db.sources`` reads an import as failed, ``DRIVE_IMPORT_EXECUTION_TIMEOUT``).
+HARD_DEADLINE: Final = timedelta(hours=12)
 LIST_ATTEMPTS: Final = 3
 LIST_RETRY_SECONDS: Final = 5.0
 LIST_TIMEOUT: Final = 20 * 60
@@ -75,7 +79,7 @@ class DriveImportRunnerClosedError(Exception):
 
 
 class DeadlineExceededError(Exception):
-    """The soft deadline passed: the whole import fails."""
+    """The soft or the hard deadline passed: the whole import fails."""
 
 
 def _monotonic() -> float:
@@ -215,10 +219,21 @@ class DriveImportRunner:
     async def _import(
         self, project_id: uuid.UUID, connection_id: uuid.UUID, exclude: list[str], *, resume: bool
     ) -> None:
-        deadline = await self._db(self._deadline, (project_id, connection_id))
-        if deadline is None:
+        deadlines = await self._db(self._deadline, (project_id, connection_id))
+        if deadlines is None:
             return  # the source is gone
-        run = _Import(project_id, connection_id, deadline)
+        soft, hard = deadlines
+        limit = asyncio.timeout_at(hard)
+        try:
+            async with limit:
+                await self._work(_Import(project_id, connection_id, soft), exclude, resume=resume)
+        except TimeoutError:
+            if limit.expired():  # the hard deadline: the files and waits in flight were cancelled and have ended
+                raise DeadlineExceededError from None
+            raise
+
+    async def _work(self, run: _Import, exclude: list[str], *, resume: bool) -> None:
+        project_id, connection_id = run.project_id, run.connection_id
         started = time.time()
         if not resume:
             listed = await self._step(
@@ -247,9 +262,9 @@ class DriveImportRunner:
             CompleteInput(project_id=project_id, connection_id=connection_id, started_epoch=started),
         )
 
-    async def _deadline(self, key: tuple[uuid.UUID, uuid.UUID]) -> float | None:
-        """The soft deadline as a time of this loop's clock, from the source's ``created_at`` and the database clock;
-        ``None`` when the source is gone."""
+    async def _deadline(self, key: tuple[uuid.UUID, uuid.UUID]) -> tuple[float, float] | None:
+        """The soft and the hard deadline as times of this loop's clock, from the source's ``created_at`` and the
+        database clock (a resumed import keeps them); ``None`` when the source is gone."""
 
         project_id, connection_id = key
         async with self._transaction() as session:
@@ -257,7 +272,11 @@ class DriveImportRunner:
             now = await imports_db.database_now(session)
         if connection is None:
             return None
-        return _monotonic() + (connection.created_at + SOFT_DEADLINE - now).total_seconds()
+        base = _monotonic()
+        return (
+            base + (connection.created_at + SOFT_DEADLINE - now).total_seconds(),
+            base + (connection.created_at + HARD_DEADLINE - now).total_seconds(),
+        )
 
     # -- one file --------------------------------------------------------------------
     async def _file(self, run: _Import, item: BatchItem) -> None:

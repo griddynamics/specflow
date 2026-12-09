@@ -23,6 +23,7 @@ from api.drive_import.runner import (
     BATCH_SIZE,
     DB_ATTEMPTS,
     DB_RETRY_SECONDS,
+    HARD_DEADLINE,
     ITEM_ATTEMPT_TIMEOUT,
     ITEM_CONCURRENCY,
     ITEM_RETRY_SECONDS,
@@ -199,7 +200,8 @@ def test_the_numbers_of_the_workflow_are_kept():
     assert (LIST_ATTEMPTS, LIST_RETRY_SECONDS, LIST_TIMEOUT) == (3, 5.0, 20 * 60)
     assert (ITEM_RETRY_SECONDS, ITEM_ATTEMPT_TIMEOUT) == (2.0, 30 * 60)
     assert (DB_ATTEMPTS, DB_RETRY_SECONDS) == (5, 2.0)
-    assert timedelta(hours=11) == SOFT_DEADLINE < sources_repo.DRIVE_IMPORT_EXECUTION_TIMEOUT
+    assert timedelta(hours=11) == SOFT_DEADLINE < HARD_DEADLINE == timedelta(hours=12)
+    assert HARD_DEADLINE == sources_repo.DRIVE_IMPORT_EXECUTION_TIMEOUT
 
 
 async def test_an_import_lists_then_imports_every_batch_then_completes(rows):
@@ -428,6 +430,45 @@ async def test_the_soft_deadline_is_checked_before_every_file(rows, monkeypatch)
 
     assert "drive_import_item" not in importer.names()
     assert importer.names()[-1] == "drive_fail_import"
+
+
+async def test_an_import_past_the_hard_deadline_is_stopped_and_failed(rows, monkeypatch, caplog):
+    caplog.set_level("INFO")
+    monkeypatch.setattr(runner_module, "SOFT_DEADLINE", timedelta(hours=13))  # only the hard deadline can stop it
+    rows.now = CREATED + HARD_DEADLINE - timedelta(milliseconds=50)  # the database clock: 50 ms left
+    importer = FakeImporter(batches=[["document"]], blocking=True)  # a file step that never returns
+    runner = make(importer, rows)
+
+    runner.start(PID, SID)
+    await importer.entered.wait()
+    await finish(runner)
+
+    assert runner.running() == 0
+    assert importer.in_flight == 0  # the file step was cancelled and has ended
+    assert importer.names().count("drive_fail_import") == 1
+    names = importer.names()
+    assert "drive_finish_item" not in names and "drive_complete" not in names
+    [failed] = importer.of("drive_fail_import")
+    assert (failed.connection_id, failed.reason) == (SID, "unknown_error")  # what the soft deadline writes
+    [logged] = events(caplog, "api.drive_import.run_failed")
+    assert fields(logged)["error_type"] == "DeadlineExceededError"
+
+
+async def test_a_resumed_import_keeps_the_original_deadline(rows, monkeypatch):
+    monkeypatch.setattr(runner_module, "SOFT_DEADLINE", timedelta(hours=13))  # only the hard deadline can stop it
+    rows.now = CREATED + HARD_DEADLINE + timedelta(minutes=1)  # the restart comes after created_at + 12 h
+    rows.importing = [(PID, SID)]
+    importer = FakeImporter(batches=[["document"]], blocking=True)
+    runner = make(importer, rows)
+
+    await runner.start_recovery()
+    await finish(runner)
+
+    # Not 12 h from the resume: the first step that waits is stopped, no file ends, the source fails.
+    names = importer.names()
+    assert "drive_list" not in names and names[-1] == "drive_fail_import" and names.count("drive_fail_import") == 1
+    assert "drive_finish_item" not in names and "drive_complete" not in names
+    assert runner.running() == 0 and importer.in_flight == 0
 
 
 async def test_a_source_that_is_gone_before_the_start_does_nothing(rows):
