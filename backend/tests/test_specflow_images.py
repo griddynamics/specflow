@@ -165,7 +165,7 @@ LANGFUSE_SERVICES = {f"langfuse-{n}" for n in ("postgres", "clickhouse", "redis"
 
 def test_langfuse_is_an_optional_profile_and_keycloak_is_always_started():
     """D32: the default stack starts no Langfuse (WITH=langfuse turns it on) and no Temporal; Keycloak has no profile. A
-    graph store with a server of its own is a profile too: the Makefile starts neo4j unless WITH names another store."""
+    graph store with a server of its own is a profile too: the Makefile starts it only when WITH names it."""
 
     svcs = services()
     by_profile = {}
@@ -258,11 +258,11 @@ def test_in_network_values_use_the_deployment_host_names():
         assert env["DATABASE_NAME"] == env["DATABASE_USER"] == "specflow", name
     assert not {"DATABASE_HOST", "DATABASE_PASSWORD"} & set(env_of(services()["mcp"]))  # the router holds no database
     env = env_of(services()["api"])
-    # The defaults are the neo4j of the stack; `make up WITH=<store>` passes the values of another store.
-    assert env["GRAPH_STORE"] == "${GRAPH_STORE:-neo4j}"
-    assert env["GRAPH_STORE_URI"] == "${GRAPH_STORE_URI:-bolt://specflow-neo4j:7687}"
-    assert env["GRAPH_STORE_USER"] == "${GRAPH_STORE_USER:-neo4j}"
-    assert env["GRAPH_STORE_NAME"] == "${GRAPH_STORE_NAME:-neo4j}"
+    # The default store of the stack is PostgreSQL over the DATABASE_* login: the base file holds no graph login.
+    # `make up WITH=neo4j` or `WITH=arcadedb` adds an overlay file (config/compose.graph-<store>.yaml) that sets it.
+    assert env["GRAPH_STORE"] == "${GRAPH_STORE:-postgres}"
+    assert not {"GRAPH_STORE_URI", "GRAPH_STORE_USER", "GRAPH_STORE_PASSWORD", "GRAPH_STORE_NAME"} & set(env)
+    assert services()["postgres"]["mem_limit"] == "2g"  # 512 MiB was killed while the graph lived in it
     assert env_of(services()["frontend"])["API_INTERNAL_URL"] == "http://specflow-api:8000"
 
 
@@ -277,7 +277,7 @@ def test_secret_variables_reach_only_their_roles():
     assert holders("DATABASE_AGENT_PASSWORD") == {"postgres"}  # only the role script creates the role
     # The api runs the graph build in-process (POST /projects/{pid}/graph_build).
     assert holders("LLM_GATEWAY_API_KEY") == {"api"}
-    assert holders("GRAPH_STORE_PASSWORD") == {"api"}
+    assert holders("GRAPH_STORE_PASSWORD") == set()  # PostgreSQL is the default store: the overlays add it to the api
     assert holders("DATABASE_PASSWORD") == {"postgres", "api"}
     assert holders("POSTGRES_PASSWORD") == {"postgres", "langfuse-postgres"}  # the latter is its own store
     assert holders("AUTH_DEV_SIGNING_KEY") == set()
@@ -800,19 +800,22 @@ def test_the_graph_store_password_falls_back_to_the_older_env_file_name():
     fallback = "${GRAPH_STORE_PASSWORD:-${NEO4J_PASSWORD:-}}"
 
     assert "${NEO4J_PASSWORD:?" not in text
-    assert text.count(fallback) == 2  # the neo4j login and the api
-    assert fallback in env_of(services()["api"])["GRAPH_STORE_PASSWORD"]
+    assert text.count(fallback) == 1  # the neo4j login; the api gets it from the overlay of its store
     assert fallback in env_of(services()["neo4j"])["NEO4J_AUTH"]
+    for store in ("neo4j", "arcadedb"):
+        overlay = (ROOT / "config" / f"compose.graph-{store}.yaml").read_text()
+        assert fallback in overlay and overlay.count(fallback) == 1, store
 
 
 @pytest.mark.parametrize(
     ("lines", "selection", "ok"),
     [
-        ("GRAPH_STORE_PASSWORD=a\n", "", True),
+        ("GRAPH_STORE_PASSWORD=a\n", "neo4j", True),
         ("NEO4J_PASSWORD=a\n", "arcadedb", True),
-        ("GRAPH_STORE_PASSWORD=\nNEO4J_PASSWORD=\n", "", False),
+        ("GRAPH_STORE_PASSWORD=\nNEO4J_PASSWORD=\n", "neo4j", False),
         ("DATABASE_PASSWORD=a\n", "arcadedb", False),
-        ("DATABASE_PASSWORD=a\n", "postgres", True),  # the graph lives in postgres, over the DATABASE_* login
+        ("DATABASE_PASSWORD=a\n", "", True),  # the default: the graph lives in postgres, over the DATABASE_* login
+        ("DATABASE_PASSWORD=a\n", "postgres", True),
     ],
 )
 def test_make_up_refuses_a_stack_without_a_graph_password_and_never_prints_one(
@@ -859,12 +862,11 @@ def test_the_arcadedb_profile_is_pinned_limited_loopback_only_and_keeps_its_pass
     assert server["volumes"] == ["specflow-arcadedb-data:/home/arcadedb/databases"]
 
 
-POSTGRES_OVERRIDE = ROOT / "config" / "compose.graph-postgres.yaml"
 STORE_SELECTIONS = {
-    "": ("neo4j", "neo4j", "bolt://specflow-neo4j:7687"),
+    "": ("postgres", None, None),
+    "postgres": ("postgres", None, None),
     "neo4j": ("neo4j", "neo4j", "bolt://specflow-neo4j:7687"),
     "arcadedb": ("arcadedb", "arcadedb", "bolt://specflow-arcadedb:7687"),
-    "postgres": ("postgres", None, None),
 }
 
 
@@ -887,17 +889,17 @@ def profiles_of(dry_run: str) -> list[str]:
 
 @pytest.mark.parametrize("selection", list(STORE_SELECTIONS))
 def test_make_up_with_a_store_starts_its_profile_and_hands_its_settings_to_the_containers(selection: str) -> None:
-    store, profile, uri = STORE_SELECTIONS[selection]
+    store, profile, _ = STORE_SELECTIONS[selection]
     result = make_dry_run("up", WITH=selection)
     assert result.returncode == 0, result.stderr
     assert f"GRAPH_STORE={store} " in result.stdout + " "
-    assert (f"GRAPH_STORE_URI={uri} " in result.stdout) is (uri is not None)
     assert [name for name in profiles_of(result.stdout) if name in GRAPH_STORE_PROFILES] == (
         [profile] if profile else []
     )
-    assert ("-f config/compose.graph-postgres.yaml" in result.stdout) is (store == "postgres")
-    if store == "arcadedb":
-        assert "GRAPH_STORE_USER=root GRAPH_STORE_NAME=" in result.stdout
+    assert "compose.graph-postgres" not in result.stdout  # PostgreSQL needs no overlay: it is the default
+    for other in ("neo4j", "arcadedb"):
+        assert (f"-f config/compose.graph-{other}.yaml" in result.stdout) is (store == other)
+    assert "GRAPH_STORE_URI=" not in result.stdout  # the overlay holds the connection, not the command line
 
 
 def test_make_up_refuses_two_stores_and_a_graph_store_that_disagrees_with_with() -> None:
@@ -910,22 +912,28 @@ def test_make_up_refuses_two_stores_and_a_graph_store_that_disagrees_with_with()
         assert make_dry_run(host_target, GRAPH_STORE="arcadedb").returncode == 0, host_target
 
 
-def test_the_postgres_override_leaves_the_graph_connection_to_the_database_settings() -> None:
-    text = POSTGRES_OVERRIDE.read_text()
-    override = yaml.safe_load(text.replace("!reset null", "null"))["services"]  # `!reset null` reads as null
+@pytest.mark.parametrize("store", ["neo4j", "arcadedb"])
+def test_a_store_overlay_sets_the_graph_connection_of_the_api_and_nothing_else(store: str) -> None:
+    override = yaml.safe_load((ROOT / "config" / f"compose.graph-{store}.yaml").read_text())["services"]
     assert set(override) == {"api"}
-    reset = ("GRAPH_STORE_URI", "GRAPH_STORE_USER", "GRAPH_STORE_PASSWORD", "GRAPH_STORE_NAME")
-    for name, svc in override.items():
-        env = svc["environment"]
-        assert env["GRAPH_STORE"] == "postgres", name
-        assert {key for key, value in env.items() if value is None} == set(reset), name
-    assert text.count("!reset null") == len(reset)
+    env = override["api"]["environment"]
+    assert set(override["api"]) == {"environment"}
+    assert env["GRAPH_STORE"] == store
+    assert env["GRAPH_STORE_URI"] == f"bolt://specflow-{store}:7687"
+    assert set(env) == {
+        "GRAPH_STORE",
+        "GRAPH_STORE_URI",
+        "GRAPH_STORE_USER",
+        "GRAPH_STORE_PASSWORD",
+        "GRAPH_STORE_NAME",
+    }
+    assert not (ROOT / "config" / "compose.graph-postgres.yaml").exists()
 
 
 @needs_compose_cli
-@pytest.mark.parametrize("selection", ["", "arcadedb", "postgres"])
+@pytest.mark.parametrize("selection", ["", "neo4j", "arcadedb", "postgres"])
 def test_compose_config_resolves_for_each_store_with_synthetic_values(selection: str, tmp_path: Path) -> None:
-    """The stack resolves on neo4j (default), ArcadeDB and PostgreSQL; the PostgreSQL one carries no graph login."""
+    """The stack resolves on PostgreSQL (default), Neo4j and ArcadeDB; the PostgreSQL one carries no graph login."""
 
     env_file = tmp_path / "stack.env"
     env_file.write_text(
@@ -956,8 +964,8 @@ def test_compose_config_resolves_for_each_store_with_synthetic_values(selection:
     resolved = json.loads(shell.stdout)["services"]
     store, _, uri = STORE_SELECTIONS[selection]
     assert ("neo4j" in resolved) is (store == "neo4j") and ("arcadedb" in resolved) is (store == "arcadedb")
-    for name in ("api",):
-        env = resolved[name]["environment"]
-        assert env["GRAPH_STORE"] == store, name
-        assert env.get("GRAPH_STORE_URI") == uri, name
-        assert ("GRAPH_STORE_PASSWORD" in env) is (store != "postgres"), name
+    env = resolved["api"]["environment"]
+    assert env["GRAPH_STORE"] == store
+    assert env.get("GRAPH_STORE_URI") == uri
+    assert ("GRAPH_STORE_PASSWORD" in env) is (store != "postgres")
+    assert resolved["postgres"]["mem_limit"] == str(2 * 1024**3)

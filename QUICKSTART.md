@@ -74,8 +74,9 @@ Node.js 20.9 or newer.
    [`docs/configuration.md`](docs/configuration.md)). Formats, limits and error
    codes are in [`docs/file-parsers/`](docs/file-parsers/INDEX.md).
 
-The graph store defaults to Neo4j. To run the stack on another store, add it to `WITH`:
-`make up WITH=arcadedb` or `make up WITH=postgres` ([recipes](docs/configuration.md#graph-store-of-the-stack)).
+The graph store defaults to PostgreSQL: the graph lives in the `postgres` service, so no other server starts. To run
+the stack on another store, add it to `WITH`: `make up WITH=neo4j` or `make up WITH=arcadedb`
+([recipes](docs/configuration.md#graph-store-of-the-stack)).
 
 Stop the stack with `make down`. This keeps your data. `make down-volumes` deletes
 the local databases and files: use it only for a clean start.
@@ -106,7 +107,7 @@ exist any more, and nothing migrates its data. Once, on the upgrade:
 | `mcp` | 8002 | MCP endpoint for coding agents such as Claude Code: read-only project tools; sign-in through the local Keycloak. Its own small image (`specflow-mcp`); it holds no database or graph credentials and reads everything through `api`, so it starts after `api` is healthy |
 | `worker-parse` | - | Temporal worker: documents (PDF, Word, PowerPoint, Excel, HTML, Markdown, CSV) to Markdown; its own image, 3 GiB |
 | `postgres` | 5433 | Projects, documents, Markdown |
-| `neo4j` (default graph store) | 7474 (browser), 7687 | The knowledge graph. `make up WITH=arcadedb` runs ArcadeDB instead (`arcadedb`: 2480, 7688); `make up WITH=postgres` keeps the graph in `postgres` |
+| `neo4j` (with `WITH=neo4j`) | 7474 (browser), 7687 | The knowledge graph on Neo4j. The default graph store is `postgres` itself; `make up WITH=arcadedb` runs ArcadeDB (`arcadedb`: 2480, 7688) |
 | `rustfs` | 19000 | Local S3-compatible object storage for uploaded files |
 | `temporal` (with `WITH=temporal`) | 7233, 8233 (UI) | Bundled Temporal dev server |
 | `langfuse-*` (with `WITH=langfuse`) | 3000 | Bundled Langfuse for traces |
@@ -175,12 +176,10 @@ The graph follows an ontology file (`docs/graph/spec-ontology.yaml`). The design
 The same images run on any cloud. You need:
 
 - Postgres, a graph store (Neo4j 5.26+, ArcadeDB 26.10+, or PostgreSQL 15+ with pgvector 0.8+; `GRAPH_STORE` picks it) and Temporal that the services can reach.
-- An object-storage bucket. Choose the provider with a cloud profile file
-  (`SPECFLOW_CONFIG_FILE`: `cloud: gcp`, `aws` or `local`) or with `STORAGE_BACKEND`.
 - An OpenID Connect provider for sign-in (`OIDC_ISSUER`, and a client for the web app).
 
 [`docs/configuration.md`](docs/configuration.md) lists every variable, with its
-default, and the cloud profile format.
+default.
 
 ## Develop
 

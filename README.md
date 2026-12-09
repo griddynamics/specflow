@@ -58,7 +58,7 @@ your domain without code changes.
 
 ```shell
 make env-local          # writes local secrets and asks for your LLM gateway settings
-make up WITH=temporal   # starts the whole stack in Docker
+make up                 # starts the whole stack in Docker
 ```
 
 Open http://127.0.0.1:3001. Prerequisites, the architecture and the development

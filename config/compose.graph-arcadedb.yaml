@@ -1,0 +1,12 @@
+# Added by `make up WITH=arcadedb` (the Makefile passes it after docker-compose.yml): the api keeps the graph in the
+# arcadedb service (compose profile `arcadedb`). The database is ARCADEDB_DATABASE (default specflow), created by
+# arcadedb-init. The password is GRAPH_STORE_PASSWORD; an older .env.local with only NEO4J_PASSWORD still works
+# (`make up` checks that one is set).
+services:
+  api:
+    environment:
+      GRAPH_STORE: "arcadedb"
+      GRAPH_STORE_URI: "bolt://specflow-arcadedb:7687"
+      GRAPH_STORE_USER: "root"
+      GRAPH_STORE_PASSWORD: "${GRAPH_STORE_PASSWORD:-${NEO4J_PASSWORD:-}}"
+      GRAPH_STORE_NAME: "${ARCADEDB_DATABASE:-specflow}"

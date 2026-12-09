@@ -5,9 +5,9 @@
 # Lines marked "local only" exist only here.
 #
 # Use it through the Makefile: `make up`, `make logs`, `make ps`, `make down`.
-# Default `make up`: postgres, neo4j, keycloak, api, mcp, frontend, site.
-# The graph store is chosen with WITH: `make up WITH=arcadedb` starts ArcadeDB (and its database) instead of
-# neo4j; `make up WITH=postgres` keeps the graph in the postgres service (no other server).
+# Default `make up`: postgres, keycloak, api, mcp, frontend, site. The graph lives in the postgres service.
+# The graph store is chosen with WITH: `make up WITH=neo4j` starts Neo4j, `make up WITH=arcadedb` ArcadeDB (and its
+# database) instead; `make up WITH=postgres` is the default.
 # The api uses, when set, LANGFUSE_BASE_URL + keys. `make up WITH=langfuse` also starts the bundled one (profile
 # `langfuse`) and the Makefile points the app at it.
 # `--env-file .env.local` only fills the ${...} values below; no service reads the file.
@@ -16,7 +16,7 @@
 #               the project and its API keys are created on first start from
 #               LANGFUSE_PUBLIC_KEY / LANGFUSE_SECRET_KEY (login: LANGFUSE_INIT_USER_*)
 #
-# Start order: postgres + the graph store (neo4j, or arcadedb + arcadedb-init) (+ langfuse-web when on) healthy -> api (runs
+# Start order: postgres (+ neo4j, or arcadedb + arcadedb-init, when WITH names one) (+ langfuse-web when on) healthy -> api (runs
 # `specflow migrate`, then serves and starts the parser) healthy -> mcp, frontend.
 name: specflow
 
@@ -26,7 +26,7 @@ services:
   postgres:
     image: pgvector/pgvector:0.8.7-pg17
     container_name: specflow-postgres
-    mem_limit: 512m
+    mem_limit: 2g   # also holds the graph (512m was killed in the measurements)
     ports:
       - "127.0.0.1:${DATABASE_PORT:-5433}:5432"
     environment:
@@ -45,10 +45,10 @@ services:
       timeout: 5s
       retries: 12
 
-  # The graph store backends. Each backend owns one section (marker lines); neo4j is the default
-  # (GRAPH_STORE=neo4j). The api env below says which one it uses; the Makefile picks
-  # the store with WITH (`make up WITH=arcadedb`), starts its profile and sets the GRAPH_STORE* values
-  # of the containers (docs/configuration.md "Local stack").
+  # The graph store backends. Each backend owns one section (marker lines); postgres is the default
+  # (GRAPH_STORE=postgres). The Makefile picks the store with WITH (`make up WITH=neo4j`), starts its profile
+  # and adds config/compose.graph-<store>.yaml, which sets the graph login of the api
+  # (docs/configuration.md "Local stack").
   # graph-store: neo4j
   neo4j:
     image: neo4j:5.26.30-community
@@ -124,11 +124,10 @@ services:
         condition: service_healthy
 
   # graph-store: postgres
-  # No service of its own: the PostgreSQL graph store lives in the schema GRAPH_STORE_NAME (default graph)
-  # of the main postgres service above, whose image (pgvector/pgvector, PostgreSQL 17) carries the vector
-  # extension. backend/postgres-init creates it on a new data volume; `make postgres-vector` does it on
-  # an existing one. `make up WITH=postgres` adds config/compose.graph-postgres.yaml, which switches the api
-  # and the agents worker to it (docs/configuration.md "PostgreSQL").
+  # No service of its own: the PostgreSQL graph store (the default) lives in the schema `graph` of the main
+  # postgres service above, whose image (pgvector/pgvector, PostgreSQL 17) carries the vector extension, over the
+  # DATABASE_* login. backend/postgres-init creates it on a new data volume; `make postgres-vector` does it on
+  # an existing one (docs/configuration.md "PostgreSQL").
 
   # graph-store: tigergraph
 
@@ -354,11 +353,7 @@ services:
       SLACK_WORKFLOW_PROJECTS: "${SLACK_WORKFLOW_PROJECTS:-}"
       SLACK_BOT_TOKEN: "${SLACK_BOT_TOKEN:-}"   # optional: the Slack app in Socket Mode, with SLACK_APP_TOKEN
       SLACK_APP_TOKEN: "${SLACK_APP_TOKEN:-}"
-      GRAPH_STORE: "${GRAPH_STORE:-neo4j}"   # the store of the stack: `make up WITH=arcadedb` or `WITH=postgres` (docs/configuration.md "Local stack")
-      GRAPH_STORE_URI: "${GRAPH_STORE_URI:-bolt://specflow-neo4j:7687}"
-      GRAPH_STORE_USER: "${GRAPH_STORE_USER:-neo4j}"
-      GRAPH_STORE_PASSWORD: "${GRAPH_STORE_PASSWORD:-${NEO4J_PASSWORD:-}}"   # an older .env.local with only NEO4J_PASSWORD still works; make up checks that one is set
-      GRAPH_STORE_NAME: "${GRAPH_STORE_NAME:-neo4j}"
+      GRAPH_STORE: "${GRAPH_STORE:-postgres}"   # PostgreSQL over the DATABASE_* login; `make up WITH=neo4j` or `WITH=arcadedb` adds an overlay with the graph login (docs/configuration.md "Local stack")
       # POST /projects/{pid}/graph_build runs the graph build in this process: off while the
       # GRAPH_*_MODEL variables are blank. The build state (spec_id registry, build records,
       # stored extraction) must survive a restart, so it lives on the specflow-graph-state volume.
@@ -420,7 +415,7 @@ services:
         condition: service_healthy
       postgres:
         condition: service_healthy
-      neo4j:   # only when the neo4j profile is on (the default store)
+      neo4j:   # only when the neo4j profile is on (WITH=neo4j)
         condition: service_healthy
         required: false
       arcadedb-init:   # only when the arcadedb profile is on

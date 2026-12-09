@@ -18,30 +18,30 @@ empty :=
 WITH ?=
 WITH_LIST := $(subst $(comma), ,$(WITH))
 # The graph store of the local stack is chosen with WITH, next to langfuse:
-# `make up WITH=arcadedb` or `WITH=postgres`; with none of them the store is neo4j. Each backend owns
+# `make up WITH=neo4j` or `WITH=arcadedb`; with none of them the store is postgres. Each backend owns
 # one section below (docs/configuration.md "Graph store"). It adds its name to GRAPH_STORE_NAMES, its
-# compose profile (when it has a server of its own) to GRAPH_STORE_PROFILES, and defines
-# STACK_ENV_<name>: the GRAPH_STORE* values the containers get (they win over the env file, whose
-# GRAPH_STORE_URI may be a host address for the host tools).
+# compose profile (when it has a server of its own) to GRAPH_STORE_PROFILES, defines STACK_ENV_<name> (GRAPH_STORE
+# for the containers) and, when the api needs a graph login, STACK_FILES_<name>: the overlay
+# config/compose.graph-<name>.yaml that sets it (it wins over the env file, whose GRAPH_STORE_URI may be a host
+# address for the host tools).
 GRAPH_STORE_NAMES :=
 GRAPH_STORE_PROFILES :=
 # graph-store: neo4j
 GRAPH_STORE_NAMES += neo4j
 GRAPH_STORE_PROFILES += neo4j
-STACK_ENV_neo4j := GRAPH_STORE=neo4j GRAPH_STORE_URI=bolt://specflow-neo4j:7687 GRAPH_STORE_USER=neo4j GRAPH_STORE_NAME=neo4j
+STACK_ENV_neo4j := GRAPH_STORE=neo4j
+STACK_FILES_neo4j := -f config/compose.graph-neo4j.yaml
 # graph-store: arcadedb
 GRAPH_STORE_NAMES += arcadedb
 GRAPH_STORE_PROFILES += arcadedb
-STACK_ENV_arcadedb := GRAPH_STORE=arcadedb GRAPH_STORE_URI=bolt://specflow-arcadedb:7687 GRAPH_STORE_USER=root \
-	GRAPH_STORE_NAME=$(or $(ARCADEDB_DATABASE),$(call envval,ARCADEDB_DATABASE),specflow)
+STACK_ENV_arcadedb := GRAPH_STORE=arcadedb
+STACK_FILES_arcadedb := -f config/compose.graph-arcadedb.yaml
 # graph-store: postgres
-# The PostgreSQL graph store needs no profile: it lives in the main postgres service, whose pgvector image
-# carries the extension. backend/postgres-init creates it on a new data volume; on a volume that exists
-# already run `make postgres-vector` once (an admin step: creating an extension takes the admin login).
-# WITH=postgres adds config/compose.graph-postgres.yaml, which leaves the connection to DATABASE_*.
+# The default store. It needs no profile and no overlay: it lives in the main postgres service, whose pgvector image
+# carries the extension, over the DATABASE_* login. backend/postgres-init creates it on a new data volume; on a
+# volume that exists already run `make postgres-vector` once (an admin step: creating an extension takes the admin login).
 GRAPH_STORE_NAMES += postgres
 STACK_ENV_postgres := GRAPH_STORE=postgres
-STACK_FILES_postgres := -f config/compose.graph-postgres.yaml
 .PHONY: postgres-vector
 postgres-vector:
 	$(COMPOSE) exec -T postgres sh -c 'psql -U postgres -d "$$DATABASE_NAME" -v ON_ERROR_STOP=1 -c "CREATE EXTENSION IF NOT EXISTS vector"'
@@ -65,7 +65,7 @@ STACK_STORES := $(filter $(GRAPH_STORE_NAMES),$(WITH_LIST))
 ifneq ($(word 2,$(STACK_STORES)),)
 $(error WITH names more than one graph store ($(STACK_STORES)): pick one of $(GRAPH_STORE_NAMES))
 endif
-STACK_STORE := $(or $(STACK_STORES),neo4j)
+STACK_STORE := $(or $(STACK_STORES),postgres)
 # For the compose targets, GRAPH_STORE on the command line must agree with WITH (the stack has one store).
 # The host targets (api, worker, test-graph-live, ...) take any GRAPH_STORE.
 COMPOSE_GOALS := up down down-volumes logs ps images postgres-vector
@@ -76,8 +76,8 @@ $(error GRAPH_STORE=$(GRAPH_STORE) does not match the stack store $(STACK_STORE)
 endif
 endif
 endif
-# The profiles `up` starts: those of WITH, plus neo4j when WITH names no other store (the default).
-STACK_PROFILES := $(strip $(filter $(WITH_PROFILES),$(WITH_LIST)) $(if $(STACK_STORES),,neo4j))
+# The profiles `up` starts: those of WITH. The default store (postgres) has none.
+STACK_PROFILES := $(strip $(filter $(WITH_PROFILES),$(WITH_LIST)))
 
 # Local values for the backend run on the host against the local stack (HOST_TARGETS only, so
 # unit tests, validation and CI never get them). Environment variables already set win (`?=`).
@@ -88,10 +88,14 @@ $(HOST_TARGETS): export DATABASE_PORT ?= 5433
 $(HOST_TARGETS): export DATABASE_NAME ?= specflow
 $(HOST_TARGETS): export DATABASE_USER ?= specflow
 $(HOST_TARGETS): export DATABASE_AGENT_USER ?= specflow_agent
-# The host tools default to the neo4j of the local stack. A NEO4J_URI or NEO4J_USER from your shell still counts;
-# the password comes from the env file (GRAPH_STORE_PASSWORD, or NEO4J_PASSWORD in an older one). For another
-# store (GRAPH_STORE in your shell or the env file) set GRAPH_STORE_URI, _USER and _NAME there: no default applies.
-HOST_STORE := $(or $(GRAPH_STORE),$(call envval,GRAPH_STORE),neo4j)
+# The host tools default to the PostgreSQL graph of the local stack (the DATABASE_* login above). For neo4j
+# (GRAPH_STORE=neo4j in your shell or the env file) a NEO4J_URI or NEO4J_USER from your shell still counts; the
+# password comes from the env file (GRAPH_STORE_PASSWORD, or NEO4J_PASSWORD in an older one). For another
+# store set GRAPH_STORE_URI, _USER and _NAME there: no default applies.
+HOST_STORE := $(or $(GRAPH_STORE),$(call envval,GRAPH_STORE),postgres)
+ifeq ($(HOST_STORE),postgres)
+$(HOST_TARGETS): export GRAPH_STORE ?= postgres
+endif
 ifeq ($(HOST_STORE),neo4j)
 $(HOST_TARGETS): export GRAPH_STORE_URI ?= $(or $(NEO4J_URI),bolt://localhost:7687)
 $(HOST_TARGETS): export GRAPH_STORE_USER ?= $(or $(NEO4J_USER),neo4j)
@@ -152,15 +156,14 @@ check-keycloak-env:
 
 # The graph login of the stack: GRAPH_STORE_PASSWORD, or NEO4J_PASSWORD in an older env file (names only, no value
 # is printed). docker-compose.yml cannot require it itself: Compose v2 evaluates a required variable inside a default
-# even when the outer variable is set. WITH=postgres needs none (the graph uses the DATABASE_* login).
+# even when the outer variable is set. The default store (postgres) needs none (the graph uses the DATABASE_* login).
 check-graph-store-env:
 	@if [ "$(STACK_STORE)" != postgres ] && ! grep -Eq '^(GRAPH_STORE_PASSWORD|NEO4J_PASSWORD)=.' "$(ENV_FILE)" 2>/dev/null; then \
 		echo "make up: set GRAPH_STORE_PASSWORD in $(ENV_FILE) (make env-local writes it)" >&2; exit 1; fi
 
-# Needs Docker Compose 2.24 or later (`!reset` of WITH=postgres; `required: false` needs 2.20).
-# Build and start the stack and wait until all services are healthy: postgres, the graph store (neo4j;
-# `WITH=arcadedb` starts arcadedb and arcadedb-init instead, `WITH=postgres` no server: the graph lives in
-# postgres), keycloak (the realm is imported from the env file), api (with its parser child process), mcp,
+# Needs Docker Compose 2.20 or later (`required: false`).
+# Build and start the stack and wait until all services are healthy: postgres (it holds the graph; `WITH=neo4j`
+# starts neo4j, `WITH=arcadedb` arcadedb and arcadedb-init as well), keycloak (the realm is imported from the env file), api (with its parser child process), mcp,
 # frontend. `WITH=langfuse` adds the bundled Langfuse; `WITH=tls` puts
 # postgres behind verified TLS. Logs are JSON on stdout only (`make logs`).
 # An env file written before GRAPH_STORE_PASSWORD existed has only NEO4J_PASSWORD. The services fall back to it in
