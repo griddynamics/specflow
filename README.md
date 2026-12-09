@@ -68,6 +68,7 @@ commands are in [**QUICKSTART.md**](QUICKSTART.md).
 
 - [QUICKSTART.md](QUICKSTART.md): run it, how it fits together, develop
 - [docs/configuration.md](docs/configuration.md): every setting
+- [docs/upgrade-fewer-services.md](docs/upgrade-fewer-services.md): what an existing installation must do for the release with fewer services
 - [docs/graph/](docs/graph/INDEX.md): how the knowledge graph is built; [docs/graph/plan/](docs/graph/plan/INDEX.md): implementation plans on the graph
 - [docs/projects/](docs/projects/INDEX.md): project collaborators and the Members dialog
 - [docs/mission-control/](docs/mission-control/README.md): the canvas (the prototype, [the screens as built](docs/mission-control/ui.md), the decisions, the integrations API)

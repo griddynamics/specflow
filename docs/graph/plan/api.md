@@ -214,7 +214,7 @@ rename), like the build file stores. One contract test suite runs against every 
 
 The API serves plan runs and plan reads to the web app (`backend/src/api/routers/plan.py`,
 `backend/src/api/plan/runner.py`). They mirror `/graph_build`: the run is an in-process background task, one
-per project, and the contract can move to a Temporal workflow unchanged. The routes exist when the graph build
+per project, and the contract can move to a durable job unchanged. The routes exist when the graph build
 is configured (`GRAPH_LLM_MODEL`, `GRAPH_SMALL_MODEL`, `GRAPH_EMBEDDING_MODEL`); otherwise each answers 503
 `plan_unavailable`. A non-member gets 404 `project_not_found`. Bodies hold ids, step names, counts, codes and
 the plan's own text, never document text.

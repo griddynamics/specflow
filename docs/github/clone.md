@@ -9,7 +9,7 @@ tags: [github, api]
 
 The check runs inside the api process, as an asyncio task started when a member adds a repository
 (`api.github_clone.runner.CloneCheckRunner`, held on `Runtime.github_clones`). One task per repository: a repository
-that has a task is not started again. No Temporal workflow and no other service is involved. **The check stores no
+that has a task is not started again. No other service is involved. **The check stores no
 archive**: it clones, reads the facts of the working tree and deletes the clone. What stays is the row of
 `project_repositories` (branch, head SHA, file count, size); `snapshot_key` and `snapshot_bytes` stay empty, and the
 screen shows the repository size.

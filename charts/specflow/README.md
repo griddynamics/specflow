@@ -1,11 +1,12 @@
 # Specflow Helm chart
 
-> To install the whole product with one release and one Secret, use the umbrella chart
-> [`specflow-stack`](../specflow-stack/README.md), which depends on this chart (same version, 0.3.0). The rest of this
-> document is the reference for a single component and is being brought up to date with the four-workload product.
+> To install the whole product, use the stack chart [`specflow-stack`](../specflow-stack/README.md): one Secret,
+> one release, one `helm test`. It depends on this chart (same version, 0.3.0). This document is the reference for the
+> component chart: what each component needs, and how to install the components as separate releases (the way an
+> installation that exists today runs, see the appendix of [chart-guide.md](chart-guide.md)).
 
 This chart deploys exactly one Specflow component. Install the same chart as
-six independent Helm releases to run the complete application:
+four independent Helm releases to run the complete application (the last is optional):
 
 | Release | `component` | Public Service |
 | --- | --- | --- |
@@ -13,11 +14,11 @@ six independent Helm releases to run the complete application:
 | `specflow-frontend` | `frontend` | Optional, port 3000 |
 | `specflow-mcp` | `mcp` | Optional, port 8002 |
 | `specflow-site` | `site` | Optional, port 8080 (the public landing page, no Secret) |
-| `specflow-worker-parse` | `worker-parse` | No |
 
-The chart has no subcharts and no Argo CD or Flux assumptions. PostgreSQL,
-graph storage, Temporal, OIDC, External Secrets Operator, and
-Secrets Store CSI Driver are external dependencies.
+The chart has no subcharts and no Argo CD or Flux assumptions. PostgreSQL
+(which also holds the graph by default), the identity provider, the model endpoint, External Secrets Operator and
+Secrets Store CSI Driver are external dependencies. The `api` component also runs the parser, as a child process in its
+own container: there is no separate parser release.
 
 ## Prerequisites
 
@@ -33,19 +34,17 @@ controller before installing. The examples never contain secret values.
 
 ### External service prerequisites
 
-The chart does not install or manage PostgreSQL, ArcadeDB, Temporal, or
-Langfuse. Provision the required services, databases, namespaces, accounts,
+The chart does not install or manage PostgreSQL, ArcadeDB, Neo4j or
+Langfuse. Provision the required services, databases, accounts,
 network access, TLS material, backups, and availability controls before
-installing Specflow. PostgreSQL and Temporal are required for the complete
-application. ArcadeDB is required only when it is the selected graph store;
-Langfuse is optional.
+installing Specflow. PostgreSQL is required. ArcadeDB or Neo4j is required only when it is the selected graph
+store; Langfuse is optional.
 
 | Service | Requirement | Used by |
 | --- | --- | --- |
-| PostgreSQL | Required | API and parse worker (not MCP) |
-| ArcadeDB | Required when `GRAPH_STORE=arcadedb` | API (not MCP) |
-| Temporal | Required | API and parse worker |
-| Langfuse | Optional | API and tracing-enabled workers |
+| PostgreSQL | Required: application data, the graph (by default), the parse queue, a file's bytes until it is parsed | API and its parser (not MCP) |
+| ArcadeDB or Neo4j | Required when `GRAPH_STORE` selects it | API (not MCP) |
+| Langfuse | Optional | API |
 
 #### PostgreSQL
 
@@ -53,19 +52,19 @@ Langfuse is optional.
   image runs the shipped database migration during startup, so the application
   login must be allowed to apply those migrations.
 - Create the application database, `DATABASE_USER`, and the separate
-  `DATABASE_AGENT_USER` role used by agent tools. Grant only the permissions
+  `DATABASE_AGENT_USER` role. The migrations create row-level-security policies for that role;
+  nothing connects as it, but it must exist. Grant only the permissions
   required by the application and its row-level-security model.
 - Supply `DATABASE_HOST`, `DATABASE_NAME`, `DATABASE_USER`, and
-  `DATABASE_PASSWORD` through each applicable component Secret.
-  `DATABASE_PORT` defaults to `5432`. The API also requires
-  `DATABASE_AGENT_PASSWORD`.
+  `DATABASE_PASSWORD` through the API Secret.
+  `DATABASE_PORT` defaults to `5432`.
 - For TLS, provide `PGSSLMODE` and, when required, mount a CA certificate and
   set `PGSSLROOTCERT` to its container path. See
   `examples/integrations/mounted-ca.yaml`.
-- A PostgreSQL instance used only for application data does not need pgvector.
-  If PostgreSQL is also selected as the graph store, use PostgreSQL 15 or newer
-  with pgvector 0.8 or newer and follow the graph-store preparation in the
-  configuration reference.
+- PostgreSQL 15 or newer with pgvector 0.8 or newer is needed when it also holds the graph
+  (`GRAPH_STORE=postgres`, the way the stack chart runs). Follow the graph-store preparation in the
+  configuration reference. With ArcadeDB or Neo4j as the graph store, pgvector is not needed.
+- Size the database for the files that wait for their parse: the bytes of an uploaded file stay in it until the parse ends.
 
 #### ArcadeDB graph store
 
@@ -78,40 +77,26 @@ Langfuse is optional.
   application guidance recommends at least 4 GB of memory.
 - Set `GRAPH_STORE=arcadedb` and supply `GRAPH_STORE_URI`,
   `GRAPH_STORE_USER`, `GRAPH_STORE_PASSWORD`, and `GRAPH_STORE_NAME` to the
-  API and agent-worker releases (MCP reads through the API and needs none of them). Set `GRAPH_STORE_ADMIN_URI` when the
+  API release (MCP reads through the API and needs none of them). Set `GRAPH_STORE_ADMIN_URI` when the
   admin API cannot be derived from the Bolt host or uses a different port,
   proxy, or TLS endpoint.
 - Ensure the relevant Pods can reach both the Bolt endpoint and the HTTP admin
   endpoint. Keep credentials in Kubernetes Secrets; do not place them in a
   values file.
 
-#### Temporal
-
-- Provide a reachable Temporal service and create `TEMPORAL_NAMESPACE` before
-  installing Specflow; the application never creates the namespace.
-- Supply the same `TEMPORAL_ADDRESS` and `TEMPORAL_NAMESPACE` to the API and
-  the parse worker release. Keep `TEMPORAL_QUEUE_PARSE` consistent across the
-  API and the worker when overriding its default.
-- For a managed Temporal service, also provide the applicable
-  `TEMPORAL_API_KEY`, `TEMPORAL_TLS_CERT`, and `TEMPORAL_TLS_KEY` through
-  Secret references. Leave those settings unset when the self-hosted service
-  does not require them.
-- Verify DNS, network policy, authentication, TLS, and namespace access from
-  the Specflow namespace before installing the API and workers.
-
 #### Langfuse (optional)
 
 - No Langfuse setting is required when tracing is disabled. Leave
   `LANGFUSE_BASE_URL`, `LANGFUSE_PUBLIC_KEY`, and `LANGFUSE_SECRET_KEY` unset.
 - To enable tracing, provision Langfuse externally and provide those three
-  settings to the API and tracing-enabled worker releases. Store the secret key
+  settings to the API release. Store the secret key
   in a Kubernetes Secret. `LANGFUSE_HOST` is supported only as a compatibility
   fallback when `LANGFUSE_BASE_URL` is unset.
 - Confirm endpoint reachability and TLS trust from the Specflow namespace.
   Langfuse unavailability must not be addressed by installing Langfuse
   resources through this chart.
 
-Provision PostgreSQL, the selected graph store, Temporal, and optional
+Provision PostgreSQL, the selected graph store, and optional
 Langfuse first; then create or synchronize the component Secrets before
 installing the API and the remaining releases in the order below.
 
@@ -139,10 +124,6 @@ helm upgrade --install specflow-frontend ./charts/specflow \
 helm upgrade --install specflow-mcp ./charts/specflow \
   --namespace specflow \
   --values ./charts/specflow/examples/components/mcp.yaml
-
-helm upgrade --install specflow-worker-parse ./charts/specflow \
-  --namespace specflow \
-  --values ./charts/specflow/examples/components/worker-parse.yaml
 ```
 
 Helm does not order separate releases. Plain Helm, Argo CD, Flux, and other
@@ -187,12 +168,11 @@ The primary settings for each component are:
 
 | Component | Required or conditional settings |
 | --- | --- |
-| API | `APP_ENV`; `DATABASE_HOST`, `DATABASE_NAME`, `DATABASE_USER`, `DATABASE_PASSWORD`; `OIDC_ISSUER`, `AUTH_ALLOWED_EMAIL_DOMAINS`; `TEMPORAL_ADDRESS`, `TEMPORAL_NAMESPACE`; storage settings; graph-store settings; `AGENT_MODEL`; `API_PORT=8000`; `GRAPH_STATE_DIR=/var/lib/specflow/graph`; `TMPDIR=/var/tmp/specflow` (the GitHub clone checks); `MCP_RESOURCE_URL`, `MCP_AUDIENCE` and `MCP_CLIENT_IDS` (equal to MCP's) whenever MCP is deployed: unset, the agent routes MCP reads through answer `503 agent_unavailable` and every MCP tool fails with `internal_error` |
+| API | `APP_ENV`; `DATABASE_HOST`, `DATABASE_NAME`, `DATABASE_USER`, `DATABASE_PASSWORD`; `OIDC_ISSUER`, `AUTH_ALLOWED_EMAIL_DOMAINS`; graph-store settings; `API_PORT=8000`; `GRAPH_STATE_DIR=/var/lib/specflow/graph`; `TMPDIR=/var/tmp/specflow` (the GitHub clone checks and the parse's temporary files); `WORKER_HEALTH_PORT=8001` (the parser's liveness port, inside the Pod only); `MCP_RESOURCE_URL`, `MCP_AUDIENCE` and `MCP_CLIENT_IDS` (equal to MCP's) whenever MCP is deployed: unset, the agent routes MCP reads through answer `503 agent_unavailable` and every MCP tool fails with `internal_error` |
 | Frontend | `APP_ENV`, `PUBLIC_URL`, `API_INTERNAL_URL`, `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `SESSION_SECRET` |
-| MCP | `APP_ENV`; `API_INTERNAL_URL`; `OIDC_ISSUER`, `AUTH_ALLOWED_EMAIL_DOMAINS`; `MCP_RESOURCE_URL`; `MCP_PORT=8002` (no database, graph-store, Temporal or storage settings) |
-| Worker parse | `APP_ENV`; database, Temporal, and storage settings; `WORKER_QUEUES=parse`; `WORKER_HEALTH_PORT=8001` |
+| MCP | `APP_ENV`; `API_INTERNAL_URL`; `OIDC_ISSUER`, `AUTH_ALLOWED_EMAIL_DOMAINS`; `MCP_RESOURCE_URL`; `MCP_PORT=8002` (no database or graph-store settings) |
 
-`DRIVE_IDENTITY_EMAIL` is required by the API and parse worker when Google
+`DRIVE_IDENTITY_EMAIL` is required by the API when Google
 Drive operations are enabled. Graph building also requires
 `GRAPH_LLM_MODEL`, `GRAPH_SMALL_MODEL`, `GRAPH_EMBEDDING_MODEL`,
 `LLM_GATEWAY_URL`, and `LLM_GATEWAY_API_KEY`. Set `GRAPH_EMBEDDING_DIM` to the
@@ -201,10 +181,7 @@ selected embedding model's real dimension.
 Common optional pass-through settings are grouped below. They are ordinary
 `env` entries; the chart does not reinterpret them:
 
-- Database and TLS: `DATABASE_PORT`, `DATABASE_AGENT_USER`,
-  `DATABASE_AGENT_PASSWORD`, `PGSSLMODE`, `PGSSLROOTCERT`.
-- Temporal: `TEMPORAL_API_KEY`, `TEMPORAL_TLS_CERT`, `TEMPORAL_TLS_KEY`,
-  `TEMPORAL_QUEUE_PARSE`.
+- Database and TLS: `DATABASE_PORT`, `DATABASE_AGENT_USER`, `PGSSLMODE`, `PGSSLROOTCERT`.
 - Jira sync (the API only): `ATLASSIAN_SITE_URL` with either `ATLASSIAN_EMAIL` and
   `ATLASSIAN_API_TOKEN` (one account), or `ATLASSIAN_OAUTH_CLIENT_ID`,
   `ATLASSIAN_OAUTH_CLIENT_SECRET`, `ATLASSIAN_TOKEN_KEY` and `PUBLIC_URL`
@@ -232,18 +209,17 @@ Common optional pass-through settings are grouped below. They are ordinary
   `LANGFUSE_BASE_URL`, `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, and the
   compatibility fallback `LANGFUSE_HOST`.
 - Diagnostics: `LOGS_LEVEL`, `LOGS_STDOUT_LEVEL`, `LOGS_RAISE_EXCEPTIONS`,
-  `AGENT_TRACE_SENSITIVE_DATA`, `WORKER_DIAG_STATE`,
+  `WORKER_DIAG_STATE`,
   `OPENAI_AGENTS_DISABLE_TRACING`, `OMP_NUM_THREADS`.
-- Provider credential chains when workload identity is unavailable:
-  `GOOGLE_APPLICATION_CREDENTIALS`, `AWS_ACCESS_KEY_ID`,
-  `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_DEFAULT_REGION`.
+- Google credential chain of the Drive import when workload identity is unavailable:
+  `GOOGLE_APPLICATION_CREDENTIALS`.
 
 `DATABASE_PORT` defaults to `5432`, and `DATABASE_AGENT_USER` defaults to
 `specflow_agent` in the application.
 
 See the
 [Specflow configuration reference](https://github.com/griddynamics/specflow/blob/main/docs/configuration.md)
-for defaults and optional authentication, storage, graph, model, tracing, and
+for defaults and optional authentication, graph, model, tracing, and
 provider settings. Use `GRAPH_STORE_*`; the transitional graph-backend aliases
 are not part of this chart's public contract.
 
@@ -251,20 +227,20 @@ are not part of this chart's public contract.
 
 `image.tag` defaults to the chart `appVersion`. Set either a tag or a
 `sha256:<64 hexadecimal characters>` digest. Component image defaults are
-provided by the five profiles, not selected secretly in a template.
+provided by the four profiles, not selected secretly in a template.
 
 The chart enforces contracts that prevent known unsafe combinations:
 
 - API runs one replica with `Recreate`, without an HPA, because the image runs
-  an unlocked database migration before serving traffic.
+  an unlocked database migration before serving traffic and the graph run files are on its volume.
+- API needs `terminationGracePeriodSeconds` of at least 30: on SIGTERM it stops its parser first (the parser gets
+  15 s to give its job back, then is killed after 20 s). The api profile gives the container 4 CPU and 4 GiB: the parser
+  runs inside that limit. A parse that goes over it restarts the whole container.
 - API always mounts `/var/lib/specflow/graph`. The default chart uses an
   ephemeral `emptyDir`; the API component profile creates a retained PVC.
 - MCP runs its own `specflow-mcp` image (the `mcp` extra only, no migration). Its
   `command` must be empty or `[specflow, mcp]`; the API startup command that
   runs the migration is refused.
-- Workers have no Service or route, expose health only inside the Pod, and use
-  at least 150 seconds for graceful termination.
-- The two worker profiles use distinct images and health port 8001.
 
 ## Persistence
 
@@ -345,8 +321,8 @@ block is provider-specific; replace the AWS example for another backend.
 
 The `mounted-ca.yaml` overlay shows the same generic volumes interface for a
 PostgreSQL CA stored in a Kubernetes Secret. Set `PGSSLROOTCERT` in the
-`specflow-api` Secret to the mounted path. The interface also supports a
-mounted `SPECFLOW_CONFIG_FILE`.
+`specflow-api` Secret to the mounted path. The same interface mounts any other
+file the API needs.
 
 The chart never installs a CSI driver or provider and never creates raw Secret
 values.
@@ -378,7 +354,7 @@ configuration objects, and shared policies separately.
 
 When autoscaling is disabled, set `replicaCount: 0` to stop a component while
 leaving its release resources in place. Its Service and route, if configured,
-remain but have no ready endpoints; workers stop consuming work. The API may be
+remain but have no ready endpoints. The API may be
 set only to `0` or `1`, so bringing it back starts its migration as a singleton.
 
 Set `autoscaling.enabled=true` to render an `autoscaling/v2` HPA. At least one
@@ -416,7 +392,7 @@ From this chart directory:
 jq empty values.schema.json
 helm lint --strict .
 
-for component in api frontend mcp site worker-parse; do
+for component in api frontend mcp site; do
   helm template "specflow-${component}" . \
     --namespace specflow \
     --values "examples/components/${component}.yaml" >/dev/null
@@ -428,7 +404,7 @@ helm package . --destination /tmp
 
 Render integration overlays together with the matching component profile.
 Validate built-in and Gateway API resources with `kubeconform` when it is
-available, then test the five releases against disposable external services in
+available, then test the four releases against disposable external services in
 a real cluster before publishing.
 
 ## Versioning
@@ -439,7 +415,7 @@ minor version, and fixes the patch version. `appVersion` identifies the default
 compatible Specflow image release; image tags may be overridden independently
 for controlled rollouts.
 
-The chart intentionally excludes databases, Temporal,
+The chart intentionally excludes databases,
 Langfuse, OIDC providers, secret controllers, CSI drivers, ingress controllers,
 KEDA, oauth2-proxy, StatefulSets, Argo CD/Flux resources, and cloud-specific
 gateway objects.

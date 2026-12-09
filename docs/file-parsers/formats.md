@@ -56,14 +56,15 @@ whose first bytes are a PDF or a ZIP (after an optional UTF-8 byte order mark), 
 Without this rule a PDF stored as Markdown, or a workbook stored as a Word file, would skip the limits of its
 real format.
 
-## Storage keys
+## File keys
 
-- The original is stored at `projects/<project>/documents/<document>/original.<extension>`; a PDF keeps
-  `original.pdf`, so objects stored before Office and web formats stay valid. Code that has the document row
-  reads `documents.original_key`.
-- Removal and the cleanup sweep delete everything under the document prefix
+- The bytes of a file wait in PostgreSQL (`pending_originals`, `pending_original_chunks`) under the key
+  `projects/<project>/documents/<document>/original.<extension>` until its parse ends; then they are deleted. Code
+  that has the document row reads `documents.original_key`. After a parse the column names nothing.
+- Removal of a document or a source deletes everything under the document prefix
   `projects/<project>/documents/<document>/`. `delete_by_prefix` accepts no other prefix shape, so a mistake
-  cannot delete a project; every object store (GCS, S3, in-memory) implements it.
+  cannot delete a project. The sweep of the parser (once a minute, [runtime.md](runtime.md#the-parser-loop)) deletes
+  bytes that no waiting document needs any more.
 
 ## Drive import
 

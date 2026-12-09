@@ -117,7 +117,7 @@ named sites only.
 |---|---|
 | `graph.gap` imports `graph.core` and the standard library, pydantic and its own modules only | import-linter contract |
 | `graph.build` and `graph.plan` never import `graph.gap` | import-linter contract |
-| The host (`api`, `mcp_server`, `temporal`) may import all three | |
+| The host (`api`, `mcp_server`, `worker`) may import all three | |
 | An `Investigator` adapter that uses an agent runtime lives in the host (`agent_runtime/gap_investigator.py`), never in `graph.gap` | import-linter contract `gap-no-agent-runtime` (`graph.gap` imports neither `agent_runtime`, `temporal` nor the SDKs `agents`, `temporalio`) |
 
 ## Write ownership

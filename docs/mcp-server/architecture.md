@@ -16,7 +16,7 @@ dependency extra, [Package layout](#package-layout)), listens on `MCP_PORT` ([Se
 API at `API_INTERNAL_URL` and the IdP's JWKS. It holds no Postgres or Neo4j credentials: every tool call becomes one
 `GET` (a read tool) or `POST` (a write tool) on an [API agent route](#api-agent-routes) with the caller's own bearer token, and the API does the membership
 check, the reads, the paging, the cursors and the error codes. It is the only backend service with a public route; the
-`api` container stays internal. It never runs migrations and never starts a database, graph store, Temporal, storage,
+`api` container stays internal. It never runs migrations and never starts a database, graph store, file storage,
 Drive or LLM client. Its availability is the API's (accepted, [Operations](#operations)).
 
 ```mermaid
@@ -154,11 +154,11 @@ only, and shared modules import only base libraries at module level.
 | Set | Holds | Installed by |
 |---|---|---|
 | base `[project] dependencies` | what every role imports at startup (settings, logger, auth basics) | every image |
-| extra `api` | FastAPI, uvicorn, Alembic, SQLAlchemy and asyncpg, the graph store drivers, the Temporal client, Drive, the LLM SDKs (in-process graph build and plan), tracing | api image (which also runs `migrate`) |
-| extra `worker` | the Temporal worker, the agent SDK (`openai-agents`), SQLAlchemy and asyncpg, the graph store drivers, Drive, tracing | worker-parse |
+| extra `api` | FastAPI, uvicorn, Alembic, SQLAlchemy and asyncpg, the graph store drivers, Drive, the LLM SDKs (in-process graph build and plan), tracing | api image (which also runs `migrate`) |
+| extra `worker` | SQLAlchemy and asyncpg: the parser's database access | dev and CI (the api image takes them from `api`) |
 | extra `mcp` | the `mcp` SDK, Starlette, uvicorn, httpx, PyJWT | mcp image |
-| extra `parse` | Docling, torch, OpenCV, PDFium, and the `llm` libraries the parser uses (anthropic, claude-agent-sdk, langfuse, dotenv) | worker-parse |
-| extras `gcp`, `aws`, `tigergraph` | unchanged | api and the workers (`gcp`, `aws`; not the mcp image); opt-in (`tigergraph`) |
+| extra `parse` | Docling, torch, OpenCV, PDFium, and the `llm` libraries the parser uses (anthropic, claude-agent-sdk, langfuse, dotenv) | api image (the parser is its child process) |
+| extra `tigergraph` | the TigerGraph driver | opt-in |
 | group `dev` | test and lint tools; the dev venv installs every extra | dev, CI |
 
 ## Tool registry
@@ -332,7 +332,7 @@ Both new codes are agent error codes with their status in the API's error-code r
 | # | Rule |
 |---|---|
 | M1 | `mcp_server` may import `agent_contracts`, `auth` (not `auth.dependencies`), `logger`, `settings`, the `mcp` SDK, Starlette, uvicorn, httpx, pydantic and the standard library. `agent_contracts` imports only the standard library, pydantic and the public models of `graph.plan`. |
-| M2 | `mcp_server` never imports `db`, `graph` (its models come only through `agent_contracts`), `temporal`, `storage`, `llm`, `drive`, `agent_runtime`, `health`, `api`, `auth.dependencies`, FastAPI, `sqlalchemy`, `asyncpg` or `neo4j` directly, and loads none of their libraries at runtime; the REST app never imports `mcp_server`, and never imports the `mcp` SDK directly (the agent SDKs it uses depend on it). |
+| M2 | `mcp_server` never imports `db`, `graph` (its models come only through `agent_contracts`), `storage`, `llm`, `drive`, `agent_runtime`, `health`, `api`, `auth.dependencies`, FastAPI, `sqlalchemy`, `asyncpg` or `neo4j` directly, and loads none of their libraries at runtime; the REST app never imports `mcp_server`, and never imports the `mcp` SDK directly (the agent SDKs it uses depend on it). |
 | M3 | No Cypher and no `neo4j` import in the agent routes; every graph read is a `GraphReader` method, and every plan read a `PlanService` method. A route composes no plan logic of its own: it checks membership, calls one service method, pages the answer and maps `PlanReadError` to its error code. A read route calls no lifecycle method (claims, state changes); a write route calls one `PlanService` story or progress call, or the `graph.gap` gap service call (`raise_gap` or `add_note`), after the membership check; a blocking finding is the one composed write, inside `raise_gap` (guard, write the development gap, block the story, take the gap out again when the block fails: [../graph/gap/lifecycle.md](../graph/gap/lifecycle.md) "Development gaps"). Write routes still run no Cypher. |
 | M4 | No SQL and no ORM query in the agent routes; every Postgres read or write is a `db.repositories` function. |
 
@@ -468,7 +468,7 @@ which user read which project and when. There is no audit table; the log pipelin
 | Bad ontology or plan rules | the affected agent routes answer `internal_error` and log one event; the API keeps running | fix the ontology or the rules |
 | Replica crash | stateless: the next request goes to another replica | none |
 
-Accepted: MCP availability is the API's availability (the API start needs Temporal), and agent reads share the one
+Accepted: MCP availability is the API's availability (the API start needs the database and the graph store), and agent reads share the one
 API replica with the web app. One extra internal hop per call is budgeted: the p95 of a tool call stays within 50 ms
 of the p95 before the split ([testing.md](testing.md#stack-gate)).
 

@@ -10,7 +10,7 @@ tags: [file-parsers]
 ## The parse path
 
 ```
-parse_document activity (worker-parse): original in storage -> documents.markdown + documents.parser
+parse job (the parser): the bytes in pending_original_chunks -> documents.markdown + documents.parser
  └─ file_to_markdown(path, media_type) -> ParsedMarkdown(markdown, parser=<engine id>)
      ├─ PDF:         page count and cap -> engine.extract(pdf, page ranges) -> PDFDocument
      │               -> PdfStructure (structure pass, pypdfium2) -> PDFRenderer -> "<!-- source-page: N -->" Markdown
@@ -18,7 +18,7 @@ parse_document activity (worker-parse): original in storage -> documents.markdow
                      -> OfficeStructure (heading shift, markers) -> Markdown -> Markdown size cap
 ```
 
-- The activity, its limits and its progress heartbeat: [runtime.md](runtime.md).
+- The parse job, its limits and its progress heartbeat: [runtime.md](runtime.md).
 - The two pipelines: [pdf.md](pdf.md) and [office-web.md](office-web.md).
 - `PDFDocument` is the PDF intermediate model, the input of `PDFRenderer` and of the LLM enrichers, so stored
   PDF Markdown keeps one shape whatever the engine. Office and web formats skip it: they have no pages to
@@ -54,16 +54,16 @@ new engine id ([Graph revision rule](#graph-revision-rule)).
 | Module | Role |
 |---|---|
 | `file_parsers/formats.py` | The one table of accepted formats: media type, extension, aliases, legacy types. Standard library only, so the API can import it. |
-| `file_parsers/convert.py` | `file_to_markdown`, the facade the activity calls; picks the pipeline by media type. |
+| `file_parsers/convert.py` | `file_to_markdown`, the facade the parse job calls; picks the pipeline by media type. |
 | `file_parsers/limits.py` | The limit values and the two error types of the parse ([limits.md](limits.md), [errors.md](errors.md)). |
 | `file_parsers/engines/` | The port, the Docling engine (`docling.py`, `docling_office.py`), the default engine and the CPU count (`cpu.py`). |
 | `file_parsers/pdf/` | `PDFParser`, the structure pass (`structure.py`, `word_repair.py`), the pypdfium2 wrapper (`pdfium_typed.py`), `PDFRenderer`, the schema and the LLM enrichers. |
 | `file_parsers/office/` | The guard (`guard.py`, `kind.py`), the content model and `OfficeStructure`. |
 | `file_parsers/transcript/` | The transcript parser (not part of the document parse). |
 
-Import rule: `file_parsers.convert` imports Docling at module import, so only `worker-parse` code imports it.
-The API imports `file_parsers.formats` only; the api image carries no Docling
-([runtime.md](runtime.md#images)).
+Import rule: `file_parsers.convert` imports Docling at module import, so only the parser process (`worker/`) imports
+it. The api process imports `file_parsers.formats` only; the Docling files are in the api image because the api starts
+the parser ([runtime.md](runtime.md#images)).
 
 ## Kept parts of the package
 

@@ -183,8 +183,8 @@ needs a data migration (not provided).
 
 ## Provider recipes
 
-Only the Keycloak recipe has been run (Keycloak 26.4, this repository's QA realm). The others follow the providers'
-documentation and are checked at deployment time with the QA harness of [testing.md](testing.md).
+Only the Keycloak recipe has been run (Keycloak 26.4, this repository's QA realm). The Entra ID, Okta and Auth0 recipes
+are untested: they follow the providers' documentation and are checked at deployment time with the QA harness of [testing.md](testing.md).
 
 | Provider | Audience | Client claim | Subject claim | Email | Token type | Scopes to request | Run here |
 |---|---|---|---|---|---|---|---|

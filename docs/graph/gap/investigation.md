@@ -76,15 +76,14 @@ site's prompt is the same in every run whose inputs are the same.
 
 ### Tool agent adapter
 
-An optional host adapter on the existing agent runtime (`agent_runtime/`: the OpenAI Agents SDK, used by the
-document summariser), `agent_runtime/gap_investigator.py` (`AgentsInvestigator`), chosen by
+An optional host adapter on the existing agent runtime (`agent_runtime/`: the OpenAI Agents SDK), `agent_runtime/gap_investigator.py` (`AgentsInvestigator`), chosen by
 `GapSettings.investigator = "agents"`; the structured loop stays the default. The read menu becomes function tools,
 and the report is a `report` tool whose argument is the loop's strict report schema (`WireReport`); the adapter
 returns the same report, which the site's check checks the same way (FR-GINV-09).
 
 | Part | As built |
 |---|---|
-| Where it runs | In the process of the gap run (`Runner.run`, which outside a Temporal workflow uses the SDK's own runner), not as a Temporal workflow: its tools are the site's `SiteReads`, which remember the ids they showed for "No new ids" |
+| Where it runs | In the process of the gap run (`Runner.run`, with the SDK's own runner), not as a separate job: its tools are the site's `SiteReads`, which remember the ids they showed for "No new ids" |
 | Tools | `node(spec_id)`, `evidence(spec_id)`, `neighbours(spec_id, relations)`, `trace(spec_id, direction, depth)`, `paths(spec_id, target)`, `similar(subject, limit)`, `find_nodes(words, labels)`, `find_fragments(words)`, `section(spec_id)`, `report(report)`. Every id the tools read with comes from the run context (the site's `SiteReads`, bound to the project): no tool parameter carries a project id, a query or a key. A tool that raises (anything but the empty results reads return) raises out of the run, so no error text reaches the model, and the site is deferred |
 | Budget | A turn is a round and a tool call a read: at most `reads_per_round` reads a turn (more, and reads after turn `rounds`, answer an empty result with `read_limit`); after turn `rounds` the tool choice becomes `report` (before it any tool is required), so a site costs at most `rounds + 1` calls; the last read results carry the note to report now |
 | Context | When the input would exceed `context_tokens`, the oldest read results are replaced by one-line summaries (read name, argument names, item count), as in the loop |

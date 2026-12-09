@@ -1,6 +1,6 @@
 # INDEX.md: table of contents of the file parsers documentation
 
-The file parsers (Python package `file_parsers`, run by the `worker-parse` service) turn uploaded and Drive
+The file parsers (Python package `file_parsers`, run by the parser, a child process of the api) turn uploaded and Drive
 files into the Markdown that the knowledge graph is built from. Each fact is stated in one document; the
 others link to it.
 
@@ -19,7 +19,7 @@ others link to it.
 # errors.md: error codes of the upload API and the parse, and how failures are classified
 - [errors.md](errors.md)
 
-# runtime.md: the parse activity, time limits, sizing, threads, logs, determinism
+# runtime.md: the parse job, the parser loop, time limits, sizing, threads, logs, determinism
 - [runtime.md](runtime.md)
 
 # pdf.md: the PDF pipeline: page ranges, the structure pass, known defects, LLM enrichment

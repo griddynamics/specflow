@@ -147,7 +147,7 @@ name is `Bob`.
 
 | ID | Requirement | Acceptance |
 |---|---|---|
-| FR-MCP-OPS-01 | The `mcp` role shall start with only the settings that [architecture.md](architecture.md#settings) names for it, and shall read no database or graph store setting. | Given no `DATABASE_*`, `GRAPH_STORE_*`, `NEO4J_*`, Temporal, storage or LLM variable, then `specflow mcp --check-config` succeeds; on the local stack the `mcp` container's environment holds no `DATABASE_` or `GRAPH_STORE_` name. |
+| FR-MCP-OPS-01 | The `mcp` role shall start with only the settings that [architecture.md](architecture.md#settings) names for it, and shall read no database or graph store setting. | Given no `DATABASE_*`, `GRAPH_STORE_*`, `NEO4J_*` or LLM variable, then `specflow mcp --check-config` succeeds; on the local stack the `mcp` container's environment holds no `DATABASE_` or `GRAPH_STORE_` name. |
 | FR-MCP-OPS-02 | `/readyz` shall report readiness from the API's `/readyz`, with the same `database` and `graph` checks, as [architecture.md](architecture.md#components) (Readiness) defines. | Given the graph store stopped, then 503 with `graph` not ok; given the API stopped, then 503 with `database` and `graph` not ok and detail `api_unreachable`. |
 | FR-MCP-OPS-03 | The service shall not need session affinity ([architecture.md](architecture.md#transport), Sessions). | Given two app instances, when `initialize` goes to one and `tools/call` to the other, then the call succeeds. |
 | FR-MCP-OPS-04 | The service shall refuse a `Host` and an `Origin` as [architecture.md](architecture.md#transport) defines. | Given `Host: evil.example` or `Origin: https://evil.example`, then refused. |

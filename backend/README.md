@@ -14,24 +14,25 @@ make unit-test
 
 ## The service (`src/`)
 
-`src/` holds the deployable service (the top-level packages below): one code base, four roles, each with
-its own image (`docker/api`, `docker/mcp`, `docker/worker-parse`, each with a `Dockerfile` that installs its role's extras). It also holds the libraries the service reuses (`llm`, `file_parsers`,
+`src/` holds the deployable service (the top-level packages below): one code base, four roles (`api`, `worker`,
+`migrate`, `mcp`) and two images (`docker/api` and `docker/mcp`, each with a `Dockerfile` that installs its role's
+extras). The `api` image also runs the `worker` role: the api starts it as its child process, the parser. It also holds the libraries the service reuses (`llm`, `file_parsers`,
 `logger`; `file_parsers` for document parsing, `logger` for logging).
 
 | Module | What it holds |
 |---|---|
 | `settings.py` | Typed settings per role, `load_settings(role)`, all startup guards, `ConfigurationError` |
 | `cli.py` | The `specflow` entry point |
-| `api/` | FastAPI app (`/api/v1`, `/healthz`, `/readyz`), streaming upload, workflow starts, error envelope |
+| `api/` | FastAPI app (`/api/v1`, `/healthz`, `/readyz`), streaming upload, background runs (imports, the GitHub clone check, graph build), the parser child process (`parser_process.py`), error envelope |
 | `agent_contracts/` | Tool models, error codes and route paths shared by the API's agent routes and the MCP server (pure pydantic) |
 | `mcp_server/` | The `mcp` role: MCP endpoint that turns each tool call into a `GET` on an API agent route; no database or graph access |
 | `auth/` | Token claims, OIDC verifier with a throttled JWKS cache (the only verifier, shared by the API and MCP) |
 | `db/` | Models, repositories, async engine, `migrate` |
-| `storage/` | `ObjectStore` protocol, GCS adapter (create-only resumable writes), in-memory store (tests only) |
+| `storage/` | `ObjectStore` protocol, the PostgreSQL store that holds an uploaded file until it is parsed (`pending_originals`), in-memory store (tests only) |
 | `graph/` | The graph library (`docs/graph/`); the host builds the graph store (`graph.stores.build_store`: Neo4j, ArcadeDB or PostgreSQL, chosen by `GRAPH_STORE`) and uses it for readiness |
-| `temporal/` | Client, worker runner, queues, ids, registry; `documents/` (parse workflow) and `github/` (the clone check, on the `agents` queue) |
-| `agent_runtime/` | Gap investigator, refusing model provider, Temporal plugin, Langfuse tracing |
-| `health.py` | The checks behind `/readyz` and `worker --check` (database, temporal, storage, graph) |
+| `worker/` | The parser (`specflow worker`): the loop that works off the parse queue (`run.py`), one parse job (`parse.py`), the liveness port |
+| `agent_runtime/` | Gap investigator, Langfuse tracing |
+| `health.py` | The checks behind `/readyz`, `worker --check` and `specflow preflight` (database, graph; the preflight adds identity and the models) |
 
 The document entry point of the service, `file_parsers.convert`
 (`file_to_markdown`, `PdfParseError`, no LLM), lives in the `file_parsers`
@@ -41,28 +42,27 @@ library.
 
 ```shell
 uv run --env-file ../.env.local specflow api                  # uvicorn on 0.0.0.0:$API_PORT
-uv run --env-file ../.env.local specflow worker               # polls WORKER_QUEUES (default parse,agents)
-uv run --env-file ../.env.local specflow worker --queue parse # one queue only (repeatable)
+uv run --env-file ../.env.local specflow worker               # the parser: works off the parse queue in PostgreSQL
 uv run --env-file ../.env.local specflow migrate              # alembic upgrade head; a second run is a no-op
 uv run --env-file ../.env.local specflow mcp                  # MCP endpoint on 0.0.0.0:$MCP_PORT (default 8002)
 uv run --env-file ../.env.local specflow mcp --check-config   # settings and guards only: exit 0, or 2
-uv run --env-file ../.env.local specflow api --check-config   # settings and guards only, no network: exit 0, or 2
-uv run --env-file ../.env.local specflow worker --check [--queue agents]   # live probes: exit 0 or 1
+uv run --env-file ../.env.local specflow api --check-config   # settings and guards only, no network: exit 0, or 2 (also checks the worker role's settings)
+uv run --env-file ../.env.local specflow worker --check       # live probes: exit 0 or 1
+uv run --env-file ../.env.local specflow preflight            # every dependency: database, graph, identity, models; exit 0, 1 or 2
 ```
 
-`make api` and `make worker` do the first two. A bad configuration exits with
+`make api` and `make worker` do the first two. `specflow api` starts the parser itself, so `make worker` is needed only
+to run the parser alone. A bad configuration exits with
 code 2 after one ERROR log line `config.validation.failed` that names the
 variables, never their values.
 
 ### Settings and guards
 
-Each role requires only its own variables (`api`, `worker`, `migrate`, `mcp`); a worker
-that polls `agents` also needs the graph store, the LLM gateway and the agent database password.
-`mcp` needs `MCP_RESOURCE_URL` (https outside local), `API_INTERNAL_URL` and the auth
-variables, never a database, graph store, Temporal, storage or LLM gateway setting: it reads through the API.
+Each role requires only its own variables (`api`, `worker`, `migrate`, `mcp`). The api starts the worker role as its
+child process, so it checks the worker's settings at start too. `mcp` needs `MCP_RESOURCE_URL` (https outside local),
+`API_INTERNAL_URL` and the auth variables, never a database, graph store or LLM gateway setting: it reads through the API.
 Outside `APP_ENV=local` startup is refused for: a non-https issuer, a JWKS URL on
-another host, a `STORAGE_PREFIX` that does not end in `/` or starts with `dev/local/`,
-an empty secret, or `specflow-smoke` in `AUTH_API_CLIENT_IDS`. Always: the worker
+another host, an empty secret, or `specflow-smoke` in `AUTH_API_CLIENT_IDS`. Always: the worker
 refuses `DATABASE_AGENT_USER` equal to `DATABASE_USER`; `api` and `mcp` refuse a
 missing `OIDC_ISSUER` and `AUTH_MODE=dev`. There is one sign-in mode, OIDC: `AUTH_MODE`
 is not a setting, the value `dev` stops startup with a hint to delete it, and
@@ -81,10 +81,8 @@ variable is `1`, and need the stack and `--env-file ../.env.local`:
 
 | Gate | Needs |
 |---|---|
-| `SPECFLOW_TEST_POSTGRES=1` | Postgres up, agent role created (scratch databases, a per-run test role) |
-| `SPECFLOW_TEST_GCS=1` | bucket and ADC; objects only under `dev/local/pytest/<run-id>/`, deleted in teardown |
+| `SPECFLOW_TEST_POSTGRES=1` | Postgres up, agent role created (scratch databases, a per-run test role); also the tiers of the file store and the parse queue |
 | `SPECFLOW_TEST_GRAPH_STORE=neo4j\|arcadedb\|postgres` | that store up (`SPECFLOW_TEST_NEO4J=1` is an alias of `neo4j`); `make test-graph-live STORE=...` sets it and runs the live graph suites (`docs/configuration.md`, "Live graph suites per store") |
-| `SPECFLOW_TEST_TEMPORAL=1` | the external Temporal stack, namespace `specflow-local` |
 | `SPECFLOW_TEST_LLM_GATEWAY=1` | spends real model calls (a few per run) |
 | `SPECFLOW_TEST_IMAGES=1` | built images (`make images` from the root runs these) |
 
@@ -94,19 +92,16 @@ Run one live test, for example the project-isolation canary:
 SPECFLOW_TEST_POSTGRES=1 uv run --env-file ../.env.local pytest tests/test_specflow_canary.py -q
 ```
 
-The `agents` live tests that call the model are deliberately few; do not loop
-them. Live tests never use Temporal's test servers (`start_local`,
-`start_time_skipping`): a test scans for them. Replay fixtures for the workflows
-are in `tests/fixtures/temporal/`.
+The live tests that call the model are deliberately few; do not loop them. CI runs the PostgreSQL live suites in the
+job `live-postgres`.
 
 ### Rules for contributors
 
 - Log only through `logger.logger` (`get_logger`, `log_event`, events named
   `area.object.verb`); no `import logging`, no `print`, no field names such as
   `token`, `secret`, `password`, `api_key`.
-- Temporal workflows schedule activities by name and import project modules only
-  inside `workflow.unsafe.imports_passed_through()`. Activity errors carry fixed
-  codes, never DB or exception text.
+- Errors that reach a log, a row or a response are fixed codes and exception class names, never file names, SQL text
+  or exception messages.
 - New environment variables go into `.env.example`, `docker-compose.yml` (the services
   that read them) and the deployment environment documentation.
 - Use package-qualified absolute imports (`from db.session import ...`).
@@ -153,14 +148,14 @@ make env-local           # once: secrets, your sign-in email, the Keycloak realm
 make up                  # mcp on http://localhost:8002/mcp, with the local Keycloak (the same user as the web app)
 ```
 
-Probes: `GET /healthz` (liveness) and `GET /readyz` (database and Neo4j) on port 8002. Clients use
+Probes: `GET /healthz` (liveness) and `GET /readyz` (the API's database and graph checks) on port 8002. Clients use
 `localhost`, not `127.0.0.1`: on `/mcp` another `Host` answers `421`.
 
 Claude Code signs in through the local Keycloak: see
 [Local endpoint](../docs/mcp-server/deployment.md#local-endpoint).
 
 QA commands, from `backend/` with the stack up (a token is printed alone on its line, nothing else is). The QA users
-come from the Keycloak realm import; `seed` writes only the SpecFlow side (Postgres and Neo4j):
+come from the Keycloak realm import; `seed` writes only the SpecFlow side (Postgres and the graph store):
 
 ```shell
 uv run --env-file ../.env.local python examples/mcp_qa.py seed
@@ -288,12 +283,8 @@ These lines stay non-JSON by design:
 | Source | Stream |
 |---|---|
 | `[central-logger] …` self-diagnostics | stderr |
-| Temporal Rust core logs (for example `WARN temporalio_sdk_core::…`) | process console |
 | Uncaught exceptions, `warnings.warn`, faulthandler output | stderr |
 | stdlib last-resort output after `close()` | stderr |
-
-Follow-up F1 (not done yet): forward the Temporal core logs into the central
-logger so they become JSON too.
 
 A `trace.start` record's `trace_url` field is built from `run_id` (which
 doubles as the Langfuse trace id) whenever `LANGFUSE_BASE_URL`/`LANGFUSE_HOST`
@@ -338,15 +329,16 @@ in that database (`make postgres-vector` does it on an existing volume). The `ap
 **Set the passwords before the first `make up`.** Run `make env-local` (repository
 root): it writes `.env.local` with random `POSTGRES_ADMIN_PASSWORD`, `DATABASE_PASSWORD` and
 `DATABASE_AGENT_PASSWORD`. There is no default: a blank password stops the stack,
-and the backend rejects it too. `make up` starts no Temporal and no Langfuse; it uses
-your own (`TEMPORAL_ADDRESS`), or add them with `make up WITH=temporal,langfuse`
-(see `docs/configuration.md`). The data volume keeps the credentials it was first
+and the backend rejects it too. `make up` starts no Langfuse; it uses
+your own, or add the bundled one with `make up WITH=langfuse`
+(see `docs/configuration.md`). `DATABASE_AGENT_PASSWORD` only creates the second role in a new local database: no
+process reads it at run time. The data volume keeps the credentials it was first
 initialised with, so changing `.env.local` later does not change the database roles.
 
 ```shell
 make up                        # repository root; postgres on 127.0.0.1:5433 (DATABASE_PORT)
 make db-upgrade                # alembic upgrade head from the host (root or backend/)
-cd backend && uv run --env-file ../.env.local alembic current   # 0003_gap_module (head)
+cd backend && uv run --env-file ../.env.local alembic current   # 0017_parse_jobs (head)
 cd backend && uv run --env-file ../.env.local alembic check     # the models match the revision
 # never recreate for a schema change; only a DB stamped with a vanished revision is recreated (make down-volumes && make up)
 ```

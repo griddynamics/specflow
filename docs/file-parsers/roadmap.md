@@ -44,6 +44,6 @@ revision ([architecture.md](architecture.md#graph-revision-rule)).
 - A byte cap while the Drive import streams a file, so a very large file is not stored first
   ([formats.md](formats.md#drive-import)).
 - An image build in CI: `.github/workflows/validate.yaml` builds no Docker image, so only `make images` finds a
-  broken `backend/docker/worker-parse/Dockerfile`.
+  broken `backend/docker/api/Dockerfile`.
 - Text files that Docling's format sniffing skips ([office-web.md](office-web.md#known-limits)).
 - A whitespace rule for the space before commas in table cells ([pdf.md](pdf.md#known-defects)).

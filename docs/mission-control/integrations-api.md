@@ -140,7 +140,7 @@ the graph build changes: an importer writes `parsed` documents the build already
 - `api.imports.ImportRunner` (`Runtime.imports`) holds the imports of the process: one asyncio task per source, at most
   two at once (`MAX_CONCURRENT_IMPORTS`). `add_source` creates the source (`listing`); `start(job, importer)` runs it:
   `importing`, the importer, then `done`, or `failed` with a closed `connections.failure_reason` (`ImportFailedError`
-  names one, any other error is `unknown_error`). No Temporal workflow is used (AC5).
+  names one, any other error is `unknown_error`). The import runs in the api process (AC5).
 - An importer is `async def (job: ImportJob, writer: ImportWriter)`. `ImportWriter.declare(external_id, name, media_type=,
   size_bytes=, modified_time=)` lists an item (`connection_items`, `pending`; the size and modified time are what the provider
   listed, kept for the re-add skip, both optional); `add(external_id, name=, original=, markdown=)` stores no file (the
@@ -149,8 +149,8 @@ the graph build changes: an importer writes `parsed` documents the build already
   (`origin=connection`, `status=parsed`, `parser=<kind>-convert`, held by the source) and finishes the item
   `processed` (a duplicate of content the project holds is `duplicate`, linking the first document); `fail(...)` ends
   one item `error`. `add_file(external_id, name=, chunks=, media_type=, max_bytes=)` (Box B12, Dropbox) is the binary path: it streams the
-  original to object storage while hashing it (SHA-256), inserts the document `processing` with no parser and no Markdown, finishes
-  the item `processed` (a duplicate is `duplicate`, the object dropped) and starts the parse (`worker-parse` gets bytes only, through
+  original into PostgreSQL while hashing it (SHA-256), inserts the document `processing` with no parser and no Markdown, finishes
+  the item `processed` (a duplicate is `duplicate`, the object dropped) and starts the parse (the parser gets bytes only, through
   `ImportRunner.use_parse_starter`, set by the app's lifespan); bytes over `max_bytes` raise `OriginalTooLargeError` and store nothing.
   `link_stored(external_id, name, size_bytes=, modified_time=)` (Dropbox DB12) is the re-add skip: when an item of a Dropbox
   source of this project with the same id, size and modified time still links a document, the item ends `duplicate` linking it and
