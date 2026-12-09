@@ -80,8 +80,8 @@ suffixes = [".py"]
 
 # ---------------------------------------------------------------- json-schemas
 # Every committed data document with a fixed shape, against its schema in contracts/schemas/.
-# spec-ontology and temporal-history are exported from code (tests/contract_schemas_support.py;
-# tests/test_contract_schemas.py fails when they drift); openapi-3.1 is the official OAS 3.1
+# spec-ontology is exported from code (tests/contract_schemas_support.py;
+# tests/test_contract_schemas.py fails when it drifts); openapi-3.1 is the official OAS 3.1
 # schema (spec.openapis.org/oas/3.1/schema/2022-10-07); the others are written by hand.
 [[json-schemas]]
 schema = "contracts/schemas/openapi-3.1.schema.json"
@@ -118,10 +118,6 @@ files = ["src/drive/convert/samples/spreadsheet.json", "tests/drive/convert/fixt
 [[json-schemas]]
 schema = "contracts/schemas/google-slides-presentation.schema.json"
 files = ["src/drive/convert/samples/presentation.json", "tests/drive/convert/fixtures/slides_*.json"]
-
-[[json-schemas]]
-schema = "contracts/schemas/temporal-history.schema.json"
-files = ["tests/fixtures/temporal/*.json"]
 
 [[json-schemas]]
 schema = "contracts/schemas/prefragmented-document.schema.json"

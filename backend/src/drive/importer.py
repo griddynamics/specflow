@@ -89,8 +89,8 @@ MAX_GOOGLE_JSON_BYTES: Final = 32 * 1024 * 1024
 #: or retry that never claimed it (SPECS 6.1).
 OPEN_ITEM_STATES: Final = ("pending", "processing")
 WAIT_POLL_SECONDS: Final = 5.0
-#: Not below the parse workflow's execution limit (``temporal.documents.workflows.EXECUTION_TIMEOUT``,
-#: 250 min): a test pins the rule. The runner's limit of the wait step (``WAIT_STEP_TIMEOUT``) is larger.
+#: Not below the time every attempt of the parse may take (``db.parse_jobs``: MAX_ATTEMPTS x ATTEMPT_LIMIT,
+#: 240 min): a test pins the rule. The runner's limit of the wait step (``WAIT_STEP_TIMEOUT``) is larger.
 WAIT_LIMIT_SECONDS: Final = 250 * 60.0
 CONVERT_PARSER: Final = "drive-convert"
 GOOGLE_SOURCE_TYPES: Final = frozenset({Category.GOOGLE_DOCS, Category.GOOGLE_SLIDES, Category.GOOGLE_SHEETS})

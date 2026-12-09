@@ -14,6 +14,7 @@ from typing import Any, Final
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from agent_runtime import tracing
 from api.errors import ApiError, database_unavailable, graph_unavailable, required
 from api.gap.notice import GapNotice
 from api.gap.runner import GapRunner
@@ -49,19 +50,13 @@ from graph.core.store import as_executor
 from graph.gap import GapSettings
 from graph.plan.reader import load_plan
 from graph.stores import build_store
-from health import (
-    Readiness,
-    database_probe,
-    graph_probe,
-    temporal_probe,
-)
+from health import Readiness, database_probe, graph_probe
 from jira.http import HttpJiraGateway
 from logger.correlation import run_in_context
 from logger.logger import INFO, WARNING, get_logger, log_event
 from notion.connections import NotionConnections
 from settings import GRAPH_BUILD_SWITCHES, AtlassianOAuthSettings, GraphBuildSettings, JiraModeSettings, RoleSettings
 from storage.postgres import POOL_OVERFLOW, POOL_SIZE, PostgresObjectStore
-from temporal import client as temporal_client
 
 logger = get_logger("api.runtime")
 
@@ -94,10 +89,8 @@ class Runtime:
     settings: RoleSettings
     session_factory: Any
     store: Any
-    temporal: Any
     graph_store: Any  # graph.core.store.GraphStore; /readyz, the graph build runner and the agent reads use it
     readiness: Readiness
-    id_prefix: str = ""  # tier-2 tests prefix workflow ids and task queues
     drive: Any = None  # drive.gateway.DriveGateway; None = Drive unavailable
     drive_pool: ThreadPoolExecutor | None = None
     identity_pool: ThreadPoolExecutor | None = None
@@ -243,16 +236,18 @@ RuntimeFactory = Callable[[RoleSettings], Awaitable[Runtime]]
 
 
 async def build_runtime(settings: RoleSettings) -> Runtime:
-    """Engine, the object store on its own engine, the Temporal client, the graph store and,
-    when configured, the graph build runner.
+    """Tracing, the engine, the object store on its own engine, the graph store and, when configured, the graph
+    build runner.
 
-    A Temporal that cannot be reached fails the start (the container restarts);
-    the database and graph store are lazy and show up in ``/readyz``.
+    Tracing (``agent_runtime.tracing``) covers the in-process graph build, gap and plan runs: Langfuse when the
+    ``LANGFUSE_*`` settings are set, else the agents SDK tracing is switched off; it is flushed and shut down when the
+    runtime closes. The database and graph store are lazy and show up in ``/readyz``.
     """
 
-    required(settings.temporal, "the api role requires temporal settings")
     graph_settings = required(settings.graph_store, "the api role requires graph store settings")
     async with AsyncExitStack() as stack:
+        handle = tracing.configure(settings)
+        stack.push_async_callback(asyncio.to_thread, handle.shutdown)
         engine = db_session.build_engine(settings.database)
         stack.push_async_callback(engine.dispose)
         # The store has its own pool: an upload holds a connection for its whole stream, never one of the requests'.
@@ -261,12 +256,9 @@ async def build_runtime(settings: RoleSettings) -> Runtime:
         store = PostgresObjectStore(store_engine)
         graph_store = build_store(graph_settings.to_store_config())
         stack.push_async_callback(graph_store.close)
-        connection = await temporal_client.open_connection(settings)
-        stack.push_async_callback(asyncio.to_thread, connection.tracing.shutdown)
         readiness = Readiness(
             {
                 "database": database_probe(engine),
-                "temporal": temporal_probe(connection.client),
                 "graph": graph_probe(graph_store),
             }
         )
@@ -275,7 +267,6 @@ async def build_runtime(settings: RoleSettings) -> Runtime:
             settings=settings,
             session_factory=session_factory,
             store=store,
-            temporal=connection.client,
             graph_store=graph_store,
             readiness=readiness,
         )

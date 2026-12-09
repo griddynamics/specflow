@@ -1,4 +1,4 @@
-"""In-process plan runs of the API: one background task per project (no Temporal yet), as the graph build.
+"""In-process plan runs of the API: one background task per project, as the graph build.
 
 Wired like the graph build runner: file stores under ``GRAPH_STATE_DIR`` (the plan store shares the root with
 the build store), the runtime's graph store, ``load_ontology()`` (the plan ontology is merged in), the shipped

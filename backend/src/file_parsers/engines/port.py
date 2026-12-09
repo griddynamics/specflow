@@ -24,7 +24,7 @@ ProgressCallback = Callable[[int, int], None]
 Contract: called from the thread that runs ``extract``, never concurrently, with ``pages_done``
 non-decreasing and ``pages_done <= pages_total``; the last call has ``pages_done == pages_total``.
 An engine that cannot report in between calls it once, at the end. The callback must be quick and
-must not raise; the parse activity turns it into Temporal heartbeats.
+must not raise; the parse job reports it in the lease it extends (``worker.parse``).
 """
 
 

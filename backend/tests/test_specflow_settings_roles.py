@@ -22,19 +22,18 @@ DATABASE = (
     "DATABASE_USER",
     "DATABASE_PASSWORD",
 )
-TEMPORAL = ("TEMPORAL_ADDRESS", "TEMPORAL_NAMESPACE")
 NEO4J = ("GRAPH_STORE_URI", "GRAPH_STORE_USER", "GRAPH_STORE_PASSWORD")
 AUTH = ("OIDC_ISSUER", "AUTH_ALLOWED_EMAIL_DOMAINS")
 GATEWAY = ("LLM_GATEWAY_URL", "LLM_GATEWAY_API_KEY")  # read by the graph build of the api only
 
 REQUIRED = {
     "migrate": ("APP_ENV", *DATABASE),
-    "api": ("APP_ENV", *DATABASE, *AUTH, *TEMPORAL, *NEO4J),
-    "worker": ("APP_ENV", *DATABASE, *TEMPORAL),
+    "api": ("APP_ENV", *DATABASE, *AUTH, *NEO4J),
+    "worker": ("APP_ENV", *DATABASE),
 }
 # What a role must not need: removing it keeps the role loadable.
 NOT_NEEDED = {
-    "migrate": ("DATABASE_PORT", *AUTH, *TEMPORAL, *NEO4J, *GATEWAY, "AGENT_MODEL", "DATABASE_AGENT_PASSWORD"),
+    "migrate": ("DATABASE_PORT", *AUTH, *NEO4J, *GATEWAY, "AGENT_MODEL", "DATABASE_AGENT_PASSWORD"),
     "api": (
         "DATABASE_AGENT_PASSWORD",
         "AGENT_MODEL",
@@ -61,12 +60,13 @@ def test_bindings_present_per_role(valid_env):
     worker = load_settings("worker", valid_env)
     migrate = load_settings("migrate", valid_env)
 
-    assert api.auth and api.temporal and api.graph_store
+    assert api.auth and api.graph_store and api.langfuse
     assert api.agent_database is None
-    assert worker.temporal and worker.agent_database and worker.auth is None
-    assert worker.graph_store is None  # the parse worker opens no graph store
+    assert worker.agent_database and worker.auth is None
+    assert (worker.graph_store, worker.langfuse) == (None, None)  # the parser opens no graph store and traces nothing
     assert migrate.agent_database is not None
-    assert (migrate.auth, migrate.temporal, migrate.graph_store) == (None,) * 3
+    assert (migrate.auth, migrate.graph_store, migrate.langfuse) == (None,) * 3
+    assert not any(hasattr(settings, "temporal") for settings in (api, worker, migrate))
 
 
 @pytest.mark.parametrize(
@@ -105,12 +105,12 @@ def test_invalid_values_and_missing_ones_share_one_error(valid_env):
     valid_env["API_PORT"] = "not-a-port"
     valid_env["APP_ENV"] = "staging"
     del valid_env["GRAPH_STORE_URI"]
-    valid_env["WORKER_QUEUES"] = "parse,other"
+    valid_env["AUTH_ALLOWED_EMAIL_DOMAINS"] = ""
 
     with pytest.raises(ConfigurationError) as raised:
         load_settings("api", valid_env)
 
-    assert set(raised.value.variables) == {"API_PORT", "APP_ENV", "GRAPH_STORE_URI", "WORKER_QUEUES"}
+    assert set(raised.value.variables) == {"API_PORT", "APP_ENV", "GRAPH_STORE_URI", "AUTH_ALLOWED_EMAIL_DOMAINS"}
 
 
 def test_the_message_names_variables_and_never_values(valid_env):
@@ -118,7 +118,7 @@ def test_the_message_names_variables_and_never_values(valid_env):
     valid_env["API_PORT"] = canary
     valid_env.update({"DATABASE_PASSWORD": "  "})
     valid_env["AUTH_DEV_SIGNING_KEY"] = canary  # a stale name: ignored, never echoed
-    valid_env["TEMPORAL_API_KEY"] = canary
+    valid_env["LANGFUSE_SECRET_KEY"] = canary
 
     with pytest.raises(ConfigurationError) as raised:
         load_settings("api", valid_env)
@@ -157,10 +157,6 @@ def test_secrets_are_secret_strings_and_never_render(valid_env):
 
 
 def test_defaults(valid_env):
-    settings = load_settings("worker", valid_env)
-
-    assert settings.temporal.queue_parse == "specflow-parse"
-    assert settings.temporal.worker_queues == ("parse",)
     api = load_settings("api", {k: v for k, v in valid_env.items() if k != "AUTH_JWKS_URL"})
     assert api.auth.api_audience == "specflow-api"
     assert api.auth.api_client_ids == ("specflow-web",)
@@ -176,7 +172,7 @@ def test_blank_optional_variables_fall_back_to_their_defaults(valid_env):
         AUTH_API_AUDIENCE="",
         AUTH_API_CLIENT_IDS="",
         GRAPH_STORE_NAME="",
-        TEMPORAL_API_KEY="",
+        LANGFUSE_SECRET_KEY="",
         DATABASE_AGENT_USER="",
     )
 
@@ -187,7 +183,7 @@ def test_blank_optional_variables_fall_back_to_their_defaults(valid_env):
     assert api.auth.api_audience == "specflow-api"
     assert api.auth.api_client_ids == ("specflow-web",)
     assert api.graph_store.name == "neo4j"
-    assert api.temporal.api_key is None
+    assert api.langfuse.secret_key is None
 
 
 def test_the_worker_does_not_need_the_graph_store(valid_env):
@@ -197,17 +193,6 @@ def test_the_worker_does_not_need_the_graph_store(valid_env):
     worker = load_settings("worker", valid_env)
 
     assert worker.graph_store is None
-
-
-def test_queue_options_replace_worker_queues(valid_env):
-    valid_env["WORKER_QUEUES"] = "parse,parse"
-
-    worker = load_settings("worker", valid_env, queues=["parse"])
-
-    assert worker.temporal.worker_queues == ("parse",)
-    with pytest.raises(ConfigurationError) as raised:
-        load_settings("worker", valid_env, queues=["agents"])
-    assert "WORKER_QUEUES" in raised.value.variables
 
 
 def test_no_role_reads_the_agent_password_or_the_removed_summariser_settings(valid_env):

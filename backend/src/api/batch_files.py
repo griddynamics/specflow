@@ -134,15 +134,16 @@ async def start_parse_or_mark_failed(
     project_id: uuid.UUID,
     document_id: uuid.UUID,
 ) -> bool:
-    """K5: start the parse of a new, moved or re-read document; a failed start marks it failed.
+    """K5: queue the parse of a new, moved or re-read document; a failed enqueue marks it failed
+    (``workflow_start_failed``).
 
     The upload (or removal) itself succeeded, so the caller keeps its answer; the user
     can start the parse again with ``POST .../parse`` or a new upload.
     """
 
-    workflow_id: str | None = None
+    queued = False
     with Contained() as start:
-        workflow_id = await workflows.start_parse(runtime, project_id, document_id)
+        queued = await workflows.start_parse(runtime, project_id, document_id)
     if start.failed:
         log_event(
             logger,
@@ -168,11 +169,11 @@ async def start_parse_or_mark_failed(
     log_event(
         logger,
         INFO,
-        "api.document.parse_started",
+        "api.document.parse_queued",
         user_id=str(user_id) if user_id else None,
         project_id=str(project_id),
         document_id=str(document_id),
-        workflow_id=workflow_id,
+        queued=queued,
     )
     return True
 

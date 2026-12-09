@@ -4,8 +4,8 @@ Requirements: INT-SRC-0001..0004, FR-SRC-0016/0018/0019, NFR-REL-0003, NFR-SEC-0
 Covers session 04: batch start / add / end, the file list, the legacy upload in its
 day batch, removal (rows, objects, counter, rollback, lock timeout, concurrency), and
 membership and cross-project ids on every route. Object storage is the in-memory
-store, Drive is the fake gateway and Temporal is ``FakeTemporal`` (it records the
-started workflows).
+store, Drive is the fake gateway and parses are queued in the real ``parse_jobs`` table
+(``LiveParses`` records them).
 
 Run (against your local stack; the env file is the one of your main checkout):
 ``cd backend && SPECFLOW_TEST_POSTGRES=1 uv run --env-file ../.env.local pytest
@@ -21,7 +21,7 @@ import uuid
 from sqlalchemy import select, text
 
 from db import removal
-from db.models import Connection, ConnectionItem, Document, Project
+from db.models import Connection, ConnectionItem, Document, ParseJobRow, Project
 from drive.fake import FakeDriveGateway
 from specflow_api_support import PDF, bearer
 from specflow_live import (
@@ -94,7 +94,8 @@ async def test_a_batch_end_to_end_start_add_end_then_the_cards_and_the_file_list
     assert [i["state"] for i in page["items"]] == ["processing", "processing"]
     body = (await live.client.get(src(pid, "?batches=1"), headers=bearer())).json()
     assert [s["id"] for s in body["sources"]] == [sid] and body["removed_files"] == 0
-    assert [c["workflow"] for c in live.temporal.calls] == ["ParseDocumentWorkflow"] * 2
+    assert sorted(live.parses.calls) == sorted(d.id for d in docs)
+    assert {job.document_id for job in await select_all(live, select(ParseJobRow))} == {d.id for d in docs}
 
 
 async def test_add_outcomes_on_the_real_database(live):
@@ -129,12 +130,12 @@ async def test_removing_a_batch_deletes_rows_and_objects_and_counts_the_files(li
     await add_pdf(live, pid, sid, 1)
     await add_pdf(live, pid, sid, 2)
     await end_batch(live, pid, sid)
-    live.temporal.calls.clear()
+    live.parses.calls.clear()
     assert (await remove(live, pid, sid)).status_code == 204
     assert await counts(live) == (0, 0, 0) and not live.store.objects
     [project] = await select_all(live, select(Project))
     assert project.removed_files == 2
-    assert live.temporal.calls == []  # a removal starts no workflow
+    assert live.parses.calls == []  # a removal queues no parse
     gone = await remove(live, pid, sid)
     assert gone.status_code == 404 and gone.json()["error"]["code"] == "source_not_found"
     body = (await live.client.get(src(pid, "?batches=1"), headers=bearer())).json()

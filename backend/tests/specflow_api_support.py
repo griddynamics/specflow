@@ -2,7 +2,7 @@
 
 An in-memory repository stands in for ``db.repositories`` (the real
 queries are covered by the tier-2 tests), the object store is the S3 memory
-store, Temporal and Neo4j are small fakes, and tokens are real RS256 JWTs signed
+store, the parse queue (``FakeParses``) and Neo4j are small fakes, and tokens are real RS256 JWTs signed
 for the run's loopback IdP and checked by the real ``OidcJwtVerifier``.
 """
 
@@ -16,10 +16,8 @@ from typing import Any
 
 import httpx
 import pytest_asyncio
-from temporalio.common import WorkflowIDConflictPolicy
-from temporalio.exceptions import WorkflowAlreadyStartedError
-from temporalio.service import RPCError, RPCStatusCode
 
+from api import workflows
 from api.app import create_app
 from api.runtime import Runtime
 from health import Readiness
@@ -56,61 +54,34 @@ def bearer(email: str = "alice@example.com", **claims: Any) -> dict[str, str]:
 
 
 @dataclass
-class FakeTemporal:
-    """Records started executions; ``fail`` makes the next starts raise.
+class FakeParses:
+    """The parse queue of the API tests (``db.parse_jobs.enqueue`` as ``api.workflows`` calls it): ``calls`` holds the
+    queued documents in order, one per job; ``attempts`` counts every enqueue; ``fail`` makes the next ones raise.
 
-    Like the server, a start whose workflow id is already running returns the
-    existing handle (``USE_EXISTING``) and starts nothing; ``calls`` therefore
-    holds one entry per execution and ``attempts`` counts every start call.
+    Like the table, a document whose job exists already is not queued again (``enqueue`` answers ``False``).
     """
 
-    calls: list[dict[str, Any]] = field(default_factory=list)
+    calls: list[uuid.UUID] = field(default_factory=list)
     attempts: int = 0
     fail: Exception | None = None
-    terminated: list[str] = field(default_factory=list)  # workflow ids, in order
-    terminate_error: Exception | None = None  # raised by every terminate
-    describe_error: Exception | None = None
-    healthy: bool = True
-    service_client: Any = None
 
-    def __post_init__(self) -> None:
-        async def check_health(**_: Any) -> bool:
-            return self.healthy
-
-        self.service_client = SimpleNamespace(check_health=check_health)
-
-    async def start_workflow(self, workflow: str, arg: Any, **options: Any):
+    async def enqueue(self, _session: Any, project_id: uuid.UUID, document_id: uuid.UUID) -> bool:
+        del project_id
         if self.fail is not None:
             raise self.fail
         self.attempts += 1
-        if any(call["id"] == options["id"] for call in self.calls):
-            if options.get("id_conflict_policy") != WorkflowIDConflictPolicy.USE_EXISTING:
-                raise WorkflowAlreadyStartedError(options["id"], workflow, run_id="existing-run")
-            return SimpleNamespace(id=options["id"])
-        self.calls.append({"workflow": workflow, "arg": arg, **options})
-        return SimpleNamespace(id=options["id"])
+        if document_id in self.calls:
+            return False
+        self.calls.append(document_id)
+        return True
 
-    def get_workflow_handle(self, workflow_id: str, **_: Any):
-        """A handle with ``describe`` and ``terminate``; a workflow is known once started."""
+    def install(self, monkeypatch: Any) -> None:
+        """``api.workflows`` calls ``self.enqueue`` as it is at the call: a test may replace it on the instance."""
 
-        def known() -> bool:
-            return any(call["id"] == workflow_id for call in self.calls)
+        async def enqueue(session: Any, project_id: uuid.UUID, document_id: uuid.UUID) -> bool:
+            return bool(await self.enqueue(session, project_id, document_id))
 
-        async def describe():
-            if self.describe_error is not None:
-                raise self.describe_error
-            if not known():
-                raise RPCError("workflow not found", RPCStatusCode.NOT_FOUND, b"")
-            return SimpleNamespace(status=SimpleNamespace(name="RUNNING"))
-
-        async def terminate(*_: Any, reason: str | None = None, **__: Any):
-            if self.terminate_error is not None:
-                raise self.terminate_error
-            if not known():
-                raise RPCError("workflow not found", RPCStatusCode.NOT_FOUND, b"")
-            self.terminated.append(workflow_id)
-
-        return SimpleNamespace(id=workflow_id, describe=describe, terminate=terminate)
+        monkeypatch.setattr(workflows, "parse_jobs", SimpleNamespace(enqueue=enqueue))
 
 
 class FakeDriveImports:
@@ -161,7 +132,7 @@ class Harness:
     client: httpx.AsyncClient
     repo: FakeRepo
     store: InMemoryObjectStore
-    temporal: FakeTemporal
+    parses: FakeParses
     graph_store: FakeGraphStore
     runtime: Runtime
     probes: dict[str, Any]
@@ -178,18 +149,19 @@ async def harness(monkeypatch, valid_env):
     fake.install(monkeypatch)
     batches = FakeBatches(fake)
     batches.install(monkeypatch)
-    store, temporal, graph_store = (
+    store, parses, graph_store = (
         InMemoryObjectStore(app_env="local"),
-        FakeTemporal(),
+        FakeParses(),
         FakeGraphStore(),
     )
+    parses.install(monkeypatch)
     settings = api_settings(valid_env)
     probes: dict[str, Any] = {}
 
     async def ok() -> None:
         return None
 
-    for name in ("database", "temporal", "graph"):
+    for name in ("database", "graph"):
         probes[name] = ok
 
     async def factory(settings: RoleSettings) -> Runtime:
@@ -197,7 +169,6 @@ async def harness(monkeypatch, valid_env):
             settings=settings,
             session_factory=fake,
             store=store,
-            temporal=temporal,
             graph_store=graph_store,
             readiness=Readiness(probes, ttl=0),
             drive_imports=FakeDriveImports(),
@@ -212,7 +183,7 @@ async def harness(monkeypatch, valid_env):
                 client,
                 fake,
                 store,
-                temporal,
+                parses,
                 graph_store,
                 app.state.runtime,
                 probes,

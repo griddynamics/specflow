@@ -10,23 +10,29 @@ import asyncio
 import hashlib
 import uuid
 from collections.abc import AsyncIterator
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager
 from datetime import timedelta
+from pathlib import Path
 
 import pytest
 import pytest_asyncio
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
+from api import workflows
 from db import parse_jobs
 from db import repositories as repo
 from db.models import Document, ParseJobRow, PendingOriginal
 from db.parse_jobs import ParseJob
 from db.session import build_engine, build_session_factory
 from db.sources import DocumentFile
+from file_parsers.convert import ParsedMarkdown
 from settings import DatabaseSettings
 from specflow_live import requires_live
 from storage.keys import document_original
 from storage.postgres import PostgresObjectStore
+from worker.parse import ParseWorker
 
 pytestmark = requires_live("POSTGRES")
 
@@ -340,3 +346,65 @@ async def test_the_sweep_keeps_young_bytes_of_any_document(sessions, store, proj
 
     assert await call(sessions, parse_jobs.sweep_originals) == 0
     assert await call(sessions, parse_jobs.sweep_originals, older_than=timedelta(0)) == 1
+
+
+# --------------------------------------------------------------------------------------------- start_parse, end to end
+class _Runtime:
+    """What ``api.workflows.start_parse`` reads of the api runtime: one session and transaction per call."""
+
+    def __init__(self, sessions) -> None:
+        self._sessions = sessions
+
+    @asynccontextmanager
+    async def transaction(self) -> AsyncIterator[AsyncSession]:
+        async with self._sessions() as session, session.begin():
+            yield session
+
+
+async def test_an_uploaded_document_is_parsed_through_the_queue(sessions, store, project_id):
+    """``start_parse`` through the real ``enqueue``, one claim and ``ParseWorker.run_one`` with a fake conversion: the
+    document is parsed with the Markdown, its job is gone and none of its bytes are kept."""
+
+    did = await add_document(sessions, project_id, status="processing")
+    content = b"%PDF-1.4 read by the fake conversion"
+    await put(store, document_original(str(project_id), str(did)), content)
+
+    def parse(path: Path, media_type: str, on_progress) -> ParsedMarkdown:
+        assert (path.read_bytes(), media_type) == (content, "application/pdf")
+        on_progress(1, 1)
+        return ParsedMarkdown(markdown="# Parsed", parser="fake@1")
+
+    runtime = _Runtime(sessions)
+    assert await workflows.start_parse(runtime, project_id, did) is True
+    assert await workflows.start_parse(runtime, project_id, did) is False  # queued already: started once
+    job = await claim(sessions)
+    assert job == ParseJob(document_id=did, project_id=project_id, attempt=1)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        await ParseWorker(sessions, store, executor, parse=parse).run_one(job)
+
+    async with sessions() as session:
+        document = await repo.get_document(session, project_id, did)
+    assert (document.status, document.markdown, document.parser, document.error) == (
+        "parsed",
+        "# Parsed",
+        "fake@1",
+        None,
+    )
+    assert await job_rows(sessions) == []
+    assert await held_keys(sessions) == set()
+
+
+async def test_a_reaped_job_fails_its_document_and_drops_its_bytes(sessions, store, project_id):
+    (did,) = await queued(sessions, project_id)
+    key = document_original(str(project_id), str(did))
+    await put(store, key)
+    await claim(sessions, lease=EXPIRED)
+    await claim(sessions, lease=EXPIRED)  # the last attempt's worker died
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        assert await ParseWorker(sessions, store, executor).reap() == 1
+
+    async with sessions() as session:
+        document = await repo.get_document(session, project_id, did)
+    assert (document.status, document.error) == ("failed", "internal_error")
+    assert await job_rows(sessions) == [] and await held_keys(sessions) == set()

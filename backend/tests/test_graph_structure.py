@@ -47,7 +47,7 @@ THIRD_PARTY_ALLOWED: Final = frozenset(
     }
 )
 HOST_PACKAGES: Final = frozenset(
-    {"api", "temporal", "settings", "health", "db", "storage", "drive", "llm", "agent_runtime", "file_parsers", "cli"}
+    {"api", "worker", "settings", "health", "db", "storage", "drive", "llm", "agent_runtime", "file_parsers", "cli"}
 )
 # A package listed here may be imported only by these modules (paths relative to src/graph); an entry
 # that ends with "/" stands for every module of that adapter folder (design D3). One folder per SDK

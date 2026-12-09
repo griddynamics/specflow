@@ -4,7 +4,7 @@ For each page, issue or note the importer gives the original bytes and the Markd
 stores no file for it (the app keeps the Markdown of a document, never its file): in one transaction it inserts the
 ``documents`` row (``origin=connection``, ``status=parsed``, ``parser=<kind>-convert``, held by the source) and finishes
 the source's ``connection_items`` row, the progress the Sources status reads. The graph build reads such a document
-like any other (``db.sources`` ``list_graph_corpus``); no parse workflow runs. A binary file the parser reads
+like any other (``db.sources`` ``list_graph_corpus``); no parse is queued. A binary file the parser reads
 (``add_file``) waits in the object store until its parse. The source row is locked ``FOR SHARE`` during the write, so a
 removal waits for it and a later write finds the source gone (``SourceGoneError``). No transaction is open across the
 storage write.
@@ -31,8 +31,8 @@ from storage.keys import document_original, document_original_json
 JSON_MEDIA_TYPE = "application/json"
 MARKDOWN_MEDIA_TYPE = "text/markdown"
 
-# Starts the parse of a document the writer stored unparsed (``add_file``): ``(project_id, document_id)``; ``True`` when
-# the workflow started. ``ImportRunner.use_parse_starter`` sets it (the app's lifespan hands in
+# Queues the parse of a document the writer stored unparsed (``add_file``): ``(project_id, document_id)``; ``True`` when
+# the parse is queued. ``ImportRunner.use_parse_starter`` sets it (the app's lifespan hands in
 # ``api.batch_files.start_parse_or_mark_failed``); a start that fails marks the document ``failed``, as for an upload.
 ParseStarter = Callable[[uuid.UUID, uuid.UUID], Awaitable[bool]]
 

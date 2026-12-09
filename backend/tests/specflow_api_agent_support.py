@@ -1,7 +1,7 @@
 """Shared fixtures of the API agent route tests (no tests in here): the REST app with the agent routes on, over fakes.
 
 Boundaries faked: Postgres (``FakeRepo``), the graph (a scripted executor), the plan (``FakePlanService``: the real
-plan library over an in-memory plan), Temporal and storage (the REST harness's fakes). Tokens are real RS256 JWTs of the
+plan library over an in-memory plan) and storage (the REST harness's fakes). Tokens are real RS256 JWTs of the
 run's loopback IdP, checked by the real verifiers. Nothing here opens a socket beyond that stub.
 
 The data is the QA-seed shape of the MCP contract gate (alice owns three projects, bob one), re-declared here so
@@ -37,7 +37,7 @@ from graph_support import shipped_ontology
 from health import Readiness
 from plan_support import FakePlanService
 from settings import RoleSettings, load_settings
-from specflow_api_support import FakeGraphStore, FakeTemporal
+from specflow_api_support import FakeGraphStore
 from specflow_api_support import token as web_token
 from specflow_auth_support import session_idp
 from storage.memory import InMemoryObjectStore
@@ -363,9 +363,8 @@ async def serve_agent(
             settings=role,
             session_factory=session_factory or repo,
             store=InMemoryObjectStore(app_env="local"),
-            temporal=FakeTemporal(),
             graph_store=executor if lazy else FakeGraphStore(),  # a lazy load builds its reader on the store
-            readiness=Readiness(dict.fromkeys(("database", "temporal", "graph"), ok), ttl=0),
+            readiness=Readiness(dict.fromkeys(("database", "graph"), ok), ttl=0),
         )
 
     app = create_app(settings, runtime_factory=factory)

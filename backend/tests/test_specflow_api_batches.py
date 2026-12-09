@@ -15,9 +15,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from temporalio.common import WorkflowIDConflictPolicy, WorkflowIDReusePolicy
 
-from api import errors, schemas
+from api import batch_files, errors, schemas
 from db import repositories as repo
 from db.batches import LockTimeoutError
 from logger_harness import events, fields
@@ -68,7 +67,7 @@ async def files(harness, pid, sid, query="", email=ALICE):
 
 
 def parse_calls(harness):
-    return [c for c in harness.temporal.calls if c["workflow"] == "ParseDocumentWorkflow"]
+    return list(harness.parses.calls)
 
 
 # ---- the contract ---------------------------------------------------------------
@@ -186,8 +185,7 @@ async def test_add_streams_a_pdf_into_the_batch_and_starts_the_parse(harness, ca
     [doc] = harness.repo.documents.values()
     assert str(doc.source_id) == sid and doc.status == "processing"
     assert harness.store.objects[doc.original_key] == pdf(1)
-    [call] = parse_calls(harness)
-    assert call["id"] == f"doc-parse-{doc.id}"
+    assert parse_calls(harness) == [doc.id]
     [uploaded] = events(caplog, "api.document.uploaded")
     logged = fields(uploaded)
     assert (logged["source_id"], logged["outcome"]) == (sid, "added")
@@ -243,7 +241,7 @@ async def test_a_failed_file_of_an_older_batch_is_read_again_here(harness):
     doc.status, doc.error = "failed", "pdf_parse_failed"
     old_key = doc.original_key
     await end(harness, pid, first)
-    harness.temporal.calls.clear()
+    harness.parses.calls.clear()
     second = (await start(harness, pid)).json()["source"]["id"]
     response = await add(harness, pid, second, name="again.pdf")
     assert response.status_code == 200
@@ -251,7 +249,7 @@ async def test_a_failed_file_of_an_older_batch_is_read_again_here(harness):
     assert body["outcome"] == "read_again" and body["holder"] is None
     assert body["file"]["state"] == "processing"
     assert (str(doc.source_id), doc.status) == (second, "processing")
-    assert [c["id"] for c in parse_calls(harness)] == [f"doc-parse-{doc.id}"]
+    assert parse_calls(harness) == [doc.id]
     assert doc.original_key != old_key  # the parse reads the new upload: the old bytes may be gone
     assert list(harness.store.objects) == [doc.original_key]  # the old object is deleted
     assert harness.store.objects[doc.original_key] == pdf(1)
@@ -261,7 +259,7 @@ async def test_a_failed_file_of_an_older_batch_is_read_again_here(harness):
 async def test_a_parse_start_that_fails_marks_the_file_failed_and_stays_201(harness):
     pid = await project(harness)
     sid = (await start(harness, pid)).json()["source"]["id"]
-    harness.temporal.fail = RuntimeError("temporal down")
+    harness.parses.fail = RuntimeError("database down")
     response = await add(harness, pid, sid)
     assert response.status_code == 201
     assert response.json()["file"]["state"] == "failed"
@@ -271,19 +269,23 @@ async def test_a_parse_start_that_fails_marks_the_file_failed_and_stays_201(harn
     assert doc.original_key in harness.store.objects
 
 
-async def test_the_parse_starts_on_the_parse_queue_with_the_reuse_and_timeout_options(harness):
-    """K5: the parse workflow options (moved here from the removed explicit parse route)."""
+async def test_the_parse_is_queued_once_and_a_queued_parse_counts_as_started(harness, caplog):
+    """K5: the upload queues the document's parse; an enqueue that finds its job (``False``) is not a failure."""
 
     pid = await project(harness)
     sid = (await start(harness, pid)).json()["source"]["id"]
-    await add(harness, pid, sid)
+    with caplog.at_level("INFO"):
+        await add(harness, pid, sid)
     [doc] = harness.repo.documents.values()
-    [call] = parse_calls(harness)
-    assert call["task_queue"] == "specflow-parse"
-    assert call["id_conflict_policy"] == WorkflowIDConflictPolicy.USE_EXISTING
-    assert call["id_reuse_policy"] == WorkflowIDReusePolicy.ALLOW_DUPLICATE
-    assert call["execution_timeout"] == timedelta(minutes=250)
-    assert (str(call["arg"].project_id), call["arg"].document_id) == (pid, doc.id)
+    assert parse_calls(harness) == [doc.id] and harness.parses.attempts == 1
+    [queued] = events(caplog, "api.document.parse_queued")
+    assert (fields(queued)["document_id"], fields(queued)["queued"]) == (str(doc.id), True)
+    assert "workflow_id" not in fields(queued)
+
+    started = await batch_files.start_parse_or_mark_failed(harness.runtime, None, uuid.UUID(pid), doc.id)
+
+    assert started is True and harness.parses.attempts == 2 and parse_calls(harness) == [doc.id]
+    assert doc.status == "processing"
 
 
 async def test_a_failing_mark_failed_is_logged_and_the_add_stays_201(harness, monkeypatch, caplog):
@@ -292,7 +294,7 @@ async def test_a_failing_mark_failed_is_logged_and_the_add_stays_201(harness, mo
 
     pid = await project(harness)
     sid = (await start(harness, pid)).json()["source"]["id"]
-    harness.temporal.fail = RuntimeError("temporal down")
+    harness.parses.fail = RuntimeError("database down")
     monkeypatch.setattr(repo, "mark_failed", boom)
     with caplog.at_level("DEBUG"):
         response = await add(harness, pid, sid)

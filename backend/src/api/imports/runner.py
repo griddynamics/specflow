@@ -3,8 +3,8 @@
 An import is a ``connections`` row of a kind in ``IMPORT_KINDS`` (a source) and one asyncio task. The task runs while
 one of ``MAX_CONCURRENT_IMPORTS`` slots is free: the source goes ``importing``, the importer reads and writes through
 its ``ImportWriter``, and the source ends ``done`` or ``failed`` (a closed reason: the importer's
-``ImportFailedError``, else ``unknown_error``). No Temporal workflow is involved: the Atlassian connections live in
-the ``api`` layer, which a worker may not import.
+``ImportFailedError``, else ``unknown_error``). It runs in the api: the Atlassian connections live in the ``api``
+layer, which the parser process may not import.
 
 A restart ends the tasks, so at startup (``start_recovery``) every source of those kinds still ``listing`` or
 ``importing`` that was last touched before this process started is marked ``failed`` and added again by the member

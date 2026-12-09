@@ -1,14 +1,14 @@
-"""Tier 1: the Drive import of the parser formats, without Temporal or Postgres.
+"""Tier 1: the Drive import of the parser formats, without Postgres.
 
-Scenario (one file of each type, through the fake Drive and the real parse activity):
+Scenario (one file of each type, through the fake Drive and the real parse job):
 
     Drive listing --categorize--> item row (category, class)
     step ``drive_import_item`` --_kind--> "pdf" | "document" | "google" | "stored"
     fake Drive --bytes--> object store ``original.<ext>`` (canonical media type) --> document row
-    parse activity (real ``conversion.convert`` + Docling) <-- the stored key and media type of that row
+    parse job (real ``conversion.convert`` + Docling) <-- the stored key and media type of that row
 
 Sequence:  api -> Drive: iter_download(id) -> store: original.<ext> -> db: insert(media_type)
-           worker -> parse: parse_document -> store: download -> Docling -> db: mark_parsed
+           worker -> ParseWorker.run_one -> store: download -> Docling -> db: mark_parsed
 
 The hostile files of G12 are in ``test_drive_import_hostile.py``; the time limits are at the end of this file.
 """
@@ -21,10 +21,9 @@ from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
-from temporalio.testing import ActivityEnvironment
 
 from api.drive_import.runner import WAIT_STEP_TIMEOUT
-from db import repositories
+from db import parse_jobs, repositories
 from drive import importer as imp
 from drive.categories import categorize
 from drive.import_models import WaitDocumentInput
@@ -41,12 +40,10 @@ from drive_import_offline_support import (
     row_of,
 )
 from file_parsers.engines.docling import engine_id
-from specflow_parse_support import FakeRepository, FakeSessions, install_fake_repository
 from storage.keys import document_original
 from storage.memory import InMemoryObjectStore
-from temporal.documents import workflows as parse_workflows
-from temporal.documents.activities import ParseActivities
-from temporal.documents.models import ParseDocumentInput
+from worker.parse import ParseWorker
+from worker_parse_support import FakeQueue, FakeRows, FakeSessions, install_queue, install_rows
 
 OFFICE = "application/vnd.openxmlformats-officedocument."
 DOCX = OFFICE + "wordprocessingml.document"
@@ -138,15 +135,13 @@ async def test_a_file_of_each_new_type_becomes_a_parsed_document(
     assert (inserted["media_type"], inserted["original_key"], inserted["status"]) == (mime, key, "processing")
     assert repo.finished == []  # the runner finishes the file after the parse
 
-    # The parse workflow's activity reads that row and that object.
-    parse_repo = FakeRepository()
-    parse_repo.media_type, parse_repo.original_key = inserted["media_type"], inserted["original_key"]
-    install_fake_repository(monkeypatch, parse_repo)
-    parse = ParseActivities(FakeSessions(), store, pool)
-    arg = ParseDocumentInput(project_id=PID, document_id=document_id)
-    await ActivityEnvironment().run(parse.parse_document, arg)
+    # The parse job reads that row and that object.
+    rows = install_rows(monkeypatch, FakeRows(original_key=inserted["original_key"], media_type=inserted["media_type"]))
+    install_queue(monkeypatch, FakeQueue())
+    await ParseWorker(FakeSessions(), store, pool).run_one(parse_jobs.ParseJob(document_id, PID, 1))
 
-    ((markdown, parser),) = parse_repo.parsed
+    assert rows.parsed is not None
+    _pid, _did, markdown, parser = rows.parsed
     assert parser == engine_id()
     assert item.external_id in markdown  # each fake file names its Drive id
 
@@ -282,9 +277,9 @@ async def test_the_same_docx_in_two_folders_is_one_document_and_one_object(
 
 
 # --- limits (DESIGN 'Long documents and time limits') -------------------------------------------------------------
-def test_the_drive_wait_is_not_below_the_parse_execution_limit_and_the_wait_step_is_above_the_wait():
-    execution = parse_workflows.EXECUTION_TIMEOUT  # the parse the import starts has that limit
-    assert timedelta(seconds=imp.WAIT_LIMIT_SECONDS) >= execution
+def test_the_drive_wait_covers_every_parse_attempt_and_the_wait_step_is_above_the_wait():
+    attempts = parse_jobs.MAX_ATTEMPTS * parse_jobs.ATTEMPT_LIMIT  # the parse the import queues ends within that
+    assert timedelta(seconds=imp.WAIT_LIMIT_SECONDS) >= attempts
     assert imp.WAIT_LIMIT_SECONDS < WAIT_STEP_TIMEOUT
 
 

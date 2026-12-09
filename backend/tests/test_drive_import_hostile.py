@@ -1,11 +1,11 @@
 """G12 on the Drive path: the hostile files of S05 arrive through Drive and fail with fixed codes.
 
 Scenario: the fake Drive serves a hostile file under a Drive MIME type; ``drive_import_item`` streams it to the
-store unchecked (Drive is trusted for the type only); the parse activity the import starts then reads the
-stored object through the same guard as an upload (``file_to_markdown``) and ends with a fixed code.
+store unchecked (Drive is trusted for the type only); the parse job the import queues then reads the
+stored object through the same guard as an upload (``file_to_markdown``) and fails the document with a fixed code.
 
     fake Drive --bytes--> drive_import_item --> store original.<ext> + document row (media type from the MIME)
-    parse_document <-- same row and key --> guard --> ApplicationError(code, type)   (history: code only)
+    ParseWorker.run_one <-- same row and key --> guard --> document failed with the code   (row and logs: code only)
 
 The guard itself is tested in ``test_office_guard.py``; here only the Drive entry is new.
 """
@@ -17,9 +17,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
-from temporalio.exceptions import ApplicationError
-from temporalio.testing import ActivityEnvironment
 
+from db.parse_jobs import ParseJob
 from drive.importer import drive_document_id
 from drive_import_offline_support import CID, PID, Repo, Served, build, data, kind_of, mixed_drive, row_of
 from file_parsers import limits
@@ -37,14 +36,13 @@ from office_support import (
     single_entry_zip,
     with_dtd,
 )
-from specflow_parse_support import FakeRepository, FakeSessions, install_fake_repository
 from storage.memory import InMemoryObjectStore
-from temporal.documents.activities import ParseActivities
-from temporal.documents.models import ParseDocumentInput
+from worker.parse import ParseWorker
+from worker_parse_support import FakeQueue, FakeRows, FakeSessions, install_queue, install_rows
 
-TOO_LARGE = ("DocumentTooLargeError", "document_too_large")
-PARSE_FAILED = ("DocumentParseFailedError", "document_parse_failed")
-#: Drive file name: it must never appear in an error that reaches the workflow history.
+TOO_LARGE = "document_too_large"
+PARSE_FAILED = "document_parse_failed"
+#: Drive file name: it must never appear in a row or a log.
 PRIVATE_NAME = "confidential-merger-plan"
 
 
@@ -71,9 +69,9 @@ def store():
 
 
 async def through_drive(tmp_path, monkeypatch, store, pool, *, mime: str, content: bytes):
-    """Import ``content`` as a Drive file of type ``mime`` and run the parse activity on the stored row.
+    """Import ``content`` as a Drive file of type ``mime`` and run its parse job on the stored row.
 
-    Returns ``(parse repository, error or None)``; the import itself must end in ``parse``.
+    Returns the parse job's rows (``failed`` holds the code); the import itself must end in ``parse``.
     """
 
     drive = mixed_drive(tmp_path, [mime], Served)
@@ -88,23 +86,17 @@ async def through_drive(tmp_path, monkeypatch, store, pool, *, mime: str, conten
     assert result.action == "parse"  # the import does not look inside the file
     [inserted] = repo.inserted
 
-    parse_repo = FakeRepository()
-    parse_repo.media_type, parse_repo.original_key = inserted["media_type"], inserted["original_key"]
-    install_fake_repository(monkeypatch, parse_repo)
-    parse = ParseActivities(FakeSessions(), store, pool)
-    arg = ParseDocumentInput(project_id=PID, document_id=drive_document_id(CID, item.external_id))
-    try:
-        await ActivityEnvironment().run(parse.parse_document, arg)
-    except ApplicationError as error:
-        return parse_repo, error
-    return parse_repo, None
+    rows = install_rows(monkeypatch, FakeRows(original_key=inserted["original_key"], media_type=inserted["media_type"]))
+    queue = install_queue(monkeypatch, FakeQueue())
+    job = ParseJob(document_id=drive_document_id(CID, item.external_id), project_id=PID, attempt=1)
+    await ParseWorker(FakeSessions(), store, pool).run_one(job)
+    return rows, queue
 
 
-def assert_fixed(error: ApplicationError | None, expected: tuple[str, str]) -> None:
-    assert error is not None
-    assert (error.type, error.message) == expected
-    assert error.non_retryable  # never retried
-    assert PRIVATE_NAME not in repr(error) and "fake-mixed" not in repr(error)
+def assert_fixed(outcome: tuple[FakeRows, FakeQueue], expected: str) -> None:
+    rows, queue = outcome
+    assert rows.failed == expected
+    assert queue.released == []  # never retried
 
 
 def bomb(tmp_path: Path, name: str, member: str) -> bytes:
@@ -143,47 +135,47 @@ def cells(tmp_path: Path, count: int) -> bytes:
 # --- refused with a fixed code ----------------------------------------------------------------------------------
 async def test_a_zip_bomb_with_false_declared_sizes_is_too_large(tmp_path, monkeypatch, store, pool):
     content = bomb(tmp_path, "bomb.docx", "word/document.xml")
-    repo, error = await through_drive(tmp_path, monkeypatch, store, pool, mime=DOCX, content=content)
-    assert_fixed(error, TOO_LARGE)
-    assert repo.parsed == []
+    outcome = await through_drive(tmp_path, monkeypatch, store, pool, mime=DOCX, content=content)
+    assert_fixed(outcome, TOO_LARGE)
+    assert outcome[0].parsed is None
 
 
 @pytest.mark.parametrize("mime", [DOCX, PPTX, XLSX])
 async def test_an_external_entity_in_an_office_file_is_refused_and_never_read(tmp_path, monkeypatch, store, pool, mime):
-    repo, error = await through_drive(tmp_path, monkeypatch, store, pool, mime=mime, content=dtd(tmp_path, mime))
-    assert_fixed(error, PARSE_FAILED)
-    assert repo.parsed == []
+    outcome = await through_drive(tmp_path, monkeypatch, store, pool, mime=mime, content=dtd(tmp_path, mime))
+    assert_fixed(outcome, PARSE_FAILED)
+    assert outcome[0].parsed is None
 
 
 async def test_a_false_dimension_tag_does_not_hide_the_cells_of_a_drive_xlsx(tmp_path, monkeypatch, store, pool):
     content = cells(tmp_path, limits.MAX_CELLS + 10)
-    _, error = await through_drive(tmp_path, monkeypatch, store, pool, mime=XLSX, content=content)
-    assert_fixed(error, TOO_LARGE)
+    outcome = await through_drive(tmp_path, monkeypatch, store, pool, mime=XLSX, content=content)
+    assert_fixed(outcome, TOO_LARGE)
 
 
 async def test_five_hundred_and_one_slides_through_drive_are_too_large(tmp_path, monkeypatch, store, pool):
     content = minimal_deck(tmp_path / "deck.pptx", limits.MAX_SLIDES + 1).read_bytes()
-    _, error = await through_drive(tmp_path, monkeypatch, store, pool, mime=PPTX, content=content)
-    assert_fixed(error, TOO_LARGE)
+    outcome = await through_drive(tmp_path, monkeypatch, store, pool, mime=PPTX, content=content)
+    assert_fixed(outcome, TOO_LARGE)
 
 
 async def test_a_csv_over_the_cell_cap_is_too_large(tmp_path, monkeypatch, store, pool):
     text = "\n".join(["1,2,3,4"] * (limits.MAX_CELLS // 4 + 1))
     content = build_csv(tmp_path / "wide.csv", text).read_bytes()
-    _, error = await through_drive(tmp_path, monkeypatch, store, pool, mime="text/csv", content=content)
-    assert_fixed(error, TOO_LARGE)
+    outcome = await through_drive(tmp_path, monkeypatch, store, pool, mime="text/csv", content=content)
+    assert_fixed(outcome, TOO_LARGE)
 
 
 async def test_a_text_file_over_the_byte_cap_is_too_large(tmp_path, monkeypatch, store, pool):
     content = b"<p>" + b"x" * limits.MAX_TEXT_FILE_BYTES + b"</p>"
-    _, error = await through_drive(tmp_path, monkeypatch, store, pool, mime="text/html", content=content)
-    assert_fixed(error, TOO_LARGE)
+    outcome = await through_drive(tmp_path, monkeypatch, store, pool, mime="text/html", content=content)
+    assert_fixed(outcome, TOO_LARGE)
 
 
 @pytest.mark.parametrize("mime", [DOCX, PPTX, XLSX])
 async def test_bytes_that_are_not_a_package_are_malformed_whatever_drive_says(tmp_path, monkeypatch, store, pool, mime):
-    _, error = await through_drive(tmp_path, monkeypatch, store, pool, mime=mime, content=b"%PDF-1.4 not a zip at all")
-    assert_fixed(error, PARSE_FAILED)
+    outcome = await through_drive(tmp_path, monkeypatch, store, pool, mime=mime, content=b"%PDF-1.4 not a zip at all")
+    assert_fixed(outcome, PARSE_FAILED)
 
 
 # --- parsed without danger ----------------------------------------------------------------------------------------
@@ -193,9 +185,11 @@ async def test_html_with_scripts_and_remote_images_is_parsed_without_either(tmp_
         b'<img src="http://169.254.169.254/latest/meta-data/"><img src="file:///etc/passwd">'
         b'<iframe src="http://evil.example/"></iframe><p>Visible text.</p></body></html>'
     )
-    repo, error = await through_drive(tmp_path, monkeypatch, store, pool, mime="text/html", content=page)
+    outcome = await through_drive(tmp_path, monkeypatch, store, pool, mime="text/html", content=page)
 
-    assert error is None  # the socket guard of this module fails the test on any connection
-    ((markdown, _),) = repo.parsed
+    rows, _queue = outcome
+    assert rows.failed is None  # the socket guard of this module fails the test on any connection
+    assert rows.parsed is not None
+    markdown = rows.parsed[2]
     assert "Quarterly plan" in markdown and "Visible text." in markdown
     assert "STEAL_COOKIES" not in markdown and "169.254" not in markdown and "evil.example" not in markdown

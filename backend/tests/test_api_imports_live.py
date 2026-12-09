@@ -269,7 +269,7 @@ async def test_the_start_ends_interrupted_imports_of_the_imported_kinds_and_leav
         ("confluence", "listing"): "failed",
         ("jira_epic", "importing"): "failed",
         ("confluence", "done"): "done",
-        ("upload", "importing"): "importing",  # Temporal ends those
+        ("upload", "importing"): "importing",  # not an import: the recovery leaves it
     }
     reason = await scalar(
         factory, "SELECT failure_reason FROM connections WHERE id = :i", i=ids["jira_epic", "importing"]

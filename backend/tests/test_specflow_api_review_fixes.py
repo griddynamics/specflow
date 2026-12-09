@@ -173,21 +173,19 @@ async def test_the_reparse_starts_run_concurrently_at_most_sixteen_at_once(harne
     pid = await project(harness)
     ids = reparse_removal(monkeypatch, 40)
     running = peak = 0
-    real = harness.temporal.start_workflow
+    real = harness.parses.enqueue
 
-    async def slow(workflow, arg, **options):
+    async def slow(session, project_id, document_id):
         nonlocal running, peak
-        if workflow == "ParseDocumentWorkflow":
-            running += 1
-            peak = max(peak, running)
-            await asyncio.sleep(0)
-            running -= 1
-        return await real(workflow, arg, **options)
+        running += 1
+        peak = max(peak, running)
+        await asyncio.sleep(0)
+        running -= 1
+        return await real(session, project_id, document_id)
 
-    monkeypatch.setattr(harness.temporal, "start_workflow", slow)
+    monkeypatch.setattr(harness.parses, "enqueue", slow)
     assert (await delete(harness, pid, uuid.uuid4())).status_code == 204
-    started = [c["id"] for c in harness.temporal.calls if c["workflow"] == "ParseDocumentWorkflow"]
-    assert sorted(started) == sorted(f"doc-parse-{i}" for i in ids)
+    assert sorted(harness.parses.calls) == sorted(ids)
     assert 1 < peak <= source_removal.REPARSE_CONCURRENCY == 16
 
 
@@ -199,13 +197,13 @@ async def test_hanging_reparse_starts_stop_at_the_budget_are_logged_and_the_answ
     monkeypatch.setattr(source_removal, "DELETE_BUDGET_SECONDS", 0.2)
     monkeypatch.setattr(source_removal, "LEFTOVER_BUDGET_SECONDS", 0.2)  # the background delete ends too
 
-    async def hanging(workflow, arg, **options):
+    async def hanging(session, project_id, document_id):
         await asyncio.Event().wait()
 
     async def stuck_delete(prefix):
         await asyncio.Event().wait()
 
-    monkeypatch.setattr(harness.temporal, "start_workflow", hanging)
+    monkeypatch.setattr(harness.parses, "enqueue", hanging)
     monkeypatch.setattr(harness.store, "delete_by_prefix", stuck_delete)
     with caplog.at_level("INFO"):
         response = await asyncio.wait_for(delete(harness, pid, uuid.uuid4()), 5)
@@ -222,18 +220,16 @@ async def test_hanging_reparse_starts_stop_at_the_budget_are_logged_and_the_answ
 async def test_a_failing_reparse_start_does_not_stop_the_others(harness, monkeypatch):
     pid = await project(harness)
     ids = reparse_removal(monkeypatch, 3)
-    real = harness.temporal.start_workflow
-    bad = f"doc-parse-{ids[0]}"
+    real = harness.parses.enqueue
 
-    async def flaky(workflow, arg, **options):
-        if options.get("id") == bad:
-            raise RuntimeError("temporal down")
-        return await real(workflow, arg, **options)
+    async def flaky(session, project_id, document_id):
+        if document_id == ids[0]:
+            raise RuntimeError("database down")
+        return await real(session, project_id, document_id)
 
-    monkeypatch.setattr(harness.temporal, "start_workflow", flaky)
+    monkeypatch.setattr(harness.parses, "enqueue", flaky)
     assert (await delete(harness, pid, uuid.uuid4())).status_code == 204
-    started = [c["id"] for c in harness.temporal.calls if c["workflow"] == "ParseDocumentWorkflow"]
-    assert sorted(started) == sorted(f"doc-parse-{i}" for i in ids[1:])
+    assert sorted(harness.parses.calls) == sorted(ids[1:])
 
 
 async def test_run_bounded_returns_the_items_that_did_not_complete():

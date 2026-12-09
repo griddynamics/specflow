@@ -1,8 +1,8 @@
 """Liveness endpoint of a worker process: ``GET /healthz`` answers 200 while it runs.
 
 A worker has no HTTP API, but a platform that needs a port and an HTTP probe
-(for example Kubernetes) can probe this one. It checks no dependency on purpose: a Temporal
-or database outage must not restart every worker (readiness stays
+(for example Kubernetes) can probe this one. It checks no dependency on purpose: a
+database outage must not restart every worker (readiness stays
 ``specflow worker --check``). The server runs in a daemon thread from the
 standard library, so it needs no event loop and no extra dependency.
 """

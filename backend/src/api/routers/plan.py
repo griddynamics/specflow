@@ -1,7 +1,7 @@
 """Implementation plan of a project: ``POST`` starts a plan run in the background, ``GET`` reads its state.
 
 The run happens in this process (``api.plan.runner``); the contract matches the graph build (``202`` at once,
-then poll), so it can move to Temporal unchanged. ``/plan/tasks`` reads the persisted plan.
+then poll), so it can move out of this process unchanged. ``/plan/tasks`` reads the persisted plan.
 """
 
 from __future__ import annotations

@@ -1,4 +1,4 @@
-# Worker image for the parse queue: `specflow worker` with WORKER_QUEUES=parse (worker-parse).
+# Worker image of the parser: `specflow worker` works off the parse queue in PostgreSQL (worker-parse).
 # It is the only image that installs the `parse` extra (Docling, torch CPU, OpenCV, PDFium) and
 # carries the Docling models, so the api image stays free of them.
 # Port 8001 is liveness only (GET /healthz, WORKER_HEALTH_PORT); readiness is the exec

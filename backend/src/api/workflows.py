@@ -1,47 +1,32 @@
-"""Start the parse workflow by NAME (only the workflow timeouts are imported), and the work of this process that a
-route hands on (the Drive import, the clone check).
+"""Queue the parse of a document (``db.parse_jobs``; the parser process works it off), and the work of this process
+that a route hands on (the Drive import, the clone check).
 
 Status ownership (AN 3.3): the caller has already written the "started" state;
-here only the start call happens, with ``USE_EXISTING`` so a repeat click
-returns the running handle.
+here only the start call happens. A document whose parse is queued or running already is not queued twice.
 """
 
 from __future__ import annotations
 
 import uuid
 from collections.abc import Sequence
-from typing import Final
-
-from temporalio.common import WorkflowIDConflictPolicy, WorkflowIDReusePolicy
 
 from api.contained import Contained
 from api.errors import required
 from api.runtime import Runtime
+from db import parse_jobs
 from logger.logger import INFO, WARNING, get_logger, log_event
-from temporal.documents.models import ParseDocumentInput
-from temporal.documents.workflows import (
-    EXECUTION_TIMEOUT as PARSE_EXECUTION_TIMEOUT,
-)
-from temporal.ids import parse_workflow_id
-from temporal.queues import queue_name
 
 logger = get_logger("api.workflows")
 
-PARSE_WORKFLOW: Final = "ParseDocumentWorkflow"
 
+async def start_parse(runtime: Runtime, project_id: uuid.UUID, document_id: uuid.UUID) -> bool:
+    """Queue the document's parse in its own transaction; ``False`` when its job exists already (queued or running).
 
-async def start_parse(runtime: Runtime, project_id: uuid.UUID, document_id: uuid.UUID) -> str:
-    temporal = required(runtime.settings.temporal, "the api role requires temporal settings")
-    handle = await runtime.temporal.start_workflow(
-        PARSE_WORKFLOW,
-        ParseDocumentInput(project_id=project_id, document_id=document_id),
-        id=parse_workflow_id(document_id, prefix=runtime.id_prefix),
-        task_queue=queue_name(temporal, "parse", prefix=runtime.id_prefix),
-        id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
-        id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE,
-        execution_timeout=PARSE_EXECUTION_TIMEOUT,
-    )
-    return str(handle.id)
+    A failure to queue raises: the caller marks the document failed (``workflow_start_failed``).
+    """
+
+    async with runtime.transaction() as session:
+        return await parse_jobs.enqueue(session, project_id, document_id)
 
 
 async def start_drive_import(

@@ -13,8 +13,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# The api role (also runs `migrate`): web framework, database, graph drivers, Temporal client, Drive, and the LLM SDKs and
-# tracing of the in-process graph build and plan runs. httpx is the ArcadeDB admin client of the graph stores and the
+# The api role (also runs `migrate`): web framework, database, graph drivers, Drive, and the LLM SDKs and tracing of the
+# in-process graph build, gap and plan runs. httpx is the ArcadeDB admin client of the graph stores and the
 # GitHub client; cryptography is the GitHub token refresh (the clone check runs in the api).
 api = [
     "aiohttp>=3.13.0",  # the transport of slack-bolt's async Socket Mode handler (api.slack)
@@ -35,28 +35,15 @@ api = [
     "slack-bolt>=1.30.0",
     "starlette>=1.10.0",
     "sqlalchemy[asyncio]>=2.1.6",
-    "temporalio>=1.34,<2",
-    "temporalio-openai-agents[openinference]>=1.1,<2",
     "uvicorn>=0.54.0",
 ]
-# The worker role (the parse queue): Temporal worker, agent SDK, database, graph drivers, Drive, tracing.
-# anthropic, claude-agent-sdk, langfuse and dotenv serve `llm`, which only the parse queue's file_parsers use: see `parse`.
+# The worker role (the parser: `specflow worker` works off the parse queue in PostgreSQL): the database only.
+# anthropic, claude-agent-sdk, langfuse and dotenv serve `llm`, which only the parser's file_parsers use: see `parse`.
 worker = [
     "asyncpg>=0.32.0",
-    "cryptography>=50.0.1",
-    "google-api-python-client>=2.201.0",
-    "google-auth>=2.62.0",
-    "httplib2>=0.22",
-    "httpx>=0.28.1",
-    "neo4j>=6.4.1",
-    "openai>=3.37.0,<4",
-    "openai-agents>=0.22.3,<0.23",
-    "opentelemetry-exporter-otlp-proto-http>=1.45.1",
     "sqlalchemy[asyncio]>=2.1.6",
-    "temporalio>=1.34,<2",
-    "temporalio-openai-agents[openinference]>=1.1,<2",
 ]
-# The mcp role is an HTTP router over the API: no database, graph, storage or Temporal library.
+# The mcp role is an HTTP router over the API: no database, graph or storage library.
 mcp = [
     "httpx>=0.28.1",
     "mcp>=2.3,<3",
@@ -137,7 +124,7 @@ dev = [
 known_first_party = [
     "agent_contracts", "agent_runtime", "api", "auth", "box", "db", "dropbox", "drive", "file_parsers", "github", "graph", "integrations", "jira", "linear", "llm",
     "logger", "mcp_server", "notion", "postgres", "storage",
-    "temporal", "worker", "cli", "health", "settings",
+    "worker", "cli", "health", "settings",
     "example_lib", "gap_detect_bench", "graph_build", "mcp_qa_lib",  # examples/
     "graph_probes",  # tests/graph_probes: the store probes examples/graph_bench.py reads the graph through
     "gap_port_fakes",  # tests/gap_port_fakes: the relational fakes examples/gap_detect_bench.py runs detection on
@@ -153,8 +140,6 @@ openai-agents = ["agents"]
 # asyncpg is the SQLAlchemy driver selected by the "postgresql+asyncpg" URL in src/settings.py
 # and is never imported by name, so deptry cannot see its use.
 [tool.deptry.per_rule_ignores]
-# temporalio-openai-agents ships the temporalio.openai_agents module inside the temporalio namespace,
-# which deptry attributes to the temporalio package.
 # The MCP SDK client takes an `httpx2.AsyncClient` (httpx2 is a dependency of mcp 2.x); used by examples/mcp_qa_lib.py.
 DEP001 = ["httpx2"]
 # The tigergraph extra is used by the graph store adapter when it ships. opencv-python-headless is imported by
@@ -164,7 +149,6 @@ DEP002 = [
     "aiohttp",  # slack-bolt's async Socket Mode transport, never imported by name
     "asyncpg",
     "pyTigerGraph",
-    "temporalio-openai-agents",
     "opencv-python-headless",
     "torch",
     "torchvision",

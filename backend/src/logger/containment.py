@@ -1,30 +1,27 @@
 """``Contain``: one audited boundary that keeps an unexpected failure from escaping.
 
-Activities, the diagnostics thread and the worker each
-have a boundary where *any* ``Exception`` must be turned into a fixed outcome:
-a sanitized ``ApplicationError`` (the Temporal SDK stores and logs the message
-of whatever leaves an activity, and database or Google errors can carry
-statement parameters, file names or document text), a logged warning, or a
-default value. ``Contain`` is that boundary, written once:
+The parse job, the diagnostics thread, the worker loop and the api's runners each
+have a boundary where *any* ``Exception`` must be turned into a fixed outcome
+(database or Google errors can carry statement parameters, file names or
+document text): a fixed code on a row, a logged warning, or a default value. ``Contain`` is that boundary, written once:
 
 - an ``Exception`` raised in the block is kept on ``.error`` and the block
   ends; the caller decides what to log (the type only) and what to raise;
 - ``BaseException`` (cancellation, sandbox eviction, ``KeyboardInterrupt``,
   ``SystemExit``) is never contained, and neither are the ``passthrough``
-  types (for example an already-sanitized ``ApplicationError``);
+  types (for example an error that already carries a fixed code);
 - the caller raises its fixed error *after* the block and still ``from None``:
-  Temporal's failure converter follows ``__context__`` unless
-  ``__suppress_context__`` is set, and an exception already in flight (for
-  example the one ``contextlib`` throws into a generator) would otherwise
-  become that context.
+  a logger or error reporter that follows ``__context__`` would otherwise show
+  the contained error, and an exception already in flight (for example the
+  one ``contextlib`` throws into a generator) would become that context.
 
 Typical use::
 
-    with Contain(ApplicationError) as contained:
+    with Contain() as contained:
         result = await work()
     if contained.error is not None:
         log_event(logger, ERROR, "x.failed", error_type=contained.error_type)
-        raise ApplicationError("internal_error", type="XError") from None
+        raise FixedCodeError("internal_error") from None
 """
 
 from __future__ import annotations

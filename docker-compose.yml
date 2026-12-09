@@ -1,23 +1,22 @@
 # Local stack: the deployed services (api, mcp, workers, frontend, Postgres, Neo4j) with the same
 # images, start commands and host names (specflow-<name>). An uploaded file waits in Postgres until
-# it is parsed: there is no object store. Temporal and Langfuse are OPTIONAL: most users already run their own.
+# it is parsed: there is no object store; worker-parse works off the parse queue in Postgres. Langfuse is OPTIONAL: most
+# users already run their own.
 # Lines marked "local only" exist only here.
 #
 # Use it through the Makefile: `make up`, `make logs`, `make ps`, `make down`.
 # Default `make up`: postgres, neo4j, keycloak, api, mcp, worker-parse, frontend.
 # The graph store is chosen with WITH: `make up WITH=arcadedb` starts ArcadeDB (and its database) instead of
 # neo4j; `make up WITH=postgres` keeps the graph in the postgres service (no other server).
-# The services use TEMPORAL_ADDRESS (default host.docker.internal:7233) and, when set,
-# LANGFUSE_BASE_URL + keys. `make up WITH=temporal,langfuse` also starts the bundled ones (profiles
-# `temporal`, `langfuse`) and the Makefile points the app at them.
+# The api uses, when set, LANGFUSE_BASE_URL + keys. `make up WITH=langfuse` also starts the bundled one (profile
+# `langfuse`) and the Makefile points the app at it.
 # `--env-file .env.local` only fills the ${...} values below; no service reads the file.
 #
-#   Temporal  - dev server (SQLite on a volume), namespace TEMPORAL_NAMESPACE, UI on 8233
 #   Langfuse  - v3 (web, worker, clickhouse, redis, minio, own postgres), UI on port 3000;
 #               the project and its API keys are created on first start from
 #               LANGFUSE_PUBLIC_KEY / LANGFUSE_SECRET_KEY (login: LANGFUSE_INIT_USER_*)
 #
-# Start order: postgres + the graph store (neo4j, or arcadedb + arcadedb-init) (+ temporal, langfuse-web when on) healthy -> api (runs
+# Start order: postgres + the graph store (neo4j, or arcadedb + arcadedb-init) (+ langfuse-web when on) healthy -> api (runs
 # `specflow migrate`, then serves) healthy -> mcp, worker-parse, frontend.
 name: specflow
 
@@ -134,37 +133,6 @@ services:
   # graph-store: tigergraph
 
   # end graph-store
-
-  # Local only: Temporal dev server with the namespace created on start. SQLite lives on
-  # a volume, so workflow history survives `make down`.
-  temporal:
-    image: temporalio/temporal:1.5.1
-    container_name: specflow-temporal
-    profiles: ["temporal"]
-    mem_limit: 512m
-    user: "0:0"   # the image user cannot write to a fresh named volume
-    command:
-      - server
-      - start-dev
-      - --ip
-      - 0.0.0.0
-      - --namespace
-      - "${TEMPORAL_NAMESPACE:-specflow-local}"
-      - --db-filename
-      - /data/temporal.db
-    ports:
-      - "127.0.0.1:7233:7233"
-      - "127.0.0.1:8233:8233"   # the Temporal UI
-    volumes:
-      - specflow-temporal-data:/data
-    healthcheck:
-      test: ["CMD-SHELL", "temporal operator namespace describe --address 127.0.0.1:7233 --namespace \"$${TEMPORAL_NS}\" >/dev/null 2>&1"]
-      interval: 5s
-      timeout: 5s
-      retries: 20
-      start_period: 10s
-    environment:
-      TEMPORAL_NS: "${TEMPORAL_NAMESPACE:-specflow-local}"
 
   # Local only: Langfuse v3 and its stores. Dev-only secrets; never reuse them elsewhere.
   langfuse-postgres:
@@ -345,7 +313,7 @@ services:
       retries: 12
       start_period: 60s
 
-  # Runs `specflow migrate`, then the API on port 8000. Starts the Temporal workflows and runs the GitHub clone check.
+  # Runs `specflow migrate`, then the API on port 8000. Queues the parses and runs the GitHub clone check.
   api:
     build:
       context: ./backend
@@ -356,7 +324,7 @@ services:
     read_only: true
     mem_limit: 1g   # the Drive import's downloads and Google conversions run here too
     extra_hosts:
-      - "host.docker.internal:host-gateway"   # reaches a Temporal or Langfuse on the host (Linux)
+      - "host.docker.internal:host-gateway"   # reaches a Langfuse on the host (Linux)
     ports:
       - "127.0.0.1:8000:8000"
     environment:
@@ -379,9 +347,6 @@ services:
       SLACK_WORKFLOW_PROJECTS: "${SLACK_WORKFLOW_PROJECTS:-}"
       SLACK_BOT_TOKEN: "${SLACK_BOT_TOKEN:-}"   # optional: the Slack app in Socket Mode, with SLACK_APP_TOKEN
       SLACK_APP_TOKEN: "${SLACK_APP_TOKEN:-}"
-      TEMPORAL_ADDRESS: "${TEMPORAL_ADDRESS:-host.docker.internal:7233}"
-      TEMPORAL_NAMESPACE: "${TEMPORAL_NAMESPACE:-specflow-local}"
-      TEMPORAL_QUEUE_PARSE: "specflow-parse"
       GRAPH_STORE: "${GRAPH_STORE:-neo4j}"   # the store of the stack: `make up WITH=arcadedb` or `WITH=postgres` (docs/configuration.md "Local stack")
       GRAPH_STORE_URI: "${GRAPH_STORE_URI:-bolt://specflow-neo4j:7687}"
       GRAPH_STORE_USER: "${GRAPH_STORE_USER:-neo4j}"
@@ -453,9 +418,6 @@ services:
       arcadedb-init:   # only when the arcadedb profile is on
         condition: service_completed_successfully
         required: false
-      temporal:   # only when the temporal profile is on
-        condition: service_healthy
-        required: false
       langfuse-web:   # only when the langfuse profile is on
         condition: service_healthy
         required: false
@@ -505,7 +467,7 @@ services:
       retries: 6
       start_period: 30s
 
-  # Polls the Temporal queue specflow-parse: parsing of every supported format (PDF, Word, PowerPoint, Excel, HTML, Markdown, CSV). No Neo4j, LLM gateway or agent password.
+  # Works off the parse queue in Postgres (`specflow worker`): parsing of every supported format (PDF, Word, PowerPoint, Excel, HTML, Markdown, CSV). No Neo4j, LLM gateway or agent password.
   worker-parse:
     # Own image (Docling, torch CPU and the baked models): backend/docker/worker-parse/Dockerfile. 3g: page ranges
     # keep the peak under it (gate G5, docs/file-parsers/acceptance-gates.md); the 1 GB /tmp tmpfs counts against it.
@@ -519,12 +481,9 @@ services:
     tmpfs:
       - /tmp:size=1g
     mem_limit: 3g
-    extra_hosts:
-      - "host.docker.internal:host-gateway"   # reaches a Temporal or Langfuse on the host (Linux)
-    stop_grace_period: 150s   # on SIGTERM, running activities finish for up to 130 s
+    stop_grace_period: 150s   # on SIGTERM, the running parse finishes for up to 130 s
     environment:
       APP_ENV: "${APP_ENV:-local}"
-      WORKER_QUEUES: "parse"
       WORKER_HEALTH_PORT: "8001"
       DATABASE_HOST: "specflow-postgres"
       DATABASE_PORT: "5432"
@@ -532,16 +491,13 @@ services:
       DATABASE_USER: "specflow"
       DATABASE_PASSWORD: "${DATABASE_PASSWORD:?set DATABASE_PASSWORD in .env.local}"
       DATABASE_AGENT_USER: "specflow_agent"
-      TEMPORAL_ADDRESS: "${TEMPORAL_ADDRESS:-host.docker.internal:7233}"
-      TEMPORAL_NAMESPACE: "${TEMPORAL_NAMESPACE:-specflow-local}"
-      TEMPORAL_QUEUE_PARSE: "specflow-parse"
       LOGS_STDOUT_LEVEL: "INFO"
       LOGS_LEVEL: "${LOGS_LEVEL:-INFO}"
     depends_on:
       api:
         condition: service_healthy
     healthcheck:
-      # Readiness: database and Temporal; exit 0 = ok. Liveness is GET /healthz on 8001.
+      # Readiness: the database; exit 0 = ok. Liveness is GET /healthz on 8001.
       test: ["CMD", "specflow", "worker", "--check"]
       interval: 30s
       timeout: 25s
@@ -606,8 +562,6 @@ services:
       start_period: 5s
 
 volumes:
-  specflow-temporal-data:
-    name: specflow-temporal-data
   specflow-langfuse-postgres-data:
     name: specflow-langfuse-postgres-data
   specflow-langfuse-clickhouse-data:

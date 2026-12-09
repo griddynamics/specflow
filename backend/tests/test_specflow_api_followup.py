@@ -30,7 +30,6 @@ from settings import load_settings
 from specflow_api_support import (
     FakeGraphStore,
     FakeRepo,
-    FakeTemporal,
     bearer,
 )
 from specflow_live import requires_live
@@ -129,7 +128,6 @@ async def test_a_real_unreachable_database_is_503(configured_database, valid_env
             settings=settings,
             session_factory=build_session_factory(engine),
             store=None,
-            temporal=FakeTemporal(),
             graph_store=FakeGraphStore(),
             readiness=Readiness({}, ttl=0),
         )
@@ -205,7 +203,6 @@ async def start_with(store, valid_env, monkeypatch, prime_timeout=None):
             settings=settings,
             session_factory=FakeRepo(),
             store=store,
-            temporal=FakeTemporal(),
             graph_store=FakeGraphStore(),
             readiness=Readiness({}),
         )

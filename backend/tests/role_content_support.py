@@ -15,19 +15,18 @@ from __future__ import annotations
 ROLE_IMAGE_CONTENT = {
     "api": (
         ("api.server", "api.app", "db.migrate", "health"),
-        ("fastapi", "uvicorn", "sqlalchemy", "alembic", "asyncpg", "temporalio", "openai-agents", "numpy", "neo4j"),
+        ("fastapi", "uvicorn", "sqlalchemy", "alembic", "asyncpg", "openai-agents", "numpy", "neo4j"),
         ("anthropic", "claude-agent-sdk", "langfuse", "dotenv", "docling-slim", "docling-core"),
     ),
     "worker-parse": (
-        ("temporal.documents.registration", "temporal.worker", "health"),
-        ("temporalio", "sqlalchemy", "anthropic", "claude-agent-sdk", "langfuse", "dotenv", "docling-slim"),
-        ("fastapi", "alembic"),
+        ("worker.run", "worker.parse", "health"),
+        ("sqlalchemy", "asyncpg", "anthropic", "claude-agent-sdk", "langfuse", "dotenv", "docling-slim"),
+        ("fastapi", "alembic", "openai-agents", "neo4j"),
     ),
     "mcp": (
         ("mcp_server.server", "mcp_server.app"),
         ("mcp", "starlette", "uvicorn", "httpx", "pyjwt", "pydantic", "pydantic-settings", "pyyaml"),
         (
-            "temporalio",
             "openai",
             "openai-agents",
             "sqlalchemy",

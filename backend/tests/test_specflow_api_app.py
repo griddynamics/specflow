@@ -14,7 +14,7 @@ from api.app import create_app, untraced
 from api.runtime import Runtime
 from health import Readiness
 from settings import load_settings
-from specflow_api_support import FakeGraphStore, FakeRepo, FakeTemporal, bearer
+from specflow_api_support import FakeGraphStore, FakeRepo, bearer
 from specflow_auth_support import retired_dev_token
 
 
@@ -46,7 +46,6 @@ async def lifespan_run(env):
             settings=settings,
             session_factory=FakeRepo(),
             store=None,
-            temporal=FakeTemporal(),
             graph_store=FakeGraphStore(),
             readiness=Readiness({}),
             cleanups=[cleanup],
@@ -115,7 +114,6 @@ async def test_probe_requests_make_no_spans_but_other_requests_do(monkeypatch, v
             settings=settings,
             session_factory=FakeRepo(),
             store=None,
-            temporal=FakeTemporal(),
             graph_store=FakeGraphStore(),
             readiness=Readiness({}, ttl=0),
         )

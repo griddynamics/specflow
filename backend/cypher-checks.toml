@@ -25,8 +25,8 @@ enabled = true
 root = "src"
 loaders = { load_core_query = "graph/core/queries", load_build_query = "graph/build/queries", load_plan_query = "graph/plan/queries", load_gap_query = "graph/gap/queries", load_core_ddl = "graph/core/ddl" }
 query_dirs = ["graph/core/queries", "graph/build/queries", "graph/plan/queries", "graph/gap/queries", "graph/core/ddl"]
-# The Postgres side is judged by the sql track (SQL strings in src/db and src/temporal).
-exclude = ["db/**", "temporal/**", "worker/**", "drive/**", "storage/**", "auth/**", "llm/**", "logger/**", "file_parsers/**", "agent_runtime/**"]
+# The Postgres side is judged by the sql track (SQL in src/db; the parser in src/worker goes through it).
+exclude = ["db/**", "worker/**", "drive/**", "storage/**", "auth/**", "llm/**", "logger/**", "file_parsers/**", "agent_runtime/**"]
 
 [semgrep]
 enabled = true

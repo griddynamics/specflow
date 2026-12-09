@@ -240,7 +240,6 @@ Role = Literal["api", "worker", "migrate", "mcp"]
 DatabaseRole = Literal["api", "worker", "migrate"]  # the roles that load ``RoleSettings`` (all but mcp)
 ROLES: Final[tuple[str, ...]] = ("api", "worker", "migrate", "mcp")
 APP_ENVIRONMENTS: Final = ("local", "dev", "prod")
-WORKER_QUEUE_NAMES: Final = ("parse",)
 SMOKE_CLIENT_ID: Final = "specflow-smoke"
 
 # Claim profile defaults (FR-MCP-AUTH-07): provider neutral; one source for
@@ -438,34 +437,6 @@ class AuthSettings(_MappedSettings):
 
         rule = self.token_type
         return rule == "claim"
-
-
-class TemporalSettings(_MappedSettings):
-    """Temporal connection and task queues."""
-
-    blank_is_unset: ClassVar[tuple[str, ...]] = (
-        "TEMPORAL_QUEUE_PARSE",
-        "WORKER_QUEUES",
-    )
-
-    address: Text = Field(validation_alias="TEMPORAL_ADDRESS")
-    namespace: Text = Field(validation_alias="TEMPORAL_NAMESPACE")
-    api_key: OptionalSecret = Field(default=None, validation_alias="TEMPORAL_API_KEY")
-    tls_cert: OptionalSecret = Field(default=None, validation_alias="TEMPORAL_TLS_CERT")
-    tls_key: OptionalSecret = Field(default=None, validation_alias="TEMPORAL_TLS_KEY")
-    queue_parse: Text = Field(default="specflow-parse", validation_alias="TEMPORAL_QUEUE_PARSE")
-    worker_queues: tuple[Literal["parse"], ...] = Field(default=("parse",), validation_alias="WORKER_QUEUES")
-
-    # WORKER_QUEUES is lenient: empty entries are dropped and duplicates collapse.
-    @field_validator("worker_queues", mode="before")
-    @classmethod
-    def _split_queues(cls, value: Any) -> Any:
-        return _csv(value)
-
-    @field_validator("worker_queues")
-    @classmethod
-    def _queues_not_empty(cls, value: tuple[str, ...]) -> tuple[str, ...]:
-        return _non_empty(value)
 
 
 # GRAPH_STORE_* name -> the NEO4J_* name accepted in its place while GRAPH_STORE is neo4j (one release).
@@ -1090,7 +1061,6 @@ class RoleSettings:
     database: DatabaseSettings
     agent_database: AgentDatabaseSettings | None = None
     auth: AuthSettings | None = None
-    temporal: TemporalSettings | None = None
     graph_store: GraphStoreSettings | None = None
     langfuse: LangfuseSettings | None = None
     graph_build: GraphBuildSettings | None = None  # api only; None = feature off
@@ -1190,7 +1160,6 @@ class _Bindings:
     database: DatabaseSettings | None = None
     agent_database: AgentDatabaseSettings | None = None
     auth: AuthSettings | None = None
-    temporal: TemporalSettings | None = None
     graph_store: GraphStoreSettings | None = None
     langfuse: LangfuseSettings | None = None
     graph_build: GraphBuildSettings | None = None
@@ -1273,8 +1242,7 @@ def _build_bindings(role: str, source: Mapping[str, str], bad: list[str]) -> _Bi
     if role != "mcp":  # the mcp role reads no DATABASE_* and no GRAPH_STORE_*: it calls the API
         found.database = _build_database(source, bad)
         found.agent_database = _build(AgentDatabaseSettings, source, bad)
-    if role not in ("migrate", "mcp"):  # the mcp role builds no Temporal or Langfuse binding
-        found.temporal = _build(TemporalSettings, source, bad)
+    if role == "api":  # Langfuse traces the api's in-process agent runs; no other role traces
         found.langfuse = _build(LangfuseSettings, source, bad)
     if role in ("api", "mcp"):
         found.auth = _build(AuthSettings, source, bad)
@@ -1416,24 +1384,13 @@ def load_settings(role: Literal["mcp"], env: Mapping[str, str] | None = None) ->
 
 
 @overload
-def load_settings(
-    role: DatabaseRole,
-    env: Mapping[str, str] | None = None,
-    *,
-    queues: Sequence[str] | None = None,
-) -> RoleSettings: ...
+def load_settings(role: DatabaseRole, env: Mapping[str, str] | None = None) -> RoleSettings: ...
 
 
-def load_settings(
-    role: Role,
-    env: Mapping[str, str] | None = None,
-    *,
-    queues: Sequence[str] | None = None,
-) -> RoleSettings | McpRoleSettings:
+def load_settings(role: Role, env: Mapping[str, str] | None = None) -> RoleSettings | McpRoleSettings:
     """Build and guard the settings one role needs.
 
-    ``env`` defaults to the process environment. ``queues`` (the worker's
-    ``--queue`` options) replaces ``WORKER_QUEUES``. Raises
+    ``env`` defaults to the process environment. Raises
     ``ConfigurationError`` naming every missing, invalid or refused variable
     at once. The mcp role answers ``McpRoleSettings`` (no database, no graph store).
     """
@@ -1441,8 +1398,6 @@ def load_settings(
     if role not in ROLES:
         raise ValueError(f"Unknown role: {role!r}")
     source: Mapping[str, str] = os.environ if env is None else env
-    if queues is not None:
-        source = {**source, "WORKER_QUEUES": ",".join(queues)}
     bad: list[str] = []
     found = _build_bindings(role, source, bad)
     _apply_guards(role, source, bad, found)
@@ -1461,7 +1416,6 @@ def load_settings(
         database=database,
         agent_database=agent_database,
         auth=found.auth,
-        temporal=found.temporal,
         graph_store=found.graph_store,
         langfuse=found.langfuse,
         graph_build=found.graph_build,

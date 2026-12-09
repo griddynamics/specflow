@@ -26,8 +26,6 @@ ENVIRONMENT: Final = {
     "DATABASE_USER": "archkit",
     "DATABASE_PASSWORD": "archkit-hermetic-value",
     "DATABASE_AGENT_USER": "archkit_agent",
-    "TEMPORAL_ADDRESS": "localhost:7233",
-    "TEMPORAL_NAMESPACE": "archkit",
     "GRAPH_STORE_URI": "bolt://localhost:7687",
     "GRAPH_STORE_USER": "neo4j",
     "GRAPH_STORE_PASSWORD": "archkit-hermetic-value",

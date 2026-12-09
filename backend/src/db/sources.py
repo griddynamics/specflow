@@ -52,11 +52,11 @@ from db.models import (
 from drive.categories import categorize
 from drive.model import DriveItem
 
-# An upload still ``processing`` after the parse activity's execution timeout
-# is finished for progress (the parse can no longer report back). It equals the
-# parse workflow's ``EXECUTION_TIMEOUT`` (250 min, DESIGN D11); a test pins both.
+# An upload still ``processing`` after every parse attempt could have run
+# (``db.parse_jobs``: MAX_ATTEMPTS x ATTEMPT_LIMIT + a margin, 250 min, DESIGN D11)
+# is finished for progress (the parse can no longer report back); a test pins both.
 UPLOAD_STALE_AFTER: Final = timedelta(minutes=250)
-# A Drive import has this long as a whole (workflow execution timeout). A hard
+# A Drive import has this long as a whole (the runner's hard deadline). A hard
 # timeout runs no code, so a connection older than this and still
 # listing/importing reads as failed (read time only, nothing is written).
 DRIVE_IMPORT_EXECUTION_TIMEOUT: Final = timedelta(hours=12)

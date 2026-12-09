@@ -265,7 +265,7 @@ async def test_a_failed_parse_ends_the_file_in_error(rows):
 async def test_a_parse_that_cannot_start_ends_the_file_in_error_without_a_wait(rows, caplog):
     caplog.set_level("INFO")
     importer = FakeImporter(batches=[["pdf"]], item_action="parse")
-    runner = make(importer, rows, Parses(RuntimeError("temporal down secret-text")))
+    runner = make(importer, rows, Parses(RuntimeError("database down secret-text")))
 
     runner.start(PID, SID)
     await finish(runner)

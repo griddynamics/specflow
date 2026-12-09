@@ -115,8 +115,6 @@ def api_ready(*, graph_ok: bool = True, database_ok: bool = True) -> httpx.MockT
         "status": "ready" if graph_ok and database_ok else "not_ready",
         "checks": {
             "database": check("ok" if database_ok else "unreachable"),
-            "temporal": check("ok"),
-            "storage": check("ok"),
             "graph": check("ok" if graph_ok else "neo4j_unreachable"),
         },
     }

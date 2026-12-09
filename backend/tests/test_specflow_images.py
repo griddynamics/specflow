@@ -55,7 +55,6 @@ PUBLIC = {"postgres": "pgvector/pgvector:0.8.7-pg17", "neo4j": "neo4j:5.26.30-co
 GRAPH_STORE_PROFILES = {"neo4j": {"neo4j"}, "arcadedb": {"arcadedb", "arcadedb-init"}}
 # Local-only platform services this file runs itself (a deployment provides them in its own cluster).
 LOCAL_PLATFORM = {
-    "temporal",
     "keycloak",
     "langfuse-postgres",
     "langfuse-clickhouse",
@@ -169,8 +168,8 @@ DEFAULT_SERVICES = {
 LANGFUSE_SERVICES = {f"langfuse-{n}" for n in ("postgres", "clickhouse", "redis", "minio", "worker", "web")}
 
 
-def test_temporal_and_langfuse_are_optional_profiles_and_keycloak_is_always_started():
-    """D32: the default stack starts no Temporal or Langfuse (WITH=... turns them on); Keycloak has no profile. A
+def test_langfuse_is_an_optional_profile_and_keycloak_is_always_started():
+    """D32: the default stack starts no Langfuse (WITH=langfuse turns it on) and no Temporal; Keycloak has no profile. A
     graph store with a server of its own is a profile too: the Makefile starts neo4j unless WITH names another store."""
 
     svcs = services()
@@ -178,17 +177,17 @@ def test_temporal_and_langfuse_are_optional_profiles_and_keycloak_is_always_star
     for name, svc in svcs.items():
         for profile in svc.get("profiles", []):
             by_profile.setdefault(profile, set()).add(name)
-    assert by_profile == {"temporal": {"temporal"}, "langfuse": LANGFUSE_SERVICES, **GRAPH_STORE_PROFILES}
+    assert by_profile == {"langfuse": LANGFUSE_SERVICES, **GRAPH_STORE_PROFILES}
+    assert not any("temporal" in name for name in svcs)
     assert {n for n, svc in svcs.items() if "profiles" not in svc} == DEFAULT_SERVICES
 
 
-def test_the_app_reaches_an_external_temporal_and_langfuse_by_default():
+def test_the_api_reaches_an_external_langfuse_by_default_and_no_service_names_temporal():
     for name in BACKEND_SERVICES:
-        svc = services()[name]
-        env = env_of(svc)
-        assert env["TEMPORAL_ADDRESS"] == "${TEMPORAL_ADDRESS:-host.docker.internal:7233}", name
-        assert "host.docker.internal:host-gateway" in svc["extra_hosts"], name
-        assert env["TEMPORAL_NAMESPACE"] == "${TEMPORAL_NAMESPACE:-specflow-local}", name
+        env = env_of(services()[name])
+        assert not [key for key in env if key.startswith("TEMPORAL_") or key == "WORKER_QUEUES"], name
+    assert "host.docker.internal:host-gateway" in services()["api"]["extra_hosts"]
+    assert "extra_hosts" not in services()["worker-parse"]  # the parser reaches only the database
     env = env_of(services()["api"])  # tracing off while the keys are empty
     for key in ("LANGFUSE_BASE_URL", "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY"):
         assert env[key] == f"${{{key}:-}}", key
@@ -202,13 +201,13 @@ def test_make_up_with_selects_the_profiles_and_points_the_app_at_them():
     dry_run = subprocess.run(
         [make, "-n", "down"], cwd=ROOT, capture_output=True, text=True, check=True, env=environment
     ).stdout
-    assert f"COMPOSE_PROFILES=temporal,langfuse,{','.join(GRAPH_STORE_PROFILES)} " in dry_run
+    assert f"COMPOSE_PROFILES=langfuse,{','.join(GRAPH_STORE_PROFILES)} " in dry_run
     keycloak = make_dry_run("up", WITH="keycloak")  # WITH=keycloak is refused: Keycloak is always started
-    assert keycloak.returncode != 0 and "WITH accepts temporal langfuse" in keycloak.stderr
+    assert keycloak.returncode != 0 and "WITH accepts langfuse" in keycloak.stderr
     # Local sign-in is always Keycloak: no override block, no names make assigns for the services.
     assert not re.search(r"MCP_OIDC_ENV|KEYCLOAK_ISSUER|-u MCP_|MCP_AUTH_|AUTH_DEV_SIGNING_KEY|AUTH_MODE", makefile)
     assert not re.search(r"(?<![A-Z_])(OIDC_ISSUER|AUTH_JWKS_URL)=", makefile)
-    assert "specflow-temporal:7233" in makefile
+    assert "TEMPORAL" not in makefile
     assert "LANGFUSE_BASE_URL=http://specflow-langfuse-web:3000" in makefile
     recipe_uses_all_profiles = r"^{}:.*\n(?:\t@?if[^\n]*\n(?:\t[^\n]*\n)*?)?\t[^\n]*\$\(COMPOSE_ALL\)"
     for target in ("down", "down-volumes", "logs", "ps"):
@@ -238,7 +237,6 @@ def test_every_published_port_is_loopback_and_never_3000_8080_or_5432():
         "api",
         "frontend",
         "site",
-        "temporal",
         "langfuse-web",
         "arcadedb",
         "keycloak",
@@ -469,10 +467,9 @@ def test_the_start_order_follows_the_blueprint():
     assert svcs["api"]["depends_on"] == {
         "postgres": {"condition": "service_healthy"},
         "keycloak": {"condition": "service_healthy"},
-        # Present only when the profile of the store (neo4j, arcadedb) or of temporal / langfuse is on.
+        # Present only when the profile of the store (neo4j, arcadedb) or of langfuse is on.
         "neo4j": {"condition": "service_healthy", "required": False},
         "arcadedb-init": {"condition": "service_completed_successfully", "required": False},
-        "temporal": {"condition": "service_healthy", "required": False},
         "langfuse-web": {"condition": "service_healthy", "required": False},
     }
     assert svcs["worker-parse"]["depends_on"] == {"api": {"condition": "service_healthy"}}
@@ -484,14 +481,9 @@ def test_the_start_order_follows_the_blueprint():
     }
 
 
-def test_the_worker_polls_one_queue_and_drains_on_stop():
+def test_the_worker_drains_on_stop():
     svcs = services()
-    assert env_of(svcs["worker-parse"])["WORKER_QUEUES"] == "parse"
-    assert svcs["worker-parse"]["stop_grace_period"] == "150s"
-    for name in BACKEND_SERVICES:
-        env = env_of(svcs[name])
-        assert env["TEMPORAL_QUEUE_PARSE"] == "specflow-parse", name
-        assert "TEMPORAL_QUEUE_AGENTS" not in env, name  # there is no agents queue
+    assert svcs["worker-parse"]["stop_grace_period"] == "150s"  # above its 130 s grace for the running parse
 
 
 def test_no_host_absolute_path_in_the_files_this_step_owns():
@@ -586,8 +578,6 @@ DEPLOYED_BACKEND_ENV = {
     "AUTH_API_AUDIENCE": "specflow-api",
     "AUTH_API_CLIENT_IDS": "specflow-web",
     "AUTH_ALLOWED_EMAIL_DOMAINS": "example.com",
-    "TEMPORAL_ADDRESS": "temporal.invalid:7233",
-    "TEMPORAL_NAMESPACE": "synthetic",
     "GRAPH_STORE_URI": "bolt://neo4j.invalid:7687",
     "GRAPH_STORE_USER": "neo4j",
     "GRAPH_STORE_PASSWORD": "synthetic-neo4j-password-1",
@@ -647,13 +637,7 @@ def test_the_backend_control_runs_pass_check_config():
     env = {**DEPLOYED_BACKEND_ENV, "AUTH_MODE": "oidc"}
     result = docker_run(API_IMAGE, env, "specflow", "api", "--check-config")
     assert result.returncode == 0, shown(result)[-400:]
-    worker = docker_run(
-        WORKER_PARSE_IMAGE,
-        {**env, "WORKER_QUEUES": "parse"},
-        "specflow",
-        "worker",
-        "--check-config",
-    )
+    worker = docker_run(WORKER_PARSE_IMAGE, env, "specflow", "worker", "--check-config")
     assert worker.returncode == 0, shown(worker)[-400:]
 
 

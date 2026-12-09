@@ -2,7 +2,7 @@
 ENV_FILE ?= ../.env.local
 
 .PHONY: setup models lint unit-test check test-graph-live graph-bench \
-	db-upgrade db-revision api worker temporal-check image-test
+	db-upgrade db-revision api worker image-test
 
 # The dev venv installs every extra (api, mcp, worker, parse): the tests import every role's code. The images
 # install only their role's extras. CI (CI=true) skips the model download: its unit job fetches them once into a cached
@@ -62,31 +62,6 @@ api:
 
 worker:
 	uv run --env-file $(ENV_FILE) specflow worker
-
-# Reaches TEMPORAL_ADDRESS in TEMPORAL_NAMESPACE and nothing else; exit 0 = reachable.
-define TEMPORAL_CHECK
-import asyncio, os, sys
-from temporalio.api.workflowservice.v1 import DescribeNamespaceRequest
-from temporalio.client import Client
-
-address = os.environ.get("TEMPORAL_ADDRESS", "")
-namespace = os.environ.get("TEMPORAL_NAMESPACE", "")
-if not address or not namespace:
-    sys.exit("TEMPORAL_ADDRESS and TEMPORAL_NAMESPACE must be set")
-
-async def probe():
-    client = await Client.connect(address, namespace=namespace)
-    await client.workflow_service.describe_namespace(DescribeNamespaceRequest(namespace=namespace))
-
-try:
-    asyncio.run(asyncio.wait_for(probe(), 10))
-except Exception as exc:
-    sys.exit("temporal unreachable: " + type(exc).__name__)
-endef
-export TEMPORAL_CHECK
-
-temporal-check:
-	uv run --env-file $(ENV_FILE) python -c "$$TEMPORAL_CHECK"
 
 # Image tests need docker and the built images (root `make images` builds them first).
 image-test:

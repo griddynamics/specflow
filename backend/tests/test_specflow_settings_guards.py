@@ -239,25 +239,13 @@ def test_the_issuer_is_required_for_every_role_that_reads_auth(valid_env):
 # --- AC-1.5 ---------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("raw", "expected"),
-    [
-        ("parse", ("parse",)),
-        (" parse ", ("parse",)),
-        ("parse,parse", ("parse",)),
-    ],
-)
-def test_worker_queues_accepts_parse_alone_and_collapses_duplicates(raw, expected, valid_env):
-    valid_env["WORKER_QUEUES"] = raw
+def test_the_removed_worker_queues_and_temporal_variables_are_ignored(valid_env):
+    """``WORKER_QUEUES`` and ``TEMPORAL_*`` named the Temporal worker; a deployment that still sets them starts."""
 
-    assert load_settings("worker", valid_env).temporal.worker_queues == expected
+    valid_env.update(WORKER_QUEUES="agents", TEMPORAL_ADDRESS="", TEMPORAL_QUEUE_PARSE="x")
 
-
-@pytest.mark.parametrize("raw", ["other", "parse,other", "specflow-parse", ",", "PARSE", "agents", "parse,agents"])
-def test_worker_queues_refuses_anything_else(raw, valid_env):
-    valid_env["WORKER_QUEUES"] = raw
-
-    assert refused("worker", valid_env) == ("WORKER_QUEUES",)
+    assert load_settings("worker", valid_env).role == "worker"
+    assert not hasattr(load_settings("api", valid_env), "temporal")
 
 
 @pytest.mark.parametrize(

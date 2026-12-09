@@ -8,16 +8,16 @@ envval = $(shell sed -n 's/^$(1)=//p' "$(ENV_FILE)" 2>/dev/null | tail -n 1 | tr
 FRONTEND_PORT ?= $(or $(call envval,FRONTEND_PORT),3001)
 E2E_BASE_URL ?= $(or $(call envval,E2E_BASE_URL),http://localhost:$(FRONTEND_PORT))
 
-# Optional bundled services (D32): `make up WITH=temporal,langfuse` (either one, or both). Keycloak is not
-# optional: it is always part of `make up` (docs/mcp-server/deployment.md#local-stack). Without WITH the stack uses your own Temporal
-# (TEMPORAL_ADDRESS, default host.docker.internal:7233 in the containers) and your own Langfuse (LANGFUSE_BASE_URL and keys, empty = no tracing).
+# Optional bundled service (D32): `make up WITH=langfuse`. Keycloak is not optional: it is always part of `make up`
+# (docs/mcp-server/deployment.md#local-stack). Without WITH the stack uses your own Langfuse (LANGFUSE_BASE_URL and
+# keys, empty = no tracing).
 # down, ps and logs always cover every profile, so they act on what `up` started.
 comma := ,
 space := $(empty) $(empty)
 empty :=
 WITH ?=
 WITH_LIST := $(subst $(comma), ,$(WITH))
-# The graph store of the local stack is chosen with WITH, next to temporal and langfuse:
+# The graph store of the local stack is chosen with WITH, next to langfuse:
 # `make up WITH=arcadedb` or `WITH=postgres`; with none of them the store is neo4j. Each backend owns
 # one section below (docs/configuration.md "Graph store"). It adds its name to GRAPH_STORE_NAMES, its
 # compose profile (when it has a server of its own) to GRAPH_STORE_PROFILES, and defines
@@ -55,7 +55,7 @@ POSTGRES_TLS_DIR := $(CURDIR)/.postgres-tls
 .PHONY: postgres-tls-certs
 postgres-tls-certs:
 	@sh "$(CURDIR)/scripts/postgres-tls.sh" "$(POSTGRES_TLS_DIR)"
-WITH_PROFILES := temporal langfuse $(GRAPH_STORE_PROFILES)
+WITH_PROFILES := langfuse $(GRAPH_STORE_PROFILES)
 WITH_NAMES := $(strip $(WITH_PROFILES) $(filter-out $(WITH_PROFILES),$(GRAPH_STORE_NAMES)) tls)
 BAD_WITH := $(filter-out $(WITH_NAMES),$(WITH_LIST))
 ifneq ($(BAD_WITH),)
@@ -82,7 +82,7 @@ STACK_PROFILES := $(strip $(filter $(WITH_PROFILES),$(WITH_LIST)) $(if $(STACK_S
 # Local values for the backend run on the host against the local stack (HOST_TARGETS only, so
 # unit tests, validation and CI never get them). Environment variables already set win (`?=`).
 # Only generated secrets live in the env file; see `make env-local`.
-HOST_TARGETS := api worker temporal-check db-upgrade db-revision
+HOST_TARGETS := api worker db-upgrade db-revision
 $(HOST_TARGETS): export DATABASE_HOST ?= localhost
 $(HOST_TARGETS): export DATABASE_PORT ?= 5433
 $(HOST_TARGETS): export DATABASE_NAME ?= specflow
@@ -100,19 +100,13 @@ ifneq ($(STACK_TLS),)
 $(HOST_TARGETS): export PGSSLMODE ?= verify-full
 $(HOST_TARGETS): export PGSSLROOTCERT ?= $(POSTGRES_TLS_DIR)/ca.pem
 endif
-$(HOST_TARGETS): export TEMPORAL_ADDRESS ?= localhost:7233
-$(HOST_TARGETS): export TEMPORAL_NAMESPACE ?= specflow-local
-# What compose passes to the containers as TEMPORAL_ADDRESS (the host default above is not).
-COMPOSE_TEMPORAL_ADDRESS := $(if $(filter temporal,$(WITH_LIST)),specflow-temporal:7233,$(if $(filter undefined,$(origin TEMPORAL_ADDRESS)),,$(TEMPORAL_ADDRESS)))
 
 # The local stack (docker-compose.yml). --env-file only fills the ${...} values in it.
 # `env` sets the container-side values of the profiles chosen with WITH; with no profile, a
-# TEMPORAL_ADDRESS or LANGFUSE_* from your shell or the env file passes through unchanged, and the
-# host default above (localhost:7233) is NOT passed to the containers.
+# LANGFUSE_* from your shell or the env file passes through unchanged.
 LANGFUSE_PUBLIC_KEY_LOCAL = $(or $(call envval,LANGFUSE_PUBLIC_KEY),pk-lf-specflow-local)
 LANGFUSE_SECRET_KEY_LOCAL = $(or $(call envval,LANGFUSE_SECRET_KEY),sk-lf-specflow-local)
-COMPOSE_ENV = env -u TEMPORAL_ADDRESS \
-	$(if $(COMPOSE_TEMPORAL_ADDRESS),TEMPORAL_ADDRESS=$(COMPOSE_TEMPORAL_ADDRESS)) \
+COMPOSE_ENV = env \
 	$(if $(filter langfuse,$(WITH_LIST)),LANGFUSE_BASE_URL=http://specflow-langfuse-web:3000 LANGFUSE_PUBLIC_KEY=$(LANGFUSE_PUBLIC_KEY_LOCAL) LANGFUSE_SECRET_KEY=$(LANGFUSE_SECRET_KEY_LOCAL)) \
 	$(if $(STACK_PROFILES),COMPOSE_PROFILES=$(subst $(space),$(comma),$(STACK_PROFILES))) \
 	$(STACK_ENV_$(STACK_STORE))
@@ -137,7 +131,7 @@ KIT_ENV := env -u VIRTUAL_ENV
 # Python targets run in backend/ (ENV_FILE is passed down); compose is root-only.
 BACKEND_TARGETS := setup models lint unit-test check test-graph-live graph-bench \
 	db-upgrade db-revision \
-	api worker temporal-check
+	api worker
 
 .PHONY: $(BACKEND_TARGETS) env-local check-keycloak-env check-graph-store-env up down down-volumes logs ps images \
 	frontend-setup frontend-dev frontend-lint frontend-build e2e e2e-production e2e-all site-lint site-build site-test
@@ -167,7 +161,7 @@ check-graph-store-env:
 # Build and start the stack and wait until all services are healthy: postgres, the graph store (neo4j;
 # `WITH=arcadedb` starts arcadedb and arcadedb-init instead, `WITH=postgres` no server: the graph lives in
 # postgres), keycloak (the realm is imported from the env file), api, mcp, worker-parse,
-# frontend. `WITH=temporal,langfuse` adds the bundled Temporal and Langfuse; `WITH=tls` puts
+# frontend. `WITH=langfuse` adds the bundled Langfuse; `WITH=tls` puts
 # postgres behind verified TLS. Logs are JSON on stdout only (`make logs`).
 # An env file written before GRAPH_STORE_PASSWORD existed has only NEO4J_PASSWORD. The services fall back to it in
 # docker-compose.yml; the ArcadeDB root password secret is read from the environment, so it gets the same fallback here
@@ -184,12 +178,12 @@ up: check-keycloak-env check-graph-store-env $(if $(STACK_TLS),postgres-tls-cert
 down:
 	$(COMPOSE_ALL) down --remove-orphans
 
-# Also deletes the named volumes: Postgres, Neo4j, Temporal and Langfuse data are LOST. Uses
+# Also deletes the named volumes: Postgres, Neo4j and Langfuse data are LOST. Uses
 # the same --env-file as `up`, so the ${...} variables resolve (plain `docker compose down -v`
 # fails on the required ones). Asks first; `make down-volumes YES=1` skips the question.
 down-volumes:
 	@if [ "$(YES)" != "1" ]; then \
-		printf 'This deletes all local stack data (databases, graph, Temporal, Langfuse). Type "yes" to continue: '; \
+		printf 'This deletes all local stack data (databases, graph, Langfuse). Type "yes" to continue: '; \
 		read answer; [ "$$answer" = "yes" ] || { echo "aborted"; exit 1; }; \
 	fi
 	$(COMPOSE_ALL) down -v --remove-orphans

@@ -134,7 +134,7 @@ async def test_a_test_counts_the_folder_and_creates_nothing(sources):
     assert all(set(c) == {"category", "processing_class", "count"} for c in cats)
     classes = [c["processing_class"] for c in cats]  # FR-GDUI-0010 order
     assert classes == sorted(classes, key=["processed", "stored_only", "skipped"].index)
-    assert not sources.repo.rows and not sources.harness.temporal.calls
+    assert not sources.repo.rows and not sources.harness.parses.calls
     assert not sources.harness.store.objects and not sources.started
 
 
@@ -233,7 +233,7 @@ async def test_a_save_creates_one_source_in_listing_and_starts_the_import(source
     me = (await sources.client.get("/api/v1/me", headers=bearer())).json()
     assert source["connected_by"] == me["id"]
     assert [(str(p), str(c)) for p, c in sources.started] == [(sources.pid, source["id"])]
-    assert not sources.harness.temporal.calls  # the hook is the only starter
+    assert not sources.harness.parses.calls  # the hook is the only starter
 
 
 async def test_the_default_hook_starts_the_import_in_the_api_and_state_stays_listing(sources, monkeypatch):
@@ -245,7 +245,7 @@ async def test_the_default_hook_starts_the_import_in_the_api_and_state_stays_lis
     assert source["state"] == "listing"  # the import task moves it on
     started = sources.harness.runtime.drive_imports.started
     assert started == [(uuid.UUID(sources.pid), uuid.UUID(source["id"]), ["x1"])]
-    assert not sources.harness.temporal.calls  # no workflow
+    assert not sources.harness.parses.calls  # no parse queued
 
 
 async def test_a_runtime_without_the_import_runner_removes_the_new_source(sources, monkeypatch, caplog):
@@ -345,7 +345,7 @@ async def test_a_failed_import_start_removes_the_source_and_says_unknown_error(s
     await new_project(sources)
 
     async def boom(runtime, project_id, connection_id, exclude=()):
-        raise RuntimeError("temporal down secret-text")
+        raise RuntimeError("import down secret-text")
 
     monkeypatch.setattr(workflows, "start_drive_import", boom)
     with caplog.at_level("DEBUG"):
@@ -608,7 +608,6 @@ def runtime_factory(drive=None):
             settings=settings,
             session_factory=None,
             store=Store(),
-            temporal=None,
             graph_store=None,
             readiness=Readiness({"x": ok}, ttl=0),
             drive=drive,
@@ -663,7 +662,7 @@ def test_pdf_constant_is_importable():  # keeps the shared import used
 # ---- review fixes ------------------------------------------------------------
 async def _failing_start(monkeypatch):
     async def boom(runtime, project_id, connection_id, exclude=()):
-        raise RuntimeError("temporal down")
+        raise RuntimeError("import down")
 
     monkeypatch.setattr(workflows, "start_drive_import", boom)
 

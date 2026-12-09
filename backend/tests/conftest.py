@@ -36,12 +36,11 @@ import logger.correlation as correlation_module
 from graph.core.errors import GraphError
 from graph_probes.arcadedb import drop_session_databases
 
-# Registers the `central_log` harness fixture and the tier-2 `temporal_live` fixture
+# Registers the `central_log` harness fixture and the shared fixtures
 # for every test module (plain imports of a fixture into a test module are unused-import
 # and redefinition findings).
 pytest_plugins = [
     "logger_harness",
-    "specflow_live",
     "specflow_auth_support",  # before specflow_api_support, which imports it
     "specflow_api_support",
     "specflow_api_live_support",
@@ -109,7 +108,6 @@ _SPECFLOW_ENV_PREFIXES = (
     "OIDC_",
     "DRIVE_",
     "GOOGLE_",
-    "TEMPORAL_",
     "WORKER_",
     "NEO4J_",
     "GRAPH_STORE",
@@ -149,8 +147,6 @@ def valid_env(run_idp: Any) -> dict[str, str]:
         "OIDC_ISSUER": run_idp.issuer,
         "AUTH_JWKS_URL": run_idp.jwks_url,
         "AUTH_ALLOWED_EMAIL_DOMAINS": "example.com",
-        "TEMPORAL_ADDRESS": "localhost:7233",
-        "TEMPORAL_NAMESPACE": "specflow-local",
         "GRAPH_STORE_URI": "bolt://localhost:7687",
         "GRAPH_STORE_USER": "neo4j",
         "GRAPH_STORE_PASSWORD": "neo-pass-4e8a",

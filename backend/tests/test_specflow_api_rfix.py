@@ -5,7 +5,6 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import db.session as session_module
-import temporal.client as temporal_module
 from api import runtime as runtime_module
 from logger_harness import events, fields
 from settings import load_settings
@@ -16,7 +15,7 @@ PDF_HEADERS = {"Content-Type": "application/pdf"}
 MUTATIONS = (
     "api.project.created",
     "api.document.uploaded",
-    "api.document.parse_started",
+    "api.document.parse_queued",
 )
 
 
@@ -55,8 +54,8 @@ async def test_the_mutation_events_log_the_acting_user_and_no_email_or_token(
     assert headers["Authorization"].split()[1] not in caplog.text
 
 
-def stub_runtime_services(monkeypatch) -> list[str]:
-    """Engine, graph store and Temporal of ``build_runtime`` as stubs; returns the close order."""
+def stub_runtime_services(monkeypatch, *, tracing: bool = True) -> list[str]:
+    """Engine, graph store and tracing of ``build_runtime`` as stubs; returns the close order."""
 
     order: list[str] = []
 
@@ -74,14 +73,14 @@ def stub_runtime_services(monkeypatch) -> list[str]:
         async def check(self):
             return None
 
-    async def open_connection(settings):
-        return SimpleNamespace(
-            client=SimpleNamespace(), tracing=SimpleNamespace(shutdown=lambda: order.append("tracing"))
-        )
+    def configure(settings):
+        order.append("tracing.configure")
+        return SimpleNamespace(shutdown=lambda: order.append("tracing"))
 
     monkeypatch.setattr(session_module, "build_engine", lambda _settings, **pool: Engine(**pool))
     monkeypatch.setattr(runtime_module, "build_store", lambda _config: GraphStore())
-    monkeypatch.setattr(temporal_module, "open_connection", open_connection)
+    if tracing:
+        monkeypatch.setattr(runtime_module.tracing, "configure", configure)
     # The stub engine has no database: the import recovery's clock read fails at once, so skip its 3.5 s of retries.
     monkeypatch.setattr("api.imports.runner.CLOCK_BACKOFF", ())
     return order
@@ -92,7 +91,8 @@ async def test_the_services_are_closed_once_when_the_api_runtime_shuts_down(monk
 
     order = stub_runtime_services(monkeypatch)
     runtime = await runtime_module.build_runtime(load_settings("api", valid_env))
-    assert order == []
+    assert order == ["tracing.configure"]
+    order.clear()
     await runtime.aclose()
     await runtime.aclose()  # a second close changes nothing
 
@@ -123,3 +123,38 @@ async def test_an_api_without_graph_models_logs_at_start_that_the_graph_build_is
     [disabled] = events(caplog, "api.graph_build.disabled")
     assert fields(disabled)["missing"] == ["GRAPH_LLM_MODEL", "GRAPH_SMALL_MODEL", "GRAPH_EMBEDDING_MODEL"]
     assert runtime.graph_builds is None
+
+
+async def test_tracing_is_configured_when_the_api_runtime_is_built(monkeypatch, valid_env):
+    """The api's in-process graph build, gap and plan runs are traced when LANGFUSE_* is set; shut down on close."""
+
+    order = stub_runtime_services(monkeypatch)
+    lf_env = {
+        **valid_env,
+        "LANGFUSE_BASE_URL": "http://localhost:3000/",
+        "LANGFUSE_PUBLIC_KEY": "pk-lf-test-1111",
+        "LANGFUSE_SECRET_KEY": "sk-lf-test-2222",
+    }
+
+    runtime = await runtime_module.build_runtime(load_settings("api", lf_env))
+    assert order == ["tracing.configure"]
+    await runtime.aclose()
+
+    assert order.count("tracing") == 1 and order.count("tracing.configure") == 1
+
+
+async def test_without_langfuse_the_runtime_traces_nothing_and_closes_cleanly(monkeypatch, valid_env, caplog):
+    """No LANGFUSE_* variable: the real configure turns the agents SDK tracing off and installs no exporter."""
+
+    stub_runtime_services(monkeypatch, tracing=False)
+    monkeypatch.setenv(runtime_module.tracing.DISABLE_ENV, "")  # restored after the test
+    exporters: list[object] = []
+    monkeypatch.setattr(runtime_module.tracing.otlp_trace_exporter, "OTLPSpanExporter", exporters.append)
+
+    with caplog.at_level("INFO"):
+        runtime = await runtime_module.build_runtime(load_settings("api", valid_env))
+        await runtime.aclose()
+
+    [configured] = events(caplog, "tracing.configured")
+    assert fields(configured)["enabled"] is False
+    assert exporters == []

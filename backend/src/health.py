@@ -11,7 +11,6 @@ import asyncio
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from datetime import timedelta
 from typing import Any, Final
 
 from sqlalchemy import text
@@ -21,7 +20,6 @@ from graph.core.errors import ConfigurationError
 from graph.stores import build_store
 from logger.logger import INFO, WARNING, get_logger, log_event
 from settings import DatabaseRole, RoleSettings, load_settings
-from temporal import client as temporal_client
 
 logger = get_logger("health")
 
@@ -31,7 +29,7 @@ CLI_TIMEOUT_SECONDS: Final = 5.0  # `worker --check` connects from scratch
 DETAIL_OK: Final = "ok"
 DETAIL_TIMEOUT: Final = "timeout"
 DETAIL_UNAVAILABLE: Final = "unavailable"
-CHECK_NAMES: Final = ("database", "temporal", "graph")
+CHECK_NAMES: Final = ("database", "graph")
 
 Probe = Callable[[], Awaitable[None]]
 
@@ -140,14 +138,6 @@ def database_probe(engine: Any) -> Probe:
     return probe
 
 
-def temporal_probe(client: Any) -> Probe:
-    async def probe() -> None:
-        if not await client.service_client.check_health(timeout=timedelta(seconds=CHECK_TIMEOUT_SECONDS)):
-            raise RuntimeError("temporal is not serving")
-
-    return probe
-
-
 def graph_probe(store: Any) -> Probe:
     """The graph store's own reachability check (``GraphStore.check``)."""
 
@@ -180,8 +170,6 @@ async def run_checks(role: DatabaseRole, *, settings: RoleSettings | None = None
         engine = db_session.build_engine(settings.database)
         cleanups.append(engine.dispose)
         probes["database"] = database_probe(engine)
-        if settings.temporal is not None:
-            probes["temporal"] = _temporal_check(settings)
         if settings.graph_store is not None:
             try:
                 graph = build_store(settings.graph_store.to_store_config())
@@ -207,14 +195,3 @@ async def run_checks(role: DatabaseRole, *, settings: RoleSettings | None = None
             duration_ms=result.duration_ms,
         )
     return report
-
-
-def _temporal_check(settings: RoleSettings) -> Probe:
-    async def probe() -> None:
-        connection = await temporal_client.open_connection(settings)
-        try:
-            await temporal_probe(connection.client)()
-        finally:
-            await asyncio.to_thread(connection.tracing.shutdown)
-
-    return probe

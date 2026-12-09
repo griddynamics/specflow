@@ -4,9 +4,8 @@ Routes by media type (``file_parsers.formats``) to an engine behind the ``Docume
 ``PDFParser``, DOCX/PPTX/XLSX/HTML/Markdown/CSV through ``office.guard`` (limits), the engine and
 ``OfficeStructure``. The three draw.io types skip the engine: ``file_parsers.diagrams`` (stdlib only) decodes them
 (parser id ``drawio-convert``). Any other type raises ``UnsupportedFormatError``. The default engine is Docling
-(``file_parsers.engines.default``); the import is eager. Only worker-parse code
-(``temporal.documents.activities``) imports this module: the api process never does
-(lazy queue registration).
+(``file_parsers.engines.default``); the import is eager. Only the parser process
+(``worker.conversion``) imports this module: the api process never does.
 """
 
 from __future__ import annotations

@@ -83,7 +83,7 @@ def trace(harness, monkeypatch):
 
     order: list[str] = []
     armed = {"on": False}  # the membership check's own transaction is not part of the order
-    runtime, temporal, store = harness.runtime, harness.temporal, harness.store
+    runtime, parses, store = harness.runtime, harness.parses, harness.store
     real_tx = runtime.transaction
 
     @asynccontextmanager
@@ -99,15 +99,15 @@ def trace(harness, monkeypatch):
             order.append("commit")
 
     imports = runtime.drive_imports
-    start_workflow, cancel, delete_object = (
-        temporal.start_workflow,
+    enqueue, cancel, delete_object = (
+        parses.enqueue,
         imports.cancel,
         store.delete_by_prefix,
     )
 
-    async def started(workflow, arg, **options):
-        order.append(f"start:{workflow}")
-        return await start_workflow(workflow, arg, **options)
+    async def started(session, project_id, document_id):
+        order.append("queue_parse")
+        return await enqueue(session, project_id, document_id)
 
     async def cancelled(connection_id):
         order.append("terminate")
@@ -125,7 +125,7 @@ def trace(harness, monkeypatch):
         return await remove_source(*a, **k)
 
     monkeypatch.setattr(runtime, "transaction", tx)
-    monkeypatch.setattr(temporal, "start_workflow", started)
+    monkeypatch.setattr(parses, "enqueue", started)
     monkeypatch.setattr(imports, "cancel", cancelled)
     monkeypatch.setattr(store, "delete_by_prefix", deleted)
 
@@ -158,14 +158,14 @@ async def test_removing_a_batch_is_204_and_leaves_no_row_or_object(harness, capl
     assert logged["source_id"] == str(source.id) and logged["project_id"] == pid
 
 
-async def test_a_removal_starts_no_workflow_and_needs_no_temporal(harness):
+async def test_a_removal_queues_no_parse(harness):
     pid = await project(harness)
     source = await batch_of(harness, pid, 2)
-    harness.temporal.calls.clear()
-    harness.temporal.fail = RuntimeError("temporal down")  # a removal of uploaded files must not touch it
+    harness.parses.calls.clear()
+    harness.parses.fail = RuntimeError("database down")  # a removal of uploaded files must not touch it
     response = await delete(harness, pid, source.id)
     assert response.status_code == 204
-    assert harness.temporal.calls == []
+    assert harness.parses.calls == []
     assert not harness.repo.documents and not harness.store.objects
 
 
@@ -210,16 +210,15 @@ async def test_the_after_commit_steps_run_in_the_spec_order(harness, monkeypatch
         "db",
         "commit",
         "terminate",
-        "start:ParseDocumentWorkflow",
+        "queue_parse",
+        "commit",  # the parse is queued in a transaction of its own
         "delete",
     ]
     assert harness.runtime.drive_imports.cancelled == [drive.id]
     assert gone.original_key not in harness.store.objects
     assert shared.original_key in harness.store.objects  # handed over: its object survives
     assert (shared.source_id, shared.status) == (other.id, "processing")
-    assert [c["id"] for c in harness.temporal.calls if c["workflow"] == "ParseDocumentWorkflow"] == [
-        f"doc-parse-{shared.id}"
-    ]
+    assert harness.parses.calls == [shared.id]
 
 
 async def test_an_upload_batch_terminates_nothing(harness):
@@ -256,7 +255,7 @@ async def test_a_reparse_start_that_fails_marks_the_document_failed_and_still_20
     other = harness.batches.add_source(uuid.UUID(pid), kind="gdrive")
     shared = put_doc(harness, pid, drive, "shared.pdf", status="uploaded")
     harness.batches.add_item(other, "shared.pdf", document=shared)
-    harness.temporal.fail = RuntimeError("temporal down")
+    harness.parses.fail = RuntimeError("database down")
     response = await delete(harness, pid, drive.id)
     assert response.status_code == 204
     assert (shared.status, shared.error) == ("failed", "workflow_start_failed")

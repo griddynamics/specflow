@@ -67,7 +67,7 @@ def work(monkeypatch):
         monkeypatch.setitem(sys.modules, module_name, module)
 
     install("api.server", "api")
-    install("temporal.worker", "worker")
+    install("worker.run", "worker")
     install("db.migrate", "migrate")
     install("mcp_server.server", "mcp")
     health = types.ModuleType("health")
@@ -103,8 +103,7 @@ def test_help_lists_exactly_the_four_roles(capsys, spy):
         [],
         ["check"],
         ["bogus"],
-        ["worker", "--queue", "agents"],
-        ["worker", "--queue", "other"],
+        ["worker", "--queue", "parse"],
         ["migrate", "--check-config"],
     ],
 )
@@ -115,14 +114,11 @@ def test_bad_command_lines_exit_2(argv, spy, capsys):
     assert raised.value.code == 2
 
 
-def test_worker_accepts_repeated_queues_and_check_flags(env, work, spy):
-    parsed = cli._parser().parse_args(["worker", "--queue", "parse", "--queue", "parse", "--check", "--check-config"])
+def test_worker_accepts_the_check_flags_only(env, work, spy):
+    parsed = cli._parser().parse_args(["worker", "--check", "--check-config"])
 
-    assert (parsed.queue, parsed.check, parsed.check_config) == (
-        ["parse", "parse"],
-        True,
-        True,
-    )
+    assert (parsed.check, parsed.check_config) == (True, True)
+    assert not hasattr(parsed, "queue")
 
 
 # --- --check-config (AC-2.6, AC-1.6) --------------------------------------
@@ -203,7 +199,6 @@ def test_the_worker_check_config_needs_no_graph_store(env, work, spy):
     for name in ("GRAPH_STORE_URI", "GRAPH_STORE_USER", "GRAPH_STORE_PASSWORD"):
         env.delenv(name)
 
-    assert cli.main(["worker", "--queue", "parse", "--check-config"]) == 0
     assert cli.main(["worker", "--check-config"]) == 0
 
 
@@ -220,15 +215,6 @@ def test_a_role_runs_its_module_with_the_loaded_settings(argv, key, env, work, s
     [settings] = work.calls[key]
     assert settings.role == argv[0]
     assert spy.closed == 1
-
-
-def test_the_worker_passes_its_queue_options_to_the_settings(env, work, spy):
-    for name in ("GRAPH_STORE_URI", "GRAPH_STORE_USER", "GRAPH_STORE_PASSWORD"):
-        env.delenv(name)
-
-    assert cli.main(["worker", "--queue", "parse"]) == 0
-
-    assert work.calls["worker"][0].temporal.worker_queues == ("parse",)
 
 
 @pytest.mark.parametrize(("result", "code"), [(None, 0), (0, 0), (True, 0), (3, 3), (False, 1)])
@@ -269,18 +255,18 @@ def test_worker_check_runs_the_health_checks(env, work, spy):
     assert "worker" not in work.calls
 
 
-def test_worker_check_receives_the_parsed_settings_with_the_queue_flag(env, work, spy):
-    """R-code LOW 7: --queue must reach the checks, not be lost by a reload from the env."""
+def test_worker_check_receives_the_parsed_settings(env, work, spy):
+    """R-code LOW 7: the checks get the settings the command loaded, not a reload from the env."""
 
     for name in ("GRAPH_STORE_URI", "GRAPH_STORE_USER", "GRAPH_STORE_PASSWORD"):
-        env.delenv(name)  # a parse-only environment: the reload would refuse it
+        env.delenv(name)  # a parser environment: no graph store
     work.results["check"] = True
 
-    assert cli.main(["worker", "--queue", "parse", "--check"]) == 0
+    assert cli.main(["worker", "--check"]) == 0
 
     settings = work.calls["check_kwargs"]["settings"]
     assert settings.role == "worker"
-    assert settings.temporal.worker_queues == ("parse",)
+    assert settings.langfuse is None
 
 
 # --- missing modules and failures ----------------------------------------
@@ -359,8 +345,8 @@ class Check:
 @pytest.mark.parametrize(
     ("result", "code"),
     [
-        ({"db": Check(ok=True), "temporal": Check(ok=True)}, 0),
-        ({"db": Check(ok=True), "temporal": Check(ok=False)}, 1),
+        ({"db": Check(ok=True), "graph": Check(ok=True)}, 0),
+        ({"db": Check(ok=True), "graph": Check(ok=False)}, 1),
         ({"db": True, "storage": True}, 0),
         ({"db": True, "storage": False}, 1),
         ({}, 1),
