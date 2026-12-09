@@ -41,3 +41,7 @@ class GapContext:
     store: Any = None
     run_id: str | None = None
     on_progress: ProgressCallback | None = None
+    answers_only: bool = False
+    """The builds since the latest finished gap run only applied answers (the host compares their documents): the
+    run closes as always and investigates the follow-ups its close step opened; every other site is ``deferred`` to
+    the next run, so an answer never opens a new gap in the run that applies it (lifecycle.md "Close check")."""

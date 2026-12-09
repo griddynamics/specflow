@@ -42,7 +42,9 @@ modules) is not stored; it is computed with trace when it is read.
 | `site` | At once, for one development gap or one gap a person raised ([lifecycle.md](lifecycle.md) "Development gaps") | None | Only the sites named in `site_ids` |
 
 `run_gap(ctx, *, mode, site_ids=())` takes the mode from the host; the library never picks it. A run with
-mode `update` and no persisted gap run behaves as `full`.
+mode `update` and no persisted gap run behaves as `full`. An `update` run with `GapContext.answers_only` (the host
+sets it when the builds since the last gap run only applied answers) investigates only the follow-ups of its close
+step and defers every other site to the next run ([api.md](api.md) "Host runner").
 
 **Scope** (step `scope`) reads `GapContext.changes`: the build change reports of every build since the last
 gap run, in build order, as the gap-side model `GapChangeReport`. Their classes decide what is new for the

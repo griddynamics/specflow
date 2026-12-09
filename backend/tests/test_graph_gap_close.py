@@ -378,3 +378,45 @@ async def test_the_words_of_an_applied_answer_open_no_text_gap() -> None:
     assert "strong" not in run.counts["seeds_by_detector"].get("OQ-TBD", {})
     assert run.counts["gaps_new"]["by_kind"].get("open_question", 0) == 0
     assert (await rig.service.get_gap(rig.project_id, gap.gap_id)).resolution == "answered"
+
+
+# Runs after builds that only applied answers
+
+
+async def test_after_an_answers_only_build_the_run_investigates_only_the_follow_ups() -> None:
+    rig, gap, _, rebuilt = await cancel_answered_and_built(3)  # the build keeps the question: a follow-up
+    seed_investigator(rig.world)
+
+    run = await run_gap(rig.world.context(changes=[rebuilt.report], build=rebuilt.build, answers_only=True))
+
+    after = await rig.service.get_gap(rig.project_id, gap.gap_id)
+    assert (after.status, after.resolution) == ("resolved", "follow_up")
+    assert after.history is not None
+    (new,) = [item.gap_id for item in after.history.follow_ups if item.direction == "continued_by"]
+    assert len((await rig.service.get_gap(rig.project_id, new)).options) >= 2  # investigated in the same run
+    assert run.counts["sites"]["investigated"] == 1
+    assert run.counts["gaps_new"]["total"] == 0
+
+
+async def test_an_answers_only_run_defers_the_sites_of_the_answer_to_the_next_run() -> None:
+    rig = await answer_world()
+    gap = await rig.cancel_gap()
+    text = "Support decides each cancellation of a paid order."
+    await answer_and_apply(rig, gap, own_text=text, placement="document")
+    lineage = clarifications_lineage(rig.project_id)
+    heading = f"{gap.title} ({gap.gap_id})"
+    node = NewNode("REQ::FR::SUPPORT_DECIDES", "FunctionalRequirement", "Support decides", lineage, heading, text)
+    rebuilt = await apply_build(rig.world, remove=[Planted.STATED_QUESTION], add=[node])
+    spec = {"sections": [{"section": "S1", "relevance": "spec", "signal": "states behaviour"}]}
+    rig.world.gateway.handle(RELEVANCE_PROMPT, lambda _request: spec)
+    seed_investigator(rig.world)
+
+    quiet = await run_gap(rig.world.context(changes=[rebuilt.report], build=rebuilt.build, answers_only=True))
+    gaps_after_answer = set(rig.world.gap_nodes())
+    later = await update_run(rig.world, await apply_build(rig.world, build_id="build-3"))
+
+    assert (await rig.service.get_gap(rig.project_id, gap.gap_id)).resolution == "answered"
+    assert quiet.counts["gaps_new"]["total"] == 0 and quiet.counts["sites"]["investigated"] == 0
+    assert quiet.counts["sites"]["deferred"] >= 1
+    # The next run after a build that read more than answers investigates the deferred sites first.
+    assert later.counts["gaps_new"]["total"] >= 1 and set(rig.world.gap_nodes()) > gaps_after_answer

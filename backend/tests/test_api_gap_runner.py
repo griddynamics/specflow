@@ -28,10 +28,12 @@ from gap_host_support import (
     make_pipeline,
     store_build,
 )
+from graph.build import open_file_stores
 from graph.build.models import ChangedNode, ChangeReport, DedupRefusal, QuarantinedEdge, Settlement
 from graph.core import ConfigurationError
 from graph.core.reader import GraphNode
 from graph.gap import ApplyResult, GapRunResult, GapSettings, PendingAnswers, TaskRef
+from graph.gap.corpus import clarifications_lineage
 from graph.gap.run_store import GapRunRecord, MemoryGapRunStore
 from logger_harness import events, fields
 
@@ -728,3 +730,66 @@ async def test_a_plan_run_without_a_gap_run_queued_starts_at_once(tmp_path):
     await pipeline.aclose()
 
     assert log == ["build:build-1", "gap:build-1", "plan:build-1"]
+
+
+# Builds that only applied answers ----------------------------------------------------------------------------------
+
+
+async def store_plan(root: Any, build_id: str, versions: dict[str, int]) -> None:
+    """The plan artifact of a stored build: its documents (lineage to the version the build read)."""
+
+    documents = [
+        {"document_id": lineage, "revision_id": f"{lineage}@{version}", "version": version, "path": f"{lineage}.md"}
+        | {"title": lineage}
+        for lineage, version in versions.items()
+    ]
+    payload = {"mode": "update", "change_set": {}, "documents": documents, "fragments": []}
+    await open_file_stores(root).builds.put_artifact(PROJECT, build_id, "plan", payload)
+
+
+@pytest.mark.parametrize(
+    ("after", "answers_only"),
+    [
+        pytest.param({"doc:a": 1, "doc:b": 3, clarifications_lineage(PROJECT): 1}, True, id="answers-only"),
+        pytest.param({"doc:a": 2, "doc:b": 3}, False, id="a-new-upload"),
+        pytest.param({"doc:a": 1, "doc:b": 3, "doc:c": 1}, False, id="a-new-document"),
+        pytest.param({"doc:a": 1}, False, id="a-removed-document"),
+        pytest.param(None, False, id="no-plan"),
+    ],
+)
+async def test_an_update_run_after_builds_that_only_applied_answers_investigates_no_new_site(
+    tmp_path, after, answers_only
+):
+    await store_build(tmp_path, "build-1", minutes=0)
+    await store_build(tmp_path, "build-2", minutes=5, report=REPORT)
+    await store_plan(tmp_path, "build-1", {"doc:a": 1, "doc:b": 3})
+    if after is not None:
+        await store_plan(tmp_path, "build-2", after)
+    runs = MemoryGapRunStore()
+    await finished_run(runs, "run-1", "build-1")
+    run = StubGapRun()
+    runner = make_gap_runner(tmp_path, run, runs=runs)
+
+    await runner.after_build(PROJECT, "build-2")
+    await drained(runner)
+
+    assert [context.answers_only for context in run.contexts] == [answers_only]
+
+
+async def test_the_first_gap_run_and_a_full_run_are_never_answers_only(tmp_path):
+    await store_build(tmp_path, "build-1", minutes=0)
+    await store_plan(tmp_path, "build-1", {"doc:a": 1})
+    run = StubGapRun()
+    runner = make_gap_runner(tmp_path, run)
+
+    await runner.after_build(PROJECT, "build-1")
+    await drained(runner)
+    await store_build(tmp_path, "build-2", minutes=5)
+    await store_plan(tmp_path, "build-2", {"doc:a": 1})
+    await runner.start_full(PROJECT)
+    await drained(runner)
+
+    assert [(context.answers_only, mode) for context, mode in zip(run.contexts, run.modes, strict=True)] == [
+        (False, "update"),
+        (False, "full"),
+    ]

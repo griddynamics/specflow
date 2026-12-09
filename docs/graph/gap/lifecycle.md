@@ -82,6 +82,10 @@ reconcile changed since the last run.
 4. **Stale witnesses.** A `CITES` relation whose fragment no longer exists, or no longer holds the quote, is
    deleted; the quote stays in the gap event log.
 
+After builds that only applied answers, the run is `answers_only`: it does the close check and investigates the
+follow-ups it opens, and defers every other site to the next run, so answering never opens a new gap in the run
+that applies the answer ([api.md](api.md) "Host runner").
+
 The close check never calls a model except the contradiction judge of step 2, and that call is cached by the
 input hash like every verdict.
 
