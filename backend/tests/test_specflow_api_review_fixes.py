@@ -22,7 +22,7 @@ from db.removal import Removal
 from logger_harness import events, fields
 from specflow_api_support import PDF
 from test_specflow_api_batches import add, code, end, project, start
-from test_specflow_api_remove import batch_of, delete, trace
+from test_specflow_api_remove import batch_of, delete
 
 DEADLOCK, TIMEOUT, FOREIGN_KEY = "40P01", "55P03", "23503"
 
@@ -69,34 +69,6 @@ def test_translate_answers_every_exception_with_an_api_error():
     assert batch_files.translate(BatchEndedError()).status == 409
     other = batch_files.translate(ValueError("x"))
     assert (other.status, other.code) == (500, "internal_error")
-
-
-# ---- m1: the cleanup start under the project lock is bounded ----------------------------
-
-
-async def test_a_hanging_cleanup_start_times_out_rolls_back_and_is_503(harness, monkeypatch, caplog):
-    pid = await project(harness)
-    source = await batch_of(harness, pid, 2)
-    order = trace(harness, monkeypatch)
-    real_start = harness.temporal.start_workflow
-
-    async def hanging(workflow, arg, **options):
-        if workflow == "SourceCleanupWorkflow":
-            await asyncio.Event().wait()
-        return await real_start(workflow, arg, **options)
-
-    monkeypatch.setattr(harness.temporal, "start_workflow", hanging)
-    monkeypatch.setattr(source_removal, "CLEANUP_START_TIMEOUT", 0.1)
-    with caplog.at_level("INFO"):
-        response = await asyncio.wait_for(delete(harness, pid, source.id), 5)
-    assert response.status_code == 503 and code(response) == "removal_unavailable"
-    assert order[-1] == "rollback" and "commit" not in order
-    assert fields(events(caplog, "api.source.remove_failed")[0])["outcome"] == "cleanup_start_failed"
-    assert harness.store.objects  # nothing was deleted
-
-
-def test_the_cleanup_start_bound_is_ten_seconds():
-    assert source_removal.CLEANUP_START_TIMEOUT == 10.0
 
 
 # ---- m2: errors raised at COMMIT are typed like the ones inside the transaction ----------
@@ -191,7 +163,7 @@ def reparse_removal(monkeypatch, count, keys=()):
     ids = [uuid.uuid4() for _ in range(count)]
 
     async def remove(session, project_id, source_id):
-        return Removal("gdrive", count, [], ids, [], list(keys), drive_import_open=False)
+        return Removal("gdrive", count, [], ids, list(keys), drive_import_open=False)
 
     monkeypatch.setattr(removal, "remove_source", remove)
     return ids
@@ -225,6 +197,7 @@ async def test_hanging_reparse_starts_stop_at_the_budget_are_logged_and_the_answ
     harness.store.objects[key] = PDF
     ids = reparse_removal(monkeypatch, 5, keys=["projects/p/documents/d/"])
     monkeypatch.setattr(source_removal, "DELETE_BUDGET_SECONDS", 0.2)
+    monkeypatch.setattr(source_removal, "LEFTOVER_BUDGET_SECONDS", 0.2)  # the background delete ends too
 
     async def hanging(workflow, arg, **options):
         await asyncio.Event().wait()
@@ -240,9 +213,9 @@ async def test_hanging_reparse_starts_stop_at_the_budget_are_logged_and_the_answ
     [left] = events(caplog, "api.source.reparse_left")
     assert fields(left)["failed_count"] == 5
     assert set(fields(left)["document_ids"]) == {str(i) for i in ids}
-    # the budget is shared: the deletes got what was left (nothing), the sweeps take the rest
-    [objects] = events(caplog, "api.source.objects_left")
-    assert fields(objects)["failed_count"] == 1
+    # the budget is shared: the deletes got what was left (nothing): the prefix goes on in the background
+    inline, background = events(caplog, "api.source.objects_left")
+    assert (fields(inline)["failed_count"], fields(background)["failed_count"]) == (1, 1)
     assert len(events(caplog, "api.source.removed")) == 1
 
 

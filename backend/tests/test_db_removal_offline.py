@@ -21,7 +21,6 @@ from db.removal import (
     _hand_over_target,
     _needs_reread,
     _object_prefixes_for,
-    _sweep_ids_for,
     drive_document_id,
     remove_source,
 )
@@ -91,13 +90,12 @@ def test_a_handed_over_document_is_read_again_only_when_not_done(status, media, 
 # Object prefixes per item state (SPECS 5) ---------------------------------------------
 
 
-@pytest.mark.parametrize("state", ["stored", "processing"])
-def test_a_stored_or_processing_item_has_its_document_prefix(state) -> None:
-    assert prefixes_for([("f1", state)]) == [prefix(doc("f1"))]
+def test_a_processing_item_has_its_document_prefix() -> None:
+    assert prefixes_for([("f1", "processing")]) == [prefix(doc("f1"))]
 
 
-@pytest.mark.parametrize("state", ["pending", "processed", "skipped", "error", "duplicate"])
-def test_other_item_states_have_no_uuid5_prefix(state) -> None:
+@pytest.mark.parametrize("state", ["pending", "processed", "stored", "skipped", "error", "duplicate"])
+def test_other_item_states_have_no_uuid5_prefix(state) -> None:  # a stored-only file writes no object
     assert prefixes_for([("f1", state)]) == []
 
 
@@ -116,7 +114,7 @@ def test_a_prefix_ends_with_a_slash_so_one_id_never_matches_another() -> None:
 
 
 def test_r01_a_handed_over_or_still_present_id_contributes_no_prefix() -> None:
-    items = [("f1", "processing"), ("f2", "stored"), ("f3", "processing")]
+    items = [("f1", "processing"), ("f2", "processing"), ("f3", "processing")]
     protected = {drive_document_id(SID, "f1"), drive_document_id(SID, "f2")}
     assert prefixes_for(items, protected=protected) == [prefix(doc("f3"))]
 
@@ -129,14 +127,6 @@ def test_an_upload_batch_never_derives_uuid5_prefixes() -> None:
     items = [("hash1", "processing"), ("hash2", "stored")]
     gone = uuid.uuid4()
     assert prefixes_for(items, kind="upload", deleted=[gone]) == [prefix(str(gone))]
-    assert _sweep_ids_for(SID, kind="upload", items=items, deleted_ids=[]) == []
-
-
-def test_the_sweep_ids_are_deleted_docs_plus_stored_and_processing_items() -> None:
-    gone = uuid.uuid4()
-    items = [("f1", "stored"), ("f2", "processing"), ("f3", "processed"), ("f4", "pending")]
-    got = _sweep_ids_for(SID, kind="gdrive", items=items, deleted_ids=[gone, gone])
-    assert got == [gone, drive_document_id(SID, "f1"), drive_document_id(SID, "f2")]
 
 
 # The id list bind and the errors ----------------------------------------------------

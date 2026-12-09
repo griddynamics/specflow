@@ -410,7 +410,6 @@ class FakeBatches:
             file_count=len(mine),
             handed_over=handed,
             reparse=reparse,
-            sweep_document_ids=deleted,
             object_prefixes=sorted(keys),
             drive_import_open=source.kind == "gdrive",
         )

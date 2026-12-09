@@ -2,7 +2,6 @@
 
 One app-role engine, the object store on it (``storage.postgres``) and one
 single-thread parse executor per process; ``close`` releases them.
-``SourceCleanupWorkflow`` (sources-ux) runs on this same ``parse`` queue.
 """
 
 from __future__ import annotations
@@ -15,8 +14,6 @@ from db.session import build_engine, build_session_factory
 from settings import RoleSettings
 from storage import ObjectStore
 from storage.postgres import PostgresObjectStore
-from temporal.cleanup.activities import SourceCleanupActivities
-from temporal.cleanup.workflows import SourceCleanupWorkflow
 from temporal.documents.activities import ParseActivities
 from temporal.documents.workflows import ParseDocumentWorkflow
 from temporal.registry import Registration
@@ -37,7 +34,6 @@ def build_registration(
     owned = executor or ThreadPoolExecutor(max_workers=SINGLE_THREAD, thread_name_prefix=PARSE_THREAD_PREFIX)
     sessions = build_session_factory(engine)
     activities = ParseActivities(sessions, store, owned)
-    cleanup_activities = SourceCleanupActivities(sessions, store)
 
     closed = False
 
@@ -55,11 +51,10 @@ def build_registration(
                 await store_close()
 
     return Registration(
-        workflows=[ParseDocumentWorkflow, SourceCleanupWorkflow],
+        workflows=[ParseDocumentWorkflow],
         activities=[
             activities.parse_document,
             activities.mark_document_failed,
-            *cleanup_activities.activities,
         ],
         close=close,
     )

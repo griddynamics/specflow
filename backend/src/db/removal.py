@@ -1,9 +1,9 @@
 """Remove a source: all or nothing, with hand-over (FR-SRC-0016/0017, NFR-REL-0003).
 
 ``remove_source`` is the database half of SPECS section 5. It runs in the caller's
-transaction, flushes and never commits, and logs nothing; the router starts the cleanup
-workflow before the commit and deletes the objects, terminates the Drive import and
-starts the re-reads after it, using the ``Removal`` it returns.
+transaction, flushes and never commits, and logs nothing; after the commit the router
+cancels the Drive import, starts the re-reads and deletes the objects, using the
+``Removal`` it returns.
 
 Lock order, the same as ``db.batches.add_batch_file`` (R11):
 ``projects`` row ``FOR NO KEY UPDATE`` (R06) -> connection rows in id order (the source
@@ -45,8 +45,10 @@ LOCK_TIMEOUT: Final = "20s"
 _LOCK_NOT_AVAILABLE: Final = "55P03"
 _FOREIGN_KEY_VIOLATION: Final = "23503"
 _LOCK_ROUNDS: Final = 5
-# Items whose uuid5 document id may own objects (Drive sources only).
-_OBJECT_STATES: Final = ("stored", "processing")
+# Items whose uuid5 document id may own objects (Drive sources only): a ``processing`` item is being
+# streamed to the store or waits there for its parse. A ``stored`` item (a file the app does not read)
+# writes no object.
+_OBJECT_STATES: Final = ("processing",)
 
 
 class RevisionChainError(Exception):
@@ -61,7 +63,6 @@ class Removal:
     file_count: int
     handed_over: list[uuid.UUID]
     reparse: list[uuid.UUID]
-    sweep_document_ids: list[uuid.UUID]
     object_prefixes: list[str]
     drive_import_open: bool
 
@@ -110,12 +111,12 @@ def _object_prefixes_for(
 ) -> list[str]:
     """The object prefixes to delete after the commit (SPECS 5, key guard R01).
 
-    One ``projects/{pid}/documents/{did}/`` prefix per document, so no ``original.<ext>``,
-    ``original.json`` or ``original.bin`` is orphaned, whatever the format:
+    One ``projects/{pid}/documents/{did}/`` prefix per document, so no ``original.<ext>``
+    is orphaned, whatever the format:
 
     - every deleted document;
-    - the uuid5 document of a ``stored`` or ``processing`` item (Drive only): its child
-      parse may have written any variant.
+    - the uuid5 document of a ``processing`` item (Drive only): its file may be in the
+      store (streamed there, waiting for its parse).
 
     A uuid5 id in ``protected`` (handed over, or still with a ``documents`` row after the
     deletes) contributes no prefix: a processing item's document may have just been handed
@@ -127,23 +128,6 @@ def _object_prefixes_for(
     if kind == "gdrive":
         ids.update(d for d in _item_document_ids(source_id, items, _OBJECT_STATES) if d not in protected)
     return sorted(keys.document_prefix(pid, str(doc_id)) for doc_id in ids)
-
-
-def _sweep_ids_for(
-    source_id: uuid.UUID,
-    *,
-    kind: str,
-    items: Sequence[tuple[str, str]],
-    deleted_ids: Iterable[uuid.UUID],
-) -> list[uuid.UUID]:
-    """Deleted document ids plus the uuid5 ids of ``stored`` and ``processing`` items
-    (the sweep re-checks "no document row", so a handed-over id is always kept)."""
-
-    found: dict[uuid.UUID, None] = dict.fromkeys(deleted_ids)
-    if kind == "gdrive":
-        for doc_id in _item_document_ids(source_id, items, _OBJECT_STATES):
-            found[doc_id] = None
-    return list(found)
 
 
 # Queries -----------------------------------------------------------------------------
@@ -306,7 +290,6 @@ async def _remove(session: AsyncSession, project_id: uuid.UUID, source_id: uuid.
         file_count=len(items),
         handed_over=handed_over,
         reparse=reparse,
-        sweep_document_ids=_sweep_ids_for(source_id, kind=kind, items=items, deleted_ids=deleted_ids),
         object_prefixes=_object_prefixes_for(
             project_id,
             source_id,

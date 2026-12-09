@@ -3,12 +3,12 @@
 Requirements: FR-SRC-0016/0017, NFR-REL-0003, NFR-PERF-0003, NFR-SEC-0002,
 NFR-MAIN-0002.
 
-One transaction deletes the rows and starts the cleanup workflows (before the commit,
-so a failed start rolls everything back). After the commit, in this order [R09]:
-terminate the Drive import, start the re-reads (16 at once), delete the objects inline
-(re-reads and deletes share one 20 s budget, the sweeps take what is left [R08]),
-answer 204. The cleanup start runs under the project lock, so it stops after 10 s. Nothing after the commit can
-change the answer. Logs: ids, counts and codes, never a name.
+One transaction deletes the rows. After the commit, in this order [R09]: cancel the Drive import (it has ended
+when the cancel returns, so nothing writes an object after the deletes), start the re-reads (16 at once), delete the
+objects inline (re-reads and deletes share one 20 s budget [R08]), answer 204. The prefixes the budget cut off are
+deleted by a background task of the same request (``LEFTOVER_BUDGET_SECONDS``); what an api restart interrupts is
+left to the sweep of the stored files. Nothing after the commit can change the answer. Logs: ids, counts and
+codes, never a name.
 """
 
 from __future__ import annotations
@@ -16,10 +16,10 @@ from __future__ import annotations
 import asyncio
 import time
 import uuid
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from typing import Any, Final
 
-from fastapi import APIRouter, Response
+from fastapi import APIRouter, BackgroundTasks, Response
 
 from api import workflows
 from api.batch_files import retry_once, start_parse_or_mark_failed
@@ -40,12 +40,8 @@ router = APIRouter(tags=["sources"])
 DELETE_BUDGET_SECONDS: Final = 20.0  # R08: the inline object deletes stop here
 DELETE_CONCURRENCY: Final = 16
 REPARSE_CONCURRENCY: Final = 16  # re-read starts at once; they share the 20 s budget
-CLEANUP_START_TIMEOUT: Final = 10.0  # the start runs under the project lock (review m1)
+LEFTOVER_BUDGET_SECONDS: Final = 600.0  # the background deletes of what the inline budget left
 LOGGED_IDS: Final = 20
-
-
-class CleanupStartError(Exception):
-    """A cleanup workflow could not be started: the removal is rolled back."""
 
 
 def _millis(started: float) -> int:
@@ -87,10 +83,18 @@ async def run_bounded[T](
     return [item for item, task in zip(items, tasks, strict=True) if task.cancelled() or task.exception() is not None]
 
 
-async def delete_objects(store: ObjectStore, prefixes: Iterable[str], *, budget: float, concurrency: int) -> int:
+async def delete_objects(
+    store: ObjectStore,
+    prefixes: Iterable[str],
+    *,
+    budget: float,
+    concurrency: int,
+    ids: Mapping[str, Any] | None = None,
+) -> list[str]:
     """Delete the objects under each document prefix, ``concurrency`` calls at once, stop at ``budget`` seconds.
 
-    Returns how many prefixes were NOT deleted (failed, or still waiting at the budget).
+    Returns the prefixes NOT deleted (failed, or still waiting at the budget) and logs how many; ``ids`` are the
+    ids the log line carries.
     """
 
     left = await run_bounded(
@@ -99,34 +103,32 @@ async def delete_objects(store: ObjectStore, prefixes: Iterable[str], *, budget:
         budget=budget,
         concurrency=concurrency,
     )
-    return len(left)
+    if left:
+        log_event(
+            logger, WARNING, "api.source.objects_left", **(ids or {}), failed_count=len(left), budget_seconds=budget
+        )
+    return left
 
 
 async def _attempt(runtime: Runtime, pid: uuid.UUID, sid: uuid.UUID) -> Removal:
-    """One removal transaction: rows first, then the cleanup workflows, then the commit."""
+    """One removal transaction: the rows, then the commit."""
 
-    removal_id = uuid.uuid4()
     async with runtime.transaction() as session:
-        result = await removal.remove_source(session, pid, sid)
-        try:
-            await asyncio.wait_for(
-                workflows.start_cleanups(runtime, pid, sid, result.sweep_document_ids, removal_id),
-                CLEANUP_START_TIMEOUT,
-            )
-        except Exception as error:  # a timeout too: the row lock is not held for ever
-            raise CleanupStartError(type(error).__name__) from error
-        return result
+        return await removal.remove_source(session, pid, sid)
 
 
-async def _after_commit(runtime: Runtime, user_id: uuid.UUID, pid: uuid.UUID, sid: uuid.UUID, done: Removal) -> None:
-    """Terminate, re-read, delete objects (R09). Each step is isolated: the answer is 204."""
+async def _after_commit(
+    runtime: Runtime, user_id: uuid.UUID, pid: uuid.UUID, sid: uuid.UUID, done: Removal, *, background: BackgroundTasks
+) -> None:
+    """Cancel the import, re-read, delete objects (R09). Each step is isolated: the answer is 204."""
 
+    ids: dict[str, Any] = {"project_id": str(pid), "source_id": str(sid)}
     if done.kind == "gdrive":
-        await workflows.terminate_drive_import(runtime, sid)  # never raises
+        await workflows.terminate_drive_import(runtime, sid)  # never raises; the import has ended when it returns
     began = time.monotonic()
 
     async def reparse(document_id: uuid.UUID) -> None:
-        with Contained() as start:  # the sweeps and the next read are unaffected
+        with Contained() as start:  # the deletes and the next read are unaffected
             await start_parse_or_mark_failed(runtime, user_id, pid, document_id)
         if start.failed:
             log_event(
@@ -156,36 +158,32 @@ async def _after_commit(runtime: Runtime, user_id: uuid.UUID, pid: uuid.UUID, si
             document_ids=[str(i) for i in waiting[:LOGGED_IDS]],
         )
     left_budget = max(DELETE_BUDGET_SECONDS - (time.monotonic() - began), 0.0)
-    left = len(done.object_prefixes)  # kept when the deletes fail as a whole
+    left = list(done.object_prefixes)  # all of them go on in the background when the deletes fail as a whole
     with Contained() as delete:
         left = await delete_objects(
             runtime.store,
             done.object_prefixes,
             budget=left_budget,
             concurrency=DELETE_CONCURRENCY,
+            ids=ids,
         )
     if delete.failed:
-        log_event(
-            logger,
-            WARNING,
-            "api.source.delete_failed",
-            project_id=str(pid),
-            source_id=str(sid),
-            error_type=delete.error_type,
-        )
+        log_event(logger, WARNING, "api.source.delete_failed", **ids, error_type=delete.error_type)
     if left:
-        log_event(
-            logger,
-            WARNING,
-            "api.source.objects_left",
-            project_id=str(pid),
-            source_id=str(sid),
-            failed_count=left,
+        background.add_task(
+            delete_objects,
+            runtime.store,
+            left,
+            budget=LEFTOVER_BUDGET_SECONDS,
+            concurrency=DELETE_CONCURRENCY,
+            ids=ids,
         )
 
 
 @router.delete("/projects/{pid}/sources/{sid}", status_code=204)
-async def remove_source(pid: uuid.UUID, sid: uuid.UUID, runtime: RuntimeDep, user: UserDep) -> Response:
+async def remove_source(
+    pid: uuid.UUID, sid: uuid.UUID, runtime: RuntimeDep, user: UserDep, background: BackgroundTasks
+) -> Response:
     await require_project(runtime, user.id, pid)
     started = time.monotonic()
     ids: dict[str, Any] = {"user_id": str(user.id), "project_id": str(pid), "source_id": str(sid)}
@@ -210,9 +208,6 @@ async def remove_source(pid: uuid.UUID, sid: uuid.UUID, runtime: RuntimeDep, use
     except LockTimeoutError:
         failed("lock_timeout")
         raise removal_unavailable() from None
-    except CleanupStartError:
-        failed("cleanup_start_failed")
-        raise removal_unavailable() from None
     except RevisionChainError:  # R14: never retried
         failed("revision_fk")
         raise removal_unavailable() from None
@@ -225,7 +220,7 @@ async def remove_source(pid: uuid.UUID, sid: uuid.UUID, runtime: RuntimeDep, use
     except Exception:
         failed("error")
         raise
-    await _after_commit(runtime, user.id, pid, sid, done)
+    await _after_commit(runtime, user.id, pid, sid, done, background=background)
     log_event(
         logger,
         INFO,
