@@ -1,5 +1,9 @@
 # Specflow Helm chart
 
+> To install the whole product with one release and one Secret, use the umbrella chart
+> [`specflow-stack`](../specflow-stack/README.md), which depends on this chart (same version, 0.3.0). The rest of this
+> document is the reference for a single component and is being brought up to date with the four-workload product.
+
 This chart deploys exactly one Specflow component. Install the same chart as
 six independent Helm releases to run the complete application:
 

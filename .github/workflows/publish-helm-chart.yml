@@ -6,6 +6,7 @@ on:
       - main
     paths: &chart_paths
       - 'charts/specflow/**'
+      - 'charts/specflow-stack/**'
       - '.github/workflows/publish-helm-chart.yml'
   pull_request:
     paths: *chart_paths
@@ -16,6 +17,7 @@ permissions:
 
 env:
   CHART_PATH: ./charts/specflow
+  STACK_PATH: ./charts/specflow-stack
 
 jobs:
   validate:
@@ -36,7 +38,7 @@ jobs:
       - name: Install helm-unittest plugin
         run: helm plugin install https://github.com/helm-unittest/helm-unittest.git --version 0.6.3
 
-      - name: Lint, template, and unit test chart
+      - name: Lint, template, and unit test the component chart
         run: |
           set -euo pipefail
           helm lint --strict "$CHART_PATH"
@@ -48,12 +50,30 @@ jobs:
           done
           helm unittest "$CHART_PATH"
 
+      - name: Lint, template, and unit test the stack chart
+        run: |
+          set -euo pipefail
+          helm dependency build "$STACK_PATH"
+          helm lint --strict "$STACK_PATH"
+          helm template specflow "$STACK_PATH" --namespace specflow >/dev/null
+          if helm template specflow "$STACK_PATH" --namespace specflow --set site.enabled=false | grep -q 'specflow-site'; then
+            echo "::error::site.enabled=false still renders the landing page"
+            exit 1
+          fi
+          helm unittest "$STACK_PATH"
+
   publish:
     needs: validate
     if: github.event_name == 'push' && github.ref_name == 'main'
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        chart: [./charts/specflow, ./charts/specflow-stack]
+    env:
+      CHART_PATH: ${{ matrix.chart }}
     concurrency:
-      group: publish-specflow-helm-chart-main
+      group: publish-specflow-helm-chart-main-${{ matrix.chart }}
       cancel-in-progress: false
     steps:
       - name: Checkout code
@@ -123,6 +143,8 @@ jobs:
           echo "Package version: ${VERSION}"
           echo "Chart name: ${CHART_NAME}"
           echo "OCI registry prefix: oci://${REPOSITORY}"
+          # The stack chart vendors the component chart (file:// dependency) so that it installs from the registry alone.
+          helm dependency build "$CHART_PATH"
           helm package "$CHART_PATH" --version "${VERSION}"
           PKG="${CHART_NAME}-${VERSION}.tgz"
           printf '%s' "$DOCKERHUB_OAT" | helm registry login registry-1.docker.io \

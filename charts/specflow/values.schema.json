@@ -14,6 +14,8 @@
     "extraObjects"
   ],
   "properties": {
+    "enabled": {"type": "boolean"},
+    "global": {"type": "object"},
     "nameOverride": {"type": "string"},
     "fullnameOverride": {"type": "string"},
     "component": {
@@ -169,6 +171,7 @@
       "required": ["enabled", "type", "annotations", "ports"],
       "properties": {
         "enabled": {"type": "boolean"},
+    "global": {"type": "object"},
         "type": {"type": "string", "enum": ["ClusterIP", "NodePort", "LoadBalancer"]},
         "annotations": {"$ref": "#/definitions/stringMap"},
         "ports": {"type": "array", "items": {"$ref": "#/definitions/servicePort"}}
@@ -183,6 +186,7 @@
       ],
       "properties": {
         "enabled": {"type": "boolean"},
+    "global": {"type": "object"},
         "existingClaim": {"type": "string"},
         "name": {"type": "string", "minLength": 1},
         "mountPath": {"type": "string"},
@@ -269,6 +273,7 @@
       "required": ["enabled", "minReplicas", "maxReplicas", "behavior"],
       "properties": {
         "enabled": {"type": "boolean"},
+    "global": {"type": "object"},
         "minReplicas": {"type": "integer", "minimum": 1},
         "maxReplicas": {"type": "integer", "minimum": 1},
         "targetCPUUtilizationPercentage": {"type": ["integer", "null"], "minimum": 1, "maximum": 100},
@@ -289,6 +294,7 @@
       "required": ["enabled"],
       "properties": {
         "enabled": {"type": "boolean"},
+    "global": {"type": "object"},
         "minAvailable": {"$ref": "#/definitions/availability"},
         "maxUnavailable": {"$ref": "#/definitions/availability"}
       }

@@ -1,5 +1,9 @@
 # Deploying Specflow with the Helm chart
 
+> This guide installs the components as separate releases, each with its own Secret. To install everything with one
+> release and one Secret, see [`specflow-stack`](../specflow-stack/README.md). The guide is being brought up to date
+> with the four-workload product (no Temporal, object storage or parse worker).
+
 Deploy the chart five times—once per component. Use the recommended release
 names because the frontend profile expects the API Service at
 `http://specflow-api:8000`.

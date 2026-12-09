@@ -1,8 +1,8 @@
 apiVersion: v2
 name: specflow-helm-charts
-description: A reusable Helm chart for deploying one Specflow component
+description: A reusable Helm chart for deploying one Specflow component (api, frontend, mcp or site); the specflow-stack chart installs all of them
 type: application
-version: 0.2.3
+version: 0.3.0
 appVersion: "2.0.0"
 kubeVersion: ">=1.25.0-0"
 home: https://github.com/griddynamics/specflow
