@@ -50,7 +50,17 @@ from graph.stores.postgres.executor import (
     map_error,
     sqlstate,
 )
-from graph.stores.postgres.schema import parse_ddl_statement, schema_objects
+from graph.stores.postgres.schema import (
+    MINIMUM_SERVER,
+    MINIMUM_VECTOR,
+    SERVER_TOO_OLD,
+    VECTOR_MISSING,
+    VECTOR_TOO_OLD,
+    _require_environment,
+    parse_ddl_statement,
+    requirement_code,
+    schema_objects,
+)
 from graph.stores.postgres.sqlfiles import (
     BUILD_SQL_DIRECTORY,
     CORE_SQL_DIRECTORY,
@@ -846,3 +856,48 @@ def test_the_sql_files_ship_without_sql_text_in_python() -> None:
         assert not re.search(r"\b(SELECT|INSERT INTO|DELETE FROM|CREATE (TABLE|INDEX|SCHEMA))\b.{20,}", text), (
             module.name
         )
+
+
+# --- the requirements of the server: one rule for the schema set-up and the preflight ----------------------
+
+
+def _dotted(version: tuple[int, ...]) -> str:
+    return ".".join(map(str, version))
+
+
+@pytest.mark.parametrize(
+    ("server", "vector", "code"),
+    [
+        (_dotted(MINIMUM_SERVER), _dotted(MINIMUM_VECTOR), None),
+        ("16.4 (Debian 16.4-1)", "0.8.1", None),
+        ("16.4", "", VECTOR_MISSING),
+        ("14.11", "0.8.0", SERVER_TOO_OLD),
+        ("16.4", "0.7.4", VECTOR_TOO_OLD),
+    ],
+)
+def test_requirement_code_names_the_first_unmet_requirement(server: str, vector: str, code: str | None) -> None:
+    assert requirement_code(server, vector) == code
+
+
+@pytest.mark.parametrize(
+    ("server", "vector", "raised"),
+    [
+        ("16.4", "", "store_extension_missing"),
+        ("14.11", "0.8.0", "store_version_unsupported"),
+        ("16.4", "0.7.4", "store_version_unsupported"),
+    ],
+)
+def test_the_schema_setup_refuses_what_requirement_code_names(server: str, vector: str, raised: str) -> None:
+    with pytest.raises(ConfigurationError) as refused:
+        _require_environment(server, vector)
+
+    assert refused.value.code == raised
+
+
+def test_the_schema_setup_accepts_what_requirement_code_accepts() -> None:
+    _require_environment("16.4", "0.8.1")
+
+
+def test_the_store_protocol_does_not_carry_the_requirement_method() -> None:
+    assert hasattr(PostgresStore, "unmet_requirement")
+    assert "unmet_requirement" not in dir(GraphStore)

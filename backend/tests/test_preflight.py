@@ -10,7 +10,6 @@ from types import SimpleNamespace
 import pytest
 
 import health
-from graph.stores.postgres.schema import MINIMUM_SERVER, MINIMUM_VECTOR
 from health import run_preflight
 from settings import load_settings
 
@@ -38,22 +37,21 @@ def settings(valid_env):
 
 @pytest.fixture
 def probes(monkeypatch):
-    """The database and graph probes pass; the PostgreSQL version query answers server 16 with pgvector 0.8.1."""
+    """The database and graph probes pass; the store has ``unmet_requirement``, answering ``state.unmet``."""
 
     async def ok() -> None:
         return None
 
-    state = SimpleNamespace(server="16.4 (Debian 16.4-1)", vector="0.8.1")
+    state = SimpleNamespace(unmet=None)
 
-    async def versions(_config):
-        return state.server, state.vector
+    async def unmet_requirement():
+        return state.unmet
 
-    store = SimpleNamespace(close=_noop, check=ok)
+    store = SimpleNamespace(close=_noop, check=ok, unmet_requirement=unmet_requirement)
 
     monkeypatch.setattr("db.session.build_engine", lambda _s: SimpleNamespace(dispose=_noop))
     monkeypatch.setattr(health, "database_probe", lambda _e: ok)
     monkeypatch.setattr(health, "build_store", lambda _c: store)
-    monkeypatch.setattr(health, "_postgres_versions", versions)
     return state
 
 
@@ -126,7 +124,7 @@ async def test_the_model_requests_ask_for_the_strict_schema_a_required_tool_and_
         format_ = call["response_format"]
         assert format_["type"] == "json_schema" and format_["json_schema"]["strict"] is True
         assert format_["json_schema"]["schema"]["properties"] == {"ok": {"type": "boolean"}}
-        assert call["max_tokens"] == 16
+        assert not {"max_tokens", "max_completion_tokens"} & set(call)  # the gateway sends no output limit
     (tool_call,) = [call for call in chats if "tools" in call]
     assert tool_call["model"] == "main-model" and tool_call["tool_choice"] == "required"
     assert [tool["type"] for tool in tool_call["tools"]] == ["function"]
@@ -205,38 +203,43 @@ async def test_an_embedding_of_another_size_fails(settings, probes):
     assert int(report) == 1
 
 
-@pytest.mark.parametrize(
-    ("versions", "detail"),
-    [
-        (("16.4", ""), "vector_missing"),
-        (("16.4", "0.7.4"), "vector_too_old"),
-        (("14.11 (Debian)", "0.8.0"), "server_too_old"),
-    ],
-)
-async def test_postgres_without_the_required_versions_fails_the_graph_check(settings, probes, versions, detail):
-    probes.server, probes.vector = versions
+@pytest.mark.parametrize("code", ["server_too_old", "vector_missing", "vector_too_old"])
+async def test_a_store_that_reports_an_unmet_requirement_fails_the_graph_check(settings, probes, code):
+    probes.unmet = code
 
     report = await run_preflight(settings, **fakes())
 
-    assert report["graph"].detail == detail
+    assert (report["graph"].ok, report["graph"].detail) == (False, code)
     assert int(report) == 1
 
 
-async def test_the_lowest_supported_versions_pass_the_graph_check(settings, probes):
-    probes.server = ".".join(map(str, MINIMUM_SERVER)) + ".0"
-    probes.vector = ".".join(map(str, MINIMUM_VECTOR))
+async def test_a_store_without_requirements_has_nothing_more_to_check(settings, probes, monkeypatch):
+    async def ok() -> None:
+        return None
+
+    monkeypatch.setattr(health, "build_store", lambda _c: SimpleNamespace(close=_noop, check=ok))  # as Neo4j
 
     report = await run_preflight(settings, **fakes())
 
     assert report["graph"].ok
 
 
-async def test_the_postgres_versions_are_not_asked_of_another_graph_store(valid_env, probes):
-    probes.server, probes.vector = "9.6", ""  # would fail a PostgreSQL store
+async def test_a_slow_main_model_still_lets_the_small_model_be_tried(settings, probes):
+    models = FakeModels()
+    asked: list[str] = []
 
-    report = await run_preflight(load_settings("api", {**valid_env, "GRAPH_STORE": "neo4j"}), **fakes())
+    async def chat(**kwargs):
+        asked.append(kwargs["model"])
+        if kwargs["model"] == "main-model":
+            await asyncio.Event().wait()
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content='{"ok": true}'))])
 
-    assert report["graph"].ok
+    models.chat.completions.create = chat
+
+    report = await asyncio.wait_for(run_preflight(settings, limit_seconds=0.2, **fakes(model_client=models)), 5)
+
+    assert asked[:2] == ["main-model", "small-model"]
+    assert report["model"].detail == "timeout"
 
 
 async def test_an_unreachable_graph_store_is_reported_unavailable(settings, probes, monkeypatch):

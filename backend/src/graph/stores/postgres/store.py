@@ -18,7 +18,7 @@ from graph.core.store import RETRY_DELAYS_SECONDS, StoreInfo
 from graph.stores.config import StoreConfig
 from graph.stores.postgres.dialect import BACKEND, DEFAULT_SCHEMA, SCHEMA_NAME, PostgresDialect
 from graph.stores.postgres.executor import CAPABILITIES, PostgresExecutor, build_engine, check_connection
-from graph.stores.postgres.schema import ensure_postgres_schema
+from graph.stores.postgres.schema import ensure_postgres_schema, unmet_requirement
 
 __all__ = ["BACKEND", "CAPABILITIES", "PostgresStore"]
 
@@ -84,6 +84,12 @@ class PostgresStore:
 
     async def check(self) -> None:
         await check_connection(self._engine, self._dialect, BACKEND)
+
+    async def unmet_requirement(self) -> str | None:
+        """The fixed code of the first requirement the server does not meet (``server_too_old``,
+        ``vector_missing``, ``vector_too_old``), or ``None``; creates nothing."""
+
+        return await unmet_requirement(self._engine, self._dialect)
 
     async def ensure_schema(
         self, ontology: Ontology, embedding_dim: int, *, ddl: Sequence[str] | None = None

@@ -9,8 +9,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import re
-import sys
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -18,7 +16,7 @@ from typing import Any, Final
 
 import httpx
 import openai
-from sqlalchemy import column, func, select, table, text
+from sqlalchemy import text
 
 from db import session as db_session
 from graph.core.errors import ConfigurationError
@@ -36,7 +34,6 @@ DETAIL_TIMEOUT: Final = "timeout"
 DETAIL_UNAVAILABLE: Final = "unavailable"
 CHECK_NAMES: Final = ("database", "graph")
 PREFLIGHT_LIMIT_SECONDS: Final = 30.0  # `specflow preflight` limit for each check (the models answer slowly)
-PREFLIGHT_MODEL_TOKENS: Final = 16
 PREFLIGHT_RETRIES: Final = 0  # a refusing endpoint is reported at once, not retried
 
 Probe = Callable[[], Awaitable[None]]
@@ -227,13 +224,6 @@ _PROBE_TOOL: Final = {
 }
 
 
-def _numbers(value: str) -> tuple[int, ...]:
-    """The leading numeric parts of a version text (``16.4 (Debian)`` is ``(16, 4)``, ``17beta1`` is ``(17,)``)."""
-
-    found = re.match(r"\d+(?:\.\d+)*", value)
-    return tuple(int(part) for part in found.group().split(".")) if found else ()
-
-
 async def _http_get_json(url: str, *, limit_seconds: float = PREFLIGHT_LIMIT_SECONDS) -> Any:
     async with httpx.AsyncClient(timeout=limit_seconds, follow_redirects=False) as client:
         response = await client.get(url, headers={"Accept": "application/json"})
@@ -241,43 +231,15 @@ async def _http_get_json(url: str, *, limit_seconds: float = PREFLIGHT_LIMIT_SEC
         return response.json()
 
 
-async def _postgres_versions(config: Any) -> tuple[str, str]:
-    """The server version text and the ``vector`` extension version text (empty: not installed) of the PostgreSQL
-    graph store ``config``, on a throwaway engine of the adapter ``build_store`` has loaded."""
-
-    engine = sys.modules["graph.stores.postgres.executor"].build_engine(config, pool_size=1)
-    try:
-        async with engine.connect() as connection:
-            server = (await connection.execute(select(func.current_setting("server_version")))).scalar_one()
-            vector = (
-                await connection.execute(
-                    select(column("extversion")).select_from(table("pg_extension")).where(column("extname") == "vector")
-                )
-            ).scalar_one_or_none()
-    finally:
-        await engine.dispose()
-    return str(server), str(vector or "")
-
-
-def _graph_environment_probe(settings: RoleSettings, graph: Any) -> Probe:
-    """``store.check()``; for a PostgreSQL store also the server and ``vector`` versions its schema setup requires
-    (the limits ``MINIMUM_SERVER`` and ``MINIMUM_VECTOR`` of its schema setup)."""
+def _graph_environment_probe(graph: Any) -> Probe:
+    """``store.check()``, then what the store itself says about its server (the PostgreSQL store's
+    ``unmet_requirement``: server and ``vector`` versions); a store without that method has nothing more to ask."""
 
     async def probe() -> None:
         await graph.check()
-        if settings.graph_store is None or settings.graph_store.backend != "postgres":
-            return
-        # ``build_store`` loaded the adapter; ``health`` never imports it, so an api on another store never
-        # loads the driver (tests/test_graph_stores.py).
-        schema = sys.modules["graph.stores.postgres.schema"]
-        server_text, vector_text = await _postgres_versions(settings.graph_store.to_store_config())
-        server, vector = _numbers(server_text), _numbers(vector_text)
-        if server < schema.MINIMUM_SERVER:
-            raise _RefusedError("server_too_old")
-        if not vector:
-            raise _RefusedError("vector_missing")
-        if vector < schema.MINIMUM_VECTOR:
-            raise _RefusedError("vector_too_old")
+        unmet = getattr(graph, "unmet_requirement", None)
+        if unmet is not None and (code := await unmet()) is not None:
+            raise _RefusedError(code)
 
     return probe
 
@@ -297,13 +259,15 @@ def _identity_probe(settings: RoleSettings, http: HttpGet) -> Probe:
     return probe
 
 
-def _model_probe(models: GraphBuildSettings, client: Any) -> Probe:
+def _model_probe(models: GraphBuildSettings, client: Any, limit_seconds: float) -> Probe:
+    """A strict ``json_schema`` completion as the graph gateway sends it (model, messages, ``response_format``; no
+    output limit) on the main and the small model. Each request has half of the check's limit, so the small model
+    is tried when the main one is slow; the first failure in that order is the check's detail."""
 
     async def one(model: str) -> None:
         response = await client.chat.completions.create(
             model=model,
             messages=_PROBE_MESSAGE,
-            max_tokens=PREFLIGHT_MODEL_TOKENS,
             response_format={
                 "type": "json_schema",
                 "json_schema": {"name": "preflight", "strict": True, "schema": _OK_SCHEMA},
@@ -317,8 +281,13 @@ def _model_probe(models: GraphBuildSettings, client: Any) -> Probe:
             raise _RefusedError("no_schema_output")
 
     async def probe() -> None:
-        await one(models.main_model)
-        await one(models.small_model)
+        outcomes = await asyncio.gather(
+            *(asyncio.wait_for(one(model), limit_seconds / 2) for model in (models.main_model, models.small_model)),
+            return_exceptions=True,
+        )
+        for outcome in outcomes:
+            if isinstance(outcome, BaseException):
+                raise outcome
 
     return probe
 
@@ -329,7 +298,6 @@ def _tools_probe(models: GraphBuildSettings, client: Any) -> Probe:
         response = await client.chat.completions.create(
             model=models.main_model,
             messages=_PROBE_MESSAGE,
-            max_tokens=PREFLIGHT_MODEL_TOKENS,
             tools=[_PROBE_TOOL],
             tool_choice="required",
         )
@@ -397,7 +365,7 @@ async def run_preflight(
                 probes["graph"] = _graph_unconfigured(error.code)
             else:
                 cleanups.append(graph.close)
-                probes["graph"] = _graph_environment_probe(settings, graph)
+                probes["graph"] = _graph_environment_probe(graph)
         probes["identity"] = _identity_probe(settings, getter)
         models = settings.graph_build
         if models is None:
@@ -412,7 +380,7 @@ async def run_preflight(
                     timeout=limit_seconds,
                 )
                 cleanups.append(client.close)
-            probes["model"] = _model_probe(models, client)
+            probes["model"] = _model_probe(models, client, limit_seconds)
             probes["model_tools"] = _tools_probe(models, client)
             probes["embedding"] = _embedding_probe(models, client)
         report = CheckReport()

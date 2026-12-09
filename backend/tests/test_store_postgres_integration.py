@@ -236,6 +236,14 @@ async def test_concurrent_schema_setup_does_not_collide(ontology: Ontology) -> N
             await item.close()
 
 
+async def test_the_live_server_meets_the_requirements() -> None:
+    store = postgres_store(live_config())
+    try:
+        assert await store.unmet_requirement() is None
+    finally:
+        await store.close()
+
+
 async def test_a_wrong_password_is_a_rejected_login() -> None:
     config = live_config().model_copy(update={"password": SecretStr("wrong-password-for-test")})
     store = build_store(config)
