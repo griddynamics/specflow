@@ -1298,7 +1298,8 @@ def _build_graph_store(
     ``GRAPH_STORE`` (default neo4j) picks the backend. For neo4j each ``NEO4J_*`` name stands in for its
     ``GRAPH_STORE_*`` name when that one is unset (``graph.settings.alias_used`` lists the names, once).
     For postgres an unset ``GRAPH_STORE_URI`` reuses the ``DATABASE_*`` connection (``GRAPH_STORE_NAME`` is the
-    schema, default ``graph``); user and password then default to the app role's. Either URI takes the TLS
+    schema, default ``graph``); user and password are then the app role's, and a ``GRAPH_STORE_USER`` or
+    ``GRAPH_STORE_PASSWORD`` given without a ``GRAPH_STORE_URI`` is ignored. Either URI takes the TLS
     settings of ``PGSSLMODE`` and ``PGSSLROOTCERT`` that it does not set itself (``_with_tls``).
     """
 
@@ -1312,8 +1313,8 @@ def _build_graph_store(
             return None
         uri = _sqlalchemy().URL.create("postgresql", host=database.host, port=database.port, database=database.name)
         resolved["GRAPH_STORE_URI"] = uri.render_as_string()
-        resolved.setdefault("GRAPH_STORE_USER", database.user)
-        resolved.setdefault("GRAPH_STORE_PASSWORD", database.password.get_secret_value())
+        resolved["GRAPH_STORE_USER"] = database.user  # a GRAPH_STORE_USER or _PASSWORD without a URI is not used
+        resolved["GRAPH_STORE_PASSWORD"] = database.password.get_secret_value()
     if backend == "postgres" and database is not None:
         resolved["GRAPH_STORE_URI"] = _with_tls(resolved["GRAPH_STORE_URI"], database)
     problems: list[str] = []

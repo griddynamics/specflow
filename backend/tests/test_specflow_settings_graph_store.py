@@ -156,11 +156,28 @@ def test_postgres_without_a_uri_reuses_the_database_connection(valid_env):
     assert "db-pass-9f1c" not in config.uri
 
 
-def test_postgres_reuse_takes_the_schema_name_and_an_explicit_role(valid_env):
+def test_postgres_without_a_uri_takes_its_whole_login_from_the_database(valid_env):
     valid_env.update(
         {
             "GRAPH_STORE": "postgres",
             "GRAPH_STORE_NAME": "graph2",
+            "GRAPH_STORE_USER": "neo4j",
+            "GRAPH_STORE_PASSWORD": "graph-pass-1d2e",
+        }
+    )
+    del valid_env["GRAPH_STORE_URI"]
+
+    config = load_settings("api", valid_env).graph_store.to_store_config()
+
+    assert (config.user, config.name) == ("app_user", "graph2")
+    assert config.password.get_secret_value() == "db-pass-9f1c"
+
+
+def test_postgres_with_a_uri_keeps_its_own_login(valid_env):
+    valid_env.update(
+        {
+            "GRAPH_STORE": "postgres",
+            "GRAPH_STORE_URI": "postgresql://graph.example.test:5432/graphs",
             "GRAPH_STORE_USER": "graph_role",
             "GRAPH_STORE_PASSWORD": "graph-pass-1d2e",
         }
@@ -168,8 +185,18 @@ def test_postgres_reuse_takes_the_schema_name_and_an_explicit_role(valid_env):
 
     config = load_settings("api", valid_env).graph_store.to_store_config()
 
-    assert (config.user, config.name) == ("graph_role", "graph2")
+    assert (config.user, config.uri) == ("graph_role", "postgresql://graph.example.test:5432/graphs")
     assert config.password.get_secret_value() == "graph-pass-1d2e"
+
+
+@pytest.mark.parametrize("backend", ["neo4j", "arcadedb", "tigergraph"])
+def test_the_other_stores_still_require_and_use_the_graph_password(valid_env, backend):
+    config = load_settings("api", _primary(valid_env, {"GRAPH_STORE": backend})).graph_store.to_store_config()
+    assert config.password.get_secret_value() == "graph-pass-1d2e"
+
+    env = _primary(valid_env, {"GRAPH_STORE": backend})
+    del env["GRAPH_STORE_PASSWORD"]
+    assert "GRAPH_STORE_PASSWORD" in refused("api", env)
 
 
 def test_postgres_with_a_uri_needs_its_own_credentials(valid_env):
