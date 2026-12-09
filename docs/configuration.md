@@ -59,7 +59,7 @@ child process in its own container, with a filtered copy of the api's environmen
 |---|---|---|---|
 | `LOGS_LEVEL`, `LOGS_STDOUT_LEVEL` | `INFO` | all backend | Log levels. Logs are JSON on standard output. |
 | `LOGS_RAISE_EXCEPTIONS` | off | all backend | Debug: a logging error raises. |
-| `GRAPH_STORE` | `postgres` | api, tools | The graph store backend: `postgres` or `tigergraph`. Any other value is refused at start. |
+| `GRAPH_STORE` | `postgres` | api, tools | The graph store backend; `postgres` is the only value. Any other value is refused at start. |
 | `GRAPH_EMBEDDING_DIM` | `1536` | api, tools | Vector size of `GRAPH_EMBEDDING_MODEL`; set it together with the model, because the default fits only models with 1536 dimensions (1 to 4096). The first build of each api process checks it with one embedding call, before the schema and any extraction: a mismatch fails that build at once with `embedding_dim_mismatch`, and the `api.graph_build.failed` log gives `expected` and `actual`. To change it after a build, see [Local stack](#local-stack). |
 | `NOTION_REQUESTS_PER_MINUTE` | `150` | api | Requests a minute one Notion connection may send; import and export share it. 1 to 600 ([Notion integration](#notion-integration)). |
 | `GRAPH_STATE_DIR` | `.graph-build/state` | api | Folder of the graph build file stores, relative to the working directory. |
@@ -168,32 +168,30 @@ without TLS: `make up` without `WITH=tls` switches back.
 
 ## Graph store
 
-The graph library talks to one backend through a store adapter; the API builds
-it once at start (`graph.stores.build_store`). Pick the backend with `GRAPH_STORE` and point it at
-the server with the other variables, the way a database URL picks Aurora, Cloud SQL or RDS.
+The graph library talks to the graph store through a store adapter; the API builds
+it once at start (`graph.stores.build_store`). Point it at the server with the variables below, the way a
+database URL picks Aurora, Cloud SQL or RDS.
 No `GRAPH_STORE*` name is a graph build switch: setting them never turns the graph build on.
 
-Supported store: PostgreSQL 15 or later with pgvector 0.8 or later (the default). TigerGraph is planned: its name is accepted, but no adapter ships yet.
+Supported store: PostgreSQL 15 or later with pgvector 0.8 or later.
 
-| Variable | postgres (default) | tigergraph (planned) |
-|---|---|---|
-| `GRAPH_STORE` | `postgres` (the default when unset) | `tigergraph` |
-| `GRAPH_STORE_URI` | unset = reuse `DATABASE_*`; set = `postgresql://host:port/db` | HTTPS endpoint of the server |
-| `GRAPH_STORE_USER`, `GRAPH_STORE_PASSWORD` | without a URI: not used, the app role (`DATABASE_USER`, `DATABASE_PASSWORD`) logs in even when they are set; with a URI both are required | server login |
-| `GRAPH_STORE_NAME` | schema (default `graph`) | graph name |
-| `GRAPH_STORE_POOL_SIZE` | cap on the engine pool (default 5) | per adapter |
+| Variable | Meaning |
+|---|---|
+| `GRAPH_STORE` | `postgres` (the default when unset) |
+| `GRAPH_STORE_URI` | unset = reuse `DATABASE_*`; set = `postgresql://host:port/db` |
+| `GRAPH_STORE_USER`, `GRAPH_STORE_PASSWORD` | without a URI: not used, the app role (`DATABASE_USER`, `DATABASE_PASSWORD`) logs in even when they are set; with a URI both are required |
+| `GRAPH_STORE_NAME` | schema (default `graph`) |
+| `GRAPH_STORE_POOL_SIZE` | cap on the engine pool (default 5) |
 
 Rules:
 
 - The store settings are for the api. The `migrate` job never reads them.
-- `GRAPH_STORE=postgres` without `GRAPH_STORE_URI` connects with the `DATABASE_HOST`, `DATABASE_PORT`,
+- Without `GRAPH_STORE_URI` the store connects with the `DATABASE_HOST`, `DATABASE_PORT`,
   `DATABASE_NAME`, `DATABASE_USER` and `DATABASE_PASSWORD` values and the TLS of `PGSSLMODE`, over a small pool
   of its own, and keeps the graph in the schema `GRAPH_STORE_NAME` (default `graph`). The `DATABASE_PASSWORD`
   rules apply.
 - A blank `GRAPH_STORE_PASSWORD` is accepted only when `APP_ENV` is `local`.
 - The password is a secret value: it never appears in a message or a log line.
-- An adapter that is not shipped yet answers `store_not_available`; one whose SDK is not installed
-  answers `store_sdk_missing` and names the extra (`uv sync --extra api --extra mcp --extra worker --extra parse --extra tigergraph`: `uv sync` is exact, so keep the `make setup` extras).
 
 The PostgreSQL section below lists what an operator does before the first start (accounts,
 databases, privileges).
@@ -259,11 +257,6 @@ Notes:
   `make postgres-vector` once. `make up` runs the stack on it ([Graph store of the stack](#graph-store-of-the-stack)). To run the host targets against it, set in `.env.local`
   `GRAPH_STORE=postgres GRAPH_STORE_URI=postgresql://localhost:5433/specflow GRAPH_STORE_USER=specflow
   GRAPH_STORE_PASSWORD=<the value of DATABASE_PASSWORD>` (or leave the URI, user and password out to reuse `DATABASE_*`).
-
-<!-- graph-store: tigergraph -->
-### TigerGraph
-
-Planned, not shipped. `GRAPH_STORE=tigergraph` answers `store_not_available`. Its admin steps are written with the adapter.
 
 <!-- end graph-store -->
 

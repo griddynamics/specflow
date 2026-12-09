@@ -1,17 +1,15 @@
 """Offline tests of graph store routing and the store port helpers (design D1, D3, D4, D10).
 
-``build_store`` routes ``StoreConfig.backend`` through a table and imports only the chosen adapter; a backend
-without an adapter yet answers ``store_not_available``. No database: drivers are hand-written fakes.
+``build_store`` imports the PostgreSQL adapter when called and builds its store from ``StoreConfig``. No database:
+drivers are hand-written fakes.
 """
 
 from __future__ import annotations
 
 import importlib
-import importlib.util
 import os
 import subprocess
 import sys
-import types
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -38,6 +36,7 @@ from graph.core.store import (
     multi_statement_tx,
 )
 from graph.stores import BACKENDS, StoreConfig, build_store
+from graph.stores.postgres import PostgresStore
 from graph_support import llm_config, shipped_ontology
 
 CANARY_VALUE = "pw-never-in-errors-91"
@@ -90,26 +89,11 @@ def test_a_store_config_is_frozen() -> None:
 # Routing
 
 
-def test_the_routing_table_names_both_backends() -> None:
-    assert BACKENDS == ("postgres", "tigergraph")
-    assert set(stores._ADAPTERS) == set(BACKENDS)
+def test_postgres_is_the_one_backend() -> None:
+    assert BACKENDS == ("postgres",)
 
 
-def _without_adapter() -> list[str]:
-    """The backends whose adapter module is not shipped yet (each adapter's milestone ships its own)."""
-
-    return [name for name in BACKENDS if importlib.util.find_spec(stores._ADAPTERS[name].module) is None]
-
-
-@pytest.mark.parametrize("backend", _without_adapter())
-def test_a_backend_without_an_adapter_is_not_available(backend: str) -> None:
-    with pytest.raises(ConfigurationError) as raised:
-        build_store(config(backend=backend))
-    assert raised.value.code == "store_not_available"
-    assert raised.value.fields == {"store": backend}
-
-
-@pytest.mark.parametrize("backend", ["neo4j", "arcadedb"])
+@pytest.mark.parametrize("backend", ["neo4j", "arcadedb", "tigergraph"])
 def test_a_removed_backend_is_refused_like_any_unknown_one(backend: str) -> None:
     with pytest.raises(ConfigurationError) as raised:
         config(backend=backend)
@@ -117,7 +101,7 @@ def test_a_removed_backend_is_refused_like_any_unknown_one(backend: str) -> None
     assert raised.value.fields["fields"] == "backend"
 
 
-def test_routing_imports_only_the_chosen_adapter(
+def test_building_a_store_imports_the_postgres_adapter(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     imported: list[str] = []
@@ -128,24 +112,11 @@ def test_routing_imports_only_the_chosen_adapter(
         return real(name, package)
 
     monkeypatch.setattr(stores.importlib, "import_module", spy)
-    build_store(config(backend="postgres"))
+    build_store(config())
     assert imported == ["graph.stores.postgres"]
 
 
-def test_a_missing_sdk_is_a_configuration_error_naming_the_extra(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    def missing(name: str, package: str | None = None) -> Any:
-        raise ModuleNotFoundError("No module named 'pyTigerGraph'", name="pyTigerGraph")
-
-    monkeypatch.setattr(stores.importlib, "import_module", missing)
-    with pytest.raises(ConfigurationError) as raised:
-        build_store(config(backend="tigergraph"))
-    assert raised.value.code == "store_sdk_missing"
-    assert raised.value.fields == {"store": "tigergraph", "install_extra": "tigergraph"}
-
-
-def test_any_other_import_failure_is_a_bug_and_propagates(
+def test_an_import_failure_propagates(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     def broken(name: str, package: str | None = None) -> Any:
@@ -156,22 +127,9 @@ def test_any_other_import_failure_is_a_bug_and_propagates(
         build_store(config())
 
 
-def test_an_adapter_module_builds_its_store_from_the_config(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    class FakeStore:
-        @classmethod
-        def from_config(cls, _settings: StoreConfig) -> FakeStore:
-            return cls()
-
-    module = types.SimpleNamespace(FakeStore=FakeStore)
-    monkeypatch.setitem(sys.modules, "graph.stores.fake_adapter", module)
-    monkeypatch.setitem(
-        stores._ADAPTERS,
-        "postgres",
-        stores._Adapter("graph.stores.fake_adapter", "FakeStore", "", ("sqlalchemy",)),
-    )
-    assert isinstance(build_store(config(backend="postgres")), FakeStore)
+def test_the_store_is_built_from_the_config() -> None:
+    store = build_store(config(name="shop"))
+    assert isinstance(store, PostgresStore) and store.schema == "shop"
 
 
 @pytest.mark.parametrize(

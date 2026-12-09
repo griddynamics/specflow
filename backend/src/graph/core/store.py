@@ -40,7 +40,6 @@ STORE_VERSION_UNSUPPORTED: Final = "store_version_unsupported"
 STORE_WRITE_FAILED: Final = "store_write_failed"
 STORE_QUERY_REJECTED: Final = "store_query_rejected"
 STORE_READ_FAILED: Final = "store_read_failed"
-STORE_NOT_AVAILABLE: Final = "store_not_available"
 STORE_TRANSACTIONS_UNSUPPORTED: Final = "store_transactions_unsupported"
 # Raised by an adapter when the backend refuses a search text as too complex (design D6).
 QUERY_TOO_COMPLEX: Final = "query_too_complex"

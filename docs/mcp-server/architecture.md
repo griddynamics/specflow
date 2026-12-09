@@ -158,7 +158,6 @@ only, and shared modules import only base libraries at module level.
 | extra `worker` | SQLAlchemy and asyncpg: the parser's database access | dev and CI (the api image takes them from `api`) |
 | extra `mcp` | the `mcp` SDK, Starlette, uvicorn, httpx, PyJWT | mcp image |
 | extra `parse` | Docling, torch, OpenCV, PDFium, and the `llm` libraries the parser uses (anthropic, claude-agent-sdk, langfuse, dotenv) | api image (the parser is its child process) |
-| extra `tigergraph` | the TigerGraph driver | opt-in |
 | group `dev` | test and lint tools; the dev venv installs every extra | dev, CI |
 
 ## Tool registry

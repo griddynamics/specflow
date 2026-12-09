@@ -32,7 +32,7 @@ ROLE_IMAGE_CONTENT = {
             "docling-slim",
             "docling-core",
         ),
-        ("pytigergraph",),  # the tigergraph extra is not installed
+        (),
     ),
     "mcp": (
         ("mcp_server.server", "mcp_server.app"),

@@ -68,7 +68,6 @@ THIRD_PARTY_LEVELS: dict[str, int] = {
     "urllib3": WARNING,
     "langfuse": WARNING,
     "asyncpg": WARNING,
-    "pyTigerGraph": WARNING,
     "asyncio": ERROR,
     "claude_agent_sdk": WARNING,
 }

@@ -41,22 +41,20 @@ THIRD_PARTY_ALLOWED: Final = frozenset(
         "sqlalchemy",
         "asyncpg",
         "postgres",
-        "pyTigerGraph",
     }
 )
 HOST_PACKAGES: Final = frozenset(
     {"api", "worker", "settings", "health", "db", "storage", "drive", "llm", "agent_runtime", "file_parsers", "cli"}
 )
 # A package listed here may be imported only by these modules (paths relative to src/graph); an entry
-# that ends with "/" stands for every module of that adapter folder (design D3). One folder per SDK
-# user: PostgreSQL has the SQL SDKs, TigerGraph its own SDK.
+# that ends with "/" stands for every module of that adapter folder (design D3): the SQL SDKs belong to
+# the PostgreSQL store.
 ONLY_IN: Final = {
     "openai": frozenset({"core/llm/gateway.py"}),
     "sqlalchemy": frozenset({"stores/postgres/"}),
     "asyncpg": frozenset({"stores/postgres/"}),
     # the shared PostgreSQL access (src/postgres): engines and connection transactions, shared with the host's db
     "postgres": frozenset({"stores/postgres/"}),
-    "pyTigerGraph": frozenset({"stores/tigergraph/"}),
 }
 QUERY_MODULES: Final = frozenset({"core/queries.py", "build/queries.py", "plan/queries.py", "gap/queries.py"})
 FILE_MODULES: Final = frozenset({"core/files.py", "build/files.py", "plan/files.py"})

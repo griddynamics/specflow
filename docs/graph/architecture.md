@@ -12,7 +12,7 @@ tags: [graph]
 ```
 graph/
   core/    shared by every submodule: the store port, queries, reader, writer, ontology, gateway
-  stores/  one folder per graph database behind the port (postgres, tigergraph)
+  stores/  the graph database behind the port, one folder per store (postgres)
   build/   builds and updates the graph
   gap/     gaps in the spec graph and their answers (gap/INDEX.md)
   plan/    implementation plans for coding agents on the spec graph (plan/INDEX.md)
@@ -27,7 +27,7 @@ the host builds a store from `StoreConfig` with `graph.stores.build_store`.
 | Package | Component | Responsibility | Spec |
 |---|---|---|---|
 | core | Store port | `GraphStore`, `Executor`: readiness check, project-scoped query executor, schema setup (tables, indexes), neutral error codes, capabilities | [api.md](api.md), [data-model.md](data-model.md) |
-| stores | Store adapters | One folder per backend: the SDK, the query dialect, the schema manager, the error mapping; `build_store(StoreConfig)` routes by backend | [api.md](api.md) |
+| stores | Store adapter | The PostgreSQL store in its own folder: the SDK, the query dialect, the schema manager, the error mapping; `build_store(StoreConfig)` builds it | [api.md](api.md) |
 | core | Ontology | Load and validate an ontology file; the shipped ontology | [ontology.md](ontology.md) |
 | core | Identity | `spec_id` and uuid rules, `SpecIdRegistry` port | [data-model.md](data-model.md) |
 | core | Owned writes | `OwnedWriter`: idempotent, ownership-checked node and relationship writes | [api.md](api.md) |
@@ -45,7 +45,7 @@ the host builds a store from `StoreConfig` with `graph.stores.build_store`.
 | # | Rule |
 |---|---|
 | I1 | Allowed imports: the standard library, `graph` modules per the layout rule, the repository `logger` utility, `pydantic`, `pyyaml`, `numpy`, `openai` and the graph store SDKs where I2 places them. Nothing else. |
-| I2 | `openai` only in the core gateway (`core/llm/gateway.py`); each store SDK only in the folders of the adapters that use it: `sqlalchemy`, `asyncpg` and the shared PostgreSQL access `postgres` (the service's one engine factory and connection-transaction helper, also used by `db`) in `stores/postgres`, `pyTigerGraph` in `stores/tigergraph`. The import-linter contracts of the backend repeat this per SDK. |
+| I2 | `openai` only in the core gateway (`core/llm/gateway.py`); each store SDK only in the folders of the adapters that use it: `sqlalchemy`, `asyncpg` and the shared PostgreSQL access `postgres` (the service's one engine factory and connection-transaction helper, also used by `db`) in `stores/postgres`. The import-linter contracts of the backend repeat this per SDK. |
 | I3 | No query text outside the store adapter: the core, build, plan and gap query modules hold only dialect-neutral `Query` objects (a name, a template id and arguments); a backend's own query language (SQL, GSQL) lives only in its adapter folder (`stores/postgres/queries/` for SQL). Every scoped query runs through the store's executor and binds the project id (`:project_id` in the SQL files), except schema setup. |
 | I4 | No ontology label, relation, id prefix or vocabulary value as a literal in code. Allowed built-in names: `SpecNode`, `Document`, `Fragment`, `CONTAINS`, `REFERENCED_BY`, `MENTIONED_IN`, and the edge `basis` values of the data model (`stated`, `implied`, `inferred`), even where they equal an ontology vocabulary value. |
 | I5 | No environment reads, no printing, no disk writes outside file port implementations. |
@@ -96,7 +96,7 @@ Secrets use a redacting type and are never logged or stored.
 
 | Object | Holds |
 |---|---|
-| `StoreConfig` (stores) | Backend (`postgres`, `tigergraph`), URI, user, password, name (schema or graph), optional pool size |
+| `StoreConfig` (stores) | Backend (`postgres`), URI, user, password, name (the schema), optional pool size |
 | `LLMConfig` (core) | Endpoint, API key, main model, small model, judge model (default: the main model), embedding model and dimension, concurrency (default 8), timeout and attempts per call class |
 | `BuildOptions` (build) | Per-project options that shape extraction; frozen by the last `first` or `rebuild` ([build.md](build.md)) |
 | `BuildSettings` (build) | Inference on or off |
@@ -107,7 +107,7 @@ Every expected failure is a `GraphError`. Error fields hold ids, counts and code
 
 | Error | Raised when | Host action |
 |---|---|---|
-| `ConfigurationError` | Invalid settings or options; invalid read arguments (`invalid_limit`, `invalid_depth`, `invalid_line_range`, `query_too_long`, `invalid_vector_floor`); a graph store that is not shipped (`store_not_available`) or whose SDK is not installed (`store_sdk_missing`); an unsupported server version; the store rejects the credentials or denies access; an unknown database, schema or graph; an `update` build after the ontology's labels or relations changed (`ontology_changed`) | Fix configuration; for `ontology_changed`, migrate the project ([build.md](build.md) Migration) |
+| `ConfigurationError` | Invalid settings or options; invalid read arguments (`invalid_limit`, `invalid_depth`, `invalid_line_range`, `query_too_long`, `invalid_vector_floor`); an unsupported server version; the store rejects the credentials or denies access; an unknown database, schema or graph; an `update` build after the ontology's labels or relations changed (`ontology_changed`) | Fix configuration; for `ontology_changed`, migrate the project ([build.md](build.md) Migration) |
 | `OntologyError` (a `ConfigurationError`) | Invalid ontology; lists every problem | Fix the ontology |
 | `CorpusError` | Corpus breaks its contract (missing lineage id, version or markdown) | Fix the corpus |
 | `OwnershipError` | A write targets a type its owner does not own | Bug |

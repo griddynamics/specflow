@@ -2,7 +2,7 @@
 
 One switch selects store and probe for every live graph suite::
 
-    SPECFLOW_TEST_GRAPH_STORE=postgres|tigergraph
+    SPECFLOW_TEST_GRAPH_STORE=postgres
 
 A store whose probe does not exist yet skips the live suites with a reason that names it; a milestone adds its probe
 module to ``PROBES``. The connection comes from the names the settings layer uses

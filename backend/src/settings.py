@@ -438,8 +438,8 @@ class AuthSettings(_MappedSettings):
         return rule == "claim"
 
 
-# The documented default of GRAPH_STORE_NAME per backend; the others leave it to the adapter.
-GRAPH_STORE_DEFAULT_NAMES: Final = {"postgres": "graph"}
+# The documented default of GRAPH_STORE_NAME: the schema of the graph.
+GRAPH_STORE_DEFAULT_NAME: Final = "graph"
 # The GRAPH_STORE_* values taken when non-blank, and those taken whenever set.
 _GRAPH_STORE_TEXTS: Final = ("GRAPH_STORE_URI", "GRAPH_STORE_USER", "GRAPH_STORE_NAME")
 _GRAPH_STORE_SET: Final = ("GRAPH_STORE_PASSWORD", "GRAPH_STORE_POOL_SIZE")
@@ -458,7 +458,7 @@ class GraphStoreSettings(_MappedSettings):
         "GRAPH_STORE_POOL_SIZE",
     )
 
-    backend: Literal["postgres", "tigergraph"] = Field(default=DEFAULT_BACKEND, validation_alias="GRAPH_STORE")
+    backend: Literal["postgres"] = Field(default=DEFAULT_BACKEND, validation_alias="GRAPH_STORE")
     uri: Text = Field(validation_alias="GRAPH_STORE_URI")
     user: Text = Field(validation_alias="GRAPH_STORE_USER")
     password: SecretStr = Field(validation_alias="GRAPH_STORE_PASSWORD")
@@ -1270,11 +1270,11 @@ def _build_graph_store(
 ) -> GraphStoreSettings | None:
     """Build the graph store binding.
 
-    ``GRAPH_STORE`` (default postgres) picks the backend. For postgres an unset ``GRAPH_STORE_URI`` reuses the
-    ``DATABASE_*`` connection (``GRAPH_STORE_NAME`` is the schema, default ``graph``); user and password are then
-    the app role's, and a ``GRAPH_STORE_USER`` or ``GRAPH_STORE_PASSWORD`` given without a ``GRAPH_STORE_URI`` is
-    ignored. Either URI takes the TLS
-    settings of ``PGSSLMODE`` and ``PGSSLROOTCERT`` that it does not set itself (``_with_tls``).
+    ``GRAPH_STORE`` (default postgres) names the backend; any other value is refused. An unset ``GRAPH_STORE_URI``
+    reuses the ``DATABASE_*`` connection (``GRAPH_STORE_NAME`` is the schema, default ``graph``); user and password
+    are then the app role's, and a ``GRAPH_STORE_USER`` or ``GRAPH_STORE_PASSWORD`` given without a
+    ``GRAPH_STORE_URI`` is ignored. Either URI takes the TLS settings of ``PGSSLMODE`` and ``PGSSLROOTCERT`` that
+    it does not set itself (``_with_tls``).
     """
 
     backend = env.get("GRAPH_STORE", "").strip() or DEFAULT_BACKEND
@@ -1282,14 +1282,14 @@ def _build_graph_store(
         _flag(bad, "GRAPH_STORE")
         return None
     resolved = _graph_store_inputs(env, backend)
-    if backend == "postgres" and "GRAPH_STORE_URI" not in resolved:
+    if "GRAPH_STORE_URI" not in resolved:
         if database is None:  # DATABASE_* are already flagged
             return None
         uri = _sqlalchemy().URL.create("postgresql", host=database.host, port=database.port, database=database.name)
         resolved["GRAPH_STORE_URI"] = uri.render_as_string()
         resolved["GRAPH_STORE_USER"] = database.user  # a GRAPH_STORE_USER or _PASSWORD without a URI is not used
         resolved["GRAPH_STORE_PASSWORD"] = database.password.get_secret_value()
-    if backend == "postgres" and database is not None:
+    if database is not None:
         resolved["GRAPH_STORE_URI"] = _with_tls(resolved["GRAPH_STORE_URI"], database)
     problems: list[str] = []
     found = _build(GraphStoreSettings, resolved, problems)
@@ -1318,21 +1318,20 @@ def _with_tls(uri: str, database: DatabaseSettings) -> str:
 
 
 def _graph_store_inputs(env: Mapping[str, str], backend: str) -> dict[str, str]:
-    """The ``GRAPH_STORE_*`` values of ``env`` (per-backend defaults applied)."""
+    """The ``GRAPH_STORE_*`` values of ``env`` (the default schema name applied)."""
 
     resolved: dict[str, str] = {"GRAPH_STORE": backend}
     resolved.update({name: env[name] for name in _GRAPH_STORE_TEXTS if env.get(name, "").strip()})
     # A blank password is a value (the guard refuses it outside local); keep it when the name is set.
     resolved.update({name: env[name] for name in _GRAPH_STORE_SET if name in env})
-    if "GRAPH_STORE_NAME" not in resolved and backend in GRAPH_STORE_DEFAULT_NAMES:
-        resolved["GRAPH_STORE_NAME"] = GRAPH_STORE_DEFAULT_NAMES[backend]
+    resolved.setdefault("GRAPH_STORE_NAME", GRAPH_STORE_DEFAULT_NAME)
     return resolved
 
 
 def load_graph_store_settings(env: Mapping[str, str] | None = None) -> GraphStoreSettings:
     """Build only the graph store binding (examples, tooling). Raises ``ConfigurationError`` naming each bad variable.
 
-    Reads ``DATABASE_*`` too, but only a PostgreSQL store without ``GRAPH_STORE_URI`` needs them.
+    Reads ``DATABASE_*`` too, but only a store without ``GRAPH_STORE_URI`` needs them.
     """
 
     source: Mapping[str, str] = os.environ if env is None else env

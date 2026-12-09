@@ -20,8 +20,8 @@ constants (`STEPS`, `STEP_FUNCTIONS`, `StepFunctions`, `MAX_FOLLOW_UPS`, `EXTRAC
 | Name | Contract |
 |---|---|
 | `load_ontology(path=None, *, submodule_files=None) -> Ontology` (sync) | Shipped ontology by default; `submodule_files` None merges the installed submodules' `ontology.yaml` files, a list replaces discovery; raises `OntologyError` ([ontology.md](ontology.md)) |
-| `graph.stores.build_store(StoreConfig) -> GraphStore` (sync) | The store of `config.backend` (`postgres`, `tigergraph`); imports only that adapter and its SDK; no connection is opened until first use. A backend without an adapter raises `ConfigurationError("store_not_available", store=...)`, one whose SDK is missing `ConfigurationError("store_sdk_missing", store=..., install_extra=...)`. The host owns the store and calls `close()` |
-| `StoreConfig(backend, uri, user, password, name=None, pool_size=None)` | Immutable settings (`password` is a secret); `name` is the backend's schema or graph (None: the backend's default); the host builds it from its settings (`GRAPH_STORE_*`, [configuration.md](../configuration.md#graph-store)), the library reads no environment |
+| `graph.stores.build_store(StoreConfig) -> GraphStore` (sync) | The PostgreSQL store of `config`; imports the adapter and its SDK only when called; no connection is opened until first use. The host owns the store and calls `close()` |
+| `StoreConfig(backend, uri, user, password, name=None, pool_size=None)` | Immutable settings (`password` is a secret); `name` is the schema (None: `graph`); the host builds it from its settings (`GRAPH_STORE_*`, [configuration.md](../configuration.md#graph-store)), the library reads no environment |
 | `GraphStore` | `info` (`StoreInfo`: backend name, server version once read, `capabilities.multi_statement_tx`), `executor()`, `await check()`, `await ensure_schema(ontology, embedding_dim, *, ddl=None) -> tuple[str, ...]`, `await close()` |
 | `ensure_schema(store, ontology, llm_config, *, ddl=None) -> tuple[str, ...]` | Creates the missing tables, indexes and functions of the graph schema and returns the names it created; checks the server version; idempotent (a second run returns `()`); refuses a schema created for another vector dimension (`vector_index_mismatch`). The objects come from the static DDL (`ddl` None: the shipped `stores/postgres/ddl/schema.sql`; a sequence of statements replaces it), which must cover the ontology (else `ConfigurationError("schema_ddl_incomplete")`) |
 | `check(store)` | Raises `InfrastructureUnavailableError` when the store is unreachable, `ConfigurationError` on rejected credentials, denied access or an unknown database |
@@ -45,7 +45,6 @@ backend. Fields never hold server messages, queries' text or secrets.
 | `store_write_failed` | `GraphWriteError` | A write failed after retries (fields `query`, `error_type`, `backend_code`, `attempts`) |
 | `store_query_rejected` | `ConformanceError` | The server rejected a read query: a bug |
 | `store_read_failed` | `InfrastructureUnavailableError` | A read failed for another reason |
-| `store_not_available`, `store_sdk_missing` | `ConfigurationError` | Routing: no adapter for the backend, or its SDK is not installed |
 | `store_transactions_unsupported` | `ConfigurationError` | `OwnedWriter.transaction()` on a store without multi-statement transactions |
 | `store_uri_invalid` | `ConfigurationError` | The URI is not valid for the backend (PostgreSQL) |
 | `store_name_invalid` | `ConfigurationError` | The schema name (PostgreSQL) is not a safe identifier |

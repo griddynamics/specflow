@@ -191,4 +191,4 @@ These units describe the first slice and are replaced by the units of [gap/requi
 | NFR-SEC-01 | Logs, errors and reports shall never contain document text, prompt text or secrets. | Inspection and a log-capture test over a full build. |
 | NFR-SEC-02 | Labels and relation names shall reach a query only after the name check (`safe_name`); all values as parameters. | Inspection: the structure test passes. |
 | NFR-PERF-01 | An `update` build after a one-section edit should make at most 10% of the LLM calls of the `first` build of the same corpus. | Analysis: measured on the test corpus and reported; not a release gate. |
-| NFR-PORT-01 | The library shall run against PostgreSQL 15 or later with pgvector 0.8 or later, and any OpenAI-compatible endpoint. TigerGraph is planned. | The live graph suites pass on PostgreSQL (`make test-graph-live`). |
+| NFR-PORT-01 | The library shall run against PostgreSQL 15 or later with pgvector 0.8 or later, and any OpenAI-compatible endpoint. | The live graph suites pass on PostgreSQL (`make test-graph-live`). |

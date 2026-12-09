@@ -207,8 +207,7 @@ ignore_imports = [
     "graph.stores.postgres.** -> postgres",
 ]
 
-# httpx (the MCP API client, the Slack gap notice) and pyTigerGraph (the `tigergraph` extra)
-# belong to named adapters only.
+# httpx (the MCP API client, the Slack gap notice) belongs to named adapters only.
 [[tool.importlinter.contracts]]
 name = "httpx is used by the Jira gateway, reader and OAuth client, the GitHub client and Projects calls, the Linear gateway and OAuth client, the Box and Dropbox clients, the Notion client and connections, the shared pacing, the MCP API client, the Slack gap notice and the public diagram fetch only"
 id = "httpx-confined"
@@ -237,22 +236,6 @@ ignore_imports = [
     "notion.http -> httpx",
     "notion.connections -> httpx",
     "integrations.safe_fetch -> httpx",
-]
-
-[[tool.importlinter.contracts]]
-name = "pyTigerGraph is used by the TigerGraph graph store only"
-id = "tigergraph-sdk-confined"
-type = "forbidden"
-allow_indirect_imports = true
-unmatched_ignore_imports_alerting = "none"
-source_modules = [
-    "agent_contracts", "agent_runtime", "api", "auth", "db", "drive", "jira", "github", "box", "dropbox", "integrations", "linear", "notion", "file_parsers", "graph", "llm", "logger", "mcp_server", "storage",
-    "worker",
-]
-forbidden_modules = ["pyTigerGraph"]
-ignore_imports = [
-    "graph.stores.tigergraph -> pyTigerGraph",
-    "graph.stores.tigergraph.** -> pyTigerGraph",
 ]
 
 # Production code reaches no test module and no test-only library, directly or indirectly.

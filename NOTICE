@@ -243,17 +243,6 @@ https://github.com/theskumar/python-dotenv
 ----------------------------------------------------------------------------
 
 ----------------------------------------------------------------------------
-pyTigerGraph (optional extra "tigergraph"), with its dependencies aiohttp
-(Apache License 2.0 and MIT License), requests (Apache License 2.0) and
-validators (MIT License)
-Copyright TigerGraph Inc.
-Licensed under Apache License 2.0
-https://github.com/tigergraph/pyTigerGraph
-Reserved for the planned TigerGraph graph store; no shipped graph store imports
-it, and the images do not install the extra.
-----------------------------------------------------------------------------
-
-----------------------------------------------------------------------------
 PyYAML (pyyaml)
 Copyright Ingy dot Net and Kirill Simonov
 Licensed under MIT License
