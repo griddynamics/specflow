@@ -62,12 +62,25 @@ class FakeWorker:
         self.finish = asyncio.Event()
         self.claim_fails = 0
         self.closed = False
+        self.sweep_fails = 0
+        self.sweeps: list[float] = []  # the fake clock at each sweep
+        self.clock = 0.0
+        self.tick = 0.0  # seconds the fake clock moves on per claim
+
+    async def sweep(self) -> int:
+        self.sweeps.append(self.clock)
+        self.events.append("sweep")
+        if self.sweep_fails:
+            self.sweep_fails -= 1
+            raise ConnectionError("secret-looking-detail-4410")
+        return 0
 
     async def reap(self) -> int:
         self.events.append("reap")
         return 0
 
     async def claim(self) -> ParseJob | None:
+        self.clock += self.tick
         if self.claim_fails:
             self.claim_fails -= 1
             raise ConnectionError("secret-looking-detail-7710")
@@ -92,7 +105,8 @@ def loop_env(valid_env, monkeypatch):
         events.append("close")
 
     monkeypatch.setattr(worker_run, "build_worker", lambda _settings: (fake, close))
-    monkeypatch.setattr(worker_run, "POLL_SECONDS", 0.01)
+    monkeypatch.setattr(worker_run, "POLL_SECONDS", 0.001)
+    monkeypatch.setattr(worker_run, "_clock", lambda: fake.clock)
     # No real health server: it binds the fixed port 8001 (shared by parallel test workers).
     monkeypatch.setattr(worker_run.health_server, "start", lambda *_args, **_kwargs: None)
     return types.SimpleNamespace(events=events, worker=fake, settings=load_settings("worker", valid_env))
@@ -166,9 +180,43 @@ async def test_a_job_still_running_after_the_grace_period_is_left_to_its_lease(l
     assert loop_env.events[-1] == "close"
 
 
-def test_graceful_shutdown_is_130_seconds_and_the_poll_2():
+def test_graceful_shutdown_is_130_seconds_the_poll_2_and_the_sweep_60():
     assert timedelta(seconds=130) == worker_run.GRACEFUL_SHUTDOWN
     assert worker_run.POLL_SECONDS == 2.0
+    assert worker_run.SWEEP_INTERVAL_SECONDS == 60.0
+
+
+async def test_the_sweep_runs_once_per_interval_not_per_poll(loop_env):
+    """Each poll moves the fake clock on by 2 s: 300 polls are 600 s, so ten sweeps (0, 60, ..., 540 s)."""
+
+    loop_env.worker.tick = 2.0
+    task = asyncio.create_task(worker_run.run(loop_env.settings))
+
+    await _until(loop_env.events, lambda: loop_env.events.count("claim:None") >= 300)
+    _sigterm()
+    await asyncio.wait_for(task, UNTIL_SECONDS)
+
+    polls = loop_env.events.count("reap")
+    sweeps = loop_env.worker.sweeps
+    assert polls >= 300 and loop_env.events.index("sweep") < loop_env.events.index("reap")  # the first round sweeps
+    assert sweeps[:10] == [60.0 * n for n in range(10)]
+    assert len(sweeps) == int((polls - 1) * 2.0 // 60.0) + 1  # once per 60 s of the clock, never per poll
+
+
+async def test_a_failing_sweep_does_not_stop_the_loop(loop_env, caplog):
+    loop_env.worker.tick, loop_env.worker.sweep_fails = 30.0, 1
+    loop_env.worker.jobs = [_job(1)]
+    caplog.set_level("WARNING", logger="worker.run")
+    task = asyncio.create_task(worker_run.run(loop_env.settings))
+
+    await _until(loop_env.events, lambda: len(loop_env.worker.sweeps) >= 2 and "end:d1" in loop_env.events)
+    _sigterm()
+    assert await asyncio.wait_for(task, UNTIL_SECONDS) == 0
+
+    [failed] = [r for r in caplog.records if r.getMessage() == "worker.sweep.failed"]
+    assert failed.error_type == "ConnectionError"
+    assert "secret-looking-detail-4410" not in caplog.text
+    assert loop_env.worker.sweeps[1] >= 60.0  # tried again at the next interval
 
 
 async def test_a_failed_poll_is_logged_with_the_type_only_and_the_loop_goes_on(loop_env, caplog):

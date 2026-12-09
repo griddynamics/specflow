@@ -1,9 +1,11 @@
 """The parser's loop: ``run(settings)`` is the work-module contract of ``specflow worker``.
 
-Until a stop signal (SIGTERM or SIGINT) it reaps the jobs no attempt is left for (``ParseWorker.reap``, which also
-sweeps the bytes no open parse needs), claims the next job and runs it, or sleeps ``POLL_SECONDS`` when the queue is
-empty. One job at a time: the next is claimed only when the running one ended. A failed poll (the database is out of
-reach) is logged with its type and tried again at the next round.
+Until a stop signal (SIGTERM or SIGINT) it reaps the jobs no attempt is left for (``ParseWorker.reap``), claims the
+next job and runs it, or sleeps ``POLL_SECONDS`` when the queue is empty. At most once every ``SWEEP_INTERVAL_SECONDS``
+(the first time at the first round) it sweeps the bytes no open parse needs (``ParseWorker.sweep``): nothing needs
+them gone faster than ``parse_jobs.ORPHAN_AFTER``; a failed sweep is logged and tried again at the next interval.
+One job at a time: the next is claimed only when the running one ended. A failed poll (the database is out of reach)
+is logged with its type and tried again at the next round.
 
 On a stop signal nothing more is claimed; the running job gets up to ``GRACEFUL_SHUTDOWN`` to end, then it is
 cancelled and ``run`` returns: its lease runs out and another attempt takes the job. The conversion thread cannot be
@@ -18,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import signal
+import time
 from collections.abc import Awaitable, Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
@@ -35,6 +38,7 @@ from worker.parse import ParseWorker
 logger = get_logger("worker.run")
 
 POLL_SECONDS: Final = 2.0
+SWEEP_INTERVAL_SECONDS: Final = 60.0
 GRACEFUL_SHUTDOWN: Final = timedelta(seconds=130)
 PARSE_THREAD_PREFIX: Final = "parse-cpu"
 SINGLE_THREAD: Final = 1  # one conversion at a time per process
@@ -42,6 +46,8 @@ EXIT_OK: Final = 0
 EXIT_FAILED: Final = 1
 
 Close = Callable[[], Awaitable[None]]
+#: The clock the sweep interval is measured on (tests replace it).
+_clock: Callable[[], float] = time.monotonic
 
 
 def build_worker(settings: RoleSettings) -> tuple[ParseWorker, Close]:
@@ -101,7 +107,14 @@ async def _drain(running: asyncio.Task[None]) -> None:
 async def work(parser: ParseWorker, stop: asyncio.Event) -> None:
     """Reap, claim and run jobs until ``stop`` is set."""
 
+    next_sweep = _clock()  # the first round sweeps
     while not stop.is_set():
+        if _clock() >= next_sweep:
+            next_sweep = _clock() + SWEEP_INTERVAL_SECONDS
+            with Contain() as swept:
+                await parser.sweep()
+            if swept.error is not None:
+                log_event(logger, WARNING, "worker.sweep.failed", error_type=swept.error_type)
         job = None
         with Contain() as polled:
             await parser.reap()

@@ -18,7 +18,7 @@ excepted):
   delete is logged and left to ``parse_jobs.sweep_originals``.
 
 ``ParseWorker.reap()`` fails the documents of the jobs whose last attempt's lease ran out (``internal_error``),
-deletes their bytes and then sweeps the bytes no open parse needs.
+deletes their bytes; ``ParseWorker.sweep()`` deletes the bytes no open parse needs (the loop runs it once a minute).
 
 Logs and rows carry ids, numbers, fixed codes and exception class names only: never a file name, a path, Markdown or
 an exception message.
@@ -130,7 +130,7 @@ class ParseWorker:
             diagnostics.clear_activity()
 
     async def reap(self) -> int:
-        """Fail the documents of the jobs no attempt is left for, delete their bytes, then sweep; returns how many."""
+        """Fail the documents of the jobs no attempt is left for and delete their bytes; returns how many."""
 
         stored: list[tuple[str, ParseJob]] = []
         async with self._sessions() as session, session.begin():
@@ -152,11 +152,16 @@ class ParseWorker:
                 attempt=job.attempt,
             )
         await self._discard(stored)
+        return len(reaped)
+
+    async def sweep(self) -> int:
+        """Delete the stored bytes no open parse needs (``parse_jobs.sweep_originals``); returns how many files went."""
+
         async with self._sessions() as session, session.begin():
             swept = await parse_jobs.sweep_originals(session)
         if swept:
             log_event(logger, INFO, "document.original.swept", count=swept)
-        return len(reaped)
+        return swept
 
     # -- one attempt -----------------------------------------------------------------------------------------------
     async def _run(self, attempt: _Attempt) -> None:

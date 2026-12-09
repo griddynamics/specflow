@@ -264,13 +264,19 @@ async def test_reaped_jobs_fail_their_documents(monkeypatch, rows, store, execut
     assert await build(store, executor).reap() == 1
 
     assert rows.failed == "internal_error"
-    assert queue.swept == 1
+    assert queue.swept == 0  # the loop sweeps on its own interval
 
 
-async def test_a_reap_with_nothing_to_reap_still_sweeps(queue, rows, store, executor):
+async def test_a_reap_with_nothing_to_reap_changes_nothing(queue, rows, store, executor):
     assert await build(store, executor).reap() == 0
 
-    assert rows.failed is None and queue.swept == 1
+    assert rows.failed is None and queue.swept == 0 and store.objects
+
+
+async def test_the_sweep_runs_the_queue_sweep_and_returns_its_count(queue, rows, store, executor):
+    assert await build(store, executor).sweep() == 0
+
+    assert queue.swept == 1
 
 
 # ------------------------------------------------------------------------------------------------- no file is kept
