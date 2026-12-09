@@ -19,7 +19,9 @@ The step runs after ``scope`` (which moved ``ABOUT`` and ``IMPACTS`` of rekeyed 
      build's facts has a signature the gap keeps, or is about every node of its types the gap is ``ABOUT`` (``scope``
      moved those to the keys a build rekeyed or merged them into): the gap's ``ABOUT`` is what its report named, often
      one node of the refused pair or the cycle. A gap that keeps no signatures, or a run without the build's facts,
-     still fires while two of the gap's nodes of the detector's types are left.
+     still fires while two of the gap's nodes of the detector's types are left. A gap whose kind is not the
+     detector's (the investigator reported another problem at the site the refused pair or the cycle formed) cannot
+     be judged by it: it resolves on grounding and never becomes obsolete by the detector.
      Gaps a person or a coding agent raised have no detector: they are fixed when grounded.
    - *Outcome*: grounded and fixed: the gap is ``resolved`` (resolution ``answered``, or ``ai_answered`` for an AI
      answer) and the clarification ``applied`` with ``applied_build_id``. Grounded and not fixed: the clarification is
@@ -69,7 +71,7 @@ from graph.gap.names import (
 )
 from graph.gap.ports import Amendments, GapRecords
 from graph.gap.resolve import resolve_spec_ids
-from graph.gap.rules import GapRules
+from graph.gap.rules import DetectorRule, GapRules
 from graph.gap.steps.detect import Seed, detect
 from graph.gap.steps.reconciled import (
     ABSORBED,
@@ -197,7 +199,7 @@ def still_fires(
     }
     signatures = {str(item) for item in gap.props.get("seed_signatures") or ()}
     if rule.rule in BUILD_FACT_RULES:
-        return _build_fact_fires(detector, about, signatures, seeds) if facts and signatures else len(about) >= PAIR
+        return _build_fact_fires(gap, rule, about, signatures, seeds, facts=facts)
     quotes = {_plain(cite.quote) for cite in gap.cites if cite.quote}
     for seed in seeds:
         if seed.detector != detector:
@@ -211,11 +213,21 @@ def still_fires(
     return False
 
 
-def _build_fact_fires(detector: str, about: set[str], signatures: set[str], seeds: Sequence[Seed]) -> bool:
-    """A seed of a build-fact detector with a signature the gap keeps, or about every node of its types the gap is."""
+def _build_fact_fires(
+    gap: StoredGap, rule: DetectorRule, about: set[str], signatures: set[str], seeds: Sequence[Seed], *, facts: bool
+) -> bool | None:
+    """The re-check of a build-fact detector (module docstring): None for a gap of another kind than the detector's
+    (the refused pair or the cycle formed its site, but the report found another problem); else a seed with a
+    signature the gap keeps, or about every node of its types the gap is; without signatures or build facts, two of
+    those nodes left."""
 
+    kind = gap.props.get("kind")
+    if kind and kind != rule.kind:
+        return None
+    if not (facts and signatures):
+        return len(about) >= PAIR
     return any(
-        seed.detector == detector and (seed.signature in signatures or (bool(about) and about <= set(seed.about)))
+        seed.detector == rule.code and (seed.signature in signatures or (bool(about) and about <= set(seed.about)))
         for seed in seeds
     )
 

@@ -142,3 +142,30 @@ async def test_still_fires_judges_a_build_fact_detector_by_the_seed_signatures_i
     # A run without the build's facts has no seeds of the detector to compare: the two-node rule decides.
     assert still_fires(narrowed, (), snapshot, world.rules, facts=False) is False
     assert still_fires(pair, (), snapshot, world.rules, facts=False) is True
+
+
+async def _reported_as(rig: AnswerWorld, gap: GapView, kind: str) -> None:
+    """The investigator reported another problem than the contradiction at the refused pair's site."""
+
+    rig.world.gap_nodes()[gap.gap_id]["kind"] = kind
+
+
+async def test_a_gap_of_another_kind_is_not_judged_by_the_build_fact_that_formed_its_site() -> None:
+    rig, gap = await _narrowed()
+    await _reported_as(rig, gap, "missing")
+    await _answer_elsewhere(rig, gap)
+
+    run = await update_run(rig.world, await apply_build(rig.world))  # the refused pair is still refused
+
+    after = await rig.service.get_gap(rig.project_id, gap.gap_id)
+    assert (after.status, after.resolution) == ("resolved", "answered")
+    assert run.counts["close"]["follow_ups"] == 0
+
+
+async def test_an_open_gap_of_another_kind_stays_when_the_build_fact_goes() -> None:
+    rig, gap = await _narrowed()
+    await _reported_as(rig, gap, "missing")
+
+    run = await update_run(rig.world, await apply_build(rig.world, refused=()))
+
+    assert run.counts["close"]["obsolete"] == 0 and gap.gap_id in rig.world.gap_nodes()
