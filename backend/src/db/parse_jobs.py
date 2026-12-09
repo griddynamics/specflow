@@ -26,6 +26,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from db.models import Document, ParseJobRow, PendingOriginal
+from db.sources import UPLOAD_STALE_AFTER
 
 LEASE: Final = timedelta(seconds=60)  # a parser that did not extend for this long is gone
 HEARTBEAT_SECONDS: Final = 20.0
@@ -150,12 +151,19 @@ async def sweep_originals(session: AsyncSession, *, older_than: timedelta = ORPH
     """Delete the stored bytes no open parse needs; returns how many files went.
 
     A file goes when it is older than ``older_than`` and its key is not the ``original_key`` of a document in
-    ``uploaded`` or ``processing``: what a crash between a write and its document row, a failed delete, a restart or a
-    removal left. It goes by the documents' keys, not by a key prefix, so a document read again from another upload
-    (whose key names another document id) keeps its bytes while it waits.
+    ``uploaded`` or ``processing`` that either has a parse job or was updated within ``UPLOAD_STALE_AFTER``. That
+    removes what a crash between a write and its document row, a failed delete, a restart or a removal left, and the
+    bytes of a document stuck without a job (the api stopped between its status and its enqueue), which the product
+    already reads as failed after ``UPLOAD_STALE_AFTER`` and lets be uploaded again. It goes by the documents' keys, not
+    by a key prefix, so a document read again from another upload (whose key names another document id) keeps its
+    bytes while it waits.
     """
 
-    needed = exists().where(Document.original_key == PendingOriginal.key, Document.status.in_(WAITING))
+    has_job = exists().where(ParseJobRow.document_id == Document.id)
+    recent = Document.updated_at >= func.now() - UPLOAD_STALE_AFTER
+    needed = exists().where(
+        Document.original_key == PendingOriginal.key, Document.status.in_(WAITING), or_(has_job, recent)
+    )
     statement = (
         delete(PendingOriginal)
         .where(PendingOriginal.created_at < func.now() - older_than, ~needed)

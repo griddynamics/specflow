@@ -11,13 +11,15 @@ import os
 import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
+from datetime import timedelta
 
 import pytest
 import pytest_asyncio
 from alembic import command
 from sqlalchemy import func, select, text
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
 
+from db import parse_jobs
 from db.models import PendingOriginal, PendingOriginalChunk
 from db.session import build_engine
 from settings import DatabaseSettings
@@ -55,6 +57,30 @@ async def put(store: PostgresObjectStore, key: str, data: bytes) -> StoredObject
     writer = await store.open_writer(key, content_type="application/pdf")
     await writer.write(data)
     return await writer.close()
+
+
+#: How long the test's writer holds its transaction open before it closes (a long upload, scaled down).
+STREAM_SECONDS = 0.6
+
+
+async def test_a_long_write_is_stamped_at_its_close_and_not_swept_right_after_it(store, engine):
+    """The writer's transaction began ``STREAM_SECONDS`` before the close: the header's time is the close, so a sweep
+    that counts anything older than half that as left over keeps the file."""
+
+    writer = await store.open_writer(KEY, content_type="application/pdf")
+    await writer.write(b"%PDF-1.4 a slow stream")
+    began = await writer._connection.scalar(select(func.now()))  # the transaction's start
+    await writer._connection.execute(select(func.pg_sleep(STREAM_SECONDS)))
+    await writer.close()
+
+    async with engine.connect() as connection:
+        stamped = await connection.scalar(select(PendingOriginal.created_at).where(PendingOriginal.key == KEY))
+    assert (stamped - began).total_seconds() >= STREAM_SECONDS
+    async with engine.connect() as connection, connection.begin():
+        session = AsyncSession(bind=connection)
+        swept = await parse_jobs.sweep_originals(session, older_than=timedelta(seconds=STREAM_SECONDS / 2))
+    assert swept == 0
+    assert await count(engine, "pending_originals") == 1
 
 
 async def test_a_large_file_is_held_in_chunks(store, engine, tmp_path):

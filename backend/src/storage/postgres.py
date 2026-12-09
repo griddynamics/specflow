@@ -14,7 +14,7 @@ import asyncio
 from pathlib import Path
 from typing import Any, BinaryIO, Final
 
-from sqlalchemy import delete, insert, select
+from sqlalchemy import delete, func, insert, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncTransaction
 
@@ -76,8 +76,15 @@ class PostgresObjectWriter:
             if self._buffer:
                 await self._insert_chunk(bytes(self._buffer))
                 self._buffer.clear()
+            # The header's time is the close, not the start of the transaction (``now()``): a stream that took
+            # longer than the sweep's ORPHAN_AFTER must not look old when it commits (db.parse_jobs.sweep_originals).
             await self._run(
-                insert(PendingOriginal).values(key=self._key, content_type=self._content_type, size=self._size)
+                insert(PendingOriginal).values(
+                    key=self._key,
+                    content_type=self._content_type,
+                    size=self._size,
+                    created_at=func.clock_timestamp(),
+                )
             )
             await self._transaction.commit()
         except BaseException:

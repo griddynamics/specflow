@@ -340,6 +340,32 @@ async def test_the_sweep_goes_by_the_original_key_not_by_a_prefix(sessions, stor
     assert await held_keys(sessions) == set()
 
 
+@pytest.mark.parametrize(
+    ("with_job", "updated_ago", "kept"),
+    [
+        (False, timedelta(minutes=300), False),  # stuck without a job past UPLOAD_STALE_AFTER: it reads failed
+        (True, timedelta(minutes=300), True),  # its job will still parse it
+        (False, timedelta(0), True),  # just set processing: its enqueue may be on the way
+    ],
+    ids=["no_job_stale", "job_stale", "no_job_fresh"],
+)
+async def test_the_sweep_keeps_the_bytes_of_a_waiting_document_only_with_a_job_or_a_recent_update(
+    *, sessions, store, project_id, with_job, updated_ago, kept
+):
+    did = await add_document(sessions, project_id, status="processing")
+    key = document_original(str(project_id), str(did))
+    await put(store, key)
+    await age(sessions, key, OLD)
+    if with_job:
+        async with sessions() as session, session.begin():
+            assert await parse_jobs.enqueue(session, project_id, did) is True
+    async with sessions() as session, session.begin():
+        await session.execute(update(Document).where(Document.id == did).values(updated_at=func.now() - updated_ago))
+
+    assert await call(sessions, parse_jobs.sweep_originals) == (0 if kept else 1)
+    assert await held_keys(sessions) == ({key} if kept else set())
+
+
 async def test_the_sweep_keeps_young_bytes_of_any_document(sessions, store, project_id):
     parsed = await add_document(sessions, project_id, status="parsed")
     await put(store, document_original(str(project_id), str(parsed)))
