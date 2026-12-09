@@ -46,7 +46,7 @@ Read by the api only. The table: [../configuration.md](../configuration.md#dropb
 | `DROPBOX_TOKEN_KEY` | required when on; a Fernet key; encrypts the refresh tokens and derives the `state` signing key |
 | `PUBLIC_URL` | required when on; the redirect URI is `{PUBLIC_URL}/api/integrations/dropbox/callback` (`DROPBOX_CALLBACK_PATH`) |
 
-A partial set or a key that is not a Fernet key stops the api at start and names the variable. The api logs `api.dropbox.mode`
+A partial set or a key that is not a Fernet key leaves Dropbox off (Inactive); the api still starts and logs the warning `config.integration.inactive` with the names of the refused variables (never their values). The api logs `api.dropbox.mode`
 (`mode` `on`) at start when the integration is on. With the integration off the Dropbox routes answer `503 dropbox_unavailable`.
 The Dropbox client ignores the proxy variables and `.netrc`.
 

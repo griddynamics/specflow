@@ -102,12 +102,14 @@ const addList = (
   zone: "graph" | "gap" | "plan",
   connectors: readonly ConnectorSpec[],
   usable: boolean | ((c: ConnectorSpec) => boolean),
+  inactive: (c: ConnectorSpec) => boolean = () => false,
 ): string =>
   html(
     createElement(AddList, {
       zone,
       connectors,
       usable: typeof usable === "boolean" ? () => usable : usable,
+      inactive,
       appName: () => "GitHub",
       onPick: noop,
       onSetUp: noop,
@@ -160,6 +162,17 @@ test("a connection whose app is not connected says 'Set up first' and names the 
   assert.match(view, /Connect GitHub in Integrations first\./);
   assert.equal(count(view, "Cloned from the project"), 0, "the line gives way to the instruction");
   assert.equal(count(view, "Available"), 3, "Upload, Drive and the diagrams.net link need no app");
+});
+
+test("a connection whose app the server does not run is dimmed, says 'Inactive' and cannot be pressed", () => {
+  const view = addList("graph", [spec("github"), spec("upload")], true, (c) => c.app === "github");
+  assert.match(view, /data-state="inactive" aria-disabled="true"/);
+  assert.match(
+    view,
+    /<b>GitHub repository<\/b><small>GitHub is not set up on this server\.<\/small><span class="gx-ccard__tag">Inactive<\/span>/,
+  );
+  assert.equal(count(view, "Set up first"), 0, "nobody on the project can set it up");
+  assert.equal(count(view, "Available"), 1, "Upload needs no app");
 });
 
 const formProps = (spec: ConnectorSpec, zone: "graph" | "gap" | "plan"): FormProps => ({

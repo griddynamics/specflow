@@ -201,12 +201,12 @@ test("cards, expired: Reconnect required, not ink; a member who left: Stopped; a
   ]);
   assert.deepEqual(
     [...out.matchAll(/data-state="(\w+)"/g)].map((m) => m[1]),
-    ["stopped", "stopped", "unavailable", "on"],
+    ["stopped", "stopped", "inactive", "on"],
   );
   assert.match(out, /<span class="gx-tag">Reconnect required<\/span>/);
   assert.match(out, /<span class="gx-tag">Stopped<\/span>/);
-  assert.match(out, /Not on this server/);
-  assert.match(out, /disabled="" type="button" class="gx-btn gx-btn--sm">Unavailable/);
+  assert.match(out, /<span class="gx-tag">Inactive<\/span>/);
+  assert.match(out, /<span class="gx-igcard__note">Not set up on this server<\/span>/);
 });
 
 test("cards: Upload and Google Drive are listed under them as always on, MCP is a card; no uses and no switches on a card", () => {

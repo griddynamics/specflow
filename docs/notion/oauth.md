@@ -29,7 +29,7 @@ token reaches only the pages and databases the user ticked in Notion's page pick
 | `PUBLIC_URL` | the redirect URI is `{PUBLIC_URL}/api/integrations/notion/callback` |
 
 All-or-nothing, as GitHub: with the client ID unset the integration is off and its routes answer `503 notion_unavailable`; a
-partial set stops the api at start naming the missing variables. Only the api role reads them (`NotionSettings`). Details
+partial set leaves Notion off (Inactive) and the api logs the warning `config.integration.inactive` with the names of the refused variables (never their values). Only the api role reads them (`NotionSettings`). Details
 and the registration of the connection: [../configuration.md](../configuration.md#notion-integration).
 
 Register the public connection in Notion's developer portal: redirect URI `{PUBLIC_URL}/api/integrations/notion/callback`;

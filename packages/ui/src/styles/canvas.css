@@ -720,6 +720,14 @@ button.gx-hub__tile {
   cursor: not-allowed;
 }
 
+/* The server does not run the app: the same dimmed grey as an inactive Integrations card. */
+.gx-ccard[data-state="inactive"] {
+  border-color: var(--gx-rule);
+  background: var(--gx-wash);
+  opacity: 0.55;
+  filter: grayscale(1);
+}
+
 .gx-ccard__icon {
   display: grid;
   grid-row: 1 / span 3;

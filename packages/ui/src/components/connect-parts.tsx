@@ -143,17 +143,34 @@ export interface ConnectorCardProps {
   mark: VendorKind;
   name: string;
   line: string;
-  /** A word in the corner: "Available", "Set up first", "For Graph". */
+  /** A word in the corner: "Available", "Set up first", "For Graph", "Inactive". */
   tag: string;
   /** Dashed and not pressable: a connection of another stage. */
   disabled?: boolean;
+  /** Dimmed and not pressable: the server does not run the app (its settings are missing or incomplete). */
+  inactive?: boolean;
   onPress: () => void;
 }
 
 /** One kind of connection in the plus dialog. */
-export function ConnectorCard({ mark, name, line, tag, disabled = false, onPress }: Readonly<ConnectorCardProps>): JSX.Element {
+export function ConnectorCard({
+  mark,
+  name,
+  line,
+  tag,
+  disabled = false,
+  inactive = false,
+  onPress,
+}: Readonly<ConnectorCardProps>): JSX.Element {
+  const off = disabled || inactive;
   return (
-    <button type="button" className="gx-ccard" aria-disabled={disabled ? true : undefined} onClick={disabled ? undefined : onPress}>
+    <button
+      type="button"
+      className="gx-ccard"
+      data-state={inactive ? "inactive" : undefined}
+      aria-disabled={off ? true : undefined}
+      onClick={off ? undefined : onPress}
+    >
       <span className="gx-ccard__icon">
         <VendorMark kind={mark} />
       </span>

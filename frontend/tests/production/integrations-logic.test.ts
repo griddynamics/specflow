@@ -52,9 +52,13 @@ test("a binding whose member left still shows its workspace, stopped, with nobod
   assert.equal(view.by, undefined);
 });
 
-test("an app the server does not run is unavailable, whatever else the row says", () => {
-  assert.equal(cardViewOf(row({ available: false })).state, "unavailable");
-  assert.equal(cardViewOf(row({ available: false, ...NONE })).actionLabel, "Unavailable");
+test("an app the server does not run is inactive, whatever else the row says", () => {
+  assert.deepEqual(cardViewOf(row({ available: false })), {
+    state: "inactive",
+    badge: "Inactive",
+    actionLabel: "Not set up on this server",
+  });
+  assert.equal(cardViewOf(row({ available: false, ...NONE })).state, "inactive");
 });
 
 test("Disconnect: the member who connected it or the owner; nothing to disconnect on an empty card", () => {

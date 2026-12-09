@@ -20,9 +20,10 @@ export interface CardView {
   actionLabel: string;
 }
 
-/** What a card shows. Grey and dashed until connected; ink while it works; ink outline when it is connected but nothing acts (D2). */
+/** What a card shows. Grey and dashed until connected; ink while it works; ink outline when it is connected but nothing acts (D2);
+ * dimmed and "Inactive", with no button, when the server does not run the app (its settings are missing or incomplete). */
 export function cardViewOf(i: Integration): CardView {
-  if (!i.available) return { state: "unavailable", badge: V2_COPY.unavailableBadge, actionLabel: V2_COPY.unavailableAction };
+  if (!i.available) return { state: "inactive", badge: V2_COPY.inactiveBadge, actionLabel: V2_COPY.inactiveNote };
   const bound = i.connectedBy !== null || i.workspace !== null;
   if (!bound) return { state: "off", actionLabel: V2_COPY.setUp };
   const by = i.connectedBy === null ? undefined : `${V2_COPY.connectedBy} ${i.connectedBy.name}`;

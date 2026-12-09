@@ -5,6 +5,7 @@ Slack, no database, no graph store."""
 from __future__ import annotations
 
 import json
+import logging
 import uuid
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -21,7 +22,7 @@ from api.slack.links import NONCE_TTL, LinkRefusedError, SlackLinks, SlackUser
 from api.slack.threads import NOT_IN_CHANNEL
 from graph.gap import StaleGapError
 from integrations_db_fakes import FakeIntegrationsDb
-from settings import ConfigurationError, SlackAppSettings, load_settings
+from settings import SlackAppSettings, load_settings
 
 PROJECT = str(uuid.UUID(int=7))
 USER = uuid.UUID(int=8)
@@ -301,18 +302,27 @@ async def test_an_unlinked_slack_user_or_a_non_member_records_nothing(tmp_path, 
 GRAPH_BUILD = {"GRAPH_LLM_MODEL": "a", "GRAPH_SMALL_MODEL": "b", "GRAPH_EMBEDDING_MODEL": "c"}
 
 
-def test_the_api_reads_both_tokens_and_refuses_one_alone_or_a_wrong_kind(valid_env):
+def _slack_refused(env: dict[str, str], caplog: pytest.LogCaptureFixture) -> list[str]:
+    """Load the api: it starts with the Slack app off and answers the variables its one warning names."""
+
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        assert load_settings("api", env).slack_app is None
+    records = [r for r in caplog.records if getattr(r, "event", None) == "config.integration.inactive"]
+    assert [r.integration for r in records] == ["slack"]
+    return list(records[0].variables)
+
+
+def test_the_api_reads_both_tokens_and_leaves_slack_off_for_one_alone_or_a_wrong_kind(valid_env, caplog):
     env = {**valid_env, **GRAPH_BUILD}
 
     assert load_settings("api", env).slack_app is None
     slack = load_settings("api", {**env, "SLACK_BOT_TOKEN": "xoxb-1", "SLACK_APP_TOKEN": "xapp-2"}).slack_app
     assert slack is not None and slack.bot_token.get_secret_value() == "xoxb-1"
-    with pytest.raises(ConfigurationError) as one:
-        load_settings("api", {**env, "SLACK_BOT_TOKEN": "xoxb-1"})
-    assert "SLACK_APP_TOKEN" in str(one.value)
-    with pytest.raises(ConfigurationError) as swapped:
-        load_settings("api", {**env, "SLACK_BOT_TOKEN": "xapp-2", "SLACK_APP_TOKEN": "xoxb-1"})
-    assert "SLACK_BOT_TOKEN" in str(swapped.value) and "SLACK_APP_TOKEN" in str(swapped.value)
+    assert "SLACK_APP_TOKEN" in _slack_refused({**env, "SLACK_BOT_TOKEN": "xoxb-1"}, caplog)
+    swapped = _slack_refused({**env, "SLACK_BOT_TOKEN": "xapp-2", "SLACK_APP_TOKEN": "xoxb-1"}, caplog)
+    assert {"SLACK_BOT_TOKEN", "SLACK_APP_TOKEN"} <= set(swapped)
+    assert "xoxb-1" not in caplog.text and "xapp-2" not in caplog.text
 
 
 # /specflow plan -------------------------------------------------------------------------------------------------------

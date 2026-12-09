@@ -168,7 +168,14 @@ test("IntegrationCard: each state sets data-state; the tag shows the API's word;
     html(<IntegrationCard {...props} state="stopped" badge="Reconnect required" />),
     /data-state="stopped".*<span class="gx-tag">Reconnect required/,
   );
-  assert.match(html(<IntegrationCard {...props} state="unavailable" />), /data-state="unavailable".*disabled=""/);
+});
+
+test("IntegrationCard: an inactive app is dimmed, says why and has no button", () => {
+  const props = { marks: ["jira", "confluence"], name: "Atlassian", sub: "Jira and Confluence", onAction: noop } as const;
+  const view = html(<IntegrationCard {...props} state="inactive" badge="Inactive" actionLabel="Not set up on this server" />);
+  assert.match(view, /data-state="inactive" aria-disabled="true".*<span class="gx-tag">Inactive<\/span>/);
+  assert.match(view, /<span class="gx-igcard__note">Not set up on this server<\/span>/);
+  assert.doesNotMatch(view, /<button/);
 });
 
 test("IntegrationGrid and BuiltInList", () => {

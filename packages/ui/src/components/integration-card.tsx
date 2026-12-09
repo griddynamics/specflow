@@ -4,8 +4,8 @@ import { Tag } from "./tag";
 import { VendorMark } from "./vendor-mark";
 import type { VendorKind } from "./vendor-mark";
 
-/** `off`: not connected (grey, dashed); `on`: connected and working (ink); `stopped`: connected, but nothing acts (ink outline, no shadow); `unavailable`: the server does not run the app. */
-export type IntegrationState = "off" | "on" | "stopped" | "unavailable";
+/** `off`: not connected (grey, dashed); `on`: connected and working (ink); `stopped`: connected, but nothing acts (ink outline, no shadow); `inactive`: the server does not run the app, its settings are missing or incomplete (dimmed, no button). */
+export type IntegrationState = "off" | "on" | "stopped" | "inactive";
 
 export interface IntegrationCardProps {
   marks: readonly VendorKind[];
@@ -17,6 +17,7 @@ export interface IntegrationCardProps {
   badge?: string;
   /** "Connected by <name>". */
   by?: string;
+  /** The button's word; for `inactive`, the line shown instead of a button. */
   actionLabel: string;
   onAction: () => void;
 }
@@ -33,7 +34,7 @@ export function IntegrationCard({
   onAction,
 }: Readonly<IntegrationCardProps>): JSX.Element {
   return (
-    <li className="gx-igcard" data-state={state}>
+    <li className="gx-igcard" data-state={state} aria-disabled={state === "inactive" ? true : undefined}>
       <div className="gx-igcard__top">
         <span className="gx-igcard__logos">
           {marks.map((kind) => (
@@ -49,9 +50,13 @@ export function IntegrationCard({
         <p className="gx-igcard__sub">{sub}</p>
       </div>
       <div className="gx-igcard__foot">
-        <Button size="sm" variant={state === "on" ? "ghost" : "ink"} onClick={onAction} disabled={state === "unavailable"}>
-          {actionLabel}
-        </Button>
+        {state === "inactive" ? (
+          <span className="gx-igcard__note">{actionLabel}</span>
+        ) : (
+          <Button size="sm" variant={state === "on" ? "ghost" : "ink"} onClick={onAction}>
+            {actionLabel}
+          </Button>
+        )}
         {by === undefined ? null : <span className="gx-igcard__by">{by}</span>}
       </div>
     </li>
