@@ -7,7 +7,6 @@ import asyncio
 import contextvars
 import json
 import resource
-import shutil
 import statistics
 import sys
 import time
@@ -41,11 +40,10 @@ from graph.build.prompts import (
     NODE_WARM_UP_PROMPT,
 )
 from graph.build.run import StepUsage
-from graph.core import GraphReader, Query, ensure_schema, load_ontology
+from graph.core import GraphReader, ensure_schema, load_ontology
 from graph.core.llm import Gateway
 from graph.core.ontology import Ontology
 from graph.core.ontology.model import CROSS_DOCUMENT
-from graph.core.store import Executor
 from graph.stores import build_store
 from graph_build import environment, llm_config, store_config
 
@@ -165,7 +163,6 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--concurrency", type=int, help="LLMConfig.concurrency (default: GRAPH_LLM_CONCURRENCY)")
     parser.add_argument("--no-inference", action="store_true", help="BuildSettings(inference=False)")
     parser.add_argument("--estimate-only", action="store_true", help="run only estimate_build per snapshot")
-    parser.add_argument("--cleanup", action="store_true", help="delete the project and the state folder at the end")
     return parser.parse_args()
 
 
@@ -422,38 +419,12 @@ async def run_queries(reader: GraphReader, fulltext: GraphReader, project: str, 
     return out
 
 
-# The only raw Cypher outside the library's query files (tests/test_graph_probes_structure.py allows exactly
-# this statement): ``--cleanup`` needs a Cypher store until the library has a delete-project query.
-CLEANUP = Query.literal(
-    "example.cleanup",
-    "MATCH (n {group_id: $project_id}) WITH n LIMIT 2000 DETACH DELETE n RETURN count(*) AS c",
-)
-
-
-async def cleanup(executor: Executor, project: str, state: Path) -> int:
-    """Delete the project's nodes in batches (a Cypher store only: the query is literal Cypher)."""
-
-    deleted: int = 0
-    while True:
-        records = await executor.write(CLEANUP, project)
-        deleted += int(records[0]["c"])
-        if not records[0]["c"]:
-            break
-    shutil.rmtree(state, ignore_errors=True)
-    return deleted
-
-
 async def main() -> None:
     args = parse_args()
     env = environment()
     store_settings, llm = store_config(), llm_config(env)
     if args.concurrency is not None:
         llm = llm.model_copy(update={"concurrency": args.concurrency})
-    if args.cleanup and store_settings.backend != "arcadedb":
-        raise SystemExit(
-            f"--cleanup needs a Cypher store (GRAPH_STORE=arcadedb, not {store_settings.backend}): "
-            "it is a raw Cypher statement"
-        )
     probe = Probe(args.progress)
     ontology, store = load_ontology(), build_store(store_settings)
     gateway = TimedGateway(llm, http_client=probe.client(), sleep=probe.sleep)
@@ -502,9 +473,6 @@ async def main() -> None:
                 )
             )
     finally:
-        if args.cleanup:
-            report["cleanup_deleted_nodes"] = await cleanup(store.executor(), args.project, args.state)
-            probe.log("cleanup", deleted=report["cleanup_deleted_nodes"])
         if args.out:
             args.out.write_text(json.dumps(report, indent=1, default=str))
         await gateway.aclose()

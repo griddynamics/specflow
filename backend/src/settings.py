@@ -442,7 +442,7 @@ class AuthSettings(_MappedSettings):
 GRAPH_STORE_DEFAULT_NAMES: Final = {"postgres": "graph"}
 # The GRAPH_STORE_* values taken when non-blank, and those taken whenever set.
 _GRAPH_STORE_TEXTS: Final = ("GRAPH_STORE_URI", "GRAPH_STORE_USER", "GRAPH_STORE_NAME")
-_GRAPH_STORE_SET: Final = ("GRAPH_STORE_PASSWORD", "GRAPH_STORE_ADMIN_URI", "GRAPH_STORE_POOL_SIZE")
+_GRAPH_STORE_SET: Final = ("GRAPH_STORE_PASSWORD", "GRAPH_STORE_POOL_SIZE")
 
 
 class GraphStoreSettings(_MappedSettings):
@@ -455,18 +455,14 @@ class GraphStoreSettings(_MappedSettings):
     blank_is_unset: ClassVar[tuple[str, ...]] = (
         "GRAPH_STORE",
         "GRAPH_STORE_NAME",
-        "GRAPH_STORE_ADMIN_URI",
         "GRAPH_STORE_POOL_SIZE",
     )
 
-    backend: Literal["arcadedb", "postgres", "tigergraph"] = Field(
-        default=DEFAULT_BACKEND, validation_alias="GRAPH_STORE"
-    )
+    backend: Literal["postgres", "tigergraph"] = Field(default=DEFAULT_BACKEND, validation_alias="GRAPH_STORE")
     uri: Text = Field(validation_alias="GRAPH_STORE_URI")
     user: Text = Field(validation_alias="GRAPH_STORE_USER")
     password: SecretStr = Field(validation_alias="GRAPH_STORE_PASSWORD")
     name: OptionalText = Field(default=None, validation_alias="GRAPH_STORE_NAME")
-    admin_uri: OptionalText = Field(default=None, validation_alias="GRAPH_STORE_ADMIN_URI")
     pool_size: int | None = Field(default=None, gt=0, validation_alias="GRAPH_STORE_POOL_SIZE")
 
     def to_store_config(self) -> StoreConfig:
@@ -478,7 +474,6 @@ class GraphStoreSettings(_MappedSettings):
             user=self.user,
             password=self.password,
             name=self.name,
-            admin_uri=self.admin_uri,
             pool_size=self.pool_size,
         )
 

@@ -1,22 +1,20 @@
-"""Golden text of every query and DDL statement the graph library renders (design D2, plan step 0).
+"""Golden names and scoping of every query the graph library runs (design D2, plan step 0).
 
 ``fixtures/graph/golden_queries.json`` was generated from the code as it stood before the store port
-refactor and is committed on its own. It maps a call descriptor to the ``Query.name``, the exact text,
-the ``project_scoped`` flag and whether the text binds ``$project_id``. The test regenerates the same
-mapping from the current code and compares it entry by entry, so any change of rendered text, name or
-scoping fails. The fixture is never regenerated to make a change pass.
+refactor and is committed on its own. It maps a call descriptor to the ``Query.name``, the
+``project_scoped`` flag and whether the statement binds the project id. The test regenerates the same
+mapping from the current code (the statements of the PostgreSQL store) and compares it entry by entry, so
+any change of name or scoping fails. The fixture is never regenerated to make a change pass.
 
 What is recorded:
 
 - every module-level ``Query`` constant of ``graph.core.queries``, ``graph.build.queries`` and
   ``graph.plan.queries``, ``graph.gap.queries``, and the plan's link queries of every plan relation;
-- ``CORE_DDL``, the ``ddl_query`` of every object of the shipped core schema and ``foreign_node_constraint``;
 - for the shipped ontology, the ``gap`` test ontology (foreign owner) and the renamed test ontology, every
   factory output called as its callers call it: the reader's scope queries, every ``OwnedWriter``
   operation, the persist, diff and infer relation loops and the infer rule selections.
 
-Rendering goes through ``render`` (the text the Cypher dialect hands the driver). Regenerate only for a
-deliberate text change: ``uv run python tests/test_graph_query_golden.py --write``.
+Regenerate only for a deliberate change: ``uv run python tests/test_graph_query_golden.py --write``.
 """
 
 from __future__ import annotations
@@ -28,7 +26,7 @@ from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 import pytest
 
@@ -48,14 +46,12 @@ from graph.core import GraphReader, OwnedWriter, Query
 from graph.core import queries as core_queries
 from graph.core.errors import GraphError
 from graph.core.ontology import Ontology, load_ontology
-from graph.core.queries import CORE_DDL, foreign_node_constraint
-from graph.core.schema import foreign_labels, schema_objects
 from graph.core.writer import OWNERS, NodeRef
 from graph.gap import queries as gap_queries
 from graph.plan import queries as plan_queries
 from graph.plan.names import PLAN_RELATIONS
-from graph.stores._bolt.cypher import binds_project_id as binds_project_text
-from graph.stores._bolt.cypher import render_cypher
+from graph.stores.postgres.dialect import POSTGRES_DIALECT
+from graph.stores.postgres.dialect import binds_project_id as binds_project_text
 from graph_support import load_gap_ontology, shipped_ontology
 from test_graph_renamed_ontology_live import write_renamed_ontology
 
@@ -74,20 +70,17 @@ _ROW = {
 }
 
 
-def render(query: Query) -> str:
-    """The text the driver receives for ``query``."""
-
-    return render_cypher(query)
+# What a vector or fulltext statement is rendered from (its text does not depend on the values).
+_RENDER_PARAMS: Final = {"vector": [0.5, 0.25], "k": 10, "query": "a b"}
 
 
 def binds_project_id(query: Query) -> bool:
-    return binds_project_text(render(query))
+    return binds_project_text(POSTGRES_DIALECT.render(query, _RENDER_PARAMS))
 
 
 def entry(query: Query) -> dict[str, Any]:
     return {
         "name": query.name,
-        "text": render(query),
         "project_scoped": query.project_scoped,
         "binds_project_id": binds_project_id(query),
     }
@@ -135,17 +128,6 @@ def _constants() -> dict[str, dict[str, Any]]:
         found[f"plan:read_links:{relation}"] = entry(plan_queries.read_links(relation))
         found[f"plan:delete_links:{relation}"] = entry(plan_queries.delete_links(relation))
     return found
-
-
-def _ddl() -> dict[str, Any]:
-    shipped = shipped_ontology()
-    return {
-        "CORE_DDL": list(CORE_DDL),
-        "ddl_query": {item.name: entry(item.query()) for item in schema_objects(shipped, CORE_DDL)},
-        "foreign_node_constraint": {
-            label: foreign_node_constraint(label) for label in ("Finding", "Note", "Zeta", *foreign_labels(shipped))
-        },
-    }
 
 
 async def _record_call(
@@ -256,7 +238,7 @@ def build_golden(directory: Path) -> dict[str, Any]:
     queries = _constants()
     for tag, ontology in ontologies.items():
         queries.update(asyncio.run(_per_ontology(ontology, tag)))
-    return {"queries": queries, "ddl": _ddl()}
+    return {"queries": queries}
 
 
 def _mkdir(path: Path) -> Path:
@@ -281,18 +263,13 @@ def recorded() -> dict[str, Any]:
 
 def test_the_fixture_is_not_trivial(recorded: dict[str, Any]) -> None:
     assert len(recorded["queries"]) > 400
-    assert len(recorded["ddl"]["CORE_DDL"]) > 10
 
 
-def test_every_recorded_query_renders_the_same_name_and_text(golden: dict[str, Any], recorded: dict[str, Any]) -> None:
+def test_every_recorded_query_has_the_same_name_and_scoping(golden: dict[str, Any], recorded: dict[str, Any]) -> None:
     now, before = golden["queries"], recorded["queries"]
     assert sorted(now) == sorted(before)
     changed = [key for key in before if now[key] != before[key]]
     assert changed == []
-
-
-def test_the_ddl_is_unchanged(golden: dict[str, Any], recorded: dict[str, Any]) -> None:
-    assert golden["ddl"] == recorded["ddl"]
 
 
 if __name__ == "__main__":

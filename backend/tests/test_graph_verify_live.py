@@ -254,7 +254,7 @@ async def test_clean_builds_report_every_result_field(shop: Shop, graph_project:
         assert metrics.fragments_by_status.get("skipped", 0) == len(result.skipped_fragments)
         assert metrics.exclusive_conflicts == conform.counters.exclusive_conflicts
         assert set(metrics.duration_s) >= {"plan", "persist", "infer", "verify"}
-        # Verification summary: the stored report, the graph as Cypher counts it.
+        # Verification summary: the stored report, the graph as the store counts it.
         summary = result.verification
         assert summary is not None and summary.ok
         assert (summary.found, summary.problems, summary.repairs, summary.rounds, summary.blocked_rounds) == (

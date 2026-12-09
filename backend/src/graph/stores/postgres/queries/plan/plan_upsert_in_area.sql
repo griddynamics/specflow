@@ -1,4 +1,4 @@
--- Port of plan/queries/plan_upsert_in_area.cypher. Persist: MERGE IN_AREA from
+-- Persist: MERGE IN_AREA from
 -- a spec node (by uuid) to its work area (by area id), with the placement
 -- rule and edges in row.properties (a null removes a property). Rows: a JSON
 -- list of source, target, key and properties. written counts the rows whose

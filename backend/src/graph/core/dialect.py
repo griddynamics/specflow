@@ -54,7 +54,7 @@ class Dialect(Protocol):
 
     @property
     def name(self) -> str:
-        """The backend language ("cypher")."""
+        """The dialect's name (the PostgreSQL dialect: "postgres")."""
         ...
 
     def require_project_binding(self, query: Any) -> None:

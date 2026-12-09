@@ -27,9 +27,16 @@ from graph.core.errors import (
     InfrastructureUnavailableError,
 )
 from graph.core.queries import NodeShape, Query
-from graph.core.store import Executor, GraphStore, StoreCapabilities, StoreInfo, as_executor, is_store
+from graph.core.store import (
+    Executor,
+    GraphStore,
+    StoreCapabilities,
+    StoreInfo,
+    as_executor,
+    foreign_labels,
+    is_store,
+)
 from graph.stores import StoreConfig, build_store
-from graph.stores._bolt import cypher
 from graph.stores.postgres import PostgresDialect, PostgresStore
 from graph.stores.postgres import dialect as pg_dialect
 from graph.stores.postgres import executor as pg_executor
@@ -82,8 +89,8 @@ FOLDERS: Final = {
     "plan": PLAN_SQL_DIRECTORY,
     "gap": GAP_SQL_DIRECTORY,
 }
-# What the Cypher dialect renders from a literal or DDL text: PostgreSQL has no Cypher.
-CYPHER_ONLY: Final = frozenset({"core.ddl", "core.literal"})
+# The template a ``Query.literal`` names: its text is the statement, no file serves it.
+LITERAL_ONLY: Final = frozenset({core_queries.LITERAL_TEMPLATE})
 
 
 def config(**overrides: Any) -> StoreConfig:
@@ -100,23 +107,6 @@ def config(**overrides: Any) -> StoreConfig:
 # Template coverage
 
 
-def cypher_templates(catalog: str) -> set[str]:
-    found = {name for name in (*cypher._STATIC, *cypher._RENDERERS) if name.startswith(f"{catalog}.")}
-    return found - CYPHER_ONLY
-
-
-def test_every_template_of_the_catalog_has_a_sql_file() -> None:
-    """The coverage test of design D2: no template the catalog declares is missing for PostgreSQL."""
-
-    declared = cypher_templates("core") | cypher_templates("build") | cypher_templates("plan") | cypher_templates("gap")
-    assert declared, "the catalog declares no template?"
-    assert declared - templates() == set()
-    assert templates() - declared == set()
-    for template in declared:
-        catalog, _, stem = template.partition(".")
-        assert (FOLDERS[catalog] / f"{stem}.sql").is_file(), template
-
-
 def test_the_sql_folders_hold_exactly_the_templates_fragments_and_settings() -> None:
     core = {f"core.{name.removesuffix('.sql')}" for name in CORE_FILES if name not in FRAGMENT_FILES}
     build = {f"build.{name.removesuffix('.sql')}" for name in BUILD_FILES if name not in BUILD_FRAGMENT_FILES}
@@ -124,16 +114,6 @@ def test_the_sql_folders_hold_exactly_the_templates_fragments_and_settings() -> 
     gap = {f"gap.{name.removesuffix('.sql')}" for name in GAP_FILES}
     assert core | build | plan | gap == templates()
     assert set(CORE_FILES) >= FRAGMENT_FILES and set(BUILD_FILES) >= BUILD_FRAGMENT_FILES
-
-
-def test_the_catalog_has_core_build_and_plan_templates_of_which_postgres_runs_all_but_the_cypher_only_ones() -> None:
-    all_core = {name for name in (*cypher._STATIC, *cypher._RENDERERS) if name.startswith("core.")}
-    all_build = {name for name in (*cypher._STATIC, *cypher._RENDERERS) if name.startswith("build.")}
-    all_plan = {name for name in (*cypher._STATIC, *cypher._RENDERERS) if name.startswith("plan.")}
-    all_gap = {name for name in (*cypher._STATIC, *cypher._RENDERERS) if name.startswith("gap.")}
-    assert (len(all_core), len(all_build), len(all_plan), len(all_gap)) == (44, 42, 24, 4)
-    assert len(templates()) == 42 + 42 + 24 + 4
-    assert (all_core | all_build | all_plan | all_gap) - templates() == CYPHER_ONLY
 
 
 def catalog_queries() -> list[Query]:
@@ -174,7 +154,26 @@ def catalog_queries() -> list[Query]:
         plan_queries.read_links("IN_AREA"),
         plan_queries.delete_links("WAITS_FOR"),
     ]
-    return [query for query in queries if query.template not in CYPHER_ONLY]
+    return [query for query in queries if query.template not in LITERAL_ONLY]
+
+
+def test_every_template_of_the_catalog_has_a_sql_file() -> None:
+    """The coverage test of design D2: every template a catalog query names is one the dialect plans from its
+    ``.sql`` file, and every template the dialect plans is reached by a catalog query."""
+
+    declared = {query.template for query in catalog_queries()}
+    assert declared - templates() == set()
+    assert templates() - declared == set()
+    for template in declared:
+        catalog, _, stem = template.partition(".")
+        assert (FOLDERS[catalog] / f"{stem}.sql").is_file(), template
+
+
+def test_the_catalog_has_core_build_plan_and_gap_templates() -> None:
+    declared = {query.template for query in catalog_queries()}
+    counts = [len({name for name in declared if name.startswith(f"{catalog}.")}) for catalog in FOLDERS]
+    assert counts == [42, 42, 24, 4]
+    assert len(templates()) == 42 + 42 + 24 + 4
 
 
 def params_for(text: str) -> dict[str, Any]:
@@ -251,7 +250,7 @@ def test_a_missing_parameter_is_named_and_extra_parameters_are_dropped() -> None
 
 
 @pytest.mark.parametrize("template", ["core.nothing_like_this", "build.nothing_like_this", "core.ddl"])
-def test_an_unknown_or_cypher_only_template_is_refused(template: str) -> None:
+def test_an_unknown_template_is_refused(template: str) -> None:
     with pytest.raises(ConformanceError) as raised:
         PostgresDialect().plan(Query("x", template, project_scoped=False), {})
     assert raised.value.code == "query_template_unknown"
@@ -277,7 +276,7 @@ def test_a_hand_built_query_cannot_smuggle_names_into_the_text() -> None:
     ):
         with pytest.raises(ConformanceError) as raised:
             dialect.plan(query, {"project_id": "p"})
-        assert raised.value.code == "cypher_name_unsafe"
+        assert raised.value.code == "query_name_unsafe"
     with pytest.raises(ConformanceError) as raised:
         dialect.plan(Query("x", "core.delete_relationship", core_queries.LabelKey("A", "b")), {"project_id": "p"})
     assert raised.value.code == "query_arguments_invalid"
@@ -773,6 +772,14 @@ def test_a_foreign_label_needs_its_key_index(tmp_path: Path) -> None:
         schema_objects(ontology, without)
     assert raised.value.code == "schema_ddl_incomplete" and "labels[1]" in str(raised.value.fields["properties"])
     assert schema_objects(shipped_ontology(), without)  # the shipped ontology has no foreign label
+
+
+def test_the_foreign_labels_are_the_declared_labels_of_other_owners_than_build(tmp_path: Path) -> None:
+    assert foreign_labels(shipped_ontology()) == ()
+    gap = load_gap_ontology(tmp_path)
+    labels = foreign_labels(gap)
+    assert labels == tuple(sorted(label for label in gap.labels if gap.owner_of(label) != "build"))
+    assert "Gap" in labels
 
 
 def test_statements_split_at_semicolons_outside_dollar_quotes() -> None:

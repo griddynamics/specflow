@@ -17,7 +17,6 @@ from graph.core import load_ontology
 from graph.core.ontology import Ontology
 from graph.core.queries import DOCUMENT, FRAGMENT
 from graph.core.reader import GraphDocument, GraphEdge, GraphFragment, GraphNode
-from graph.core.schema import schema_objects
 from graph.core.writer import NodeRef
 from graph.gap.rules import GapRules, load_gap_rules
 from graph.plan.answers import (
@@ -65,6 +64,7 @@ from graph.plan.run import StepFunctions, run_with
 from graph.plan.snapshot import snapshot
 from graph.plan.tasks import plan_tasks
 from graph.plan.view import PlanView
+from graph.stores.postgres.schema import schema_objects
 from graph_probes.base import SPEC_NODE, EdgeSpec, Match, select
 from graph_support import NO_ANSWER, NO_GRAPH, GraphProject, ScriptedGateway, ScriptedRequest
 
@@ -95,12 +95,12 @@ __all__ = [
 
 
 class SchemaStore:
-    """A ``GraphStore`` stand-in for schema setup: ``ensure_schema`` creates the objects of the DDL
-    (``schema_objects``, which refuses DDL that does not cover the ontology) that it has not created before, and
-    records the vector dimension it was asked for."""
+    """A ``GraphStore`` stand-in for schema setup: ``ensure_schema`` creates the objects of the PostgreSQL store's DDL
+    (``schema_objects``, which refuses DDL that does not cover the ontology; ``ddl`` None: the shipped file) that it has
+    not created before, and records the vector dimension it was asked for."""
 
-    def __init__(self, ddl: Sequence[str]) -> None:
-        self._ddl = tuple(ddl)
+    def __init__(self, ddl: Sequence[str] | None = None) -> None:
+        self._ddl = None if ddl is None else tuple(ddl)
         self.existing: set[str] = set()
         self.dimensions: list[int] = []
 

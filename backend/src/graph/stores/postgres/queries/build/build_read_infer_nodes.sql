@@ -6,9 +6,9 @@
 -- orphans by document. quote is the node's :quote attribute (the judgement
 -- input hash keys a node by identity key, label, name and quote, never its
 -- reworded texts). Parameters: uuids, labels, statuses (text[]), per_node
--- (int), quote (text). A heading line is what the Cypher pattern
+-- (int), quote (text). A heading line is what the pattern
 -- ' {0,3}(#{1,6}([ \t].*)?|```.*|~~~.*)' matches as a whole (a dot never
--- matches a line terminator, as in Java).
+-- matches a line terminator).
 WITH picked AS (
     SELECT
         n.id,

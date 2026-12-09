@@ -26,22 +26,19 @@ unit-test:
 
 check: lint unit-test
 
-# The live graph suites against one store: `make test-graph-live STORE=postgres|arcadedb`. The connection is
-# read from the environment and the env file (GRAPH_STORE_URI, _USER, _PASSWORD, _NAME, _ADMIN_URI); the target
-# never starts a server. Use a database or schema that holds nothing you need:
-# the suites create and delete their own test projects, and on ArcadeDB a database that did not exist is dropped
-# again at the end. A suite for another store skips with its reason (docs/configuration.md "Live tests").
-STORE ?= postgres
+# The live graph suites against the PostgreSQL graph store: `make test-graph-live ENV_FILE=...`. The connection is
+# read from the environment and the env file (GRAPH_STORE_URI, _USER, _PASSWORD, _NAME); the target never starts a
+# server. Use a database or schema that holds nothing you need: the suites create and delete their own test
+# projects (docs/configuration.md "Live tests").
 GRAPH_LIVE_TESTS := tests/test_graph_probes.py tests/test_graph_core_live.py tests/test_graph_reader_live.py \
 	tests/test_graph_build_live.py tests/test_graph_update_live.py tests/test_graph_verify_live.py \
 	tests/test_graph_infer_live.py tests/test_graph_renamed_ontology_live.py tests/test_graph_estimate_live.py \
-	tests/test_graph_golden_live.py tests/test_store_arcadedb_live.py \
+	tests/test_graph_golden_live.py \
 	tests/test_store_postgres_integration.py $(sort $(wildcard tests/test_graph_plan_*_live.py)) \
 	$(sort $(wildcard tests/test_graph_gap_*_live.py))
 
 test-graph-live:
-	@case "$(STORE)" in arcadedb|postgres) ;; *) echo "test-graph-live: STORE must be arcadedb or postgres, got: $(STORE)" >&2; exit 2;; esac
-	SPECFLOW_TEST_GRAPH_STORE=$(STORE) uv run --env-file $(ENV_FILE) pytest $(GRAPH_LIVE_TESTS) -q -rs
+	SPECFLOW_TEST_GRAPH_STORE=postgres uv run --env-file $(ENV_FILE) pytest $(GRAPH_LIVE_TESTS) -q -rs
 
 # The cross-store benchmark (examples/graph_bench.py): `make graph-bench ARGS="replay --project ..."`. The script reads
 # the graph through the store probes of tests/graph_probes, so tests/ is on its import path; its outputs go under

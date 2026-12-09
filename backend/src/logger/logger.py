@@ -67,7 +67,6 @@ THIRD_PARTY_LEVELS: dict[str, int] = {
     "httpcore": WARNING,
     "urllib3": WARNING,
     "langfuse": WARNING,
-    "neo4j": WARNING,
     "asyncpg": WARNING,
     "pyTigerGraph": WARNING,
     "asyncio": ERROR,

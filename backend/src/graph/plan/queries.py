@@ -1,10 +1,9 @@
 """Plan queries: every query the plan runs, as named ``Query`` objects (architecture.md I3, design D2).
 
 Like the core and build catalogs these are dialect-neutral: a name, a template id (``plan.<file stem>``)
-and typed semantic arguments. The canonical statements live in ``.cypher`` files under ``queries/`` next
-to this module and are loaded through ``load_plan_query`` by a Cypher store's dialect; a query whose
-relationship type is only known at run time is a file with ``__NAME__`` tokens that the dialect fills
-with the validated name its factory gives. The plan's constraints and indexes are ``ddl/plan_schema.cypher``.
+and typed semantic arguments. The statements are the ``.sql`` files of the PostgreSQL store, one per
+template (``graph/stores/postgres/queries/plan/``); its DDL (``graph/stores/postgres/ddl/``) holds the plan's
+nodes and relationships in the generic graph tables.
 
 Every query binds the project id; the executor injects it and the dialect refuses one that does not.
 """
@@ -12,15 +11,10 @@ Every query binds the project id; the executor injects it and the dialect refuse
 from __future__ import annotations
 
 from functools import cache
-from pathlib import Path
 from typing import Final
 
 from graph.core.queries import Query, Relation, safe_name
-from graph.core.query_files import read_ddl_file
 from graph.plan.names import PlanRelation
-
-_DDL_FILE: Final = Path(__file__).resolve().parent / "ddl" / "plan_schema.cypher"
-
 
 READ_PLAN: Final = Query("plan_read_plan", "plan.plan_read_plan")
 
@@ -87,6 +81,3 @@ def delete_links(relation: PlanRelation) -> Query:
 
     rel = safe_name(relation)
     return Query(f"{_DELETE_LINKS_PREFIX}{rel}", "plan.plan_delete_links", Relation(rel))
-
-
-PLAN_DDL: Final = read_ddl_file(_DDL_FILE)

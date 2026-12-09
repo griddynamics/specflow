@@ -1,8 +1,8 @@
 """Plan schema setup.
 
-The plan's constraints and indexes ship as ``ddl/plan_schema.cypher``; a Cypher store's default schema
-discovers that file, so the store's ``ensure_schema`` creates the plan objects together with the core
-ones. ``ensure_plan_schema`` is the convenience entry point of the plan for the same call.
+The plan has no DDL of its own: the PostgreSQL store keeps plan nodes and relationships in its generic
+tables, so the store's ``ensure_schema`` creates everything. ``ensure_plan_schema`` is the convenience entry
+point of the plan for the same call.
 """
 
 from __future__ import annotations

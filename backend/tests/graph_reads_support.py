@@ -2,8 +2,8 @@
 
 ``ReadsExecutor`` extends the trace fixture's executor (``graph_trace_support.TraceExecutor``) with the queries these
 reads run, over a ``TraceGraph`` plus per-node attributes, provenance and stored vectors, and the fragments of the
-documents. Like the trace executor it renders every query with the Cypher and the PostgreSQL dialects, so a template
-either store lacks fails the test.
+documents. Like the trace executor it renders every query with the PostgreSQL dialect, so a template the store lacks
+fails the test.
 """
 
 from __future__ import annotations
@@ -15,7 +15,6 @@ from typing import Any, Final
 from graph.core import GraphReader
 from graph.core.hops import HopNode
 from graph.core.queries import Query
-from graph.stores._bolt.cypher import binds_project_id, render_cypher
 from graph_support import shipped_ontology
 from graph_trace_support import SPEC_NODE, TraceExecutor, TraceGraph
 
@@ -67,7 +66,6 @@ class ReadsExecutor(TraceExecutor):
         self.fragments: list[dict[str, Any]] = []
 
     async def read(self, query: Query, project_id: str, /, **params: Any) -> list[dict[str, Any]]:
-        assert binds_project_id(render_cypher(query))
         self._postgres.plan(query, {**params, "project_id": project_id})
         self.calls.append((query.name, params))
         return getattr(self, f"_{query.name}")(**params)

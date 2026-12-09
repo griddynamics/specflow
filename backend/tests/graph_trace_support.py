@@ -20,7 +20,6 @@ import yaml
 
 from graph.core import NodeRef, Ontology, OwnedWriter, load_ontology
 from graph.core.queries import Query
-from graph.stores._bolt.cypher import binds_project_id, render_cypher
 from graph.stores.postgres.dialect import PostgresDialect
 from graph_support import SHIPPED_PROMPTS
 
@@ -109,8 +108,8 @@ def shipped_data() -> dict[str, Any]:
 class TraceExecutor:
     """An ``Executor`` answering the trace queries over a ``TraceGraph``; records every call.
 
-    Each query is also rendered by the Cypher and the PostgreSQL dialects, so a template either store lacks,
-    or a statement that does not bind the project id, fails the test.
+    Each query is also rendered by the PostgreSQL dialect, so a template the store lacks, or a statement that does
+    not bind the project id, fails the test.
     """
 
     def __init__(self, graph: TraceGraph) -> None:
@@ -119,7 +118,6 @@ class TraceExecutor:
         self._postgres = PostgresDialect("graph")
 
     async def read(self, query: Query, project_id: str, /, **params: Any) -> list[dict[str, Any]]:
-        assert binds_project_id(render_cypher(query))
         self._postgres.plan(query, {**params, "project_id": project_id})
         assert query.name in TRACE_QUERIES, f"unexpected query {query.name}"
         self.calls.append((query.name, params))

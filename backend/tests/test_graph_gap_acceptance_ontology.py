@@ -88,7 +88,7 @@ async def test_fr_gont_05_ensure_gap_schema_create_graph_gap_constraint() -> Non
     ``test_graph_gap_schema_live``.
     """
 
-    await schema_checks.test_fr_gont_05_ensure_gap_schema_creates_the_gap_objects_and_is_idempotent()
+    await schema_checks.test_fr_gont_05_ensure_gap_schema_creates_the_store_objects_and_is_idempotent()
 
 
 async def test_fr_gown_01_graph_gap_write_types_ontology_file_never() -> None:

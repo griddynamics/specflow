@@ -13,8 +13,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Final, cast
 
-# graph.core first: importing it loads the store port and the Bolt shims in an order that works whichever
-# module of this package a process imports first (test_graph_stores.py runs each as the first import).
+# graph.core first: importing it loads the store port in an order that works whichever module of this
+# package a process imports first (test_graph_stores.py runs each as the first import).
 from graph.core.errors import ConfigurationError
 from graph.core.store import STORE_NOT_AVAILABLE, GraphStore
 from graph.stores.config import BACKENDS, StoreConfig
@@ -36,7 +36,6 @@ class _Adapter:
 
 
 _ADAPTERS: Final[dict[str, _Adapter]] = {
-    "arcadedb": _Adapter("graph.stores.arcadedb", "ArcadeDbStore", "", ("neo4j", "httpx")),
     "postgres": _Adapter("graph.stores.postgres", "PostgresStore", "", ("sqlalchemy", "asyncpg")),
     "tigergraph": _Adapter("graph.stores.tigergraph", "TigerGraphStore", "tigergraph", ("pyTigerGraph",)),
 }

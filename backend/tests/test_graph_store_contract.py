@@ -1,7 +1,7 @@
 """The store contract suite: what every graph store adapter must do, offline (design D1, D8, D10, D11).
 
-One suite over every harness of ``graph_store_contract.HARNESSES`` (today the ArcadeDB adapter over a fake Bolt
-driver): the project-id guard, error classes with neutral codes, the retry policy, transactions (or one
+One suite over every harness of ``graph_store_contract.HARNESSES`` (today the PostgreSQL adapter over a fake
+SQLAlchemy engine): the project-id guard, error classes with neutral codes, the retry policy, transactions (or one
 commit per statement when ``multi_statement_tx`` is false), rows as plain data and the property payloads
 (``None`` removes, lists keep their order, scalars keep their type, no map is ever written by the
 library). A new adapter adds its harness and runs the same tests.
@@ -40,9 +40,9 @@ SCOPED_QUERIES = sorted(
     key=lambda q: q.name,
 )
 UNSCOPED = core_queries.PING
-# Templates a store may plan from their parameters or as several statements (ArcadeDB: one statement per
-# label or relationship type); the suite runs them with PLAN_PARAMS and checks that every statement is bound
-# to the project. Every other query is exactly one statement whose rows come back as the backend answered.
+# Templates a store may plan from their parameters or as several statements; the suite runs them with PLAN_PARAMS
+# and checks that every statement is bound to the project. Every other query is exactly one statement whose rows
+# come back as the backend answered.
 PLANNED_TEMPLATES = frozenset(
     {
         "core.upsert_spec_node",
@@ -146,9 +146,9 @@ async def test_every_scoped_library_query_reaches_the_backend_bound_to_the_proje
 async def test_a_transaction_binds_every_statement_to_its_project(harness: AdapterHarness) -> None:
     async with executor(harness).tx(PID) as tx:
         await tx.run(PLAIN_QUERIES[0])
-        await tx.run(PLAIN_QUERIES[1], key="k")
+        await tx.run(core_queries.UPSERT_DOCUMENT, key="k")  # a query that binds the parameter it is given
         with pytest.raises(ConformanceError):
-            await tx.run(PLAIN_QUERIES[1], project_id="other")
+            await tx.run(core_queries.UPSERT_DOCUMENT, project_id="other")
     assert [s.params["project_id"] for s in harness.statements] == [PID, PID]
     assert harness.statements[1].params["key"] == "k"
 
@@ -162,16 +162,18 @@ async def test_a_backend_failure_maps_to_a_neutral_error_carrying_the_store(
     harness: AdapterHarness, kind: str, *, write: bool
 ) -> None:
     ex = executor(harness)
-    harness.fail(kind)
     cls, code = EXPECTED[kind][1 if write else 0]
     # "too complex" is a fulltext search's failure only: any other query that fails so is a rejected query
     query = core_queries.SEARCH_NODES_FULLTEXT if kind == "too_complex" else one_query()
+    # a kind the store retries as transient fails on every attempt and is mapped after the last one
+    attempts = len(RETRY_DELAYS_SECONDS) + 1 if kind in harness.retried_failures else 1
+    harness.fail(*[kind] * attempts)
     with pytest.raises(GraphError) as raised:
         await (ex.write if write else ex.read)(query, PID)
     assert type(raised.value) is cls and raised.value.code == code
     assert raised.value.fields["store"] == harness.backend
     assert CANARY not in str(raised.value) and CANARY not in json.dumps(raised.value.fields, default=str)
-    assert len(harness.statements) == 1  # none of these is retried
+    assert len(harness.statements) == attempts  # no other kind is retried
 
 
 @pytest.mark.parametrize("kind", FAILURES)
@@ -240,6 +242,8 @@ async def test_a_transient_failure_after_the_last_retry_is_mapped_with_the_attem
 
 @pytest.mark.parametrize("kind", FAILURES)
 async def test_a_permanent_failure_is_never_retried(harness: AdapterHarness, kind: str) -> None:
+    if kind in harness.retried_failures:
+        pytest.skip(f"the {harness.backend} store retries {kind} as transient")
     harness.fail(kind, None)
     with pytest.raises(GraphError):
         await executor(harness).read(one_query(), PID)

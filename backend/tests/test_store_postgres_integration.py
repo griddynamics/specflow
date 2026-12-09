@@ -430,7 +430,7 @@ async def test_move_foreign_relationships_keeps_type_direction_and_self_loops(
     assert edges == [
         {"s": "new", "t": "other", "k": "k1"},
         {"s": "other", "t": "new", "k": "k2"},
-        {"s": "new", "t": "new", "k": "k3"},  # a self-loop stays a self-loop (canonical Cypher, W3)
+        {"s": "new", "t": "new", "k": "k3"},  # a self-loop stays a self-loop (W3)
     ]  # k4 joined old and new: only deleted
     assert foreign.owner == "build"
 
@@ -438,7 +438,7 @@ async def test_move_foreign_relationships_keeps_type_direction_and_self_loops(
 # Reads
 
 
-async def test_reads_return_the_row_contract_of_the_cypher_queries(
+async def test_reads_return_the_row_contract_of_the_queries(
     store: PostgresStore, ontology: Ontology, project: str
 ) -> None:
     await seed(store, ontology, project)

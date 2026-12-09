@@ -1,4 +1,4 @@
--- Port of plan/queries/plan_set_applying.cypher. Persist, first batch: the
+-- Persist, first batch: the
 -- project's Plan node exists and holds the applying run id, so claims wait.
 -- The plan's uuid is derived from its plan id, so the foreign node key
 -- (group_id, label, uuid) is the MERGE key; created_at is set on create only.

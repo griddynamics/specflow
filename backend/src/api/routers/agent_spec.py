@@ -4,7 +4,7 @@
 Same ``AgentRoute``, auth, membership-first dependency chain and infrastructure errors as ``api.routers.agent``. Each
 route calls the libraries and maps their answers to ``agent_contracts`` models (``api.agent_views``); argument rules
 that span arguments or need the ontology are checked here before any library call (``invalid_arguments``,
-``unknown_relation``). Nothing here writes SQL or Cypher.
+``unknown_relation``). Nothing here writes SQL.
 """
 
 from __future__ import annotations

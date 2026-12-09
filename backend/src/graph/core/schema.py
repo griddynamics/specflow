@@ -1,13 +1,9 @@
-"""Compatibility shim: schema setup of earlier releases, now a store method.
+"""Schema setup of earlier releases, now a store method, re-exported from the store port.
 
-``ensure_schema`` (``graph.core.store``) takes a ``GraphStore``; the DDL parsing lives in
-``graph.stores._bolt.schema``. Kept for one release so existing imports keep working.
+``ensure_schema`` (``graph.core.store``) takes a ``GraphStore``.
 """
 
 from __future__ import annotations
-
-import importlib
-from typing import Any
 
 from graph.core.store import (
     FRAGMENT_TEXT_INDEX,
@@ -17,29 +13,6 @@ from graph.core.store import (
     foreign_labels,
 )
 
-# These names live in a store package, so they resolve on first access (PEP 562): ``graph.core`` loads none.
-_LAZY: frozenset[str] = frozenset(
-    {
-        "DOCUMENT",
-        "EDGE_KEY",
-        "FRAGMENT",
-        "GROUP_KEY",
-        "SchemaObject",
-        "parse_ddl_statement",
-        "schema_objects",
-    }
-)
-
-
-def __getattr__(name: str) -> Any:
-    if name not in _LAZY:
-        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    value = getattr(importlib.import_module("graph.stores._bolt.schema"), name)
-    globals()[name] = value
-    return value
-
-
-# The lazily resolved names (see above) stay out of ``__all__``: the linter cannot see them defined.
 __all__ = [
     "FRAGMENT_TEXT_INDEX",
     "SPEC_NODE_EMBEDDING_INDEX",

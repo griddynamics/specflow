@@ -1,4 +1,4 @@
--- Port of plan/queries/plan_delete_links.cypher. Persist: delete plan
+-- Persist: delete plan
 -- relationships of one type (:rel_type) by stored key and endpoint ids (a spec
 -- end by spec id, a plan end by its own id). Rows: a JSON list of key, source
 -- and target.

@@ -4,8 +4,7 @@
 
 # ---------------------------------------------------------------- blocking-in-async
 [blocking-in-async]
-# Sync GCS entry points beyond the default set. The Bolt driver's `execute_query` is not
-# listed: the backend uses the async driver, whose execute_query is awaited.
+# Sync GCS entry points beyond the default set.
 extra-calls = ["get_bucket", "list_blobs"]
 
 # ---------------------------------------------------------------- no-dict-schemas
@@ -46,7 +45,7 @@ max-bytes = 1048576
 [package-data]
 # pyproject.toml packages `src` as the wheel root (hatch `only-include = ["src"]`).
 package-dir = "src"
-data-suffixes = [".json", ".md", ".yaml", ".yml", ".sql", ".cypher"]
+data-suffixes = [".json", ".md", ".yaml", ".yml", ".sql"]
 
 # ---------------------------------------------------------------- config-literals
 [config-literals]
@@ -134,15 +133,10 @@ files = ["tests/fixtures/graph/shop/answers/*.yaml"]
 schema = "contracts/schemas/specflow-workspace-config.schema.json"
 files = ["tests/fixtures/mcp/specflow-workspace-config.json"]
 
-# The kit inputs, in the formats validation/sql (sqlcheck.schema) and validation/cypher
-# (cypher_checks.schema) document.
+# The kit input, in the format validation/sql (sqlcheck.schema) documents.
 [[json-schemas]]
 schema = "contracts/schemas/sql-schema.schema.json"
 files = ["sql-schema.json"]
-
-[[json-schemas]]
-schema = "contracts/schemas/graph-schema.schema.json"
-files = ["graph-schema.yaml"]
 
 # The [runtime-defaults] input (SETTING_NAME: number).
 [[json-schemas]]
@@ -186,10 +180,8 @@ reporters = ["json", "sarif"]
 #   registry-files    no enum owns a one-file-per-member directory. The eight StrEnums of src/
 #                     (drive.reasons, drive.categories, llm.result, llm.retry_policy,
 #                     llm.validated_agent_dag) are vocabularies without files. The file-per-entry
-#                     directories are keyed by literal strings, not enum members: the .cypher and
-#                     .sql query files (one per Query/read_query constant; their missing and orphan
-#                     files are checked by validation/cypher no-inline-queries and validation/sql
-#                     from the literal loader arguments), the versioned PDF and transcript prompts
+#                     directories are keyed by literal strings, not enum members: the .sql query
+#                     files (one per Query/read_query constant), the versioned PDF and transcript prompts
 #                     (PROMPT_ID constants) and the ontology judge prompts (YAML `prompt` refs,
 #                     checked by graph.core.ontology.loader).
 #   source-ownership  not applicable with --root backend/: the check lists only the sources under

@@ -52,15 +52,8 @@ complete_lists = []
 query_suffixes = [".sql"]
 migration_dirs = ["migrations"]
 orphan_roots = ["src", "migrations"]
-# The graph library holds Cypher text, judged by the cypher track (its DDL reads like SQL); its
-# PostgreSQL adapter (src/graph/stores/postgres) holds only .sql files and is judged here.
+# The graph library's PostgreSQL adapter (src/graph/stores/postgres) holds only .sql files and is judged here.
 exclude = [
-    "src/graph/core/*",
-    "src/graph/build/*",
-    "src/graph/gap/*",
-    "src/graph/plan/*",
-    "src/graph/stores/_bolt/*",
-    "src/graph/stores/arcadedb/*",
     "src/graph/stores/tigergraph/*",
 ]
 

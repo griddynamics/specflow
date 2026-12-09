@@ -13,6 +13,10 @@ def refused(role, env, **kwargs) -> tuple[str, ...]:
     return raised.value.variables
 
 
+# A graph store URI of its own: then GRAPH_STORE_USER and GRAPH_STORE_PASSWORD are the store's login.
+OWN_GRAPH_STORE_URI = "postgresql://graph.example.test:5432/graphs"
+
+
 def deployed(env: dict[str, str], app_env: str = "dev") -> dict[str, str]:
     """A valid non-local api/worker environment (https issuer, no local JWKS address)."""
 
@@ -119,6 +123,7 @@ def test_a_jwks_url_on_the_issuer_host_is_accepted(valid_env):
 )
 def test_an_empty_secret_is_refused_outside_local(role, variable, valid_env):
     env = deployed(valid_env)
+    env.update(GRAPH_STORE_URI=OWN_GRAPH_STORE_URI, GRAPH_STORE_USER="graph-user")  # a graph store login of its own
     env[variable] = ""
 
     assert refused(role, env) == (variable,)
@@ -161,6 +166,8 @@ def test_all_refusals_arrive_in_one_error(valid_env):
     env.update(
         AUTH_MODE="dev",
         OIDC_ISSUER="http://x.test",
+        GRAPH_STORE_URI=OWN_GRAPH_STORE_URI,
+        GRAPH_STORE_USER="graph-user",
         GRAPH_STORE_PASSWORD="",
         AUTH_API_CLIENT_IDS="specflow-smoke",
     )

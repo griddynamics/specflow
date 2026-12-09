@@ -1,4 +1,4 @@
--- Port of core/queries/upsert_spec_node.cypher. Parameters: project_id, key,
+-- Parameters: project_id, key,
 -- label, props (jsonb text). One row always: label_mismatch (a node with this
 -- uuid has another domain label) and spec_id_changed (it has a spec_id and
 -- :props would set another one or remove it); on either nothing is written.

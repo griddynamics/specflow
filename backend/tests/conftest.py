@@ -1,9 +1,7 @@
 from __future__ import annotations
 
-import asyncio
 import importlib.util
 import os
-import sys
 from pathlib import Path
 
 # The Docling models come from the local Hugging Face cache or DOCLING_ARTIFACTS_PATH (the worker-parse
@@ -28,13 +26,10 @@ os.environ.update(
 from collections.abc import Iterator
 from typing import Any
 
-import httpx
 import pytest
 
 import logger._stderr as stderr_module
 import logger.correlation as correlation_module
-from graph.core.errors import GraphError
-from graph_probes.arcadedb import drop_session_databases
 
 # Registers the `central_log` harness fixture and the shared fixtures
 # for every test module (plain imports of a fixture into a test module are unused-import
@@ -146,20 +141,6 @@ def valid_env(run_idp: Any) -> dict[str, str]:
         "OIDC_ISSUER": run_idp.issuer,
         "AUTH_JWKS_URL": run_idp.jwks_url,
         "AUTH_ALLOWED_EMAIL_DOMAINS": "example.com",
-        "GRAPH_STORE": "arcadedb",
-        "GRAPH_STORE_URI": "bolt://localhost:7687",
-        "GRAPH_STORE_USER": "root",
-        "GRAPH_STORE_PASSWORD": "store-pass-4e8a",
         "LLM_GATEWAY_URL": "https://gateway.example.test/openai",
         "LLM_GATEWAY_API_KEY": "gateway-key-3c6e",
     }
-
-
-def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
-    """Drop the ArcadeDB databases the live graph tests created (none unless that store ran)."""
-
-    del session, exitstatus
-    try:
-        asyncio.run(drop_session_databases())
-    except (GraphError, httpx.HTTPError, OSError) as error:  # a failed cleanup must not fail a finished run
-        sys.stderr.write(f"graph test cleanup: could not drop a test database ({type(error).__name__})\n")

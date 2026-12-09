@@ -14,8 +14,8 @@ dependencies = [
 
 [project.optional-dependencies]
 # The api role (also runs `migrate`): web framework, database, graph drivers, Drive, and the LLM SDKs and tracing of the
-# in-process graph build, gap and plan runs. httpx is the ArcadeDB admin client of the graph stores and the
-# GitHub client; cryptography is the GitHub token refresh (the clone check runs in the api).
+# in-process graph build, gap and plan runs. httpx is the HTTP client of the integrations (the GitHub client among
+# them); cryptography is the GitHub token refresh (the clone check runs in the api).
 api = [
     "aiohttp>=3.13.0",  # the transport of slack-bolt's async Socket Mode handler (api.slack)
     "alembic>=1.20.1",
@@ -26,7 +26,6 @@ api = [
     "google-auth>=2.62.0",
     "httplib2>=0.22",
     "httpx>=0.28.1",
-    "neo4j>=6.4.1",
     "numpy>=2.5.4",
     "openai>=3.37.0,<4",
     "openai-agents>=0.22.3,<0.23",
@@ -158,5 +157,5 @@ DEP002 = [
 # (anyio is a dependency of mcp).
 DEP003 = ["anyio"]
 # examples/mcp_qa_lib.py validates the workspace binding file with jsonschema, a dev dependency here (it is
-# installed at runtime through the agent SDKs). httpx is a runtime dependency (the ArcadeDB admin API).
+# installed at runtime through the agent SDKs).
 DEP004 = ["jsonschema"]

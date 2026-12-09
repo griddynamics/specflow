@@ -2,7 +2,7 @@
 
 One switch selects store and probe for every live graph suite::
 
-    SPECFLOW_TEST_GRAPH_STORE=postgres|arcadedb|tigergraph
+    SPECFLOW_TEST_GRAPH_STORE=postgres|tigergraph
 
 A store whose probe does not exist yet skips the live suites with a reason that names it; a milestone adds its probe
 module to ``PROBES``. The connection comes from the names the settings layer uses
@@ -19,7 +19,6 @@ import pytest
 from pydantic import SecretStr
 
 from graph.stores.config import BACKENDS, StoreConfig
-from graph_probes.arcadedb import ArcadeDbProbe
 from graph_probes.base import GraphProbe
 from graph_probes.postgres import PostgresProbe
 
@@ -29,7 +28,6 @@ SWITCH: Final = "SPECFLOW_TEST_GRAPH_STORE"
 # probe module above and adds one row.
 PROBES: Final[dict[str, Callable[[StoreConfig], GraphProbe]]] = {
     "postgres": PostgresProbe,
-    "arcadedb": ArcadeDbProbe,
 }
 
 
@@ -58,13 +56,10 @@ def skip_reason() -> str | None:
     return None
 
 
-def requires_live_graph(only: str | None = None) -> pytest.MarkDecorator:
-    """Skip unless the switch selects a store that has a probe (and, with ``only``, that store); use as
-    ``pytestmark``."""
+def requires_live_graph() -> pytest.MarkDecorator:
+    """Skip unless the switch selects a store that has a probe; use as ``pytestmark``."""
 
     reason = skip_reason()
-    if reason is None and only is not None and selected_backend() != only:
-        reason = f"this live test is for the {only} store only (the switch selects {selected_backend()})"
     return pytest.mark.skipif(reason is not None, reason=reason or "")
 
 
@@ -92,7 +87,6 @@ def store_config_from_env(backend: str | None = None) -> StoreConfig:
             "user": pick("USER") or "",
             "password": SecretStr(pick("PASSWORD") or ""),
             "name": pick("NAME"),
-            "admin_uri": os.environ.get("GRAPH_STORE_ADMIN_URI") or None,
         }
     )
 

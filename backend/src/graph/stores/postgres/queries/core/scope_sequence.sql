@@ -1,4 +1,4 @@
--- Port of core/queries/scope_sequence.cypher: nodes reaching the root by one
+-- Nodes reaching the root by one
 -- edge of each relation of a sequence, in order. Parameters: project_id,
 -- spec_id, types (text[], the relations in sequence order), either_way
 -- (boolean[], one flag per relation: walked either way), labels (text[]),

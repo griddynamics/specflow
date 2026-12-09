@@ -1,10 +1,9 @@
 """Build queries: every query the build runs, as named ``Query`` objects (architecture.md I3, design D2).
 
 Like the core catalog (``graph.core.queries``) these are dialect-neutral: a name, a template id
-(``build.<file stem>``) and typed semantic arguments. The canonical statements live in ``.cypher`` files
-under ``queries/`` next to this module and are loaded through ``load_build_query`` by a Cypher store's
-dialect; a query whose relationship type, labels or hop count are only known at run time is a file with
-``__NAME__`` tokens that the dialect fills with the validated names its factory gives.
+(``build.<file stem>``) and typed semantic arguments. The statements are the ``.sql`` files of the PostgreSQL
+store, one per template (``graph/stores/postgres/queries/build/``); a part only known at run time (a hop count, a
+node match) is a slot that its dialect fills from the validated arguments the factory gives.
 
 Every query binds the project id; the executor injects it and the dialect refuses one that does not.
 """
@@ -171,7 +170,7 @@ REPAIR_EDGE_EVIDENCE: Final = Query("build_repair_edge_evidence", "build.build_r
 
 def _hops(count: object) -> int:
     if not isinstance(count, int) or isinstance(count, bool) or not 1 <= count <= _MAX_HOPS:
-        raise ConformanceError("cypher_hops_invalid")
+        raise ConformanceError("query_hops_invalid")
     return count
 
 
@@ -222,10 +221,10 @@ def _container_args(path: str, symmetric: frozenset[str]) -> tuple[tuple[str, ..
     names = tuple(safe_name(name) for name in names_part.split("|"))
     low_text, _, high_text = (hops or "1..1").partition("..")
     if not low_text.isdigit() or not high_text.isdigit():
-        raise ConformanceError("cypher_hops_invalid")
+        raise ConformanceError("query_hops_invalid")
     low, high = _hops(int(low_text)), _hops(int(high_text))
     if low > high:
-        raise ConformanceError("cypher_hops_invalid")
+        raise ConformanceError("query_hops_invalid")
     either = {name in symmetric for name in names}
     if len(either) != 1:
         raise ConformanceError("inference_container_path_mixed_direction")

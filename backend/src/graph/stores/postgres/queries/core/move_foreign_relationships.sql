@@ -1,4 +1,4 @@
--- Port of core/queries/move_foreign_relationships.cypher. Parameters:
+-- Parameters:
 -- project_id, from_key, from_label, to_key, to_label, owned_types (text[]).
 -- Moves every relationship of the old node whose type is not owned onto the
 -- new node, keeping type, direction and properties (the row is re-pointed, so

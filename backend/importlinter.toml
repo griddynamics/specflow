@@ -77,7 +77,7 @@ allow_indirect_imports = true
 source_modules = ["agent_contracts"]
 forbidden_modules = [
     "agent_runtime", "api", "auth", "db", "drive", "jira", "github", "box", "dropbox", "integrations", "linear", "notion", "file_parsers", "llm", "logger", "mcp_server", "postgres", "storage",
-    "worker", "graph.build", "graph.core", "graph.gap", "graph.stores", "fastapi", "starlette", "sqlalchemy", "asyncpg", "neo4j",
+    "worker", "graph.build", "graph.core", "graph.gap", "graph.stores", "fastapi", "starlette", "sqlalchemy", "asyncpg",
     "httpx",
 ]
 
@@ -124,21 +124,15 @@ allow_indirect_imports = true
 source_modules = ["graph.plan", "graph.build", "graph.gap"]
 forbidden_modules = ["graph.build", "graph.plan", "graph.gap"]
 
-# graph.stores imports graph.core, so graph.core reaches back into graph.stores only from the compatibility
-# shims (``db``, ``schema``, which resolve their names lazily) and from the one deprecated driver path of
-# ``store`` (imported late). Anything else would make importing the core load a store, and with it the SDK.
+# graph.stores imports graph.core, so graph.core never imports graph.stores: importing the core would load a store,
+# and with it the SDK.
 [[tool.importlinter.contracts]]
-name = "Graph core imports the stores only from its shims"
-id = "graph-core-stores-from-shims"
+name = "Graph core does not import the stores"
+id = "graph-core-no-stores"
 type = "forbidden"
 allow_indirect_imports = true
-unmatched_ignore_imports_alerting = "none"
 source_modules = ["graph.core"]
 forbidden_modules = ["graph.stores"]
-ignore_imports = [
-    "graph.core.db -> graph.stores.**",
-    "graph.core.schema -> graph.stores.**",
-]
 
 # Provider and integration packages are reusable on their own: they know neither the database,
 # the parser nor the HTTP layer.
@@ -161,17 +155,6 @@ ignore_imports = [
 ]
 
 # Vendor SDKs stay in the package that owns the integration.
-[[tool.importlinter.contracts]]
-name = "The Bolt driver is confined to graph"
-id = "graph-sdk-confined"
-type = "forbidden"
-allow_indirect_imports = true
-source_modules = [
-    "agent_contracts", "agent_runtime", "api", "auth", "db", "drive", "jira", "github", "box", "dropbox", "integrations", "linear", "notion", "file_parsers", "llm", "logger", "mcp_server", "storage",
-    "worker",
-]
-forbidden_modules = ["neo4j"]
-
 [[tool.importlinter.contracts]]
 name = "Claude Agent SDK and Langfuse are confined to llm"
 id = "llm-sdk-confined"
@@ -208,21 +191,6 @@ ignore_imports = ["storage.postgres -> sqlalchemy", "drive.importer -> sqlalchem
 # ignore lists are the allowances; a folder that does not exist yet (its adapter is not shipped) is
 # not an error. The same names are confined per module path by tests/test_graph_structure.py.
 [[tool.importlinter.contracts]]
-name = "The Bolt driver stays in the Bolt-speaking graph stores"
-id = "graph-neo4j-sdk-confined"
-type = "forbidden"
-allow_indirect_imports = true
-unmatched_ignore_imports_alerting = "none"
-source_modules = ["graph"]
-forbidden_modules = ["neo4j"]
-ignore_imports = [
-    "graph.stores._bolt -> neo4j",
-    "graph.stores._bolt.** -> neo4j",
-    "graph.stores.arcadedb -> neo4j",
-    "graph.stores.arcadedb.** -> neo4j",
-]
-
-[[tool.importlinter.contracts]]
 name = "The SQL SDKs stay in the PostgreSQL graph store"
 id = "graph-sql-sdk-confined"
 type = "forbidden"
@@ -239,10 +207,10 @@ ignore_imports = [
     "graph.stores.postgres.** -> postgres",
 ]
 
-# httpx (the ArcadeDB admin API, the MCP API client, the Slack gap notice) and pyTigerGraph (the `tigergraph` extra)
+# httpx (the MCP API client, the Slack gap notice) and pyTigerGraph (the `tigergraph` extra)
 # belong to named adapters only.
 [[tool.importlinter.contracts]]
-name = "httpx is used by the ArcadeDB graph store, the Jira gateway, reader and OAuth client, the GitHub client and Projects calls, the Linear gateway and OAuth client, the Box and Dropbox clients, the Notion client and connections, the shared pacing, the MCP API client, the Slack gap notice and the public diagram fetch only"
+name = "httpx is used by the Jira gateway, reader and OAuth client, the GitHub client and Projects calls, the Linear gateway and OAuth client, the Box and Dropbox clients, the Notion client and connections, the shared pacing, the MCP API client, the Slack gap notice and the public diagram fetch only"
 id = "httpx-confined"
 type = "forbidden"
 allow_indirect_imports = true
@@ -253,8 +221,6 @@ source_modules = [
 ]
 forbidden_modules = ["httpx"]
 ignore_imports = [
-    "graph.stores.arcadedb -> httpx",
-    "graph.stores.arcadedb.** -> httpx",
     "mcp_server.api_client -> httpx",
     "jira.http -> httpx",
     "jira.reader -> httpx",
@@ -328,7 +294,7 @@ id = "mcp-no-data-drivers"
 type = "forbidden"
 allow_indirect_imports = true
 source_modules = ["mcp_server"]
-forbidden_modules = ["sqlalchemy", "asyncpg", "neo4j"]
+forbidden_modules = ["sqlalchemy", "asyncpg"]
 
 # Connections are opened in the composition roots only: the REST runtime and the parser's loop (worker.run) build
 # the engine (db.session) and the graph store (graph.stores) and hand them on. Everything else reaches Postgres

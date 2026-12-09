@@ -2,8 +2,8 @@
 
 Live tests must not hold a query language. Everything they did with raw statements (seeding nodes the
 library never writes, injecting faults the verifier must find, reading back what a build left, cleaning
-up) goes through a ``GraphProbe``: one implementation per store (``postgres`` and ``arcadedb``; later
-stores add theirs). The probe talks to the graph in terms of nodes and edges:
+up) goes through a ``GraphProbe``: one implementation per store (``postgres``; later stores add
+theirs). The probe talks to the graph in terms of nodes and edges:
 
 - a *project* is a ``group_id`` value; every probe call is scoped to one project id (the library's own
   isolation rule), except ``outside_counts`` and ``delete_projects``;
@@ -190,7 +190,7 @@ def dump(value: Any) -> str:
 class GraphProbe(ABC):
     """Test-support access to one graph store (see the module docstring)."""
 
-    #: The backend name (``postgres``, ``arcadedb``, ``tigergraph``).
+    #: The backend name (``postgres``, ``tigergraph``).
     backend: str
 
     #: Whether the store's full-text search has Lucene's behaviour: indexes that span the whole database (a page
@@ -232,8 +232,7 @@ class GraphProbe(ABC):
     @abstractmethod
     async def before_session_schema(self) -> None:
         """Called once per store before the session's schema setup; a probe notes what the setup will create
-        and the session removes at its end (the ArcadeDB probe: a database that does not exist yet). Most
-        probes have nothing to note."""
+        and the session removes at its end. Most probes have nothing to note."""
 
     # -- reads -------------------------------------------------------------------------------------
 
@@ -313,7 +312,7 @@ class GraphProbe(ABC):
 
     @abstractmethod
     async def server_edition(self) -> str:
-        """The server's edition label (ArcadeDB: ``arcadedb``)."""
+        """The server's edition label."""
 
     # -- cleanup and isolation ---------------------------------------------------------------------
 

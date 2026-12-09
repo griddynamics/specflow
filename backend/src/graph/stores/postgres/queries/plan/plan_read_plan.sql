@@ -1,4 +1,4 @@
--- Port of plan/queries/plan_read_plan.cypher: the Plan node of one project,
+-- The Plan node of one project,
 -- read for the current plan and mode selection. A missing property is null.
 WITH picked AS (
     SELECT

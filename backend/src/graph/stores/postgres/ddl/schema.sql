@@ -168,7 +168,7 @@ CREATE TABLE IF NOT EXISTS graph.edge (
 );
 
 -- A relationship is one row per (type, edge_key, ends): the upsert conflicts
--- on it. Like the Cypher store, the database does not forbid the same key on
+-- on it. The database does not forbid the same key on
 -- other ends (the owned writer refuses it); an edge without a key never
 -- conflicts (NULLs are distinct). A relationship is found by its key through
 -- edge_key_idx.

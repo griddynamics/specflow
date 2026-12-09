@@ -56,11 +56,10 @@ from graph.core.store import Executor, GraphStore, ScopedTransaction, StoreCapab
 from graph.core.trace import TraceNode, TraceOwner, TraceResult
 from graph.core.writer import NodeRef, OwnedWriter
 
-# These names load an SDK (the Bolt driver factory: the Bolt driver; the LLM gateway and judge: ``openai``), so
-# they resolve on first access (PEP 562): importing ``graph.core`` imports neither, and a process that only
-# reads settings or the plan models (the mcp role) does not need them installed.
+# These names load an SDK (the LLM gateway and judge: ``openai``), so they resolve on first access (PEP 562):
+# importing ``graph.core`` does not import it, and a process that only reads settings or the plan models (the mcp
+# role) does not need it installed.
 _LAZY_SHIMS: Final = {
-    "connect": "graph.core.db",
     "Evidence": "graph.core.llm",
     "Gateway": "graph.core.llm",
     "JudgeFailure": "graph.core.llm",
@@ -133,7 +132,6 @@ __all__ = [
     "Verdict",
     "allocate_spec_id",
     "check",
-    "connect",
     "edge_uuid",
     "ensure_schema",
     "identity_key",

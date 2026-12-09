@@ -1,4 +1,4 @@
--- Port of plan/queries/plan_update_tasks.cypher. Persist: update tasks only
+-- Persist: update tasks only
 -- while their status is still the one the run read. The task is matched on
 -- its immutable key and locked first (FOR UPDATE), so a claim committed
 -- meanwhile is seen and the task is skipped into the run's conflicts; a task

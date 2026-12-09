@@ -1,5 +1,4 @@
-"""Offline tests of graph store routing, the store port helpers and the shared Bolt error mapping (design D1, D3,
-D4, D10).
+"""Offline tests of graph store routing and the store port helpers (design D1, D3, D4, D10).
 
 ``build_store`` routes ``StoreConfig.backend`` through a table and imports only the chosen adapter; a backend
 without an adapter yet answers ``store_not_available``. No database: drivers are hand-written fakes.
@@ -19,14 +18,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from neo4j.exceptions import (
-    AuthError,
-    ClientError,
-    DatabaseError,
-    Forbidden,
-    Neo4jError,
-    ServiceUnavailable,
-)
 
 from graph import stores
 from graph.build import BuildContext
@@ -37,13 +28,8 @@ from graph.core import (
     ensure_schema,
 )
 from graph.core import store as port
-from graph.core.errors import (
-    ConformanceError,
-    GraphWriteError,
-    InfrastructureUnavailableError,
-)
+from graph.core.errors import ConformanceError
 from graph.core.store import (
-    GraphStore,
     StoreCapabilities,
     StoreInfo,
     as_executor,
@@ -52,19 +38,10 @@ from graph.core.store import (
     multi_statement_tx,
 )
 from graph.stores import BACKENDS, StoreConfig, build_store
-from graph.stores._bolt import executor as bolt
-from graph.stores._bolt.executor import _map_error
-from graph.stores.arcadedb import ArcadeDbStore
 from graph_support import llm_config, shipped_ontology
 
 CANARY_VALUE = "pw-never-in-errors-91"
-BACKEND_CONFIG = {"uri": "bolt://127.0.0.1:1", "user": "svc", "password": CANARY_VALUE}
-
-
-def server_error(cls: type[Neo4jError], code: str) -> Neo4jError:
-    """A server error as the driver builds it (code and a message that must never reach a GraphError)."""
-
-    return cls._hydrate_neo4j(code=code, message="message carrying a secret")
+BACKEND_CONFIG = {"uri": "postgresql://127.0.0.1:1/db", "user": "svc", "password": CANARY_VALUE}
 
 
 SRC = Path(__file__).resolve().parents[1] / "src"
@@ -80,7 +57,7 @@ def config(**overrides: Any) -> StoreConfig:
 def test_a_store_config_defaults_to_postgres_and_hides_its_secret() -> None:
     settings = config()
     assert settings.backend == "postgres" and settings.name is None
-    assert settings.admin_uri is None and settings.pool_size is None
+    assert settings.pool_size is None
     assert CANARY_VALUE not in repr(settings) and CANARY_VALUE not in str(settings.model_dump())
     assert settings.password.get_secret_value() == CANARY_VALUE
 
@@ -92,7 +69,7 @@ def test_a_store_config_defaults_to_postgres_and_hides_its_secret() -> None:
         ({"uri": ""}, "uri"),
         ({"user": ""}, "user"),
         ({"pool_size": 0}, "pool_size"),
-        ({"admin_uri": ""}, "admin_uri"),
+        ({"admin_uri": "http://admin.example.test:2480"}, "admin_uri"),  # a removed field, now unknown
         ({"unknown": 1}, "unknown"),
     ],
 )
@@ -114,7 +91,7 @@ def test_a_store_config_is_frozen() -> None:
 
 
 def test_the_routing_table_names_all_three_backends() -> None:
-    assert BACKENDS == ("arcadedb", "postgres", "tigergraph")
+    assert BACKENDS == ("postgres", "tigergraph")
     assert set(stores._ADAPTERS) == set(BACKENDS)
 
 
@@ -132,17 +109,12 @@ def test_a_backend_without_an_adapter_is_not_available(backend: str) -> None:
     assert raised.value.fields == {"store": backend}
 
 
-def test_a_removed_backend_is_refused_like_any_unknown_one() -> None:
+@pytest.mark.parametrize("backend", ["neo4j", "arcadedb"])
+def test_a_removed_backend_is_refused_like_any_unknown_one(backend: str) -> None:
     with pytest.raises(ConfigurationError) as raised:
-        config(backend="neo4j")
+        config(backend=backend)
     assert raised.value.code == "invalid_settings"
     assert raised.value.fields["fields"] == "backend"
-
-
-def test_arcadedb_routes_to_the_arcadedb_store_without_connecting() -> None:
-    store = build_store(config(backend="arcadedb", name="graph"))
-    assert isinstance(store, ArcadeDbStore) and isinstance(store, GraphStore)
-    assert store.info.backend == "arcadedb" and store.info.server_version is None
 
 
 def test_routing_imports_only_the_chosen_adapter(
@@ -156,8 +128,8 @@ def test_routing_imports_only_the_chosen_adapter(
         return real(name, package)
 
     monkeypatch.setattr(stores.importlib, "import_module", spy)
-    build_store(config(backend="arcadedb"))
-    assert imported == ["graph.stores.arcadedb"]
+    build_store(config(backend="postgres"))
+    assert imported == ["graph.stores.postgres"]
 
 
 def test_a_missing_sdk_is_a_configuration_error_naming_the_extra(
@@ -207,15 +179,10 @@ def test_an_adapter_module_builds_its_store_from_the_config(
     [
         "graph.stores",
         "graph.stores.config",
-        "graph.stores.arcadedb",
-        "graph.stores._bolt.cypher",
-        "graph.stores._bolt.executor",
-        "graph.stores._bolt.schema",
         "graph.core",
         "graph.core.db",
         "graph.core.schema",
         "graph.core.store",
-        "graph.stores.arcadedb.store",
         "graph.stores.postgres",
         "graph.build",
     ],
@@ -234,35 +201,13 @@ def test_every_module_imports_first_in_a_fresh_interpreter(module: str) -> None:
     assert done.returncode == 0, done.stderr[-400:]
 
 
-# Lazy SDK loading: the library, the settings and the health check never load the Bolt driver until
-# a Bolt store is built or a Bolt shim name is touched.
+# Lazy SDK loading: the library, the settings and the health check never load a store adapter or its driver
+# until a store is built.
 
 
 def run_fresh(code: str) -> subprocess.CompletedProcess[str]:
     env = {**os.environ, "PYTHONPATH": str(SRC)}
     return subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, check=False)
-
-
-BOLT_MODULES = "[m for m in sys.modules if m.startswith(('graph.stores._bolt', 'graph.stores.arcadedb'))]"
-
-
-@pytest.mark.parametrize(
-    "module",
-    [
-        "graph.core",
-        "graph.core.store",
-        "graph.core.db",
-        "graph.core.schema",
-        "graph.stores",
-        "graph.stores.config",
-        "settings",
-        "health",
-    ],
-)
-def test_importing_a_module_does_not_load_the_bolt_driver(module: str) -> None:
-    done = run_fresh(f"import sys, {module}; print('neo4j' in sys.modules, {BOLT_MODULES})")
-    assert done.returncode == 0, done.stderr[-400:]
-    assert done.stdout.strip() == "False []"
 
 
 POSTGRES_MODULES = "[m for m in sys.modules if m.startswith('graph.stores.postgres')]"
@@ -282,55 +227,17 @@ def test_building_a_postgres_store_loads_the_adapter() -> None:
     build = run_fresh(
         "import sys, graph.stores as s; assert 'graph.stores.postgres' not in sys.modules;"
         " s.build_store(s.StoreConfig(backend='postgres', uri='postgresql://127.0.0.1:1/x', user='u', password='p'));"
-        " print('graph.stores.postgres' in sys.modules, 'asyncpg' in sys.modules, 'neo4j' in sys.modules)"
+        " print('graph.stores.postgres' in sys.modules, 'asyncpg' in sys.modules)"
     )
     assert build.returncode == 0, build.stderr[-400:]
-    assert build.stdout.strip() == "True True False"
+    assert build.stdout.strip() == "True True"
 
 
 @pytest.mark.parametrize("module", ["graph.build", "api.runtime"])
 def test_the_build_and_the_api_load_no_store_adapter_before_one_is_built(module: str) -> None:
-    # graphiti_core (the build's extraction adapter) imports neo4j itself; the library's own adapter stays out.
-    done = run_fresh(f"import sys, {module}; print({BOLT_MODULES})")
+    done = run_fresh(f"import sys, {module}; print({POSTGRES_MODULES})")
     assert done.returncode == 0, done.stderr[-400:]
     assert done.stdout.strip() == "[]"
-
-
-def test_touching_a_shim_name_loads_the_driver() -> None:
-    shim = run_fresh(
-        "import sys, graph.core as c; assert 'neo4j' not in sys.modules;"
-        " print(callable(c.connect), 'neo4j' in sys.modules)"
-    )
-    assert shim.returncode == 0, shim.stderr[-400:]
-    assert shim.stdout.strip() == "True True"
-
-
-def test_building_an_arcadedb_store_loads_the_adapter_and_not_before() -> None:
-    done = run_fresh(
-        "import sys, graph.stores as s; assert 'graph.stores.arcadedb' not in sys.modules;"
-        " s.build_store(s.StoreConfig(backend='arcadedb', uri='bolt://127.0.0.1:1', user='u', password='p'));"
-        " print('graph.stores.arcadedb' in sys.modules, 'httpx' in sys.modules, 'neo4j' in sys.modules)"
-    )
-    assert done.returncode == 0, done.stderr[-400:]
-    assert done.stdout.strip() == "True True True"
-
-
-# The Bolt driver factory
-
-
-@pytest.mark.parametrize(("pool_size", "expected"), [(None, {}), (7, {"max_connection_pool_size": 7})])
-def test_the_pool_size_reaches_the_driver_only_when_set(
-    monkeypatch: pytest.MonkeyPatch, pool_size: int | None, expected: dict[str, int]
-) -> None:
-    seen: list[dict[str, Any]] = []
-
-    def factory(*_args: Any, **kwargs: Any) -> object:
-        seen.append(kwargs)
-        return object()
-
-    monkeypatch.setattr(bolt.AsyncGraphDatabase, "driver", factory)
-    bolt.connect(config(backend="arcadedb", pool_size=pool_size))
-    assert {key: value for key, value in seen[0].items() if key == "max_connection_pool_size"} == expected
 
 
 # Consumers take a store or an executor
@@ -449,99 +356,7 @@ def test_reader_and_build_context_take_a_store() -> None:
     assert context.executor is store.executor()
 
 
-# Neutral error codes (design D11, D6)
-
-
-@pytest.mark.parametrize("backend", ["arcadedb", "bolt-test"])
-@pytest.mark.parametrize(
-    ("error", "write", "cls", "code"),
-    [
-        (AuthError("rejected"), False, ConfigurationError, "store_auth_rejected"),
-        (Forbidden("denied"), False, ConfigurationError, "store_access_denied"),
-        (
-            ServiceUnavailable("down"),
-            False,
-            InfrastructureUnavailableError,
-            "store_unreachable",
-        ),
-        (OSError("socket"), True, InfrastructureUnavailableError, "store_unreachable"),
-        (
-            server_error(ClientError, "Neo.ClientError.Database.DatabaseNotFound"),
-            False,
-            ConfigurationError,
-            "store_database_not_found",
-        ),
-        (
-            server_error(ClientError, "Neo.ClientError.Statement.SyntaxError"),
-            False,
-            ConformanceError,
-            "store_query_rejected",
-        ),
-        (
-            server_error(ClientError, "Neo.ClientError.Statement.SyntaxError"),
-            True,
-            GraphWriteError,
-            "store_write_failed",
-        ),
-        (
-            server_error(DatabaseError, "Neo.DatabaseError.General.UnknownError"),
-            False,
-            InfrastructureUnavailableError,
-            "store_read_failed",
-        ),
-        (
-            server_error(ClientError, "Neo.ClientError.Procedure.ProcedureCallFailed"),
-            False,
-            ConformanceError,
-            "query_too_complex",
-        ),
-    ],
-)
-def test_a_driver_error_maps_to_a_neutral_code_carrying_the_store(
-    backend: str, error: Exception, *, write: bool, cls: type, code: str
-) -> None:
-    mapped = _map_error(error, "search_fragments", write=write, backend=backend)
-    assert type(mapped) is cls and mapped.code == code
-    assert mapped.fields["store"] == backend
-    assert "message carrying" not in str(mapped) and CANARY_VALUE not in str(mapped)
-
-
-@pytest.mark.parametrize("query", ["search_nodes_fulltext", "search_fragments"])
-def test_a_failed_fulltext_procedure_is_a_complex_query_with_diagnostics(query: str) -> None:
-    mapped = _map_error(
-        server_error(ClientError, "Neo.ClientError.Procedure.ProcedureCallFailed"),
-        query,
-        write=False,
-        attempts=2,
-        backend="bolt-test",
-    )
-    assert mapped.code == "query_too_complex" and isinstance(mapped, ConformanceError)
-    assert mapped.fields["backend_code"] == "Neo.ClientError.Procedure.ProcedureCallFailed"
-    assert mapped.fields["error_type"] == "ClientError" and mapped.fields["attempts"] == 2
-
-
-@pytest.mark.parametrize("query", ["search_nodes_vector", "read_nodes_by_uuid", "q"])
-def test_any_other_failed_procedure_is_a_rejected_query_with_diagnostics(query: str) -> None:
-    mapped = _map_error(
-        server_error(ClientError, "Neo.ClientError.Procedure.ProcedureCallFailed"),
-        query,
-        write=False,
-        attempts=3,
-        backend="bolt-test",
-    )
-    assert mapped.code == "store_query_rejected" and isinstance(mapped, ConformanceError)
-    assert mapped.fields["backend_code"] == "Neo.ClientError.Procedure.ProcedureCallFailed"
-    assert mapped.fields["error_type"] == "ClientError" and mapped.fields["attempts"] == 3
-
-
-def test_a_write_that_fails_with_a_procedure_error_is_a_write_failure_not_a_complex_query() -> None:
-    mapped = _map_error(
-        server_error(ClientError, "Neo.ClientError.Procedure.ProcedureCallFailed"),
-        "q",
-        write=True,
-        backend="bolt-test",
-    )
-    assert mapped.code == "store_write_failed"
+# Neutral error codes (design D11)
 
 
 def test_the_neutral_codes_are_the_design_list() -> None:

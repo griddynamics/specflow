@@ -45,12 +45,12 @@ timestamps and vectors, sorted) and ``<out>/<label>.summary.json`` (build result
 wall time, LLM usage) and print the summary, never document text or keys.
 
 The graph store comes from GRAPH_STORE (default postgres), GRAPH_STORE_URI, GRAPH_STORE_USER, GRAPH_STORE_PASSWORD,
-GRAPH_STORE_NAME and GRAPH_STORE_ADMIN_URI (postgres without GRAPH_STORE_URI: DATABASE_*); ``--namespace`` replaces
-the store name for one run (ArcadeDB: a new database, PostgreSQL: a new schema; ensure_schema creates it), which
-isolates runs. Nodes and edges are read through the store's test probe (``tests/graph_probes``), so the snapshot is
-the same code on every store; run the script with ``tests`` on the import path (``make graph-bench ARGS="..."``, or
-``PYTHONPATH=tests uv run python examples/graph_bench.py ...``). ``qa`` reports invariants and, given a question file,
-fulltext/vector/fused MRR, top-1 and top-5. Record also needs LLM_GATEWAY_URL, LLM_GATEWAY_API_KEY, GRAPH_LLM_MODEL,
+and GRAPH_STORE_NAME (postgres without GRAPH_STORE_URI: DATABASE_*); ``--namespace`` replaces the store name for one
+run (PostgreSQL: a new schema; ensure_schema creates it), which isolates runs. Nodes and edges are read through the
+store's test probe (``tests/graph_probes``), so the snapshot is the same code on every store; run the script with
+``tests`` on the import path (``make graph-bench ARGS="..."``, or ``PYTHONPATH=tests uv run python
+examples/graph_bench.py ...``). ``qa`` reports invariants and, given a question file, fulltext/vector/fused MRR, top-1
+and top-5. Record also needs LLM_GATEWAY_URL, LLM_GATEWAY_API_KEY, GRAPH_LLM_MODEL,
 GRAPH_SMALL_MODEL, GRAPH_EMBEDDING_MODEL, GRAPH_EMBEDDING_DIM. """
 
 from __future__ import annotations
@@ -806,7 +806,7 @@ def llm_config(env: Mapping[str, str], timeout_s: float | None = None, min_attem
 
 
 def store_settings(namespace: str | None) -> StoreConfig:
-    """The graph store of the environment (``GRAPH_STORE``, ``GRAPH_STORE_URI/_USER/_PASSWORD/_NAME/_ADMIN_URI``),
+    """The graph store of the environment (``GRAPH_STORE``, ``GRAPH_STORE_URI/_USER/_PASSWORD/_NAME``),
     with ``namespace`` as the store name when given."""
 
     try:
@@ -828,8 +828,7 @@ def add_store_arguments(command: argparse.ArgumentParser) -> None:
     command.add_argument("--project", required=True, help="project id (graph partition)")
     command.add_argument(
         "--namespace",
-        help="store name of this run (ArcadeDB: a database, PostgreSQL: a schema; created by ensure_schema); "
-        "default GRAPH_STORE_NAME",
+        help="store name of this run (PostgreSQL: a schema; created by ensure_schema); default GRAPH_STORE_NAME",
     )
     command.add_argument("--out", required=True, type=Path, help="folder for the output files")
     command.add_argument("--label", required=True, help="file name stem of the outputs, e.g. v1")

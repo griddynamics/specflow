@@ -1,5 +1,5 @@
 """Live graph-store tests of ``GraphReader.trace``: the worked example of trace.md on the store the switch
-selects (PostgreSQL or ArcadeDB), through the real ``core.read_trace_hop`` of that store."""
+selects (PostgreSQL), through the real ``core.read_trace_hop`` of that store."""
 
 from __future__ import annotations
 

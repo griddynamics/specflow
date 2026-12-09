@@ -104,13 +104,13 @@ def test_everything_wrong_is_reported_in_one_error(role):
 def test_invalid_values_and_missing_ones_share_one_error(valid_env):
     valid_env["API_PORT"] = "not-a-port"
     valid_env["APP_ENV"] = "staging"
-    del valid_env["GRAPH_STORE_URI"]
+    valid_env["GRAPH_STORE_POOL_SIZE"] = "0"
     valid_env["AUTH_ALLOWED_EMAIL_DOMAINS"] = ""
 
     with pytest.raises(ConfigurationError) as raised:
         load_settings("api", valid_env)
 
-    assert set(raised.value.variables) == {"API_PORT", "APP_ENV", "GRAPH_STORE_URI", "AUTH_ALLOWED_EMAIL_DOMAINS"}
+    assert set(raised.value.variables) == {"API_PORT", "APP_ENV", "GRAPH_STORE_POOL_SIZE", "AUTH_ALLOWED_EMAIL_DOMAINS"}
 
 
 def test_the_message_names_variables_and_never_values(valid_env):
@@ -189,8 +189,10 @@ def test_blank_optional_variables_fall_back_to_their_defaults(valid_env):
 
 
 def test_the_worker_does_not_need_the_graph_store(valid_env):
-    for name in GRAPH_STORE_LOGIN:
-        del valid_env[name]
+    valid_env["GRAPH_STORE"] = "tigergraph"  # a store whose own login (GRAPH_STORE_URI, ...) is not set
+    with pytest.raises(ConfigurationError) as raised:
+        load_settings("api", valid_env)
+    assert set(GRAPH_STORE_LOGIN) <= set(raised.value.variables)
 
     worker = load_settings("worker", valid_env)
 
@@ -218,14 +220,14 @@ def test_graph_store_settings_map_onto_the_store_config(valid_env):
 
     assert isinstance(config, StoreConfig)
     assert (config.backend, config.uri, config.user, config.name) == (
-        "arcadedb",
-        "bolt://localhost:7687",
-        "root",
-        None,
+        "postgres",
+        "postgresql://localhost:5433/specgraph",
+        "app_user",
+        "graph",
     )
-    assert (config.admin_uri, config.pool_size) == (None, None)
-    assert config.password.get_secret_value() == "store-pass-4e8a"
-    assert "store-pass-4e8a" not in repr(config)
+    assert config.pool_size is None
+    assert config.password.get_secret_value() == "db-pass-9f1c"
+    assert "db-pass-9f1c" not in repr(config)
 
 
 def test_langfuse_is_enabled_only_with_both_keys(valid_env):

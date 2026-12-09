@@ -153,7 +153,7 @@ async def test_run_checks_reports_a_store_that_cannot_be_built_as_unavailable_wi
         return None
 
     def refuse(_config):
-        raise ConfigurationError(code, store="arcadedb", install_extra="secret-extra")
+        raise ConfigurationError(code, store="postgres", install_extra="secret-extra")
 
     logged: list[dict] = []
     monkeypatch.setattr(health, "log_event", lambda _l, _level, event, **f: logged.append({"event": event, **f}))
@@ -161,7 +161,6 @@ async def test_run_checks_reports_a_store_that_cannot_be_built_as_unavailable_wi
     monkeypatch.setattr("db.session.build_engine", lambda _s: SimpleNamespace(dispose=ok))
     monkeypatch.setattr(health, "database_probe", lambda _e: ok)
     monkeypatch.setattr(health, "build_store", refuse)
-    valid_env["GRAPH_STORE"] = "arcadedb"
 
     report = await run_checks("api", settings=load_settings("api", valid_env))
 

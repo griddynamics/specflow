@@ -1,8 +1,7 @@
 """Gap schema setup (docs/graph/gap/api.md "Setup", data-model.md "Constraints and indexes").
 
-The gap's constraints and indexes ship as ``ddl/gap_schema.cypher``; a Cypher store's default schema discovers that
-file, so the store's ``ensure_schema`` creates the gap objects together with the core ones (PostgreSQL keeps gap nodes
-and relationships in its generic tables, whose keys its own schema covers). ``ensure_gap_schema`` is the gap's entry
+The gap has no DDL of its own: the PostgreSQL store keeps gap nodes and relationships in its generic tables, whose keys
+its own schema covers, so the store's ``ensure_schema`` creates everything. ``ensure_gap_schema`` is the gap's entry
 point for the same call (FR-GONT-05). After the schema it runs the migration of first-slice findings for each project
 the host names (lifecycle.md "Migration of first-slice findings", ``graph.gap.migrate``): every gap query binds the
 project id, so there is no query across projects and the host passes its project ids.

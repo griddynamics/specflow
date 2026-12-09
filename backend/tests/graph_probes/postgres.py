@@ -110,7 +110,7 @@ def _node_conditions(
         params[f"{tag}label"] = label
     for index, (name, value) in enumerate(where.items()):
         if value is None:
-            conditions.append("FALSE")  # an equality with null never holds (Cypher)
+            conditions.append("FALSE")  # an equality with null never holds
             continue
         if name == "group_id":
             conditions.append(f"{alias}.group_id = :{tag}v{index}")

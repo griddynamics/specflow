@@ -31,8 +31,6 @@ from graph.gap.models import GapChangeReport
 from graph.gap.prompts import INVESTIGATE_PROMPT, REPAIR_PROMPT
 from graph.gap.steps.investigate import FinalTurn
 from graph.gap.steps.relevance import BATCH_SECTIONS
-from graph.stores._bolt.cypher import binds_project_id, render_cypher
-from graph.stores.arcadedb.dialect import ArcadeDbDialect
 from graph.stores.postgres.dialect import PostgresDialect
 from graph_support import ScriptedRequest
 
@@ -234,8 +232,8 @@ async def test_nfr_gperf_01_detection_over_graph_5_000_spec_nodes() -> None:
 async def test_nfr_gport_01_graph_gap_run_graph_store_core_supports() -> None:
     """The gap integration tests run against each configured store.
 
-    Offline: a full run renders every statement through the Cypher and PostgreSQL dialects (the in-memory executor
-    plans each one), and every gap query has a plan on ArcadeDB too. Live: ``test_graph_gap_run_live.py`` runs the
+    Offline: a full run renders every statement through the PostgreSQL dialect (the in-memory executor plans each
+    one). Live: ``test_graph_gap_run_live.py`` runs the
     run, the record of its sites and the reads on the store ``SPECFLOW_TEST_GRAPH_STORE`` selects.
     """
 
@@ -245,6 +243,4 @@ async def test_nfr_gport_01_graph_gap_run_graph_store_core_supports() -> None:
     assert world.executor.called("gap_read_gaps") >= 2 and world.gap_nodes()
     params = {"project_id": "shop", "statuses": ["open"], "gap_ids": []}
     query = gap_queries.READ_GAPS
-    assert binds_project_id(render_cypher(query))
-    assert PostgresDialect().plan(query, params) is not None
-    assert ArcadeDbDialect().plan(query, params) is not None
+    assert "project_id" in PostgresDialect().plan(query, params).statements[-1].params

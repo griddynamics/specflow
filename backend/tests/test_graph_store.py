@@ -65,7 +65,7 @@ async def run(failures: list[bool], *, delays: tuple[float, ...] = (0.1, 0.3)) -
     return result, waits, retried
 
 
-def test_the_default_delays_are_those_of_the_bolt_executor() -> None:
+def test_the_default_delays_are_the_retry_policy() -> None:
     assert RETRY_DELAYS_SECONDS == (0.1, 0.3, 1.0)
 
 

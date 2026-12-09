@@ -47,7 +47,7 @@ from graph_probes.memory import MemoryProbe
 from graph_probes.scenarios import SCENARIOS
 from graph_support import PROJECT_PREFIX, ensure_session_schema, live_llm_config, new_project_id, shipped_ontology
 
-# A search vector of the dimension the live store's vector indexes hold (ArcadeDB refuses another length).
+# A search vector of the dimension the live store's vector indexes hold.
 VECTOR = [0.25] * live_llm_config().embedding_dim
 
 SWITCH_ENV = ("SPECFLOW_TEST_GRAPH_STORE",)
@@ -102,15 +102,15 @@ def test_a_store_without_a_probe_cannot_be_opened(clean_env: pytest.MonkeyPatch)
 
 
 def test_the_connection_comes_from_the_graph_store_names(clean_env: pytest.MonkeyPatch) -> None:
-    clean_env.setenv("SPECFLOW_TEST_GRAPH_STORE", "arcadedb")
-    clean_env.setenv("GRAPH_STORE_URI", "bolt://new.example.test:7687")
+    clean_env.setenv("SPECFLOW_TEST_GRAPH_STORE", "postgres")
+    clean_env.setenv("GRAPH_STORE_URI", "postgresql://new.example.test:5432/graph")
     clean_env.setenv("GRAPH_STORE_USER", "svc")
     clean_env.setenv("GRAPH_STORE_PASSWORD", "new-pass")
     clean_env.setenv("GRAPH_STORE_NAME", "specs")
     config = store_config_from_env()
     assert (config.backend, config.uri, config.user, config.name) == (
-        "arcadedb",
-        "bolt://new.example.test:7687",
+        "postgres",
+        "postgresql://new.example.test:5432/graph",
         "svc",
         "specs",
     )
@@ -150,7 +150,6 @@ async def probe(request: pytest.FixtureRequest) -> AsyncIterator[GraphProbe]:
         return
     live = open_probe()
     try:
-        # The database of the store may not exist yet (ArcadeDB creates it in the session schema setup).
         await ensure_session_schema(live)
         yield live
     finally:
@@ -474,7 +473,7 @@ def test_golden_snapshots_hold_no_project_id_or_clock() -> None:
 def test_golden_data_is_written_from_the_reference_store_only(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("graph_probes.golden.SNAPSHOT_DIR", tmp_path / "snapshots")
     monkeypatch.setattr("graph_probes.golden.RANKINGS_FILE", tmp_path / "rankings.json")
-    for backend in ("arcadedb", "tigergraph", "memory"):
+    for backend in ("tigergraph", "memory"):
         with pytest.raises(PermissionError):
             write_snapshot(backend, "build", {"nodes": [], "edges": []}, {})
         with pytest.raises(PermissionError):
