@@ -453,9 +453,9 @@ jobs:
       - run: >-
           make -C backend test-graph-live STORE=postgres ENV_FILE=.env.ci
           PYTEST_ADDOPTS="--deselect tests/test_graph_gap_run_live.py::test_the_structured_loop_writes_gaps_options_and_a_pointer_on_the_live_store"
-      - name: Pending originals store on PostgreSQL
+      - name: Pending originals store and parse queue on PostgreSQL
         working-directory: backend
-        run: uv run --env-file .env.ci pytest tests/test_storage_postgres_live.py -q
+        run: uv run --env-file .env.ci pytest tests/test_storage_postgres_live.py tests/test_parse_jobs_live.py -q
 
   validation-gate:
     name: Validation gate

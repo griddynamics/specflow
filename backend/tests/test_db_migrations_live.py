@@ -80,6 +80,7 @@ APP_TABLES = [
     "notion_connections",
     "notion_plan_items",
     "notion_plan_targets",
+    "parse_jobs",
     "pending_original_chunks",
     "pending_originals",
     "project_integrations",
@@ -104,7 +105,8 @@ HEAD_0012 = "0012_box"
 HEAD_0013 = "0013_dropbox"
 HEAD_0014 = "0014_notion"
 HEAD_0015 = "0015_drawio_source"
-HEAD = "0016_pending_originals"
+HEAD_0016 = "0016_pending_originals"
+HEAD = "0017_parse_jobs"
 # The member who resolves a gap, added by revision 0004.
 ASSIGNMENT = "gap_assignment"
 # The Jira target and the node-to-issue map, added by revision 0005.

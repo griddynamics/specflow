@@ -1350,6 +1350,32 @@
         }
       }
     },
+    "parse_jobs": {
+      "columns": {
+        "document_id": {
+          "type": "uuid",
+          "fk": "documents.id"
+        },
+        "project_id": {
+          "type": "uuid"
+        },
+        "attempts": {
+          "type": "int"
+        },
+        "leased_until": {
+          "type": "timestamp"
+        },
+        "pages_done": {
+          "type": "int"
+        },
+        "pages_total": {
+          "type": "int"
+        },
+        "created_at": {
+          "type": "timestamp"
+        }
+      }
+    },
     "pending_original_chunks": {
       "columns": {
         "key": {
@@ -1675,6 +1701,7 @@
     "gap_option",
     "gap_suppression",
     "node",
+    "parse_jobs",
     "pending_original_chunks",
     "pending_originals"
   ],

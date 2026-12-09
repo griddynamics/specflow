@@ -85,6 +85,7 @@ def test_the_base_metadata_holds_exactly_the_app_tables() -> None:
         "notion_plan_items",
         "pending_originals",
         "pending_original_chunks",
+        "parse_jobs",
     }
 
 

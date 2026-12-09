@@ -1,0 +1,342 @@
+"""Tier 2: the parse queue (``db.parse_jobs``, revision 0017) on a migrated scratch database.
+
+No test sleeps: an expired lease is a lease of ``timedelta(seconds=-1)``. ``SPECFLOW_TEST_POSTGRES=1``; see
+specflow_db_live_support.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import uuid
+from collections.abc import AsyncIterator
+from datetime import timedelta
+
+import pytest
+import pytest_asyncio
+from sqlalchemy import func, select, update
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+
+from db import parse_jobs
+from db import repositories as repo
+from db.models import Document, ParseJobRow, PendingOriginal
+from db.parse_jobs import ParseJob
+from db.session import build_engine, build_session_factory
+from db.sources import DocumentFile
+from settings import DatabaseSettings
+from specflow_live import requires_live
+from storage.keys import document_original
+from storage.postgres import PostgresObjectStore
+
+pytestmark = requires_live("POSTGRES")
+
+EXPIRED = timedelta(seconds=-1)
+OLD = timedelta(minutes=20)
+
+
+@pytest_asyncio.fixture
+async def engine(migrated_database: DatabaseSettings) -> AsyncIterator[AsyncEngine]:
+    engine = build_engine(migrated_database)
+    try:
+        yield engine
+    finally:
+        await engine.dispose()
+
+
+@pytest.fixture
+def sessions(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
+    return build_session_factory(engine)
+
+
+@pytest.fixture
+def store(engine: AsyncEngine) -> PostgresObjectStore:
+    return PostgresObjectStore(engine)
+
+
+@pytest_asyncio.fixture
+async def project_id(sessions) -> uuid.UUID:
+    async with sessions() as session, session.begin():
+        user = await repo.upsert_user(session, _Principal(f"sub-{uuid.uuid4()}"))
+        project = await repo.create_project(session, user.id, "Queue")
+    return project.id
+
+
+class _Principal:
+    def __init__(self, subject: str) -> None:
+        self.subject, self.email, self.name = subject, f"{subject}@x.org", None
+
+
+async def add_document(
+    sessions, project_id: uuid.UUID, *, status: str = "processing", key: str | None = None
+) -> uuid.UUID:
+    did = uuid.uuid4()
+    async with sessions() as session, session.begin():
+        await repo.insert_document(
+            session,
+            file=DocumentFile(
+                document_id=did,
+                content_hash=hashlib.sha256(did.bytes).hexdigest(),
+                filename="a.pdf",
+                size_bytes=3,
+                original_key=key or document_original(str(project_id), str(did)),
+            ),
+            project_id=project_id,
+            uploaded_by=None,
+        )
+        await session.execute(update(Document).where(Document.id == did).values(status=status))
+    return did
+
+
+async def queued(sessions, project_id: uuid.UUID, *, documents: int = 1) -> list[uuid.UUID]:
+    ids = [await add_document(sessions, project_id) for _ in range(documents)]
+    for did in ids:
+        async with sessions() as session, session.begin():
+            assert await parse_jobs.enqueue(session, project_id, did) is True
+    return ids
+
+
+async def claim(sessions, **options) -> ParseJob | None:
+    async with sessions() as session, session.begin():
+        return await parse_jobs.claim(session, **options)
+
+
+async def call(sessions, function, *args, **options):
+    async with sessions() as session, session.begin():
+        return await function(session, *args, **options)
+
+
+async def job_rows(sessions) -> list[ParseJobRow]:
+    async with sessions() as session:
+        return list((await session.scalars(select(ParseJobRow))).all())
+
+
+async def put(store: PostgresObjectStore, key: str, data: bytes = b"%PDF") -> None:
+    writer = await store.open_writer(key, content_type="application/pdf")
+    await writer.write(data)
+    await writer.close()
+
+
+async def age(sessions, key: str, by: timedelta) -> None:
+    async with sessions() as session, session.begin():
+        await session.execute(
+            update(PendingOriginal).where(PendingOriginal.key == key).values(created_at=func.now() - by)
+        )
+
+
+async def held_keys(sessions) -> set[str]:
+    async with sessions() as session:
+        return set((await session.scalars(select(PendingOriginal.key))).all())
+
+
+# ------------------------------------------------------------------------------------------------------------- queue
+async def test_a_document_is_queued_once(sessions, project_id):
+    did = await add_document(sessions, project_id)
+
+    assert await call(sessions, parse_jobs.enqueue, project_id, did) is True
+    assert await call(sessions, parse_jobs.enqueue, project_id, did) is False
+
+    rows = await job_rows(sessions)
+    assert [(row.document_id, row.project_id, row.attempts, row.leased_until) for row in rows] == [
+        (did, project_id, 0, None)
+    ]
+
+
+async def test_two_claims_never_get_the_same_job(sessions, project_id):
+    await queued(sessions, project_id, documents=2)
+    first_claimed = asyncio.Event()
+    release = asyncio.Event()
+
+    async def hold_first() -> ParseJob | None:
+        async with sessions() as session, session.begin():
+            job = await parse_jobs.claim(session)
+            first_claimed.set()
+            await release.wait()  # the row lock is held until this transaction ends
+            return job
+
+    holder = asyncio.create_task(hold_first())
+    await first_claimed.wait()
+    second = await claim(sessions)
+    release.set()
+    first = await holder
+
+    assert first is not None and second is not None
+    assert first.document_id != second.document_id
+
+
+async def test_with_one_job_a_second_claim_inside_an_open_claim_gets_none(sessions, project_id):
+    await queued(sessions, project_id)
+    first_claimed = asyncio.Event()
+    release = asyncio.Event()
+
+    async def hold_first() -> ParseJob | None:
+        async with sessions() as session, session.begin():
+            job = await parse_jobs.claim(session)
+            first_claimed.set()
+            await release.wait()
+            return job
+
+    holder = asyncio.create_task(hold_first())
+    await first_claimed.wait()
+    second = await claim(sessions)
+    release.set()
+
+    assert (await holder) is not None
+    assert second is None
+
+
+async def test_a_leased_job_is_not_claimed(sessions, project_id):
+    (did,) = await queued(sessions, project_id)
+
+    job = await claim(sessions)
+
+    assert job == ParseJob(document_id=did, project_id=project_id, attempt=1)
+    assert await claim(sessions) is None
+
+
+async def test_the_oldest_job_is_claimed_first(sessions, project_id):
+    first, second = await queued(sessions, project_id, documents=2)
+    async with sessions() as session, session.begin():
+        await session.execute(
+            update(ParseJobRow).where(ParseJobRow.document_id == second).values(created_at=func.now() - OLD)
+        )
+
+    assert [(await claim(sessions)).document_id, (await claim(sessions)).document_id] == [second, first]
+
+
+async def test_an_expired_lease_is_claimed_again_and_the_second_expiry_is_reaped(sessions, project_id):
+    (did,) = await queued(sessions, project_id)
+
+    first = await claim(sessions, lease=EXPIRED)
+    second = await claim(sessions, lease=EXPIRED)
+    third = await claim(sessions)
+    reaped = await call(sessions, parse_jobs.reap)
+
+    assert (first.attempt, second.attempt, third) == (1, 2, None)
+    assert reaped == [ParseJob(document_id=did, project_id=project_id, attempt=2)]
+    assert await job_rows(sessions) == []
+    assert await call(sessions, parse_jobs.reap) == []
+
+
+async def test_a_running_last_attempt_is_not_reaped(sessions, project_id):
+    await queued(sessions, project_id)
+    await claim(sessions, lease=EXPIRED)
+    await claim(sessions)  # attempt 2 holds a live lease
+
+    assert await call(sessions, parse_jobs.reap) == []
+    assert len(await job_rows(sessions)) == 1
+
+
+async def test_a_stale_attempt_cannot_extend(sessions, project_id):
+    await queued(sessions, project_id)
+    stale = await claim(sessions, lease=EXPIRED)
+    current = await claim(sessions)
+
+    assert await call(sessions, parse_jobs.extend, stale) is False
+    assert await call(sessions, parse_jobs.extend, current) is True
+
+
+async def test_an_extended_lease_keeps_the_job_from_a_claim(sessions, project_id):
+    await queued(sessions, project_id)
+    job = await claim(sessions, lease=EXPIRED)
+
+    assert await call(sessions, parse_jobs.extend, job) is True
+    assert await claim(sessions) is None
+
+
+async def test_a_stale_attempt_cannot_complete(sessions, project_id):
+    await queued(sessions, project_id)
+    stale = await claim(sessions, lease=EXPIRED)
+    current = await claim(sessions)
+
+    assert await call(sessions, parse_jobs.complete, stale) is False
+    assert len(await job_rows(sessions)) == 1
+    assert await call(sessions, parse_jobs.complete, current) is True
+    assert await job_rows(sessions) == []
+
+
+async def test_progress_is_stored_and_reset_by_the_next_claim(sessions, project_id):
+    await queued(sessions, project_id)
+    job = await claim(sessions, lease=EXPIRED)
+
+    assert await call(sessions, parse_jobs.extend, job, lease=EXPIRED, pages_done=10, pages_total=40) is True
+    (row,) = await job_rows(sessions)
+    assert (row.pages_done, row.pages_total) == (10, 40)
+
+    await claim(sessions)
+    (row,) = await job_rows(sessions)
+    assert (row.attempts, row.pages_done, row.pages_total) == (2, None, None)
+
+
+async def test_a_released_job_waits_for_its_delay(sessions, project_id):
+    await queued(sessions, project_id)
+    job = await claim(sessions)
+
+    assert await call(sessions, parse_jobs.release, job, delay=timedelta(hours=1)) is True
+    assert await claim(sessions) is None
+    assert await call(sessions, parse_jobs.release, job, delay=EXPIRED) is True
+    retried = await claim(sessions)
+
+    assert retried is not None and retried.attempt == job.attempt + 1
+
+
+async def test_a_stale_attempt_cannot_release(sessions, project_id):
+    await queued(sessions, project_id)
+    stale = await claim(sessions, lease=EXPIRED)
+    await claim(sessions)
+
+    assert await call(sessions, parse_jobs.release, stale, delay=EXPIRED) is False
+
+
+async def test_removing_the_document_removes_the_job(sessions, project_id):
+    (did,) = await queued(sessions, project_id)
+
+    async with sessions() as session, session.begin():
+        await session.delete(await session.get(Document, did))
+
+    assert await job_rows(sessions) == []
+
+
+# ------------------------------------------------------------------------------------------------------------- sweep
+async def test_the_sweep_deletes_bytes_without_an_open_parse(sessions, store, project_id):
+    processing = await add_document(sessions, project_id, status="processing")
+    parsed = await add_document(sessions, project_id, status="parsed")
+    failed = await add_document(sessions, project_id, status="failed")
+    keys = {did: document_original(str(project_id), str(did)) for did in (processing, parsed, failed)}
+    orphan_old = f"projects/{project_id}/documents/{uuid.uuid4()}/original.pdf"
+    orphan_new = f"projects/{project_id}/documents/{uuid.uuid4()}/original.pdf"
+    for key in [*keys.values(), orphan_old, orphan_new]:
+        await put(store, key)
+    for key in [*keys.values(), orphan_old]:
+        await age(sessions, key, OLD)
+
+    assert await call(sessions, parse_jobs.sweep_originals) == 3
+    assert await held_keys(sessions) == {keys[processing], orphan_new}
+
+
+async def test_the_sweep_goes_by_the_original_key_not_by_a_prefix(sessions, store, project_id):
+    """Read again: the document's new key sits under another document id's prefix. It stays while the document waits;
+    bytes under the waiting document's own prefix that are not its key go."""
+
+    other_id = uuid.uuid4()
+    moved_key = document_original(str(project_id), str(other_id))
+    waiting = await add_document(sessions, project_id, status="uploaded", key=moved_key)
+    under_own_prefix = document_original(str(project_id), str(waiting))
+    for key in (moved_key, under_own_prefix):
+        await put(store, key)
+        await age(sessions, key, OLD)
+
+    assert await call(sessions, parse_jobs.sweep_originals) == 1
+    assert await held_keys(sessions) == {moved_key}
+
+    async with sessions() as session, session.begin():
+        await session.delete(await session.get(Document, waiting))  # removed before its parse
+    assert await call(sessions, parse_jobs.sweep_originals) == 1
+    assert await held_keys(sessions) == set()
+
+
+async def test_the_sweep_keeps_young_bytes_of_any_document(sessions, store, project_id):
+    parsed = await add_document(sessions, project_id, status="parsed")
+    await put(store, document_original(str(project_id), str(parsed)))
+
+    assert await call(sessions, parse_jobs.sweep_originals) == 0
+    assert await call(sessions, parse_jobs.sweep_originals, older_than=timedelta(0)) == 1

@@ -66,7 +66,8 @@ HEAD_0012 = "0012_box"
 HEAD_0013 = "0013_dropbox"
 HEAD_0014 = "0014_notion"
 HEAD_0015 = "0015_drawio_source"
-HEAD = "0016_pending_originals"
+HEAD_0016 = "0016_pending_originals"
+HEAD = "0017_parse_jobs"
 # SHA-256 of versions/0001_initial.py as 2.0.0 shipped it; a mismatch means a frozen revision was edited.
 FROZEN_0001_SHA256 = "ebc6d2e0f6ca8eef9bcbc5acde990ed151fe17fbc1945c75e5d6289a455948dc"
 INITIAL_TABLES = (
@@ -120,6 +121,8 @@ NOTION_CONNECTIONS = "notion_connections"
 NOTION_PLAN_TABLES = ("notion_plan_targets", "notion_plan_items")
 # The uploaded files that wait for their parse (the app role only: no row-level security, no grant), added by 0016.
 PENDING_TABLES = ("pending_originals", "pending_original_chunks")
+# The parse queue (the app role only), added by 0017.
+PARSE_JOBS = "parse_jobs"
 APP_TABLES = (
     *INITIAL_TABLES,
     "project_invites",
@@ -139,6 +142,7 @@ APP_TABLES = (
     NOTION_CONNECTIONS,
     *NOTION_PLAN_TABLES,
     *PENDING_TABLES,
+    PARSE_JOBS,
 )
 SCOPED_TABLES = (
     ("projects", "id"),
@@ -188,6 +192,7 @@ def test_the_migration_history_is_the_initial_the_collaborators_the_gap_and_the_
     assert script.get_bases() == [FIRST]
     assert [revision.revision for revision in script.walk_revisions()] == [
         HEAD,
+        HEAD_0016,
         HEAD_0015,
         HEAD_0014,
         HEAD_0013,
@@ -219,7 +224,8 @@ def test_the_migration_history_is_the_initial_the_collaborators_the_gap_and_the_
     assert script.get_revision(HEAD_0013).down_revision == HEAD_0012
     assert script.get_revision(HEAD_0014).down_revision == HEAD_0013
     assert script.get_revision(HEAD_0015).down_revision == HEAD_0014
-    assert script.get_revision(HEAD).down_revision == HEAD_0015
+    assert script.get_revision(HEAD_0016).down_revision == HEAD_0015
+    assert script.get_revision(HEAD).down_revision == HEAD_0016
 
 
 # T9 ------------------------------------------------------------------------
@@ -1252,7 +1258,7 @@ def test_the_downgrade_of_0015_deletes_the_drawio_sources_and_says_what_is_lost(
 def test_0016_creates_the_pending_originals_and_fails_the_documents_whose_bytes_are_in_the_bucket() -> None:
     cfg, buffer = offline_config()
 
-    command.upgrade(cfg, f"{HEAD_0015}:{HEAD}", sql=True)
+    command.upgrade(cfg, f"{HEAD_0015}:{HEAD_0016}", sql=True)
 
     sql = buffer.getvalue()
     assert re.findall(r"CREATE TABLE (\w+)", sql) == list(PENDING_TABLES)
@@ -1272,9 +1278,40 @@ def test_0016_creates_the_pending_originals_and_fails_the_documents_whose_bytes_
 def test_the_downgrade_of_0016_drops_the_tables_and_leaves_the_documents_failed() -> None:
     cfg, buffer = offline_config()
 
-    command.downgrade(cfg, f"{HEAD}:{HEAD_0015}", sql=True)
+    command.downgrade(cfg, f"{HEAD_0016}:{HEAD_0015}", sql=True)
 
     sql = buffer.getvalue()
     assert re.findall(r"DROP TABLE (\w+)", sql) == ["pending_original_chunks", "pending_originals"]
     assert "UPDATE documents" not in sql
     assert "UPDATE alembic_version SET version_num='0015_drawio_source'" in sql
+
+
+# The parse queue, added by revision 0017 on top of 0016 ---------------------------------------------------------------
+
+
+def test_0017_creates_the_parse_jobs_and_queues_nothing() -> None:
+    cfg, buffer = offline_config()
+
+    command.upgrade(cfg, f"{HEAD_0016}:{HEAD}", sql=True)
+
+    sql = buffer.getvalue()
+    assert re.findall(r"CREATE TABLE (\w+)", sql) == [PARSE_JOBS]
+    assert (
+        "CONSTRAINT fk_parse_jobs_document_id_documents FOREIGN KEY(document_id) "
+        "REFERENCES documents (id) ON DELETE CASCADE"
+    ) in sql
+    assert "CREATE INDEX ix_parse_jobs_leased_until_created_at ON parse_jobs (leased_until, created_at)" in sql
+    assert "INSERT INTO parse_jobs" not in sql and "UPDATE documents" not in sql
+    assert "ROW LEVEL SECURITY" not in sql and "GRANT" not in sql
+    assert sql.index("-- lock_timeout skipped (offline)") < sql.index("CREATE TABLE")
+    assert "UPDATE alembic_version SET version_num='0017_parse_jobs'" in sql
+
+
+def test_the_downgrade_of_0017_drops_the_queue() -> None:
+    cfg, buffer = offline_config()
+
+    command.downgrade(cfg, f"{HEAD}:{HEAD_0016}", sql=True)
+
+    sql = buffer.getvalue()
+    assert re.findall(r"DROP TABLE (\w+)", sql) == [PARSE_JOBS]
+    assert "UPDATE alembic_version SET version_num='0016_pending_originals'" in sql

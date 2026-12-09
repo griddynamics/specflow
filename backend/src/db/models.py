@@ -1201,3 +1201,22 @@ class PendingOriginalChunk(Base):
     )
     seq: Mapped[int] = mapped_column(Integer, nullable=False)
     data: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+
+
+class ParseJobRow(Base):
+    """A document whose parse is open (migration ``0017_parse_jobs``): ``db.parse_jobs`` queues it, the parser claims
+    it with a lease (``leased_until``; NULL while it waits), extends the lease with the pages done and total while it
+    parses and deletes the row when the parse ends. Deleted with its document. The app role only."""
+
+    __tablename__ = "parse_jobs"
+    __table_args__ = (Index("ix_parse_jobs_leased_until_created_at", "leased_until", "created_at"),)
+
+    document_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("documents.id", ondelete="CASCADE"), primary_key=True
+    )
+    project_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    leased_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    pages_done: Mapped[int | None] = mapped_column(Integer)
+    pages_total: Mapped[int | None] = mapped_column(Integer)
+    created_at: Mapped[datetime] = _created_at()
