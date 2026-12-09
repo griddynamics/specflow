@@ -415,6 +415,8 @@ class DriveImporter:
             if existing.status in sources.PROCESSED_DOCUMENT_STATUSES:
                 await self._finish(item, "processed", document_id=document_id)
                 return ImportItemResult(action="done")
+            if existing.status == "failed":  # its bytes are gone: a parse would only overwrite its failure code
+                return await self._link(item, existing)
             return ImportItemResult(action="parse", document_id=document_id)
         # Another source holds that row (a hand-over or the backfill): its object
         # is theirs, never streamed over or deleted here.

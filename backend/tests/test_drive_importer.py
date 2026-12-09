@@ -144,6 +144,25 @@ async def test_a_retry_with_a_parsed_row_is_done_and_one_without_a_parse_runs_it
     assert again.action == "parse" and repo2.finished == [] and store.objects == {}
 
 
+async def test_a_retry_with_a_failed_row_ends_the_file_without_a_parse(monkeypatch, store, pool):
+    """A resumed import reopens a file whose document failed already: a new parse would only find its bytes gone and
+    write ``original_not_found`` over the document's own failure code."""
+
+    importer, drive = build(store, pool)
+    pdf = fake_item_of(drive, "application/pdf")
+    item = make_item(file_id=pdf.id)
+    own = drive_document_id(CID, pdf.id)
+    repo = Repo(monkeypatch, item, existing_doc=SimpleNamespace(id=own, status="failed", source_id=CID))
+
+    result = await importer.drive_import_item(data(item, "pdf"), attempt=1)
+
+    assert result.action == "done"
+    assert repo.finished == [
+        {"state": "error", "document_id": own, "error_reason": "parse_failed", "error_step": "parse"}
+    ]
+    assert store.objects == {}
+
+
 async def test_an_orphan_pdf_object_without_a_row_is_replaced(monkeypatch, store, pool):
     importer, drive = build(store, pool)
     pdf = fake_item_of(drive, "application/pdf")
