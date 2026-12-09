@@ -187,3 +187,12 @@ async def test_the_parser_is_built_with_the_parser_environment_only(monkeypatch,
         assert environment["DATABASE_PASSWORD"] == "db-pass-2"
     finally:
         await runtime.aclose()
+
+
+async def test_the_parser_is_watched_on_its_health_port(monkeypatch, valid_env):
+    stub_runtime_services(monkeypatch)
+    runtime = await runtime_module.build_runtime(load_settings("api", {**valid_env, "WORKER_HEALTH_PORT": "18123"}))
+    try:
+        assert runtime.parser._health_url == "http://127.0.0.1:18123/healthz"
+    finally:
+        await runtime.aclose()

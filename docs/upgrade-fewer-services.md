@@ -106,7 +106,7 @@ removed, and `api.persistence.existingClaim` reuses it. See [chart-guide.md](../
 | Python extras | `api`, `mcp`, `worker`, `parse` and `tigergraph`. There is no `gcp` and no `aws`. Set up with `make -C backend setup` (or `uv sync --extra api --extra mcp --extra worker --extra parse`). |
 | Live tests | The gates `SPECFLOW_TEST_S3`, `SPECFLOW_TEST_GCS` and `SPECFLOW_TEST_TEMPORAL` are gone. CI runs the PostgreSQL live suites in the job `live-postgres`. |
 | Preflight | `make preflight` runs `specflow preflight` in a throwaway api container. |
-| Log events | `api.document.parse_started` is now `api.document.parse_queued`. New: `api.parser.started`, `api.parser.exited`, `api.parser.restarting`, `api.parser.start_failed`, `api.parser.stopped`, `preflight.passed` and `preflight.failed`. A dashboard or alert that names the old event must change. |
+| Log events | `api.document.parse_started` is now `api.document.parse_queued`. New: `api.parser.started`, `api.parser.exited`, `api.parser.restarting`, `api.parser.start_failed`, `api.parser.unresponsive`, `api.parser.health_unknown`, `api.parser.stopped`, `worker.attempt.overrun`, `preflight.passed` and `preflight.failed`. A dashboard or alert that names the old event must change. |
 
 The settings are listed in [configuration.md](configuration.md); the parser is described in
 [file-parsers/runtime.md](file-parsers/runtime.md).

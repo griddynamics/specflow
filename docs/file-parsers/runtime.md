@@ -12,6 +12,9 @@ tags: [file-parsers]
 - The parser is the command `specflow worker`. The api starts it as a child process in the api container, restarts it
   (after 2 s, doubling to 60 s) when it dies, and stops it first when the api stops. The parser cannot be scaled or
   placed apart from the api.
+- The api checks the parser's health port (`GET /healthz` on `WORKER_HEALTH_PORT`) every 30 s, 5 s each, as a liveness
+  probe would. After 3 failed checks in a row it kills the parser, which is then started again. A parser that has never
+  answered since it started is not killed (on a developer's machine the port may belong to another process).
 - A parse is a row of the table `parse_jobs`, one per document whose parse is open. The api queues it when a file is
   uploaded or imported; the parser takes the oldest job that nobody holds (`FOR UPDATE SKIP LOCKED`). There is no
   workflow, queue service or activity per page range (decisions D1 and D11 of
@@ -31,6 +34,7 @@ tags: [file-parsers]
 | Sweep | Once a minute it deletes the bytes that no waiting document needs (bytes older than 15 minutes; a waiting document needs them while it has a job or was updated within 250 minutes). |
 | Stop | On SIGTERM nothing more is claimed. The running parse gets 15 s, then it is cancelled and the job is given back without counting the attempt. The api kills the parser 20 s after SIGTERM. |
 | Crash | A parser that is killed (for example out of memory) stops extending its lease. The lease runs out and the next claim takes the job as the next attempt. |
+| Overrun | A parse that has run 1 minute past the limit of an attempt (120 min) ends the parser process (`worker.attempt.overrun`): a conversion stuck in native code cannot be stopped otherwise, and it would hold up every other parse. The api starts the parser again; the job's next attempt, or the reaper, takes over. |
 
 ## Time limits
 
@@ -41,7 +45,7 @@ These are constants in the code, not settings.
 | Lease of a job | 60 s (a parser that did not extend for this long is gone) |
 | Heartbeat | 20 s |
 | Attempts | 2 (a timed-out attempt starts again at page 1) |
-| One attempt | 120 min; the lease is not extended past it |
+| One attempt | 120 min; the lease is not extended past it, and 1 min later the parser process ends itself |
 | Retry after a failed attempt | 5 s |
 | A stop of the api | Gives the job back without counting the attempt |
 | An upload still `uploaded` or `processing` after | 250 min reads as failed (`unknown_error`) |

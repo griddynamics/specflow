@@ -66,12 +66,14 @@ from settings import (
     worker_variables,
 )
 from storage.postgres import POOL_OVERFLOW, POOL_SIZE, PostgresObjectStore
+from worker import health_server
 
 logger = get_logger("api.runtime")
 
 DRIVE_POOL_SIZE: Final = 8  # threads of the API's own Drive pool
 DRIVE_IDENTITY_POOL_SIZE: Final = 2  # identity reads never queue behind folder calls
 DRIVE_TEST_CONCURRENCY: Final = 4  # Drive calls in flight per process (B4)
+LOOPBACK: Final = "127.0.0.1"  # the parser child's health port is read inside the container
 #: The process and runtime variables the parser child gets besides its role's settings (``worker_variables``), by exact
 #: name: the interpreter's search path and home, the temporary directory, the time zone and the CA bundles.
 PARSER_RUNTIME_NAMES: Final = (
@@ -323,7 +325,10 @@ async def build_runtime(settings: RoleSettings) -> Runtime:
             store=store,
             graph_store=graph_store,
             readiness=readiness,
-            parser=ParserProcess(env=parser_environment()),
+            parser=ParserProcess(
+                env=parser_environment(),
+                health_url=f"http://{LOOPBACK}:{settings.app.worker_health_port}{health_server.PATH}",
+            ),
         )
         if settings.jira is not None:
             _add_jira(runtime, settings.jira, settings, stack)

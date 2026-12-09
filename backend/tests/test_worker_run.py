@@ -246,6 +246,75 @@ async def test_a_job_that_ends_within_the_grace_is_completed(loop_env, monkeypat
     assert loop_env.worker.refunded == [] and "cancelled:d1" not in loop_env.events
 
 
+class _Exits(list[int]):
+    """The fake ``os._exit``: records the code (the process goes on) and wakes ``_until``."""
+
+    def __init__(self, events: _Events) -> None:
+        super().__init__()
+        self.events = events
+
+    def __call__(self, code: int) -> None:
+        self.append(code)
+        self.events.append("exit")
+
+
+@pytest.fixture
+def overrun(loop_env, monkeypatch) -> _Exits:
+    """A held job, a watchdog that looks every round of the loop, a fake exit and a clock that counts its reads."""
+
+    exits = _Exits(loop_env.events)
+    monkeypatch.setattr(worker_run, "_exit", exits)
+    monkeypatch.setattr(worker_run, "WATCHDOG_SECONDS", 0.001)
+
+    def clock() -> float:
+        loop_env.events.append("clock")
+        return loop_env.worker.clock
+
+    monkeypatch.setattr(worker_run, "_clock", clock)
+    loop_env.worker.jobs, loop_env.worker.hold = [_job(1)], True
+    return exits
+
+
+async def _held_until(loop_env, ran: float, predicate) -> None:
+    """Run the loop until the job runs, move the clock on by ``ran`` seconds, wait for ``predicate``, then stop."""
+
+    task = asyncio.create_task(worker_run.run(loop_env.settings))
+    try:
+        await _until(loop_env.events, lambda: "start:d1" in loop_env.events)
+        loop_env.worker.clock += ran
+        await _until(loop_env.events, predicate)
+    finally:
+        loop_env.worker.finish.set()
+        _sigterm()
+        await asyncio.wait_for(task, UNTIL_SECONDS)
+
+
+async def test_an_attempt_over_the_limit_ends_the_process(loop_env, overrun, caplog):
+    caplog.set_level("ERROR", logger="worker.run")
+    limit = (worker_run.ATTEMPT_LIMIT + worker_run.ATTEMPT_OVERRUN).total_seconds()
+
+    await _held_until(loop_env, limit + 5, lambda: "exit" in loop_env.events)
+
+    assert overrun == [worker_run.EXIT_FAILED] and worker_run.EXIT_FAILED != 0
+    [record] = [r for r in caplog.records if r.getMessage() == "worker.attempt.overrun"]
+    assert (record.document_id, record.attempt, record.seconds) == (str(UUID(int=1)), 1, round(limit + 5))
+
+
+async def test_an_attempt_within_the_limit_is_left_alone(loop_env, overrun):
+    limit = (worker_run.ATTEMPT_LIMIT + worker_run.ATTEMPT_OVERRUN).total_seconds()
+
+    # The watchdog looks again and again (each look reads the clock) and finds the attempt 1 s inside its limit.
+    await _held_until(loop_env, limit - 1, lambda: loop_env.events.count("clock") >= 50)
+
+    assert overrun == []
+    assert "end:d1" in loop_env.events
+
+
+def test_the_overrun_is_a_minute_past_the_attempt_limit():
+    assert timedelta(seconds=60) == worker_run.ATTEMPT_OVERRUN
+    assert worker_run._exit is os._exit
+
+
 def test_graceful_shutdown_is_15_seconds_the_poll_2_and_the_sweep_60():
     assert timedelta(seconds=15) == worker_run.GRACEFUL_SHUTDOWN
     assert worker_run.POLL_SECONDS == 2.0

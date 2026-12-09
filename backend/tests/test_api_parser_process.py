@@ -23,6 +23,7 @@ from api import parser_process
 from api.parser_process import ParserProcess
 from api.runtime import parser_environment
 from settings import worker_variables
+from worker import health_server
 
 SLEEPER = (sys.executable, "-c", "import time; time.sleep(60)")
 EXITS_3 = (sys.executable, "-c", "raise SystemExit(3)")
@@ -329,3 +330,124 @@ def test_the_worker_configuration_is_valid_under_the_parser_environment(valid_en
     done = subprocess.run([*parser_process.WORKER_ARGV, "--check-config"], env=environment, timeout=60, check=False)
 
     assert done.returncode == 0
+
+
+# ------------------------------------------------------------------------------------------------ the health watch
+HEALTH_URL = "http://127.0.0.1:1/healthz"
+
+
+class FakeFetch:
+    """Answers from ``answers`` in turn (the last one repeats); records each call and wakes ``until``."""
+
+    def __init__(self, wake: Wake, answers: list[bool]) -> None:
+        self.wake = wake
+        self.answers = answers
+        self.calls: list[tuple[str, float]] = []
+
+    async def __call__(self, url: str, timeout: float) -> bool:
+        self.calls.append((url, timeout))
+        answer = self.answers[min(len(self.calls), len(self.answers)) - 1]
+        self.wake()
+        return answer
+
+
+def watched(fetch: FakeFetch, wake: Wake, **options) -> ParserProcess:
+    return ParserProcess(
+        argv=SLEEPER,
+        sleep=FakeSleep(wake, returns=1),
+        health_url=HEALTH_URL,
+        health_interval=0.001,
+        health_timeout=0.5,
+        fetch=fetch,
+        **options,
+    )
+
+
+async def test_an_unresponsive_parser_is_killed_and_started_again(caplog, wake):
+    caplog.set_level("INFO", logger=LOGGER)
+    fetch = FakeFetch(wake, [True, False])  # answered once, then never again
+    parser = watched(fetch, wake)
+    async with running(parser):
+        first = parser.pid
+        await until(wake, lambda: len(events(caplog, "api.parser.started")) >= 2)
+        second = parser.pid
+
+    assert first is not None and second is not None and first != second
+    assert not alive(first)
+    [unresponsive] = events(caplog, "api.parser.unresponsive")
+    assert (unresponsive.pid, unresponsive.failures) == (first, 3)
+    assert events(caplog, "api.parser.exited")[0].return_code == -signal.SIGKILL
+    assert fetch.calls[0] == (HEALTH_URL, 0.5)
+
+
+async def test_a_parser_that_never_answered_is_left_alone(caplog, wake):
+    caplog.set_level("INFO", logger=LOGGER)
+    fetch = FakeFetch(wake, [False])  # the port is someone else's, or nothing listens
+    parser = watched(fetch, wake)
+    async with running(parser):
+        pid = parser.pid
+        await until(wake, lambda: len(fetch.calls) >= 12)
+        assert pid is not None and alive(pid) and parser.pid == pid
+
+    [unknown] = events(caplog, "api.parser.health_unknown")  # one line per child, then silence
+    assert (unknown.pid, unknown.failures) == (pid, 3)
+    assert not events(caplog, "api.parser.unresponsive")
+    assert len(events(caplog, "api.parser.started")) == 1
+
+
+async def test_one_failed_check_between_good_ones_does_nothing(caplog, wake):
+    caplog.set_level("INFO", logger=LOGGER)
+    fetch = FakeFetch(wake, [True, False, True, False, False, True] * 4 + [True])
+    parser = watched(fetch, wake)
+    async with running(parser):
+        pid = parser.pid
+        await until(wake, lambda: len(fetch.calls) >= 25)
+        assert pid is not None and alive(pid) and parser.pid == pid
+
+    assert not events(caplog, "api.parser.unresponsive")
+    assert not events(caplog, "api.parser.health_unknown")
+
+
+async def test_close_stops_the_health_watch_too(wake):
+    fetch = FakeFetch(wake, [True])
+    parser = watched(fetch, wake)
+    await parser.start()
+    await until(wake, lambda: len(fetch.calls) >= 2)
+
+    await parser.aclose()
+
+    assert not [task for task in asyncio.all_tasks() if task.get_name().startswith("api-parser")]
+    calls = len(fetch.calls)
+    await asyncio.sleep(0.01)
+    assert len(fetch.calls) == calls  # no poll after the close
+
+
+async def test_without_a_health_url_nothing_is_polled(wake):
+    fetch = FakeFetch(wake, [False])
+    parser = ParserProcess(argv=SLEEPER, health_interval=0.001, fetch=fetch)
+    async with running(parser):
+        await asyncio.sleep(0.01)
+
+    assert fetch.calls == []
+
+
+async def test_the_default_fetch_reads_the_worker_health_port():
+    health = health_server.start(0, host="127.0.0.1")
+    assert health is not None
+    try:
+        url = f"http://127.0.0.1:{health.port}{health_server.PATH}"
+        assert await parser_process.fetch_health(url, 2.0) is True
+        assert await parser_process.fetch_health(f"http://127.0.0.1:{health.port}/missing", 2.0) is False
+    finally:
+        health.close()
+    assert await parser_process.fetch_health(url, 2.0) is False  # nothing listens any more
+
+
+def test_the_health_watch_defaults_are_the_old_liveness_probe():
+    parser = ParserProcess()
+    assert (parser._health_url, parser._health_interval, parser._health_timeout, parser._health_failures) == (
+        None,
+        30.0,
+        5.0,
+        3,
+    )

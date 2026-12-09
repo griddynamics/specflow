@@ -79,7 +79,7 @@ child process in its own container, with a filtered copy of the api's environmen
 | `SLACK_WORKFLOW_WEBHOOK_URL` | unset | api | Secret. A Slack webhook: the webhook trigger of a Workflow Builder workflow (`https://hooks.slack.com/triggers/...`, paid Slack plans) gets the variables `project`, `new_questions`, `blockers`, `majors` and `url`; an app's incoming webhook (`https://hooks.slack.com/services/...`, any plan) gets the same as one ready message. When set, each gap run of a listed project that asks people new questions sends it the project name, the counts and the link to the Gaps screen, never gap text; the workflow posts them to its channel ([Slack design](slack/gap-answering.md#before-the-app-is-approved)). A failed send is logged as `api.gap.notice_failed` and never fails the run. Unset = no notice. |
 | `SLACK_WORKFLOW_PROJECTS` | unset | api | Required with `SLACK_WORKFLOW_WEBHOOK_URL`: comma-separated ids of the projects the notice announces. |
 | `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN` | unset | api | Secrets. The SpecFlow Slack app in Socket Mode ([Slack design](slack/gap-answering.md#the-channel-flow)): the bot token (`xoxb-`) and the app-level token with `connections:write` (`xapp-`); set both or neither. With the gap runner on, the api connects to Slack (an outbound WebSocket, no public endpoint): it posts the open questions of a project to the channel its owner connected (`/specflow connect <project id>`, copied from Settings, Slack tab), records the replies in their threads ([channel flow](slack/gap-answering.md#the-channel-flow)) and serves the `/specflow` commands; links and bindings are kept in `GRAPH_STATE_DIR`. A failed connection is logged as `api.slack.unavailable` and leaves Slack off. `PUBLIC_URL` builds the account-link address. |
-| `API_PORT`, `WORKER_HEALTH_PORT` | `8000`, `8001` | api, parser | Listen ports. The parser's port answers `GET /healthz` inside the api container; nothing probes it. |
+| `API_PORT`, `WORKER_HEALTH_PORT` | `8000`, `8001` | api, parser | Listen ports. The parser's port answers `GET /healthz` inside the api container; the api checks it and restarts a parser that stops answering. |
 | `TMPDIR` | the system temporary folder | api, parser | Where the GitHub clone checks and the parse write temporary files. A clone is up to 1 GiB: give it a disk volume of about 4 GiB (the local stack and the stack chart do). |
 | `DATABASE_PORT` | `5432` | api, parser | PostgreSQL port. |
 | `DATABASE_AGENT_USER` | `specflow_agent` | api, parser | The second PostgreSQL role. The migrations create row-level-security policies for it and nothing connects as it, but it must exist. It must differ from `DATABASE_USER`. |
@@ -749,8 +749,8 @@ to record the fixtures of `backend/src/notion/fixtures/` and to check the client
 ## Document parsing
 
 Uploads and imported files are turned into Markdown by the parser with Docling. The parser is the command
-`specflow worker`. The api starts it as a child process in its own container, restarts it when it dies, and stops it
-first when the api stops. There is no setting for the engine, the formats or the limits: they are fixed in the code and
+`specflow worker`. The api starts it as a child process in its own container, restarts it when it dies or stops
+answering on its health port, and stops it first when the api stops. There is no setting for the engine, the formats or the limits: they are fixed in the code and
 described in the [file parsers documentation](file-parsers/INDEX.md):
 
 - [accepted formats and upload caps](file-parsers/formats.md#accepted-formats);

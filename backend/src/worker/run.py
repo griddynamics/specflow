@@ -7,6 +7,12 @@ them gone faster than ``parse_jobs.ORPHAN_AFTER``; a failed sweep is logged and 
 One job at a time: the next is claimed only when the running one ended. A failed poll (the database is out of reach)
 is logged with its type and tried again at the next round.
 
+A watchdog looks at the running job every ``WATCHDOG_SECONDS``: when it has run longer than ``ATTEMPT_LIMIT +
+ATTEMPT_OVERRUN`` (the heartbeat stopped extending its lease at ``ATTEMPT_LIMIT``) it logs ``worker.attempt.overrun``
+and ends the process with ``EXIT_FAILED`` through ``os._exit``: a conversion stuck in native code cannot be cancelled,
+and with one serial parser it would stop every parse. The api starts the process again (``api.parser_process``); the
+next claim takes the job as its next attempt, or the reap fails the document ``internal_error``.
+
 On a stop signal nothing more is claimed; the running job gets up to ``GRACEFUL_SHUTDOWN`` to end. A job still running
 then is cancelled and given back without counting its attempt (``ParseWorker.refund``): a stop of the api (which starts
 this process, ``api.parser_process``) never spends one of the ``MAX_ATTEMPTS``. A failed refund leaves the job to its
@@ -21,6 +27,7 @@ The liveness port (``health_server``) is up from the start until the loop has en
 from __future__ import annotations
 
 import asyncio
+import os
 import signal
 import time
 from collections.abc import Awaitable, Callable
@@ -29,10 +36,10 @@ from contextlib import suppress
 from datetime import timedelta
 from typing import Final
 
-from db.parse_jobs import ParseJob
+from db.parse_jobs import ATTEMPT_LIMIT, ParseJob
 from db.session import build_engine, build_session_factory
 from logger.containment import Contain
-from logger.logger import ERROR, INFO, WARNING, get_logger, log_event
+from logger.logger import ERROR, INFO, WARNING, flush, get_logger, log_event
 from settings import RoleSettings
 from storage.postgres import PostgresObjectStore
 from worker import diagnostics, health_server
@@ -43,14 +50,19 @@ logger = get_logger("worker.run")
 POLL_SECONDS: Final = 2.0
 SWEEP_INTERVAL_SECONDS: Final = 60.0
 GRACEFUL_SHUTDOWN: Final = timedelta(seconds=15)
+ATTEMPT_OVERRUN: Final = timedelta(seconds=60)  # past ATTEMPT_LIMIT the lease has run out: the process ends
+WATCHDOG_SECONDS: Final = 10.0
+FLUSH_SECONDS: Final = 2.0  # the overrun line is written before the process ends
 PARSE_THREAD_PREFIX: Final = "parse-cpu"
 SINGLE_THREAD: Final = 1  # one conversion at a time per process
 EXIT_OK: Final = 0
 EXIT_FAILED: Final = 1
 
 Close = Callable[[], Awaitable[None]]
-#: The clock the sweep interval is measured on (tests replace it).
+#: The clock the sweep interval and a job's run time are measured on (tests replace it).
 _clock: Callable[[], float] = time.monotonic
+#: How an overrun ends the process (tests replace it): ``os._exit``, as a thread stuck in native code never ends.
+_exit: Callable[[int], object] = os._exit
 
 
 def build_worker(settings: RoleSettings) -> tuple[ParseWorker, Close]:
@@ -127,6 +139,24 @@ async def _drain(parser: ParseWorker, job: ParseJob, running: asyncio.Task[None]
     )
 
 
+async def _watch_attempt(job: ParseJob, started: float) -> None:
+    """End the process once the job has run past ``ATTEMPT_LIMIT + ATTEMPT_OVERRUN``."""
+
+    limit = (ATTEMPT_LIMIT + ATTEMPT_OVERRUN).total_seconds()
+    while (ran := _clock() - started) < limit:
+        await asyncio.sleep(WATCHDOG_SECONDS)
+    log_event(
+        logger,
+        ERROR,
+        "worker.attempt.overrun",
+        document_id=str(job.document_id),
+        attempt=job.attempt,
+        seconds=round(ran),
+    )
+    await asyncio.to_thread(flush, FLUSH_SECONDS)
+    _exit(EXIT_FAILED)
+
+
 async def work(parser: ParseWorker, stop: asyncio.Event) -> None:
     """Reap, claim and run jobs until ``stop`` is set."""
 
@@ -151,11 +181,17 @@ async def work(parser: ParseWorker, stop: asyncio.Event) -> None:
             await _sleep_or_stop(stop, POLL_SECONDS)
             continue
         running = asyncio.create_task(parser.run_one(job))
-        if await _wait_for_job(running, stop):
-            await running
-            continue
-        await _drain(parser, job, running)
-        return
+        watchdog = asyncio.create_task(_watch_attempt(job, _clock()))
+        try:
+            if await _wait_for_job(running, stop):
+                await running
+                continue
+            await _drain(parser, job, running)
+            return
+        finally:
+            watchdog.cancel()
+            with suppress(asyncio.CancelledError):
+                await watchdog
 
 
 async def run(settings: RoleSettings) -> int:

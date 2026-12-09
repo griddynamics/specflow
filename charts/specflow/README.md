@@ -172,7 +172,7 @@ The primary settings for each component are:
 
 | Component | Required or conditional settings |
 | --- | --- |
-| API | `APP_ENV`; `DATABASE_HOST`, `DATABASE_NAME`, `DATABASE_USER`, `DATABASE_PASSWORD`; `OIDC_ISSUER`, `AUTH_ALLOWED_EMAIL_DOMAINS`; graph-store settings; `API_PORT=8000`; `GRAPH_STATE_DIR=/var/lib/specflow/graph`; `TMPDIR=/var/tmp/specflow` (the GitHub clone checks and the parse's temporary files); `WORKER_HEALTH_PORT=8001` (the parser's liveness port, inside the Pod only); `MCP_RESOURCE_URL`, `MCP_AUDIENCE` and `MCP_CLIENT_IDS` (equal to MCP's) whenever MCP is deployed: unset, the agent routes MCP reads through answer `503 agent_unavailable` and every MCP tool fails with `internal_error` |
+| API | `APP_ENV`; `DATABASE_HOST`, `DATABASE_NAME`, `DATABASE_USER`, `DATABASE_PASSWORD`; `OIDC_ISSUER`, `AUTH_ALLOWED_EMAIL_DOMAINS`; graph-store settings; `API_PORT=8000`; `GRAPH_STATE_DIR=/var/lib/specflow/graph`; `TMPDIR=/var/tmp/specflow` (the GitHub clone checks and the parse's temporary files); `WORKER_HEALTH_PORT=8001` (the parser's liveness port, inside the Pod only: the api checks it and restarts a parser that stops answering); `MCP_RESOURCE_URL`, `MCP_AUDIENCE` and `MCP_CLIENT_IDS` (equal to MCP's) whenever MCP is deployed: unset, the agent routes MCP reads through answer `503 agent_unavailable` and every MCP tool fails with `internal_error` |
 | Frontend | `APP_ENV`, `PUBLIC_URL`, `API_INTERNAL_URL`, `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `SESSION_SECRET` |
 | MCP | `APP_ENV`; `API_INTERNAL_URL`; `OIDC_ISSUER`, `AUTH_ALLOWED_EMAIL_DOMAINS`; `MCP_RESOURCE_URL`; `MCP_PORT=8002` (no database or graph-store settings) |
 
