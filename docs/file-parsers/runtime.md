@@ -25,6 +25,8 @@ tags: [file-parsers]
 - While it parses, a heartbeat every 20 s extends the lease of the job and carries pages done and pages total; the PDF
   pipeline updates them after each page range, the other formats once at the end.
 - One parse runs at a time. A backlog waits in the queue.
+- At start, before its first claim, the parser removes the `specflow-parse-*` directories a killed parser left under
+  `TMPDIR`.
 - At start, before it starts the parser, the api queues every waiting document whose bytes are stored but that has no
   job (the api stopped between the document and its job).
 

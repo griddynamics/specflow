@@ -22,6 +22,8 @@ lease. A process that is killed (SIGKILL, out of memory) still spends its attemp
 thread cannot be interrupted, so the interpreter lives until it ends; the api kills the process after its
 ``STOP_TIMEOUT``.
 
+At start, before its first claim, it removes the parse directories a killed parser left (``storage.leftovers``).
+
 The liveness port (``health_server``) is up from the start until the loop has ended. The process entrypoint
 (``cli.main``) calls ``logger.close()`` exactly once, after ``run`` returned; this module never closes the logger.
 """
@@ -40,9 +42,11 @@ from typing import Final
 
 from db.parse_jobs import ATTEMPT_LIMIT, ParseJob
 from db.session import build_engine, build_session_factory
+from file_parsers.convert import PARSE_TEMP_PREFIX
 from logger.containment import Contain
 from logger.logger import ERROR, INFO, WARNING, flush, get_logger, log_event
 from settings import RoleSettings
+from storage.leftovers import remove_leftovers
 from storage.postgres import PostgresObjectStore
 from worker import diagnostics, health_server
 from worker.parse import ParseWorker
@@ -215,6 +219,7 @@ async def run(settings: RoleSettings) -> int:
     try:
         with Contain() as contained:
             parser, close = build_worker(settings)
+            await remove_leftovers(PARSE_TEMP_PREFIX)  # what a killed parser left; none of this one's runs yet
             log_event(logger, INFO, "worker.started", poll_s=POLL_SECONDS)
             await work(parser, stop)
         if contained.error is not None:

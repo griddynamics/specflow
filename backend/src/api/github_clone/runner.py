@@ -21,9 +21,10 @@ from typing import Any, Final
 
 from api.contained import Contained
 from db import github as github_db
-from github.clone_check import CloneCheck
+from github.clone_check import CLONE_PREFIX, CloneCheck
 from github.codes import GitHubCode
 from logger.logger import INFO, WARNING, get_logger, log_event
+from storage.leftovers import remove_leftovers
 
 logger = get_logger("api.github_clone")
 
@@ -66,8 +67,11 @@ class CloneCheckRunner:
         task.add_done_callback(lambda _done: self._tasks.pop(repository_id, None))
 
     async def start_recovery(self) -> None:
-        """End the checks a stopped process left ``pending`` or ``cloning`` (before anything is served, so no check of
-        this process is open yet). A failure is logged by class and never stops the start."""
+        """End the checks a stopped process left ``pending`` or ``cloning`` and remove its clone directories
+        (``CLONE_PREFIX``, under the temporary directory), before anything is served, so no check of this process is
+        open yet. A failure is logged by class and never stops the start."""
+
+        await remove_leftovers(CLONE_PREFIX)
 
         with Contained() as recovered:
             async with self._transaction() as session:

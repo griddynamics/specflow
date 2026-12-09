@@ -41,7 +41,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from db import parse_jobs, repositories
 from db.parse_jobs import ATTEMPT_LIMIT, HEARTBEAT_SECONDS, MAX_ATTEMPTS, ParseJob
-from file_parsers.convert import ParsedMarkdown, PdfParseError
+from file_parsers.convert import PARSE_TEMP_PREFIX, ParsedMarkdown, PdfParseError
 from file_parsers.engines.port import UnsupportedFormatError
 from file_parsers.limits import DocumentParseFailedError, DocumentTooLargeError
 from logger.containment import Contain
@@ -193,7 +193,7 @@ class ParseWorker:
         heartbeat = asyncio.create_task(self._heartbeat(attempt, progress))
         try:
             try:
-                with tempfile.TemporaryDirectory(prefix="specflow-parse-") as tmp:
+                with tempfile.TemporaryDirectory(prefix=PARSE_TEMP_PREFIX) as tmp:
                     path = Path(tmp) / local_name(media_type)
                     parsed = await self._download_and_parse(attempt, path, media_type, progress)
             finally:

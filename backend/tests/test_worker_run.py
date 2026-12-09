@@ -10,6 +10,7 @@ import http.client
 import os
 import signal
 import socket
+import tempfile
 import types
 from datetime import timedelta
 from typing import Any
@@ -19,6 +20,7 @@ import pytest
 
 import logger.logger as central
 from db.parse_jobs import ParseJob
+from file_parsers.convert import PARSE_TEMP_PREFIX
 from settings import load_settings
 from worker import health_server
 from worker import run as worker_run
@@ -122,7 +124,8 @@ class FakeWorker:
 
 
 @pytest.fixture
-def loop_env(valid_env, monkeypatch):
+def loop_env(valid_env, monkeypatch, tmp_path):
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))  # the start removes parse directories: never the host's
     events = _Events()
     fake = FakeWorker(events, [])
 
@@ -323,6 +326,37 @@ async def test_an_attempt_within_the_limit_is_left_alone(loop_env, overrun):
 def test_the_overrun_is_a_minute_past_the_attempt_limit():
     assert timedelta(seconds=60) == worker_run.ATTEMPT_OVERRUN
     assert worker_run._exit is os._exit
+
+
+async def test_the_parse_directories_a_killed_parser_left_are_removed_before_the_first_claim(
+    loop_env, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    left = tmp_path / f"{PARSE_TEMP_PREFIX}abc"
+    left.mkdir()
+    (left / "upload.pdf").write_bytes(b"%PDF")
+    kept = tmp_path / "unrelated"
+    kept.mkdir()
+    seen: list[bool] = []
+    loop_env.worker.during_reap = lambda: seen.append(left.exists())  # each round reaps right before it claims
+    task = asyncio.create_task(worker_run.run(loop_env.settings))
+
+    await _until(loop_env.events, lambda: "claim:None" in loop_env.events)
+    _sigterm()
+    assert await asyncio.wait_for(task, UNTIL_SECONDS) == 0
+
+    assert seen[0] is False
+    assert kept.exists()
+
+
+async def test_a_failed_removal_of_parse_directories_does_not_stop_the_start(loop_env, tmp_path, monkeypatch):
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "missing"))
+    task = asyncio.create_task(worker_run.run(loop_env.settings))
+
+    await _until(loop_env.events, lambda: "claim:None" in loop_env.events)
+    _sigterm()
+
+    assert await asyncio.wait_for(task, UNTIL_SECONDS) == 0
 
 
 def test_graceful_shutdown_is_15_seconds_the_poll_2_and_the_sweep_60():

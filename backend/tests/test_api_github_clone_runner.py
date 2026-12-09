@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import tempfile
 import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -15,7 +16,7 @@ import pytest
 from api import runtime as runtime_module
 from api.github_clone import runner as runner_module
 from api.github_clone.runner import ATTEMPT_TIMEOUT_SECONDS, MAX_ATTEMPTS, RETRY_DELAY_SECONDS, CloneCheckRunner
-from github.clone_check import CloneCheck, CloneCheckError
+from github.clone_check import CLONE_PREFIX, CloneCheck, CloneCheckError
 from settings import load_settings
 from test_specflow_api_rfix import stub_runtime_services
 
@@ -48,6 +49,13 @@ class FakeStates:
         for rid in open_ones:
             self.states[rid], self.codes[rid] = "failed", FAILED
         return len(open_ones)
+
+
+@pytest.fixture(autouse=True)
+def own_temp_dir(tmp_path, monkeypatch) -> None:
+    """The recovery removes the clone directories under the temporary directory: never the host's."""
+
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
 
 
 @pytest.fixture
@@ -181,6 +189,26 @@ async def test_recovery_fails_the_checks_a_stopped_process_left(monkeypatch):
 async def test_a_recovery_that_cannot_reach_the_database_does_not_stop_the_start(rows):
     rows.broken = True
     await _runner(FakeCheck(), rows).start_recovery()  # logged, never raised
+
+
+async def test_recovery_removes_the_clone_directories_a_stopped_process_left(rows, tmp_path, monkeypatch):
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    left = tmp_path / f"{CLONE_PREFIX}abc"
+    (left / "repo").mkdir(parents=True)
+    kept = tmp_path / "unrelated"
+    kept.mkdir()
+
+    await _runner(FakeCheck(), rows).start_recovery()
+
+    assert not left.exists() and kept.exists()
+
+
+async def test_a_failed_clone_directory_removal_does_not_stop_the_start(rows, tmp_path, monkeypatch):
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "missing"))
+
+    await _runner(FakeCheck(), rows).start_recovery()  # logged, never raised
+
+    assert rows.states[RID] == "failed"  # the rows' recovery ran too
 
 
 async def test_aclose_cancels_the_running_checks_and_refuses_new_ones(rows):

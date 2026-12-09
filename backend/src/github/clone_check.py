@@ -30,6 +30,9 @@ from logger.logger import ERROR, INFO, WARNING, get_logger, log_event
 logger = get_logger("github.clone_check")
 
 FAILED_CODE: Final = GitHubCode.CLONE_FAILED.value
+#: The name of a clone's temporary directory starts with this; the next start removes what a killed process left
+#: (``api.github_clone.runner.CloneCheckRunner.start_recovery``).
+CLONE_PREFIX: Final = "gh-clone-"
 
 
 def _utc_now() -> datetime:
@@ -169,7 +172,7 @@ class CloneCheck:
         if target.added_by is None:
             raise _CheckFailedError(GitHubCode.NOT_CONNECTED)
         token, full_name = await _access(self._connections, target.added_by, target.github_repo_id)
-        with tempfile.TemporaryDirectory(prefix="gh-clone-", dir=self._options.temp_root) as workdir:
+        with tempfile.TemporaryDirectory(prefix=CLONE_PREFIX, dir=self._options.temp_root) as workdir:
             cloned = await self._clone(full_name, token, Path(workdir))
             stats = await asyncio.to_thread(git.tree_stats, cloned.path)
             try:

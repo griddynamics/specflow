@@ -72,6 +72,8 @@ A failure to start the task (a closed runner) marks the repository `failed` with
 At most about the 1 GiB cap per running check lives under `TMPDIR`, plus a retry. The api sets `TMPDIR=/var/tmp/specflow`:
 a named volume in compose (`specflow-api-tmp`) and a 4 GiB disk `emptyDir` (`clones`) in the chart example; the root
 filesystem of the api is read-only. The image has `git` and `ca-certificates` and owns `/var/tmp/specflow` (uid 10001).
+A killed api leaves its clone directories behind (both volumes survive a restart): the api removes every
+`gh-clone-*` directory under `TMPDIR` when it starts, before any check runs.
 
 ## Log events
 

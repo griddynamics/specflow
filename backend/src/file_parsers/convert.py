@@ -29,6 +29,9 @@ class PdfParseError(Exception):
 
 
 DRAWIO_PARSER_ID = "drawio-convert"
+#: The name of a parse's temporary directory starts with this (here and in ``worker.parse``); the parser removes what a
+#: killed parser left when it starts (``worker.run``).
+PARSE_TEMP_PREFIX = "specflow-parse-"
 _DRAWIO_FORMATS = frozenset({DocumentFormat.DRAWIO, DocumentFormat.DRAWIO_SVG, DocumentFormat.DRAWIO_PNG})
 
 
@@ -108,7 +111,7 @@ def _office_to_markdown(
 def _pdf_to_markdown(path: Path, engine: DocumentEngine, on_progress: ProgressCallback | None) -> ParsedMarkdown:
     # No figure images are written: the stored Markdown keeps placeholders only. The temporary
     # directory is the parser's output folder and is always removed.
-    with tempfile.TemporaryDirectory(prefix="specflow-parse-") as tmp:
+    with tempfile.TemporaryDirectory(prefix=PARSE_TEMP_PREFIX) as tmp:
         parser = PDFParser(path, Path(tmp), engine, images=False)
         try:
             parser.parse(on_progress)
