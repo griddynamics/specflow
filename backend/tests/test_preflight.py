@@ -72,22 +72,26 @@ class FakeHttp:
 
 
 class FakeModels:
-    """An OpenAI-shaped client: chat completions and embeddings with the answers a test sets."""
+    """An OpenAI-shaped client: chat completions, responses and embeddings with the answers a test sets."""
 
     def __init__(self, *, content: str | None = '{"ok": true}', tool_calls=None, vector=(0.1, 0.2, 0.3, 0.4)) -> None:
         self.content, self.tool_calls, self.vector = content, tool_calls, vector
         self.calls: list[dict] = []
         self.chat = SimpleNamespace(completions=SimpleNamespace(create=self._chat))
+        self.responses = SimpleNamespace(create=self._respond)
         self.embeddings = SimpleNamespace(create=self._embed)
 
     async def _chat(self, **kwargs):
         self.calls.append(kwargs)
-        if "tools" in kwargs:
-            calls = [SimpleNamespace(id="call_1")] if self.tool_calls is None else self.tool_calls
-            message = SimpleNamespace(content=None, tool_calls=calls)
-        else:
-            message = SimpleNamespace(content=self.content, tool_calls=None)
+        if "tools" in kwargs:  # as the real endpoint: a model with reasoning takes no function tools here
+            raise ValueError("function tools are not supported in chat completions")
+        message = SimpleNamespace(content=self.content, tool_calls=None)
         return SimpleNamespace(choices=[SimpleNamespace(message=message)])
+
+    async def _respond(self, **kwargs):
+        self.calls.append(kwargs)
+        calls = [SimpleNamespace(type="function_call")] if self.tool_calls is None else self.tool_calls
+        return SimpleNamespace(output=[SimpleNamespace(type="reasoning"), *calls])
 
     async def _embed(self, **kwargs):
         self.calls.append(kwargs)
@@ -125,10 +129,14 @@ async def test_the_model_requests_ask_for_the_strict_schema_a_required_tool_and_
         assert format_["type"] == "json_schema" and format_["json_schema"]["strict"] is True
         assert format_["json_schema"]["schema"]["properties"] == {"ok": {"type": "boolean"}}
         assert not {"max_tokens", "max_completion_tokens"} & set(call)  # the gateway sends no output limit
-    (tool_call,) = [call for call in chats if "tools" in call]
+    # the tool call goes the way the gap investigator sends it: the Responses API, a required tool, not stored
+    assert not [call for call in chats if "tools" in call]
+    (tool_call,) = [call for call in models.calls if "tools" in call]
     assert tool_call["model"] == "main-model" and tool_call["tool_choice"] == "required"
-    assert [tool["type"] for tool in tool_call["tools"]] == ["function"]
-    (embed,) = [call for call in models.calls if "input" in call]
+    assert tool_call["store"] is False
+    assert tool_call["input"] == [{"role": "user", "content": "Answer with ok set to true."}]
+    assert [(tool["type"], tool["name"]) for tool in tool_call["tools"]] == [("function", "report")]
+    (embed,) = [call for call in models.calls if "input" in call and "tools" not in call]
     assert embed["model"] == "embedding-model"
 
 
@@ -218,6 +226,7 @@ async def test_a_model_endpoint_that_errors_fails_all_three_model_checks_as_unav
         raise ConnectionError(LEAK)
 
     models.chat.completions.create = refuse
+    models.responses.create = refuse
     models.embeddings.create = refuse
 
     report = await run_preflight(settings, **fakes(model_client=models))
@@ -357,6 +366,7 @@ async def test_no_response_text_reaches_a_log(settings, probes, caplog, monkeypa
 
     models = FakeModels()
     models.chat.completions.create = refuse
+    models.responses.create = refuse
     models.embeddings.create = refuse
 
     report = await run_preflight(settings, **fakes(http=down, model_client=models))

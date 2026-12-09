@@ -670,7 +670,7 @@ check passes, 1 when one fails and 2 for a configuration error. Run it with the 
 | `graph` | Connects to the graph store; on PostgreSQL also requires server 15+ and pgvector 0.8+ | `server_too_old`, `vector_missing`, `vector_too_old` |
 | `identity` | Reads the signing keys: from `AUTH_JWKS_URL` when it is set, otherwise from the issuer's discovery document | `issuer_mismatch`, `no_keys` |
 | `model` | Only when the graph models are set: one call each to the main and the small graph model that asks for a structured (JSON schema) answer | `no_schema_output` |
-| `model_tools` | Same condition: one call to the main model that must answer with a tool call | `no_tool_call` |
+| `model_tools` | Same condition: one call to the main model through the Responses API, as the gap investigator calls it, that must answer with a tool call | `no_tool_call` |
 | `embedding` | Same condition: one embedding call; its size must equal `GRAPH_EMBEDDING_DIM` | `dimension_mismatch` |
 
 Only Keycloak has been run against the identity check. The model checks have not been run against a real endpoint,

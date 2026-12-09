@@ -232,9 +232,12 @@ _OK_SCHEMA: Final = {
     "additionalProperties": False,
 }
 _PROBE_MESSAGE: Final = [{"role": "user", "content": "Answer with ok set to true."}]
+# A function tool in the form of the Responses API (name and parameters at the top level).
 _PROBE_TOOL: Final = {
     "type": "function",
-    "function": {"name": "report", "description": "Report that the call works.", "parameters": _OK_SCHEMA},
+    "name": "report",
+    "description": "Report that the call works.",
+    "parameters": _OK_SCHEMA,
 }
 
 
@@ -315,15 +318,19 @@ def _model_probe(models: GraphBuildSettings, client: Any, limit_seconds: float) 
 
 
 def _tools_probe(models: GraphBuildSettings, client: Any) -> Probe:
+    """One required tool call as the gap investigator sends it (``agent_runtime.gap_investigator``): the Responses
+    API on the main model, not stored. Chat completions are not asked: a model with reasoning refuses function
+    tools there and takes them only in the Responses API."""
 
     async def probe() -> None:
-        response = await client.chat.completions.create(
+        response = await client.responses.create(
             model=models.main_model,
-            messages=_PROBE_MESSAGE,
+            input=_PROBE_MESSAGE,
             tools=[_PROBE_TOOL],
             tool_choice="required",
+            store=False,
         )
-        if not response.choices[0].message.tool_calls:
+        if not any(getattr(item, "type", None) == "function_call" for item in response.output):
             raise _RefusedError("no_tool_call")
 
     return probe
