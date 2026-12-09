@@ -149,6 +149,19 @@ def loop_env(valid_env, monkeypatch, tmp_path):
     return types.SimpleNamespace(events=events, worker=fake, stops=stops, settings=load_settings("worker", valid_env))
 
 
+@pytest.fixture
+def drains(loop_env, monkeypatch) -> None:
+    """``_drain`` logs a ``drain`` event before it runs (the stop signal has been seen)."""
+
+    real_drain = worker_run._drain
+
+    async def drain(parser, job, running):
+        loop_env.events.append("drain")
+        await real_drain(parser, job, running)
+
+    monkeypatch.setattr(worker_run, "_drain", drain)
+
+
 def _sigterm() -> None:
     assert signal.getsignal(signal.SIGTERM) not in _UNHANDLED, "the loop did not install its SIGTERM handler"
     os.kill(os.getpid(), signal.SIGTERM)
@@ -169,14 +182,7 @@ async def test_the_loop_claims_until_stopped(loop_env):
     assert events[-1] == "close"
 
 
-async def test_a_stop_signal_waits_for_the_running_job(loop_env, monkeypatch):
-    real_drain = worker_run._drain
-
-    async def drain(parser, job, running):
-        loop_env.events.append("drain")
-        await real_drain(parser, job, running)
-
-    monkeypatch.setattr(worker_run, "_drain", drain)
+async def test_a_stop_signal_waits_for_the_running_job(loop_env, drains):
     loop_env.worker.jobs, loop_env.worker.hold = [_job(1)], True
     task = asyncio.create_task(worker_run.run(loop_env.settings))
     await _until(loop_env.events, lambda: "start:d1" in loop_env.events)
@@ -237,14 +243,7 @@ async def test_a_stop_gives_the_running_job_back_without_spending_the_attempt(lo
     assert "end:d1" not in events  # neither completed nor released: run_one never reached its end
 
 
-async def test_a_job_that_ends_within_the_grace_is_completed(loop_env, monkeypatch):
-    real_drain = worker_run._drain
-
-    async def drain(parser, job, running):
-        loop_env.events.append("drain")
-        await real_drain(parser, job, running)
-
-    monkeypatch.setattr(worker_run, "_drain", drain)
+async def test_a_job_that_ends_within_the_grace_is_completed(loop_env, drains):
     loop_env.worker.jobs, loop_env.worker.hold = [_job(1)], True
     task = asyncio.create_task(worker_run.run(loop_env.settings))
     await _until(loop_env.events, lambda: "start:d1" in loop_env.events)

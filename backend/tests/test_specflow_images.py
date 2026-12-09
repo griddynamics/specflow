@@ -477,9 +477,10 @@ def test_the_api_gives_its_parser_time_to_stop():
     """The parser's own grace (15 s, worker.run) < the api's SIGKILL of it (20 s, api.parser_process) < this."""
 
     api = services()["api"]
+    port = RUNTIME_DEFAULTS["WORKER_HEALTH_PORT"]
     assert api["stop_grace_period"] == "30s"
-    assert env_of(api)["WORKER_HEALTH_PORT"] == "8001"  # inside the container: not published, not probed
-    assert "127.0.0.1:8001:8001" not in api["ports"]
+    assert env_of(api)["WORKER_HEALTH_PORT"] == str(port)  # inside the container (the api checks it): not published
+    assert f"127.0.0.1:{port}:{port}" not in api["ports"]
 
 
 def test_no_host_absolute_path_in_the_files_this_step_owns():

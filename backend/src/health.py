@@ -169,6 +169,30 @@ def _graph_unconfigured(code: str) -> Probe:
     return probe
 
 
+def _add_store_probes(
+    settings: RoleSettings,
+    probes: dict[str, Probe],
+    cleanups: list[Callable[[], Awaitable[None]]],
+    graph_check: Callable[[Any], Probe],
+) -> None:
+    """The ``database`` probe on a throwaway engine and, when a graph store is configured, the ``graph`` probe
+    (``graph_check`` of the store, or the store's configuration error); their closes go to ``cleanups``."""
+
+    engine = db_session.build_engine(settings.database)
+    cleanups.append(engine.dispose)
+    probes["database"] = database_probe(engine)
+    if settings.graph_store is None:
+        return
+    try:
+        graph = build_store(settings.graph_store.to_store_config())
+    except ConfigurationError as error:
+        log_event(logger, WARNING, "health.graph.store_unbuildable", code=error.code)
+        probes["graph"] = _graph_unconfigured(error.code)
+        return
+    cleanups.append(graph.close)
+    probes["graph"] = graph_check(graph)
+
+
 async def run_checks(role: DatabaseRole, *, settings: RoleSettings | None = None) -> CheckReport:
     """Check every dependency ``role`` needs, with throwaway connections.
 
@@ -181,18 +205,7 @@ async def run_checks(role: DatabaseRole, *, settings: RoleSettings | None = None
     cleanups: list[Callable[[], Awaitable[None]]] = []
     probes: dict[str, Probe] = {}
     try:
-        engine = db_session.build_engine(settings.database)
-        cleanups.append(engine.dispose)
-        probes["database"] = database_probe(engine)
-        if settings.graph_store is not None:
-            try:
-                graph = build_store(settings.graph_store.to_store_config())
-            except ConfigurationError as error:
-                log_event(logger, WARNING, "health.graph.store_unbuildable", code=error.code)
-                probes["graph"] = _graph_unconfigured(error.code)
-            else:
-                cleanups.append(graph.close)
-                probes["graph"] = graph_probe(graph)
+        _add_store_probes(settings, probes, cleanups, graph_probe)
         report = await run_probes(probes, CLI_TIMEOUT_SECONDS)
     finally:
         for cleanup in cleanups:
@@ -363,18 +376,7 @@ async def run_preflight(
     cleanups: list[Callable[[], Awaitable[None]]] = []
     probes: dict[str, Probe] = {}
     try:
-        engine = db_session.build_engine(settings.database)
-        cleanups.append(engine.dispose)
-        probes["database"] = database_probe(engine)
-        if settings.graph_store is not None:
-            try:
-                graph = build_store(settings.graph_store.to_store_config())
-            except ConfigurationError as error:
-                log_event(logger, WARNING, "health.graph.store_unbuildable", code=error.code)
-                probes["graph"] = _graph_unconfigured(error.code)
-            else:
-                cleanups.append(graph.close)
-                probes["graph"] = _graph_environment_probe(graph)
+        _add_store_probes(settings, probes, cleanups, _graph_environment_probe)
         probes["identity"] = _identity_probe(settings, getter)
         models = settings.graph_build
         if models is None:

@@ -181,7 +181,7 @@ pgvector 0.8 or later. TigerGraph is planned: its name is accepted, but no adapt
 |---|---|---|---|---|
 | `GRAPH_STORE` | `neo4j` (the code's default when unset) | `arcadedb` | `postgres` (the default of the local stack and the stack chart) | `tigergraph` |
 | `GRAPH_STORE_URI` | `bolt://`, `bolt+s://`, `neo4j://`, `neo4j+s://` | Bolt endpoint of the server | unset = reuse `DATABASE_*`; set = `postgresql://host:port/db` | HTTPS endpoint of the server |
-| `GRAPH_STORE_USER`, `GRAPH_STORE_PASSWORD` | server login | server login | unset = the app role (`DATABASE_USER`, `DATABASE_PASSWORD`); with a URI both are required | server login |
+| `GRAPH_STORE_USER`, `GRAPH_STORE_PASSWORD` | server login | server login | without a URI: not used, the app role (`DATABASE_USER`, `DATABASE_PASSWORD`) logs in even when they are set; with a URI both are required | server login |
 | `GRAPH_STORE_NAME` | database (default `neo4j`) | database | schema (default `graph`) | graph name |
 | `GRAPH_STORE_ADMIN_URI` | not used | HTTP admin endpoint when it is not the Bolt host | not used | per adapter |
 | `GRAPH_STORE_POOL_SIZE` | cap on the driver pool (unset = the driver default) | not used | cap on the engine pool (default 5) | per adapter |

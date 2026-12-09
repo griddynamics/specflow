@@ -137,8 +137,8 @@ async def start_parse_or_mark_failed(
     """K5: queue the parse of a new, moved or re-read document; a failed enqueue marks it failed
     (``workflow_start_failed``).
 
-    The upload (or removal) itself succeeded, so the caller keeps its answer; the user
-    can start the parse again with ``POST .../parse`` or a new upload.
+    The upload (or removal) itself succeeded, so the caller keeps its answer; the document reads failed, and the user
+    uploads the file again.
     """
 
     queued = False
