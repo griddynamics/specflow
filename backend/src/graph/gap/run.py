@@ -12,8 +12,10 @@ snapshot is read again, FR-GRUN-07). A run an earlier version left unfinished, w
 Modes: ``update`` (the default after a build) scopes investigation to new and changed sites (sites whose input hash
 has a cached verdict are skipped) up to ``limits.sites_update_run``; ``update`` without a finished earlier run behaves
 as ``full``; ``full`` investigates up to ``limits.sites_full_run``; ``site`` skips ``scope`` and ``close`` and runs the
-other steps for the named sites only. Sites the last finished run deferred come first. Limits are the rules' limits
-with the project's overrides (``GapSettings.effective_limits``).
+other steps for the named sites only. With ``GapContext.answers_only`` (the builds since the last run only applied
+answers) a run investigates only the follow-ups its close step opened and defers every other site to the next run.
+Sites the last finished run deferred come first. Limits are the rules' limits with the project's overrides
+(``GapSettings.effective_limits``).
 
 A model failure never fails a run: a section whose relevance call failed stays ``mixed``, a site whose investigation
 failed is ``deferred`` (first in the next run), and a run whose every investigation failed ends ``degraded``. Invalid
@@ -81,7 +83,7 @@ from graph.gap.run_store import GapRunRecord, GapRunStore
 from graph.gap.settings import GapLimits
 from graph.gap.steps.batch import BatchInvestigator, BatchRun
 from graph.gap.steps.check import Checked, Checker, CheckRun
-from graph.gap.steps.close import CloseRun, close_gaps
+from graph.gap.steps.close import CloseRun, answer_lines, close_gaps
 from graph.gap.steps.detect import DetectOutcome, Seed, detect
 from graph.gap.steps.investigate import Investigated, InvestigateRun, investigate_site
 from graph.gap.steps.record import (
@@ -498,6 +500,7 @@ class _Run:
             relevance=relevance,
             build=self.ctx.build,
             project_id=self.project_id,
+            answers=answer_lines(await self.gaps()),
         )
         return detection_payload(detection, noise_report(relevance, detection.removed))
 
@@ -524,6 +527,7 @@ class _Run:
                 prompt_versions=self.versions,
                 use_cache=not self.ctx.settings.ignore_cache,
                 places=self.ctx.settings.places,
+                answers_only=self.ctx.answers_only,
             ),
         )
         return {"sites": [site_payload(site) for site in outcome.sites], "counts": dict(outcome.counts)}
@@ -1309,7 +1313,14 @@ async def estimate_gap(ctx: GapContext, *, mode: Literal["update", "full"] = "up
         use_model=False,
         persist=False,
     )
-    detection = detect(snapshot, rules=ctx.rules, relevance=relevance, build=ctx.build, project_id=ctx.project_id)
+    detection = detect(
+        snapshot,
+        rules=ctx.rules,
+        relevance=relevance,
+        build=ctx.build,
+        project_id=ctx.project_id,
+        answers=answer_lines(gaps),
+    )
     sites: SitesOutcome = await form_sites(
         snapshot,
         detection,

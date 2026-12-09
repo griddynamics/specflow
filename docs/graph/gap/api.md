@@ -359,6 +359,12 @@ How the host does it (`api/gap/runner.py`, `GapRunner` on `Runtime.gaps`, built 
   its task ends, so the run is queued before any plan run can start. It queues nothing when the settings turn
   automatic runs off, when the build failed, or when the build's settlement lists `documents_incomplete` (logged
   `api.gap.skipped` with the reason). It never raises into the build.
+- **After builds that only applied answers.** When every document has the version it had in the build of the
+  latest finished gap run (the clarifications document left out; the plan artifacts of both builds list the
+  versions), the `update` run gets `GapContext.answers_only`: it closes the answered gaps and investigates the
+  follow-ups its close step opened; every other site is `deferred`, so the run that applies an answer opens no new
+  gap. The next run after a build that read an upload investigates the deferred sites first. A full run, the first
+  run and a run without both plan artifacts are never `answers_only` (`api.gap.started` logs the flag).
 - **Before a plan run.** The plan runner first awaits `wait_idle(project_id)`, which returns once the project has
   no gap run queued or running: the order after a build is build, gap run, plan run. A gap run failure, or a failure
   of the wait, is logged and the plan run goes on.

@@ -8,6 +8,8 @@ import dataclasses
 from datetime import datetime
 from typing import Any
 
+import pytest
+
 from gap_acceptance_support import RecordedGapGateway
 from gap_detection_support import PROJECT, MiniGraph
 from gap_port_fakes import MemoryGapRecords
@@ -669,3 +671,27 @@ def test_a_report_about_out_of_scope_nodes_routes_as_an_info_note() -> None:
         "gates": {},
         "confidence": None,
     }
+
+
+@pytest.mark.parametrize("resolution", ["answered", "ai_answered", "follow_up", "pointer"])
+async def test_a_new_report_repeating_a_resolved_gap_is_its_duplicate(resolution: str) -> None:
+    mini, orders, payments = graph()
+    good = report(orders, payments)
+    link = StoredLink("ABOUT", "REQ::BR::REVIEW", "u", "BusinessRule", "Review", "k")
+    resolved = StoredGap(
+        gap_id="GAP::DONE",
+        props={"status": "resolved", "resolution": resolution, "question": "What is the review limit?"},
+        about=(link,),
+    )
+    gateway = RecordedGapGateway(recordings={}).relate(resolved.props["question"], 0.95, texts=[good.question])
+
+    repeated = await checker(mini, gateway, gaps=[resolved]).check(
+        site(orders, payments), result(mini, orders, payments, good)
+    )
+    # A site that re-checks a gap (a follow-up's or a raised gap's) is never the duplicate of a resolved one.
+    joined = await checker(mini, gateway, gaps=[resolved]).check(
+        site(orders, payments, gap_id="GAP::FOLLOW"), result(mini, orders, payments, good)
+    )
+
+    assert (repeated.outcome, repeated.gap_id) == ("duplicate", "GAP::DONE")
+    assert joined.outcome == "gap"

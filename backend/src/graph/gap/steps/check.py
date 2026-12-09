@@ -21,7 +21,8 @@ Per investigated site:
 - Duplicates: a signature some open or resolved gap has is that gap (the site's record re-checks it); a dismissed
   signature (``GapRecords.suppressed``) is dropped; a question whose embedding has cosine at least
   ``DUPLICATE_COSINE`` with the question of an open gap whose ``ABOUT`` set overlaps becomes ``duplicate`` of that gap
-  (FR-GINV-06).
+  (FR-GINV-06). A report that would be a new gap (its site joined none) is compared with the resolved gaps too, so
+  a reworded repeat of an answered question is that gap's duplicate, not a new gap.
 - A pointer (a stated line that already answers the gap) goes to the second check (gateway role ``gap_judge``),
   which sees only the question, the witness quotes and the pointer line; the pointer is confirmed when the judge
   finds it entailed and consistent with confidence at least ``routing.gates.min_confidence`` (FR-GINV-07). A
@@ -103,6 +104,7 @@ REPAIR_CALL_CLASS: Final = "extraction"
 INVESTIGATE_ROLE: Final = "gap_investigate"
 JUDGE_ROLE: Final = "gap_judge"
 OPEN_STATUSES: Final = frozenset({"open", "answered", "applying"})
+RESOLVED: Final = "resolved"
 REPAIRABLE: Final = frozenset({"options_count", "options_recommended", "options_labels", "option_dropped"})
 OPTIONS_KEPT_MIN: Final = 2
 """The fewest options a report kept after failed option checks still offers (else it offers none)."""
@@ -1070,7 +1072,8 @@ class Checker:
 
     async def _similar(self, site: Site, report: GapReport) -> str | None:
         """The open gap the report repeats, or None; an embedding or judge failure finds none. Candidates are the
-        open gaps whose ``ABOUT`` overlaps or that quote a line the report quotes (``witness_lines``). An ``ABOUT``
+        open gaps (and, for a site that joined no gap, the resolved ones) whose ``ABOUT`` overlaps or that quote a line
+        the report quotes (``witness_lines``). An ``ABOUT``
         overlap with a question cosine of at least ``DUPLICATE_COSINE`` is a duplicate at once; otherwise the
         candidates with a cosine of at least ``DUPLICATE_ASK_COSINE``, best first and at most
         ``DUPLICATE_ASKS``, go to the same-decision question (``DUPLICATE_PROMPT``), which must say ``same`` with
@@ -1081,7 +1084,7 @@ class Checker:
         candidates = [
             (gap, bool(set(gap.about_ids) & about))
             for gap in self.run.gaps
-            if gap.status in OPEN_STATUSES
+            if (gap.status in OPEN_STATUSES or (site.gap_id is None and gap.status == RESOLVED))
             and gap.gap_id != site.gap_id
             and str(gap.props.get("question") or "").strip()
             and (set(gap.about_ids) & about or lines & self._gap_lines(gap))
