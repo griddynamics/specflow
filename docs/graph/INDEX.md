@@ -1,6 +1,6 @@
 # INDEX.md: table of contents of the graph library specification
 
-The graph library (`graph`) builds a typed knowledge graph of a software specification in a graph database (Neo4j, ArcadeDB or PostgreSQL) from a
+The graph library (`graph`) builds a typed knowledge graph of a software specification in a graph store (PostgreSQL or ArcadeDB) from a
 project's documents and keeps it current. Shared core `graph.core`, build submodule `graph.build`,
 plan submodule `graph.plan` (its own specification in [plan/](plan/INDEX.md)), gap submodule `graph.gap`
 (its own specification in [gap/](gap/INDEX.md); the first-slice findings spec [gap.md](gap.md) is replaced by it).
@@ -14,7 +14,7 @@ plan submodule `graph.plan` (its own specification in [plan/](plan/INDEX.md)), g
 # architecture.md: packages, components, import rules, write ownership, ports, settings, errors
 - [architecture.md](architecture.md)
 
-# data-model.md: Neo4j model (canonical), per-store mapping, identity, statements, provenance, constraints and indexes, invariants
+# data-model.md: the canonical Cypher model, per-store mapping, identity, statements, provenance, constraints and indexes, invariants
 - [data-model.md](data-model.md)
 
 # ontology.md: ontology format, loading and validation, submodule files, the shipped ontology and what may change in it

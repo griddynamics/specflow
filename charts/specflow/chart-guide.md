@@ -209,9 +209,9 @@ MCP reads through only with them (unset, they answer `503 agent_unavailable` and
 `internal_error`), and it verifies the MCP token itself. Remove unused optional entries from your copy of the profile.
 `PGSSLROOTCERT` is optional and only needed when mounting a PostgreSQL CA.
 
-The api profile reads the graph store login of Neo4j or ArcadeDB from `GRAPH_STORE_URI`, `GRAPH_STORE_USER` and
-`GRAPH_STORE_PASSWORD`. To keep the graph in PostgreSQL instead, delete those three entries from your copy of the profile
-and add the entry `GRAPH_STORE` with the value `postgres`.
+The api profile keeps the graph in PostgreSQL (`GRAPH_STORE` is `postgres`): the store takes its whole login from
+`DATABASE_*`. To use ArcadeDB instead, set `GRAPH_STORE` to `arcadedb` in your copy of the profile and add the entries
+`GRAPH_STORE_URI`, `GRAPH_STORE_USER` and `GRAPH_STORE_PASSWORD`, each from the `specflow-api` Secret.
 
 Create or update the Secrets:
 

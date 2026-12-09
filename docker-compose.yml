@@ -1,4 +1,4 @@
-# Local stack: the deployed services (api, mcp, frontend, Postgres, Neo4j) with the same
+# Local stack: the deployed services (api, mcp, frontend, Postgres) with the same
 # images, start commands and host names (specflow-<name>). An uploaded file waits in Postgres until
 # it is parsed: there is no object store; the parser, a child process of the api, works off the parse queue in Postgres.
 # Langfuse is OPTIONAL: most users already run their own.
@@ -6,7 +6,7 @@
 #
 # Use it through the Makefile: `make up`, `make logs`, `make ps`, `make down`.
 # Default `make up`: postgres, keycloak, api, mcp, frontend, site. The graph lives in the postgres service.
-# The graph store is chosen with WITH: `make up WITH=neo4j` starts Neo4j, `make up WITH=arcadedb` ArcadeDB (and its
+# The graph store is chosen with WITH: `make up WITH=arcadedb` starts ArcadeDB (and its
 # database) instead; `make up WITH=postgres` is the default.
 # The api uses, when set, LANGFUSE_BASE_URL + keys. `make up WITH=langfuse` also starts the bundled one (profile
 # `langfuse`) and the Makefile points the app at it.
@@ -16,7 +16,7 @@
 #               the project and its API keys are created on first start from
 #               LANGFUSE_PUBLIC_KEY / LANGFUSE_SECRET_KEY (login: LANGFUSE_INIT_USER_*)
 #
-# Start order: postgres (+ neo4j, or arcadedb + arcadedb-init, when WITH names one) (+ langfuse-web when on) healthy -> api (runs
+# Start order: postgres (+ arcadedb + arcadedb-init, when WITH names it) (+ langfuse-web when on) healthy -> api (runs
 # `specflow migrate`, then serves and starts the parser) healthy -> mcp, frontend.
 name: specflow
 
@@ -46,37 +46,14 @@ services:
       retries: 12
 
   # The graph store backends. Each backend owns one section (marker lines); postgres is the default
-  # (GRAPH_STORE=postgres). The Makefile picks the store with WITH (`make up WITH=neo4j`), starts its profile
+  # (GRAPH_STORE=postgres). The Makefile picks the store with WITH (`make up WITH=arcadedb`), starts its profile
   # and adds config/compose.graph-<store>.yaml, which sets the graph login of the api
   # (docs/configuration.md "Local stack").
-  # graph-store: neo4j
-  neo4j:
-    image: neo4j:5.26.30-community
-    container_name: specflow-neo4j
-    profiles: ["neo4j"]
-    mem_limit: 1280m
-    ports:
-      - "127.0.0.1:7474:7474"   # local only: the Neo4j browser
-      - "127.0.0.1:7687:7687"
-    environment:
-      NEO4J_AUTH: "neo4j/${GRAPH_STORE_PASSWORD:-${NEO4J_PASSWORD:-}}"
-      NEO4J_server_memory_heap_initial__size: "512m"
-      NEO4J_server_memory_heap_max__size: "768m"
-      NEO4J_server_memory_pagecache_size: "256m"
-    volumes:
-      - specflow-neo4j-data:/data
-    healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:7474 || exit 1"]
-      interval: 10s
-      timeout: 5s
-      retries: 12
-      start_period: 30s
-
   # graph-store: arcadedb
   # ArcadeDB 26.10 with the Bolt plugin (`make up WITH=arcadedb`: the api and the agents worker then use it).
   # The root password is GRAPH_STORE_PASSWORD, handed over as a file
   # (arcadedb.server.rootPasswordPath), never as a Java option (JAVA_OPTS shows in `docker inspect`).
-  # neo4j keeps its host port 7687, so the Bolt port of ArcadeDB on the host is 7688 (ARCADEDB_BOLT_HOST_PORT).
+  # The Bolt port of ArcadeDB on the host is 7688 (ARCADEDB_BOLT_HOST_PORT).
   arcadedb:
     image: arcadedata/arcadedb:26.10.2
     container_name: specflow-arcadedb
@@ -353,7 +330,7 @@ services:
       SLACK_WORKFLOW_PROJECTS: "${SLACK_WORKFLOW_PROJECTS:-}"
       SLACK_BOT_TOKEN: "${SLACK_BOT_TOKEN:-}"   # optional: the Slack app in Socket Mode, with SLACK_APP_TOKEN
       SLACK_APP_TOKEN: "${SLACK_APP_TOKEN:-}"
-      GRAPH_STORE: "${GRAPH_STORE:-postgres}"   # PostgreSQL over the DATABASE_* login; `make up WITH=neo4j` or `WITH=arcadedb` adds an overlay with the graph login (docs/configuration.md "Local stack")
+      GRAPH_STORE: "${GRAPH_STORE:-postgres}"   # PostgreSQL over the DATABASE_* login; `make up WITH=arcadedb` adds an overlay with the graph login (docs/configuration.md "Local stack")
       # POST /projects/{pid}/graph_build runs the graph build in this process: off while the
       # GRAPH_*_MODEL variables are blank. The build state (spec_id registry, build records,
       # stored extraction) must survive a restart, so it lives on the specflow-graph-state volume.
@@ -415,9 +392,6 @@ services:
         condition: service_healthy
       postgres:
         condition: service_healthy
-      neo4j:   # only when the neo4j profile is on (WITH=neo4j)
-        condition: service_healthy
-        required: false
       arcadedb-init:   # only when the arcadedb profile is on
         condition: service_completed_successfully
         required: false
@@ -536,9 +510,6 @@ volumes:
     name: specflow-langfuse-minio-data
   specflow-postgres-data:
     name: specflow-postgres-data
-  # graph-store: neo4j
-  specflow-neo4j-data:
-    name: specflow-neo4j-data
   # graph-store: arcadedb
   specflow-arcadedb-data:
     name: specflow-arcadedb-data

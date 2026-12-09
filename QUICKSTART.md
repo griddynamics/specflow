@@ -73,7 +73,7 @@ Node.js 20.9 or newer.
    codes are in [`docs/file-parsers/`](docs/file-parsers/INDEX.md).
 
 The graph store defaults to PostgreSQL: the graph lives in the `postgres` service, so no other server starts. To run
-the stack on another store, add it to `WITH`: `make up WITH=neo4j` or `make up WITH=arcadedb`
+the stack on another store, add it to `WITH`: `make up WITH=arcadedb`
 ([recipes](docs/configuration.md#graph-store-of-the-stack)).
 
 Stop the stack with `make down`. This keeps your data. `make down-volumes` deletes
@@ -104,7 +104,7 @@ exist any more, and nothing migrates its data. Once, on the upgrade:
 | `api` | 8000 | FastAPI: projects, sources, uploads, imports, the GitHub clone check, the knowledge-graph build; serves the agent routes the `mcp` service reads through; runs the database migrations on start. It also runs the parser as a child process: documents (PDF, Word, PowerPoint, Excel, HTML, Markdown, CSV) to Markdown. 4 GiB |
 | `mcp` | 8002 | MCP endpoint for coding agents such as Claude Code: read-only project tools; sign-in through the local Keycloak. Its own small image (`specflow-mcp`); it holds no database or graph credentials and reads everything through `api`, so it starts after `api` is healthy |
 | `postgres` | 5433 | Projects, documents, Markdown, the knowledge graph, the parse queue, and the bytes of an uploaded file until it is parsed |
-| `neo4j` (with `WITH=neo4j`) | 7474 (browser), 7687 | The knowledge graph on Neo4j instead of `postgres`; `make up WITH=arcadedb` runs ArcadeDB (`arcadedb`: 2480, 7688) |
+| `arcadedb` (with `WITH=arcadedb`) | 2480 (HTTP API and Studio), 7688 (Bolt) | The knowledge graph on ArcadeDB instead of `postgres` |
 | `langfuse-*` (with `WITH=langfuse`) | 3000 | Bundled Langfuse for traces |
 | `site` | 3002 | The public landing page: the static export of `site/` served by BusyBox httpd. No configuration and no dependency on the rest of the stack |
 | `keycloak` | 8180 | Local identity provider: signs you in to the web app and to Claude Code. It starts with every `make up` and keeps no data volume |
@@ -169,7 +169,7 @@ The graph follows an ontology file (`docs/graph/spec-ontology.yaml`). The design
 The same images run on any cloud. You need:
 
 - PostgreSQL 15+ with pgvector 0.8+. It holds the application data, the graph, the parse queue and a file's bytes until
-  it is parsed. This is the only data service you need. (Neo4j 5.26+ or ArcadeDB 26.10+ can hold the graph instead;
+  it is parsed. This is the only data service you need. (ArcadeDB 26.10+ can hold the graph instead;
   `GRAPH_STORE` picks it.)
 - An OpenID Connect provider for sign-in (`OIDC_ISSUER`, and a client for the web app). Only Keycloak has been tested.
 - A model endpoint: an OpenAI-compatible gateway that serves the three graph models.

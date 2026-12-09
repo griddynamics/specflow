@@ -153,19 +153,10 @@ env:
       secretKeyRef:
         name: specflow-api
         key: AUTH_ALLOWED_EMAIL_DOMAINS
-  # The graph store login of Neo4j or ArcadeDB: GRAPH_STORE is not set here, so the code's default (neo4j) applies; add
-  # `GRAPH_STORE` with the value `arcadedb` for ArcadeDB. To keep the graph in the PostgreSQL of DATABASE_* instead, delete
-  # the three GRAPH_STORE_* entries and add `GRAPH_STORE` with the value `postgres` (the stack chart does).
-  - name: GRAPH_STORE_URI
-    valueFrom:
-      secretKeyRef:
-        name: specflow-api
-        key: GRAPH_STORE_URI
-  - name: GRAPH_STORE_USER
-    valueFrom:
-      secretKeyRef:
-        name: specflow-api
-        key: GRAPH_STORE_USER
+  # The graph is kept in the PostgreSQL of DATABASE_*: the store takes its whole login from there. For ArcadeDB set
+  # `GRAPH_STORE` to `arcadedb` and add the entries GRAPH_STORE_URI, GRAPH_STORE_USER and GRAPH_STORE_PASSWORD (Secret keys).
+  - name: GRAPH_STORE
+    value: postgres
   - name: LANGFUSE_BASE_URL
     valueFrom:
       secretKeyRef:
@@ -246,11 +237,6 @@ env:
       secretKeyRef:
         name: specflow-api
         key: DATABASE_PASSWORD
-  - name: GRAPH_STORE_PASSWORD
-    valueFrom:
-      secretKeyRef:
-        name: specflow-api
-        key: GRAPH_STORE_PASSWORD
   - name: LLM_GATEWAY_API_KEY
     valueFrom:
       secretKeyRef:

@@ -12,7 +12,7 @@ tags: [graph]
 ```
 graph/
   core/    shared by every submodule: the store port, queries, reader, writer, ontology, gateway
-  stores/  one folder per graph database behind the port (neo4j, arcadedb, postgres, tigergraph; _bolt is shared)
+  stores/  one folder per graph database behind the port (arcadedb, postgres, tigergraph; _bolt is the shared Bolt layer)
   build/   builds and updates the graph
   gap/     gaps in the spec graph and their answers (gap/INDEX.md)
   plan/    implementation plans for coding agents on the spec graph (plan/INDEX.md)
@@ -45,7 +45,7 @@ the host builds a store from `StoreConfig` with `graph.stores.build_store`.
 | # | Rule |
 |---|---|
 | I1 | Allowed imports: the standard library, `graph` modules per the layout rule, the repository `logger` utility, `pydantic`, `pyyaml`, `numpy`, `openai` and the graph store SDKs where I2 places them. Nothing else. |
-| I2 | `openai` only in the core gateway (`core/llm/gateway.py`); each store SDK only in the folders of the adapters that use it: `neo4j` in `stores/_bolt`, `stores/neo4j` and `stores/arcadedb`, `sqlalchemy`, `asyncpg` and the shared PostgreSQL access `postgres` (the service's one engine factory and connection-transaction helper, also used by `db`) in `stores/postgres`, `httpx` in `stores/arcadedb`, `pyTigerGraph` in `stores/tigergraph`. The import-linter contracts of the backend repeat this per SDK. |
+| I2 | `openai` only in the core gateway (`core/llm/gateway.py`); each store SDK only in the folders of the adapters that use it: `neo4j` (the Bolt driver, Apache 2.0) in `stores/_bolt` and `stores/arcadedb`, `sqlalchemy`, `asyncpg` and the shared PostgreSQL access `postgres` (the service's one engine factory and connection-transaction helper, also used by `db`) in `stores/postgres`, `httpx` in `stores/arcadedb`, `pyTigerGraph` in `stores/tigergraph`. The import-linter contracts of the backend repeat this per SDK. |
 | I3 | Query text only in query modules and adapter folders: Cypher in the core, build, plan and gap query modules (canonical `.cypher` files: `core/queries/`, `build/queries/`, `plan/queries/`, `gap/queries/`) and the Cypher dialect of `stores/_bolt`; a backend's own query language (SQL, GSQL) only in its adapter folder. Every scoped query runs through the store's executor and binds the project id (`$project_id` in Cypher), except schema setup. |
 | I4 | No ontology label, relation, id prefix or vocabulary value as a literal in code. Allowed built-in names: `SpecNode`, `Document`, `Fragment`, `CONTAINS`, `REFERENCED_BY`, `MENTIONED_IN`, and the edge `basis` values of the data model (`stated`, `implied`, `inferred`), even where they equal an ontology vocabulary value. |
 | I5 | No environment reads, no printing, no disk writes outside file port implementations. |
@@ -53,7 +53,7 @@ the host builds a store from `StoreConfig` with `graph.stores.build_store`.
 Structure tests (`backend/tests/test_graph_structure.py`) check I1-I5; a renamed-ontology test checks
 I4 ([ontology.md](ontology.md)). The import contracts of `backend/importlinter.toml` add: `graph`
 imports no other project package except `logger`, `graph.core` never imports `graph.build`,
-`graph.gap` or `graph.plan`, and `neo4j` is imported only under `graph`.
+`graph.gap` or `graph.plan`, and the `neo4j` Bolt driver is imported only under `graph`.
 
 ## Write ownership
 
@@ -96,7 +96,7 @@ Secrets use a redacting type and are never logged or stored.
 
 | Object | Holds |
 |---|---|
-| `StoreConfig` (stores) | Backend (`neo4j`, `arcadedb`, `postgres`, `tigergraph`), URI, user, password, name (database, schema or graph), optional admin URI, optional pool size. `Neo4jConfig` (core) is the deprecated Neo4j-only form and converts with `StoreConfig.from_neo4j` |
+| `StoreConfig` (stores) | Backend (`arcadedb`, `postgres`, `tigergraph`), URI, user, password, name (database, schema or graph), optional admin URI, optional pool size |
 | `LLMConfig` (core) | Endpoint, API key, main model, small model, judge model (default: the main model), embedding model and dimension, concurrency (default 8), timeout and attempts per call class |
 | `BuildOptions` (build) | Per-project options that shape extraction; frozen by the last `first` or `rebuild` ([build.md](build.md)) |
 | `BuildSettings` (build) | Inference on or off |

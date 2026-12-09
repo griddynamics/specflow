@@ -13,7 +13,7 @@ The MCP server is a fourth backend role next to `api`, `worker` and `migrate`: `
 agent-facing backend-for-frontend, as the web app's server side is the browser's: it runs in its own container (compose
 service `mcp`) from its own image `specflow-mcp` (`backend/docker/mcp/Dockerfile`, which installs only the `mcp`
 dependency extra, [Package layout](#package-layout)), listens on `MCP_PORT` ([Settings](#settings)), and needs only the
-API at `API_INTERNAL_URL` and the IdP's JWKS. It holds no Postgres or Neo4j credentials: every tool call becomes one
+API at `API_INTERNAL_URL` and the IdP's JWKS. It holds no Postgres or graph store credentials: every tool call becomes one
 `GET` (a read tool) or `POST` (a write tool) on an [API agent route](#api-agent-routes) with the caller's own bearer token, and the API does the membership
 check, the reads, the paging, the cursors and the error codes. It is the only backend service with a public route; the
 `api` container stays internal. It never runs migrations and never starts a database, graph store, file storage,
@@ -36,7 +36,7 @@ flowchart LR
         agentr --> repo[db.repositories]
     end
     repo --> pg[(Postgres)]
-    reads --> neo[(Neo4j)]
+    reads --> neo[(Graph store)]
     web[Web BFF] -->|"/api/v1/*, web token"| api
     classDef svc fill:#dbeafe,stroke:#1e3a8a,color:#0f172a
     classDef store fill:#fef3c7,stroke:#92400e,color:#0f172a
@@ -53,7 +53,7 @@ sequenceDiagram
     participant G as MCP guard
     participant R as MCP registry
     participant P as API agent router
-    participant D as Postgres / Neo4j
+    participant D as Postgres / graph store
     A->>G: POST /mcp tools/call (Bearer MCP token)
     G->>G: verify (MCP policy); 401 + PRM challenge on failure
     G->>R: principal in scope
@@ -332,8 +332,8 @@ Both new codes are agent error codes with their status in the API's error-code r
 | # | Rule |
 |---|---|
 | M1 | `mcp_server` may import `agent_contracts`, `auth` (not `auth.dependencies`), `logger`, `settings`, the `mcp` SDK, Starlette, uvicorn, httpx, pydantic and the standard library. `agent_contracts` imports only the standard library, pydantic and the public models of `graph.plan`. |
-| M2 | `mcp_server` never imports `db`, `graph` (its models come only through `agent_contracts`), `storage`, `llm`, `drive`, `agent_runtime`, `health`, `api`, `auth.dependencies`, FastAPI, `sqlalchemy`, `asyncpg` or `neo4j` directly, and loads none of their libraries at runtime; the REST app never imports `mcp_server`, and never imports the `mcp` SDK directly (the agent SDKs it uses depend on it). |
-| M3 | No Cypher and no `neo4j` import in the agent routes; every graph read is a `GraphReader` method, and every plan read a `PlanService` method. A route composes no plan logic of its own: it checks membership, calls one service method, pages the answer and maps `PlanReadError` to its error code. A read route calls no lifecycle method (claims, state changes); a write route calls one `PlanService` story or progress call, or the `graph.gap` gap service call (`raise_gap` or `add_note`), after the membership check; a blocking finding is the one composed write, inside `raise_gap` (guard, write the development gap, block the story, take the gap out again when the block fails: [../graph/gap/lifecycle.md](../graph/gap/lifecycle.md) "Development gaps"). Write routes still run no Cypher. |
+| M2 | `mcp_server` never imports `db`, `graph` (its models come only through `agent_contracts`), `storage`, `llm`, `drive`, `agent_runtime`, `health`, `api`, `auth.dependencies`, FastAPI, `sqlalchemy`, `asyncpg` or the `neo4j` Bolt driver directly, and loads none of their libraries at runtime; the REST app never imports `mcp_server`, and never imports the `mcp` SDK directly (the agent SDKs it uses depend on it). |
+| M3 | No Cypher and no `neo4j` driver import in the agent routes; every graph read is a `GraphReader` method, and every plan read a `PlanService` method. A route composes no plan logic of its own: it checks membership, calls one service method, pages the answer and maps `PlanReadError` to its error code. A read route calls no lifecycle method (claims, state changes); a write route calls one `PlanService` story or progress call, or the `graph.gap` gap service call (`raise_gap` or `add_note`), after the membership check; a blocking finding is the one composed write, inside `raise_gap` (guard, write the development gap, block the story, take the gap out again when the block fails: [../graph/gap/lifecycle.md](../graph/gap/lifecycle.md) "Development gaps"). Write routes still run no Cypher. |
 | M4 | No SQL and no ORM query in the agent routes; every Postgres read or write is a `db.repositories` function. |
 
 Import-linter contracts in `backend/importlinter.toml` (on direct imports) enforce M1 and M2. The role import test
@@ -458,7 +458,7 @@ which user read which project and when. There is no audit table; the log pipelin
 
 | Failure | Behavior | Recovery |
 |---|---|---|
-| Neo4j down | the graph and plan tools answer `graph_unavailable` (from the API); `/readyz` not ready (the API's `graph` check) | automatic when Neo4j returns |
+| Graph store down | the graph and plan tools answer `graph_unavailable` (from the API); `/readyz` not ready (the API's `graph` check) | automatic when the graph store returns |
 | Postgres down | every tool answers `database_unavailable` (from the API, also during provisioning); `/readyz` not ready (the API's `database` check) | automatic |
 | API down | every tool answers `internal_error` (`error_type` `ApiUnreachable`, or `ApiTimeout` after 25 s); `/readyz` answers `503` with both checks not ok, detail `api_unreachable` | automatic when the API returns |
 | MCP audience or claim profile differs between api and mcp | the MCP guard accepts the token, the API refuses it: every tool answers `internal_error` (`ApiAuthRejected`) | set the same values in both roles ([deployment.md](deployment.md#troubleshooting)) |

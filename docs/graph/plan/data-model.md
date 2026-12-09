@@ -243,14 +243,14 @@ indexes", "Per-store mapping"): they carry their plan label only, never `SpecNod
 `task_id`), so the `uuid` key and the plan id key hold the same uniqueness. The plan queries are the same
 templates on every store; property names, ids and the invariants below do not differ.
 
-| Model | Neo4j | ArcadeDB 26.10 | PostgreSQL 15 + pgvector 0.8 |
+| Model | Canonical (Cypher) | ArcadeDB 26.10 | PostgreSQL 15 + pgvector 0.8 |
 |---|---|---|---|
 | Plan node | Node with one plan label | Vertex of the type named by its plan label | Row of `graph.node` with `kind = 'foreign'`, `labels[1]` the plan label, the plan properties in `props` |
 | Plan relationship | Typed relationship | Edge of a type per plan relation | Row of `graph.edge` with `rel_type` the plan relation |
 | Keys | The constraints above | Unique indexes mapped from the same DDL | The core's partial unique index on foreign nodes `(group_id, labels[1], uuid)`; the plan ids are unique through their derived `uuid` |
 | Range indexes | The indexes above | Indexes mapped from the same DDL | None of their own: plan reads filter `props` within one project's foreign rows |
 | Queries | Canonical `.cypher` files of `graph/plan/queries/` | The same files, unchanged | One SQL port per query in `stores/postgres/queries/plan/` |
-| Lifecycle lock | A property write on the task in the same statement | As Neo4j | `SELECT ... FOR UPDATE` on the task row in the same statement |
+| Lifecycle lock | A property write on the task in the same statement | As canonical | `SELECT ... FOR UPDATE` on the task row in the same statement |
 
 ## Invariants
 

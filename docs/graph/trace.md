@@ -131,7 +131,7 @@ walked), `role`, `basis`, `confidence` and `rule` (inferred edges only), `weak` 
 the path), `via_owner`, `spine_root`. Results never carry vectors or document text; `get_node` and the
 brief carry provenance.
 
-**Queries.** One new store query, `core.read_trace_hop` (Cypher for Neo4j and ArcadeDB, SQL for
+**Queries.** One new store query, `core.read_trace_hop` (Cypher for ArcadeDB, SQL for
 PostgreSQL), returns the incident domain edges of a frontier: frontier `uuid`, the other end's `uuid`,
 `spec_id`, labels, `name`, the relation, whether the edge leaves the frontier node, `basis`,
 `confidence` and `inference_rule`. It takes the relations to read, so the reader asks for the edges of a spine

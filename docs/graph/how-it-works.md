@@ -16,7 +16,7 @@ This is an explainer for engineers and product people. It covers four things:
 4. what verification checks, how it repairs, and the rules it follows.
 
 The reference files hold the exact contracts: [ontology.md](ontology.md) (format),
-[data-model.md](data-model.md) (Neo4j model, per-store mapping, identity), [build.md](build.md) (steps, modes, reuse),
+[data-model.md](data-model.md) (canonical Cypher model, per-store mapping, identity), [build.md](build.md) (steps, modes, reuse),
 [analysis.md](analysis.md) (inference, verification), [api.md](api.md) (public API). The shipped
 ontology is `backend/src/graph/core/ontology/spec-ontology.yaml`, version 2.1. All numbers below
 are the ones the code uses.
@@ -272,7 +272,7 @@ writes italic inline code as a line of a star and three backticks, the code, the
 backticks and a star, and read as a fence that last line would hide every later heading of the
 document. The fragment id is `<document_id>#<heading path slug>#<8 hex chars from the first body
 line>`, so an unchanged section keeps its id across revisions. A fragment is
-the unit of evidence (`:Fragment` in the Neo4j model).
+the unit of evidence (`:Fragment` in the canonical model).
 
 **Change set.** Plan compares the snapshot with the persisted `Document`s: each document is new,
 revised or removed. Fragments of a revised document are matched to the persisted ones: the same

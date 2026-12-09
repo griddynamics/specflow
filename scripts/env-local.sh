@@ -78,9 +78,6 @@ write_secrets() {
 	fi
 	for name in $ENV_LOCAL_NAMES; do
 		[ -n "$(val "$name")" ] && continue
-		# A file written before GRAPH_STORE_PASSWORD existed keeps its NEO4J_PASSWORD, the password its Neo4j volume
-		# was created with: compose and the settings fall back to it, so no new one is generated.
-		[ "$name" = GRAPH_STORE_PASSWORD ] && [ -n "$(val NEO4J_PASSWORD)" ] && continue
 		put "$name" "$(gen "$name")"; added="$added $name"
 	done
 }

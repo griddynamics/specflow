@@ -18,8 +18,8 @@ the containers `worker-parse` and `worker-agents`, and the document summariser. 
 | Bytes of an uploaded file | The bucket, kept | PostgreSQL, until the parse ends, then deleted |
 | Helm | One release per component, one Secret each | The same still works; the new stack chart installs everything with one release and one Secret |
 
-The app keeps the Markdown of a document, never the file. An installation that runs today keeps its graph store: the
-graph engine you set in `GRAPH_STORE` does not change.
+The app keeps the Markdown of a document, never the file. An installation that runs today keeps its graph store, with one exception: the Neo4j engine is removed (see
+[Installations that ran Neo4j](#installations-that-ran-neo4j)).
 
 This page lists what you must do, in the order you do it. Each step says what you see when you skip it.
 
@@ -96,11 +96,32 @@ removed, and `api.persistence.existingClaim` reuses it. See [chart-guide.md](../
 - The parser cannot be scaled or placed apart from the api. The parser and the api share one memory limit.
 - Only `site` can be left out of the stack chart. The parser and `mcp` are not optional.
 
+## Installations that ran Neo4j
+
+The Neo4j graph engine is removed from the product. What you must do:
+
+1. **Remove the Neo4j settings.** `GRAPH_STORE=neo4j` is refused at start, like any other unknown value. The variables
+   `NEO4J_URI`, `NEO4J_USER`, `NEO4J_PASSWORD` and `NEO4J_DATABASE` are ignored. Delete them, and `GRAPH_STORE_URI`,
+   `GRAPH_STORE_USER` and `GRAPH_STORE_PASSWORD` too, unless you move to ArcadeDB.
+2. **Pick the graph store.** Without `GRAPH_STORE` the graph lives in the application's PostgreSQL database, in the schema
+   `graph`. That needs PostgreSQL 15 or newer with pgvector 0.8 or newer: an administrator runs `CREATE EXTENSION vector;`
+   once per database (see [PostgreSQL](configuration.md#postgresql)). ArcadeDB is the other store
+   ([ArcadeDB](configuration.md#arcadedb)).
+3. **Build each project's graph again.** The graph is not migrated: the new store starts empty. A project keeps its
+   documents; build its graph from them, with no new upload. In the web app press **Build knowledge** (it reads **Update
+   knowledge** after an earlier build) in the project's sources. Through the API, call
+   `POST /projects/{pid}/graph_build`; `GET /projects/{pid}/graph_build` reports the state. The build needs the graph
+   models (`GRAPH_LLM_MODEL`, `GRAPH_SMALL_MODEL`, `GRAPH_EMBEDDING_MODEL`, `GRAPH_EMBEDDING_DIM`) to be set; without them the
+   call answers `503 graph_build_unavailable`. A project with no processed document answers `409 no_processed_documents`.
+   - Skipped, the project shows no graph.
+4. **Clean up.** After the upgrade you can remove the Neo4j container (or Pod), its volume and the Secret values that held its
+   password and address.
+
 ## What changed for a developer
 
 | Area | Now |
 |---|---|
-| Local graph engine | `make up` keeps the graph in the `postgres` service (schema `graph`, over the `DATABASE_*` login). `make up WITH=neo4j` or `WITH=arcadedb` runs another engine. A project built on Neo4j shows no graph on the PostgreSQL default until you build it again or start with `WITH=neo4j`. `GRAPH_STORE_PASSWORD` in `.env.local` is needed only for those two. On a data volume that is older than the pgvector image, run `make postgres-vector` once. |
+| Local graph engine | `make up` keeps the graph in the `postgres` service (schema `graph`, over the `DATABASE_*` login). `make up WITH=arcadedb` runs ArcadeDB instead. `WITH=neo4j` does not exist: `make` refuses it like any unknown value. A project whose graph was built on Neo4j shows no graph until you build it again. `GRAPH_STORE_PASSWORD` in `.env.local` is needed only for ArcadeDB. On a data volume that is older than the pgvector image, run `make postgres-vector` once. |
 | Services to start | `make up` starts postgres, keycloak, api, mcp, frontend and site. There is no RustFS and no Temporal, and `WITH=temporal` does not exist. `WITH=langfuse` and `WITH=tls` work as before. |
 | Parser | `specflow worker` is a child process of `specflow api` (`make api` starts both). Run `make worker` only to run the parser alone. If you kill `specflow api` with SIGKILL on your machine, its parser keeps running until you kill it by hand (in a container this cannot happen). |
 | Python extras | `api`, `mcp`, `worker`, `parse` and `tigergraph`. There is no `gcp` and no `aws`. Set up with `make -C backend setup` (or `uv sync --extra api --extra mcp --extra worker --extra parse`). |

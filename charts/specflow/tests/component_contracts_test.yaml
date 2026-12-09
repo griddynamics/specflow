@@ -19,20 +19,12 @@ tests:
       - contains:
           path: spec.template.spec.containers[0].env
           content:
-            name: GRAPH_STORE_URI
-            valueFrom:
-              secretKeyRef:
-                name: specflow-api
-                key: GRAPH_STORE_URI
+            name: GRAPH_STORE
+            value: postgres
         template: deployment.yaml
-      - contains:
-          path: spec.template.spec.containers[0].env
-          content:
-            name: GRAPH_STORE_PASSWORD
-            valueFrom:
-              secretKeyRef:
-                name: specflow-api
-                key: GRAPH_STORE_PASSWORD
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].env[*].name
+          pattern: "^GRAPH_STORE_(URI|USER|PASSWORD)$"
         template: deployment.yaml
       - isKind:
           of: PersistentVolumeClaim

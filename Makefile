@@ -18,7 +18,7 @@ empty :=
 WITH ?=
 WITH_LIST := $(subst $(comma), ,$(WITH))
 # The graph store of the local stack is chosen with WITH, next to langfuse:
-# `make up WITH=neo4j` or `WITH=arcadedb`; with none of them the store is postgres. Each backend owns
+# `make up WITH=arcadedb`; with none of them the store is postgres. Each backend owns
 # one section below (docs/configuration.md "Graph store"). It adds its name to GRAPH_STORE_NAMES, its
 # compose profile (when it has a server of its own) to GRAPH_STORE_PROFILES, defines STACK_ENV_<name> (GRAPH_STORE
 # for the containers) and, when the api needs a graph login, STACK_FILES_<name>: the overlay
@@ -26,11 +26,6 @@ WITH_LIST := $(subst $(comma), ,$(WITH))
 # address for the host tools).
 GRAPH_STORE_NAMES :=
 GRAPH_STORE_PROFILES :=
-# graph-store: neo4j
-GRAPH_STORE_NAMES += neo4j
-GRAPH_STORE_PROFILES += neo4j
-STACK_ENV_neo4j := GRAPH_STORE=neo4j
-STACK_FILES_neo4j := -f config/compose.graph-neo4j.yaml
 # graph-store: arcadedb
 GRAPH_STORE_NAMES += arcadedb
 GRAPH_STORE_PROFILES += arcadedb
@@ -88,17 +83,11 @@ $(HOST_TARGETS): export DATABASE_PORT ?= 5433
 $(HOST_TARGETS): export DATABASE_NAME ?= specflow
 $(HOST_TARGETS): export DATABASE_USER ?= specflow
 $(HOST_TARGETS): export DATABASE_AGENT_USER ?= specflow_agent
-# The host tools default to the PostgreSQL graph of the local stack (the DATABASE_* login above). For neo4j
-# (GRAPH_STORE=neo4j in your shell or the env file) a NEO4J_URI or NEO4J_USER from your shell still counts; the
-# password comes from the env file (GRAPH_STORE_PASSWORD, or NEO4J_PASSWORD in an older one). For another
+# The host tools default to the PostgreSQL graph of the local stack (the DATABASE_* login above). For another
 # store set GRAPH_STORE_URI, _USER and _NAME there: no default applies.
 HOST_STORE := $(or $(GRAPH_STORE),$(call envval,GRAPH_STORE),postgres)
 ifeq ($(HOST_STORE),postgres)
 $(HOST_TARGETS): export GRAPH_STORE ?= postgres
-endif
-ifeq ($(HOST_STORE),neo4j)
-$(HOST_TARGETS): export GRAPH_STORE_URI ?= $(or $(NEO4J_URI),bolt://localhost:7687)
-$(HOST_TARGETS): export GRAPH_STORE_USER ?= $(or $(NEO4J_USER),neo4j)
 endif
 ifneq ($(STACK_TLS),)
 $(HOST_TARGETS): export PGSSLMODE ?= verify-full
@@ -154,26 +143,17 @@ env-local:
 check-keycloak-env:
 	@sh "$(CURDIR)/scripts/env-local.sh" check-keycloak "$(ENV_FILE)"
 
-# The graph login of the stack: GRAPH_STORE_PASSWORD, or NEO4J_PASSWORD in an older env file (names only, no value
-# is printed). docker-compose.yml cannot require it itself: Compose v2 evaluates a required variable inside a default
+# The graph login of the stack: GRAPH_STORE_PASSWORD (names only, no value is printed). docker-compose.yml cannot require it itself: Compose v2 evaluates a required variable inside a default
 # even when the outer variable is set. The default store (postgres) needs none (the graph uses the DATABASE_* login).
 check-graph-store-env:
-	@if [ "$(STACK_STORE)" != postgres ] && ! grep -Eq '^(GRAPH_STORE_PASSWORD|NEO4J_PASSWORD)=.' "$(ENV_FILE)" 2>/dev/null; then \
+	@if [ "$(STACK_STORE)" != postgres ] && ! grep -Eq '^GRAPH_STORE_PASSWORD=.' "$(ENV_FILE)" 2>/dev/null; then \
 		echo "make up: set GRAPH_STORE_PASSWORD in $(ENV_FILE) (make env-local writes it)" >&2; exit 1; fi
 
 # Needs Docker Compose 2.20 or later (`required: false`).
-# Build and start the stack and wait until all services are healthy: postgres (it holds the graph; `WITH=neo4j`
-# starts neo4j, `WITH=arcadedb` arcadedb and arcadedb-init as well), keycloak (the realm is imported from the env
+# Build and start the stack and wait until all services are healthy: postgres (it holds the graph; `WITH=arcadedb`
+# starts arcadedb and arcadedb-init as well), keycloak (the realm is imported from the env
 # file), api (with its parser child process), mcp, frontend and site. `WITH=langfuse` adds the bundled Langfuse;
 # `WITH=tls` puts postgres behind verified TLS. Logs are JSON on stdout only (`make logs`).
-# An env file written before GRAPH_STORE_PASSWORD existed has only NEO4J_PASSWORD. The services fall back to it in
-# docker-compose.yml; the ArcadeDB root password secret is read from the environment, so it gets the same fallback here
-# (exported to the recipe, never printed).
-ifeq ($(call envval,GRAPH_STORE_PASSWORD),)
-ifneq ($(call envval,NEO4J_PASSWORD),)
-up: export GRAPH_STORE_PASSWORD = $(call envval,NEO4J_PASSWORD)
-endif
-endif
 up: check-keycloak-env check-graph-store-env $(if $(STACK_TLS),postgres-tls-certs)
 	$(COMPOSE) up -d --build --wait --wait-timeout 600
 
@@ -181,7 +161,7 @@ up: check-keycloak-env check-graph-store-env $(if $(STACK_TLS),postgres-tls-cert
 down:
 	$(COMPOSE_ALL) down --remove-orphans
 
-# Also deletes the named volumes: Postgres, Neo4j and Langfuse data are LOST. Uses
+# Also deletes the named volumes: Postgres, ArcadeDB and Langfuse data are LOST. Uses
 # the same --env-file as `up`, so the ${...} variables resolve (plain `docker compose down -v`
 # fails on the required ones). Asks first; `make down-volumes YES=1` skips the question.
 down-volumes:
@@ -308,8 +288,7 @@ validate-python-arch:
 	cd backend && $(KIT_ENV) uv run --frozen --with-editable $(VALIDATION)/python/arch \
 		python -m archkit run --config archkit.toml
 
-# Cypher: lint, parity, no-inline-queries, param-names, semgrep and the live cyver / explain steps
-# (the kit starts a Neo4j container, so a Docker daemon is needed).
+# Cypher: lint, parity, no-inline-queries, param-names and semgrep (static steps, no Docker).
 validate-cypher:
 	$(KIT_ENV) sh $(VALIDATION)/run-all.sh --project backend --tracks cypher
 

@@ -18,10 +18,8 @@ four independent Helm releases to run the complete application (the last is opti
 The chart has no subcharts and no Argo CD or Flux assumptions. PostgreSQL, the identity provider, the model endpoint, External Secrets Operator and
 Secrets Store CSI Driver are external dependencies.
 
-The graph in PostgreSQL is the default of the stack chart only. The api profile of this chart sets no `GRAPH_STORE`, so
-the code default, Neo4j, applies, and the profile requires the keys `GRAPH_STORE_URI`, `GRAPH_STORE_USER` and
-`GRAPH_STORE_PASSWORD`. To keep the graph in PostgreSQL, delete those three entries from your copy of the profile and add
-`GRAPH_STORE` with the value `postgres` (see the comment in `examples/components/api.yaml`). The `api` component also runs the parser, as a child process in its
+The api profile of this chart keeps the graph in PostgreSQL (`GRAPH_STORE` is `postgres`; the store takes its whole
+login from `DATABASE_*`). For ArcadeDB see the comment in `examples/components/api.yaml`. The `api` component also runs the parser, as a child process in its
 own container: there is no separate parser release.
 
 ## Prerequisites
@@ -38,16 +36,16 @@ controller before installing. The examples never contain secret values.
 
 ### External service prerequisites
 
-The chart does not install or manage PostgreSQL, ArcadeDB, Neo4j or
+The chart does not install or manage PostgreSQL, ArcadeDB or
 Langfuse. Provision the required services, databases, accounts,
 network access, TLS material, backups, and availability controls before
-installing Specflow. PostgreSQL is required. ArcadeDB or Neo4j is required only when it is the selected graph
+installing Specflow. PostgreSQL is required. ArcadeDB is required only when it is the selected graph
 store; Langfuse is optional.
 
 | Service | Requirement | Used by |
 | --- | --- | --- |
-| PostgreSQL | Required: application data, the parse queue, a file's bytes until it is parsed; also the graph when `GRAPH_STORE=postgres` | API and its parser (not MCP) |
-| Neo4j or ArcadeDB | Required with the shipped api profile, which keeps the graph in Neo4j (`GRAPH_STORE` unset); ArcadeDB when `GRAPH_STORE=arcadedb` | API (not MCP) |
+| PostgreSQL | Required: application data, the parse queue, a file's bytes until it is parsed; also the graph (`GRAPH_STORE=postgres`, the default) | API and its parser (not MCP) |
+| ArcadeDB | Optional: only when `GRAPH_STORE=arcadedb` | API (not MCP) |
 | Langfuse | Optional | API |
 
 #### PostgreSQL
@@ -65,9 +63,9 @@ store; Langfuse is optional.
 - For TLS, provide `PGSSLMODE` and, when required, mount a CA certificate and
   set `PGSSLROOTCERT` to its container path. See
   `examples/integrations/mounted-ca.yaml`.
-- PostgreSQL 15 or newer with pgvector 0.8 or newer is needed when it also holds the graph
-  (`GRAPH_STORE=postgres`, the way the stack chart runs). Follow the graph-store preparation in the
-  configuration reference. With ArcadeDB or Neo4j as the graph store, pgvector is not needed.
+- PostgreSQL 15 or newer with pgvector 0.8 or newer is needed, because it also holds the graph
+  (`GRAPH_STORE=postgres`, the default). Follow the graph-store preparation in the
+  configuration reference. With ArcadeDB as the graph store, pgvector is not needed.
 - Size the database for the files that wait for their parse: the bytes of an uploaded file stay in it until the parse ends.
 
 #### ArcadeDB graph store
@@ -224,8 +222,7 @@ Common optional pass-through settings are grouped below. They are ordinary
 See the
 [Specflow configuration reference](https://github.com/griddynamics/specflow/blob/main/docs/configuration.md)
 for defaults and optional authentication, graph, model, tracing, and
-provider settings. Use `GRAPH_STORE_*`; the transitional graph-backend aliases
-are not part of this chart's public contract.
+provider settings. Use `GRAPH_STORE_*` for the graph store.
 
 ## Images and component contracts
 

@@ -191,6 +191,7 @@ Neo4j Python Driver (neo4j)
 Copyright Neo4j Sweden AB
 Licensed under Apache License 2.0 (with parts under the Python-2.0 License)
 https://github.com/neo4j/neo4j-python-driver
+Used to reach ArcadeDB over the Bolt protocol.
 ----------------------------------------------------------------------------
 
 ----------------------------------------------------------------------------
@@ -478,12 +479,6 @@ works under their own licences; check the image for its full notices before
 you redistribute it or run it in production.
 
 ----------------------------------------------------------------------------
-Neo4j Community Edition (neo4j:5.26.30-community), default graph store
-Licensed under GNU General Public License 3.0
-https://github.com/neo4j/neo4j
-----------------------------------------------------------------------------
-
-----------------------------------------------------------------------------
 ArcadeDB (arcadedata/arcadedb:26.10.2), optional graph store (profile
 "arcadedb")
 Copyright ArcadeData Ltd.
@@ -494,7 +489,7 @@ https://github.com/ArcadeData/arcadedb
 
 ----------------------------------------------------------------------------
 pgvector (pgvector/pgvector:0.8.7-pg17), the local PostgreSQL, also the store
-of the PostgreSQL graph store
+of the PostgreSQL graph store (the default graph store)
 pgvector: Copyright Andrew Kane, licensed under the PostgreSQL License.
 The image also holds PostgreSQL (PostgreSQL License) and the packages of its
 base distribution, each under its own licence.

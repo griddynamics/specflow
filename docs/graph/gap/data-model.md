@@ -28,7 +28,7 @@ documents the corpus reader already reads from there.
 
 ## Graph model
 
-The canonical model is the Neo4j model of the library ([../data-model.md](../data-model.md)); the per-store
+The canonical model is the Cypher model of the library ([../data-model.md](../data-model.md)); the per-store
 mapping of `graph.core` applies unchanged. Every gap node carries `group_id` (the project id) like every
 other node.
 

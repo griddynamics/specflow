@@ -29,7 +29,7 @@ tags: [mcp]
 | Dynamic registration and client metadata documents | Accept clients registered at the IdP (RFC 7591) or identified by a metadata URL; replaces the fixed client allowlist with a registration policy |
 | Token introspection | RFC 7662 for IdPs that issue opaque access tokens |
 | Several IdPs | Issuer stored with the subject in the user key; a data migration |
-| End-to-end tier in CI | CI starts Postgres, Neo4j, Keycloak and the role and runs the end-to-end scenarios on every pull request; considered once the stack is stable, weighing CI time and image pulls |
+| End-to-end tier in CI | CI starts Postgres, Keycloak and the role and runs the end-to-end scenarios on every pull request; considered once the stack is stable, weighing CI time and image pulls |
 | Service-side rate limits | Per-user limits in the role instead of only at the edge |
 | Header binding | The fallback if agents ignore the server instructions: a request header set in the repository's `.mcp.json` carries the project id, and `project_id` becomes optional in the project tools. It changes the tool contract and repeats the binding in each agent's own config (AD7 of [architecture.md](architecture.md#decisions)) |
 | `init-specflow` command | One command that adds the server to the agent, signs in and selects a project, so a developer needs no separate setup steps ([deployment.md](deployment.md#developer-setup-in-claude-code)) |

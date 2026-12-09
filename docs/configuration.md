@@ -25,7 +25,7 @@ child process in its own container, with a filtered copy of the api's environmen
 |---|---|---|
 | `APP_ENV` | api, parser, mcp, frontend | `local`, `dev` or `prod`. A value other than `local` turns on the start-up guards. |
 | `DATABASE_HOST`, `DATABASE_NAME`, `DATABASE_USER`, `DATABASE_PASSWORD` | api, parser | PostgreSQL connection. A blank value is refused. |
-| `GRAPH_STORE_URI`, `GRAPH_STORE_USER`, `GRAPH_STORE_PASSWORD` | api | Graph store connection; what they mean per backend is in [Graph store](#graph-store). `NEO4J_URI`, `NEO4J_USER` and `NEO4J_PASSWORD` are accepted instead while `GRAPH_STORE` is `neo4j`. A blank password is refused when `APP_ENV` is not `local`. `GRAPH_STORE=postgres` without a URI needs none of the three (it reuses `DATABASE_*`). |
+| `GRAPH_STORE_URI`, `GRAPH_STORE_USER`, `GRAPH_STORE_PASSWORD` | api | Graph store connection; what they mean per backend is in [Graph store](#graph-store). A blank password is refused when `APP_ENV` is not `local`. `GRAPH_STORE=postgres` without a URI needs none of the three (it reuses `DATABASE_*`). |
 | `LLM_GATEWAY_URL`, `LLM_GATEWAY_API_KEY` | api | OpenAI-compatible gateway route (no `/v1` suffix) and its key. |
 | `GRAPH_LLM_MODEL`, `GRAPH_SMALL_MODEL`, `GRAPH_EMBEDDING_MODEL` | api, tools | Models of the graph build behind **Build knowledge** in Mission Control, and of the plan runs behind **Create PLAN** on the Plan page. Set all three: one set without the others stops the api at start. With none set the api starts with the graph build and the plan off: it logs `api.graph_build.disabled` at start, each graph build request answers 503 `graph_build_unavailable` and logs `api.graph_build.unavailable`, and each plan request answers 503 `plan_unavailable` and logs `api.plan.unavailable`. Set `GRAPH_EMBEDDING_DIM` together with `GRAPH_EMBEDDING_MODEL`. |
 | `AUTH_ALLOWED_EMAIL_DOMAINS` | api, mcp | Comma-separated list of allowed e-mail domains. Also decides which addresses the owner may add as a collaborator ([projects](projects/INDEX.md)). |
@@ -59,8 +59,7 @@ child process in its own container, with a filtered copy of the api's environmen
 |---|---|---|---|
 | `LOGS_LEVEL`, `LOGS_STDOUT_LEVEL` | `INFO` | all backend | Log levels. Logs are JSON on standard output. |
 | `LOGS_RAISE_EXCEPTIONS` | off | all backend | Debug: a logging error raises. |
-| `GRAPH_STORE` | `neo4j` | api, tools | The graph store backend: `neo4j`, `arcadedb`, `postgres` or `tigergraph`. The local stack and the stack chart set `postgres`. |
-| `NEO4J_DATABASE` | unset | api, tools | Alias of `GRAPH_STORE_NAME` while `GRAPH_STORE` is `neo4j`. |
+| `GRAPH_STORE` | `postgres` | api, tools | The graph store backend: `postgres`, `arcadedb` or `tigergraph`. Any other value is refused at start. |
 | `GRAPH_EMBEDDING_DIM` | `1536` | api, tools | Vector size of `GRAPH_EMBEDDING_MODEL`; set it together with the model, because the default fits only models with 1536 dimensions (1 to 4096). The first build of each api process checks it with one embedding call, before the schema and any extraction: a mismatch fails that build at once with `embedding_dim_mismatch`, and the `api.graph_build.failed` log gives `expected` and `actual`. To change it after a build, see [Local stack](#local-stack). |
 | `NOTION_REQUESTS_PER_MINUTE` | `150` | api | Requests a minute one Notion connection may send; import and export share it. 1 to 600 ([Notion integration](#notion-integration)). |
 | `GRAPH_STATE_DIR` | `.graph-build/state` | api | Folder of the graph build file stores, relative to the working directory. |
@@ -174,25 +173,21 @@ it once at start (`graph.stores.build_store`). Pick the backend with `GRAPH_STOR
 the server with the other variables, the way a database URL picks Aurora, Cloud SQL or RDS.
 No `GRAPH_STORE*` name is a graph build switch: setting them never turns the graph build on.
 
-Supported stores: Neo4j Community 5.26 or later, ArcadeDB 26.10 or later, PostgreSQL 15 or later with
-pgvector 0.8 or later. TigerGraph is planned: its name is accepted, but no adapter ships yet.
+Supported stores: PostgreSQL 15 or later with pgvector 0.8 or later (the default), and ArcadeDB 26.10 or later
+(the optional Cypher engine, reached over Bolt with the `neo4j` Python driver, Apache 2.0). TigerGraph is planned: its name is accepted, but no adapter ships yet.
 
-| Variable | neo4j | arcadedb | postgres | tigergraph (planned) |
-|---|---|---|---|---|
-| `GRAPH_STORE` | `neo4j` (the code's default when unset) | `arcadedb` | `postgres` (the default of the local stack and the stack chart) | `tigergraph` |
-| `GRAPH_STORE_URI` | `bolt://`, `bolt+s://`, `neo4j://`, `neo4j+s://` | Bolt endpoint of the server | unset = reuse `DATABASE_*`; set = `postgresql://host:port/db` | HTTPS endpoint of the server |
-| `GRAPH_STORE_USER`, `GRAPH_STORE_PASSWORD` | server login | server login | without a URI: not used, the app role (`DATABASE_USER`, `DATABASE_PASSWORD`) logs in even when they are set; with a URI both are required | server login |
-| `GRAPH_STORE_NAME` | database (default `neo4j`) | database | schema (default `graph`) | graph name |
-| `GRAPH_STORE_ADMIN_URI` | not used | HTTP admin endpoint when it is not the Bolt host | not used | per adapter |
-| `GRAPH_STORE_POOL_SIZE` | cap on the driver pool (unset = the driver default) | not used | cap on the engine pool (default 5) | per adapter |
+| Variable | postgres (default) | arcadedb | tigergraph (planned) |
+|---|---|---|---|
+| `GRAPH_STORE` | `postgres` (the default when unset) | `arcadedb` | `tigergraph` |
+| `GRAPH_STORE_URI` | unset = reuse `DATABASE_*`; set = `postgresql://host:port/db` | Bolt endpoint of the server | HTTPS endpoint of the server |
+| `GRAPH_STORE_USER`, `GRAPH_STORE_PASSWORD` | without a URI: not used, the app role (`DATABASE_USER`, `DATABASE_PASSWORD`) logs in even when they are set; with a URI both are required | server login | server login |
+| `GRAPH_STORE_NAME` | schema (default `graph`) | database | graph name |
+| `GRAPH_STORE_ADMIN_URI` | not used | HTTP admin endpoint when it is not the Bolt host | per adapter |
+| `GRAPH_STORE_POOL_SIZE` | cap on the engine pool (default 5) | not used | per adapter |
 
 Rules:
 
-- The store settings are required where `NEO4J_*` were: for the api. The `migrate` job never reads them.
-- `NEO4J_URI`, `NEO4J_USER`, `NEO4J_PASSWORD` and `NEO4J_DATABASE` are aliases for one release. They
-  apply only while `GRAPH_STORE` is `neo4j`, and only for a `GRAPH_STORE_*` value that is unset or
-  blank. The log event `graph.settings.alias_used` lists the alias names that were used (names only).
-  A refusal names the variable you set. A deployment that sets only the `NEO4J_*` names starts unchanged.
+- The store settings are for the api. The `migrate` job never reads them.
 - `GRAPH_STORE=postgres` without `GRAPH_STORE_URI` connects with the `DATABASE_HOST`, `DATABASE_PORT`,
   `DATABASE_NAME`, `DATABASE_USER` and `DATABASE_PASSWORD` values and the TLS of `PGSSLMODE`, over a small pool
   of its own, and keeps the graph in the schema `GRAPH_STORE_NAME` (default `graph`). The `DATABASE_PASSWORD`
@@ -205,20 +200,12 @@ Rules:
 Each backend has one section below for what an operator does before the first start (accounts,
 databases, privileges).
 
-Known limits of the other stores against Neo4j (the live suites compare them with recorded Neo4j results):
+Known limits of the stores (the live suites compare them with recorded results):
 
 - ArcadeDB: the top-5 of a ranking may differ by one id (4 of 41 recorded rankings), because its fulltext
   scoring is BM25-like, not Lucene's.
 - PostgreSQL: two recorded rankings differ at a near-tie of scores (explained and pinned in the golden test).
 - Neither changes a graph build: the same project builds the same nodes and edges on every store.
-
-<!-- graph-store: neo4j -->
-### Neo4j
-
-Neo4j 5.26 or newer (Community is enough). The login needs to create constraints and indexes in the
-database `GRAPH_STORE_NAME`; the app creates its schema on first use (graph build) and never creates
-the database. `make up WITH=neo4j` starts a local server whose password is `GRAPH_STORE_PASSWORD` (an existing
-`.env.local` with only `NEO4J_PASSWORD` keeps working).
 
 <!-- graph-store: arcadedb -->
 ### ArcadeDB
@@ -232,7 +219,7 @@ only creates through SQL). The HTTP endpoint is the Bolt host on port 2480; set 
 | Variable | Value |
 |---|---|
 | `GRAPH_STORE` | `arcadedb` |
-| `GRAPH_STORE_URI` | `bolt://host:7687` (`bolt+s://` and `neo4j+s://` select `https` for the admin API) |
+| `GRAPH_STORE_URI` | `bolt://host:7687` (`bolt+s://` selects `https` for the admin API) |
 | `GRAPH_STORE_USER`, `GRAPH_STORE_PASSWORD` | `root` and its password, or a user that may create types and indexes |
 | `GRAPH_STORE_NAME` | the database; default `specflow` |
 | `GRAPH_STORE_ADMIN_URI` | optional, the HTTP admin API |
@@ -257,7 +244,7 @@ One-time admin steps (a production server):
    API) and rebuild to change the dimension.
 
 Local stack: `make up WITH=arcadedb` ([Run the stack on ArcadeDB](#run-the-stack-on-arcadedb)) starts
-`arcadedata/arcadedb:26.10.2` (4 GB, volume `specflow-arcadedb-data`) instead of neo4j, creates the database once
+`arcadedata/arcadedb:26.10.2` (4 GB, volume `specflow-arcadedb-data`) instead of the PostgreSQL graph, creates the database once
 (`arcadedb-init`; its name is `ARCADEDB_DATABASE`, default `specflow`) and points the api at it.
 The published ports are configurable: `ARCADEDB_BOLT_HOST_PORT` (default `7688`, Bolt) and `ARCADEDB_HTTP_HOST_PORT`
 (default `2480`, HTTP API and Studio), both bound to `127.0.0.1` only. The root password is `GRAPH_STORE_PASSWORD` from
@@ -266,7 +253,7 @@ The published ports are configurable: `ARCADEDB_BOLT_HOST_PORT` (default `7688`,
 GRAPH_STORE_NAME=specflow` in `.env.local` (the admin endpoint is derived as the Bolt host on port 2480, so set
 `GRAPH_STORE_ADMIN_URI` whenever the published ports differ). Use `https` for the admin API outside a trusted network: the client
 sends the login as HTTP Basic authentication and warns (a log event, never a value) when the admin URI is plain `http` to a host
-that is not loopback. `bolt+ssc://` and `neo4j+ssc://` (self-signed) turn TLS verification of the admin API off as well as Bolt's.
+that is not loopback. `bolt+ssc://` (self-signed) turns TLS verification of the admin API off as well as Bolt's.
 The HTTP client never uses `HTTP_PROXY`/`HTTPS_PROXY`.
 
 Large batches and query memory (both handled by the adapter, no setting needed):
@@ -287,7 +274,7 @@ Large batches and query memory (both handled by the adapter, no setting needed):
   (a server setting, for example `-Darcadedb.queryMaxHeapRAM=<value>` in `JAVA_OPTS`; see the ArcadeDB settings reference
   for its unit) together with the container memory. The adapter does not rely on a raised value.
 
-Known differences from Neo4j (the adapter handles them; they matter when you read the data directly):
+Known differences of ArcadeDB (the adapter handles them; they matter when you read the data directly):
 
 - A node with several labels is one type named `A~B` and `labels(n)` returns them sorted alphabetically.
   Setting a label moves the record, so its record id (and its edges') changes: use `uuid` and `edge_key`,
@@ -299,10 +286,10 @@ Known differences from Neo4j (the adapter handles them; they matter when you rea
   adapter cannot name in a statement is refused (`arcadedb_unrenderable_edge_type`) rather than losing the edge.
 - `scope` walks: ArcadeDB returns no rows for `all(b IN nodes(p)[1..] ...)` after a quantified path (a slice or an indexed `range` form also failed), so the adapter checks every node of the path and exempts `n`, the start node, by identity. The canonical query exempts the first position only. The two differ only for a path that comes back through `n` in its interior while `n` itself carries a spine-root label: the canonical text rejects it, the adapter accepts it (`n <> root` and the bounded hop count keep such paths rare; a root-labelled start node is not a spine source).
 - Search scores: vector scores are on the same `(1 + cosine) / 2` scale; fulltext scores are BM25-like and
-  not comparable with Neo4j's Lucene numbers, so the order of fulltext-only hits can differ.
+  not comparable with the scores of the other stores, so the order of fulltext-only hits can differ.
 - Extra stored property `spec_key` on spec nodes (see above); the canonical snapshots ignore it.
-- A search text the fulltext index cannot parse is refused as `query_too_complex`, as on Neo4j.
-- The Bolt plugin makes `dbms.components()` answer a fake Neo4j 5.26; the adapter reads the real version from
+- A search text the fulltext index cannot parse is refused as `query_too_complex`.
+- The Bolt plugin makes `dbms.components()` answer a fixed fake version; the adapter reads the real version from
   `GET /api/v1/server`.
 
 <!-- graph-store: postgres -->
@@ -332,7 +319,7 @@ Notes:
   `vector_index_mismatch`. Up to 2000 vectors per project are compared exactly; a project with more gets a
   partial HNSW `halfvec` index at the next schema setup (embedding size up to 4000).
 - Text search is BM25 computed in SQL over the project's own texts (k1 1.2, b 0.75), so its scores differ
-  slightly from Neo4j's Lucene scores.
+  slightly from the scores of the other stores.
 - Timeouts: every connection sets `statement_timeout` (300 s) and `lock_timeout` (60 s) as startup
   parameters; a statement that hits one fails with `store_read_failed` / `store_write_failed` and is not retried
   (neither is an exhausted pool). Change them with `?statement_timeout=<seconds>` and `?lock_timeout=<seconds>` in
@@ -383,8 +370,8 @@ asks nothing and lists the missing names instead. It writes
 overwrites or prints a value, so run it again after an update: it appends a missing or empty secret and asks only for
 a missing email or missing LLM or graph settings (also for `GRAPH_EMBEDDING_DIM` when `GRAPH_EMBEDDING_MODEL` is set
 without it). A secret appended to a file whose volumes already hold data does not match
-them: run `make down-volumes` once. `make up` then starts postgres (it holds the graph by default; `WITH=neo4j` or
-`WITH=arcadedb` starts another graph store, see [Graph store](#graph-store)), keycloak (the identity provider of the
+them: run `make down-volumes` once. `make up` then starts postgres (it holds the graph by default; `WITH=arcadedb`
+starts another graph store, see [Graph store](#graph-store)), keycloak (the identity provider of the
 whole stack, `127.0.0.1:8180`, realm `specflow`), api (it runs the parser as its child process), mcp (the MCP
 endpoint on `127.0.0.1:8002`), frontend and site. `make up` stops before compose when `.env.local` lacks a Keycloak value
 (`KEYCLOAK_ADMIN_PASSWORD`, `KEYCLOAK_QA_PASSWORD`, `KEYCLOAK_WEB_CLIENT_SECRET`, `LOCAL_TEST_USER_EMAIL`,
@@ -392,11 +379,10 @@ endpoint on `127.0.0.1:8002`), frontend and site. `make up` stops before compose
 set the local values below.
 
 Changing `GRAPH_EMBEDDING_DIM` after a build, or moving to an embedding model of another size: the first build
-created the vector indexes (on Neo4j) `graph_spec_node_embedding` and `graph_spec_node_name_embedding` at the old size,
-and schema setup refuses them with `vector_index_mismatch`; it does not re-create them. Drop both first, for example
-in the Neo4j browser (`http://localhost:7474`): `DROP INDEX graph_spec_node_embedding IF EXISTS` and
-`DROP INDEX graph_spec_node_name_embedding IF EXISTS`. Then recreate the api (`make up`); the next build creates them
-at the new size. Nodes built before keep vectors of the old size.
+fixed the vector size of the graph store, and schema setup refuses another size with `vector_index_mismatch`; it does
+not change it. On PostgreSQL the size is fixed per schema: drop the schema (development) and build again
+([PostgreSQL](#postgresql)). On ArcadeDB drop the vector indexes over the HTTP API first
+([ArcadeDB](#arcadedb), step 4). Then recreate the api (`make up`); the next build creates them at the new size.
 
 Keycloak is not optional and has no data volume. Every container creation imports
 `config/keycloak/specflow-realm.json`, with the `${NAME}` placeholders filled from `.env.local`: your user (the fixed
@@ -423,11 +409,11 @@ To check the stack's dependencies, run `make preflight` (see [Preflight](#prefli
 ### Graph store of the stack
 
 By default the graph lives in the `postgres` service: schema `graph` of the `specflow` database, over the `DATABASE_*`
-login, so the stack runs what a client installation runs. `WITH` picks another store (one of `postgres`, `neo4j`,
+login, so the stack runs what a client installation runs. `WITH` picks another store (`postgres` or
 `arcadedb`). It starts the server of that store only and adds the overlay `config/compose.graph-<store>.yaml`, which
 sets `GRAPH_STORE`, `GRAPH_STORE_URI`, `GRAPH_STORE_USER`, `GRAPH_STORE_PASSWORD` and `GRAPH_STORE_NAME` in the api
 (the values win over `.env.local`, whose `GRAPH_STORE_URI` is a host address). The password is `GRAPH_STORE_PASSWORD`
-for Neo4j and ArcadeDB. Two stores in one `WITH`, or a `GRAPH_STORE=` on the `make` line that differs from `WITH`, stop
+for ArcadeDB. Two stores in one `WITH`, or a `GRAPH_STORE=` on the `make` line that differs from `WITH`, stop
 with an error (host targets such as `make api` take any `GRAPH_STORE`). `make down`, `make ps` and `make logs` cover
 every store. Run `make down` before you switch stores: the old store's container keeps running otherwise, and keeps
 its host ports. The stack needs Docker Compose 2.20 or later.
@@ -435,12 +421,10 @@ its host ports. The stack needs Docker Compose 2.20 or later.
 | `WITH` | Server started | Containers use |
 |---|---|---|
 | (none) or `postgres` | none (the `postgres` service, 2 GiB) | `DATABASE_*` login, schema `graph` |
-| `neo4j` | `neo4j` | `bolt://specflow-neo4j:7687`, user `neo4j`, database `neo4j` |
 | `arcadedb` | `arcadedb`, `arcadedb-init` | `bolt://specflow-arcadedb:7687`, user `root`, database `ARCADEDB_DATABASE` (default `specflow`) |
 
-`WITH` combines with the other names, for example `make up WITH=neo4j,langfuse`. Switching stores keeps the data
-of the old one in its volume; the new store starts empty, so run a graph build again. A project built on Neo4j
-shows no graph on the default PostgreSQL store until it is built again (or the stack starts with `WITH=neo4j`).
+`WITH` combines with the other names, for example `make up WITH=arcadedb,langfuse`. Switching stores keeps the data
+of the old one in its volume; the new store starts empty, so run a graph build again.
 
 #### Run the stack on PostgreSQL (the default)
 
@@ -453,16 +437,6 @@ The graph lives in the schema `graph` of the `specflow` database, over the `DATA
 existed before the pgvector image, run `make postgres-vector` once first (it needs the admin login; a new volume
 gets the extension from `backend/postgres-init`). `make up` needs no `GRAPH_STORE_PASSWORD` on this store.
 
-#### Run the stack on Neo4j
-
-```shell
-make env-local
-make up WITH=neo4j
-```
-
-The password is `GRAPH_STORE_PASSWORD` (or `NEO4J_PASSWORD` in an older env file): `make up` stops when neither is set.
-Browse the data in the Neo4j browser on `http://localhost:7474`.
-
 #### Run the stack on ArcadeDB
 
 ```shell
@@ -474,12 +448,12 @@ The root password is `GRAPH_STORE_PASSWORD`. The database is created by `arcaded
 build creates the schema. Browse the data in Studio on `http://localhost:2480` (`ARCADEDB_HTTP_HOST_PORT`).
 
 Running `docker compose` yourself (not `make`): add the overlay of the store with `-f config/compose.graph-<store>.yaml`
-and its compose profile (`COMPOSE_PROFILES=neo4j`); the PostgreSQL default needs neither.
+and its compose profile (`COMPOSE_PROFILES=arcadedb`); the PostgreSQL default needs neither.
 
 | Name | Class | Value |
 |---|---|---|
-| `POSTGRES_ADMIN_PASSWORD`, `DATABASE_PASSWORD`, `DATABASE_AGENT_PASSWORD`, `GRAPH_STORE_PASSWORD`, `SESSION_SECRET` | L (secrets) | Generated by `make env-local`. `GRAPH_STORE_PASSWORD` is read only by `WITH=neo4j` and `WITH=arcadedb`; the default stack takes the graph login from `DATABASE_*`. An existing file that has `NEO4J_PASSWORD` and no `GRAPH_STORE_PASSWORD` keeps working: `make env-local` adds no `GRAPH_STORE_PASSWORD` to it, and compose and the `Makefile` pass `NEO4J_PASSWORD` on. |
-| `GRAPH_STORE`, `GRAPH_STORE_URI`, `GRAPH_STORE_USER`, `GRAPH_STORE_NAME` | L | Containers: `postgres` with no other value by default; for `WITH=neo4j` or `WITH=arcadedb` the overlay file sets them (neo4j: `neo4j`, `bolt://specflow-neo4j:7687`, `neo4j`, `neo4j`); the env file does not change them. Host tools default to `postgres` over `DATABASE_*`; on neo4j (`GRAPH_STORE=neo4j`): `bolt://localhost:7687`, `neo4j`; on another store: the values in your env file. |
+| `POSTGRES_ADMIN_PASSWORD`, `DATABASE_PASSWORD`, `DATABASE_AGENT_PASSWORD`, `GRAPH_STORE_PASSWORD`, `SESSION_SECRET` | L (secrets) | Generated by `make env-local`. `GRAPH_STORE_PASSWORD` is read only by `WITH=arcadedb`; the default stack takes the graph login from `DATABASE_*`. |
+| `GRAPH_STORE`, `GRAPH_STORE_URI`, `GRAPH_STORE_USER`, `GRAPH_STORE_NAME` | L | Containers: `postgres` with no other value by default; for `WITH=arcadedb` the overlay file sets them; the env file does not change them. Host tools default to `postgres` over `DATABASE_*`; on another store: the values in your env file. |
 | `KEYCLOAK_ADMIN_PASSWORD`, `KEYCLOAK_QA_PASSWORD`, `KEYCLOAK_WEB_CLIENT_SECRET` | L (secrets) | Generated by `make env-local`. The admin password reaches only the `keycloak` container (as `KC_BOOTSTRAP_ADMIN_PASSWORD`). The realm import takes the QA user password and the `specflow-web` client secret; compose gives the secret to the frontend as `OIDC_CLIENT_SECRET`. The QA commands (`backend/examples/mcp_qa.py`) and the live tests read the password and the secret from the file. |
 | `LOCAL_TEST_USER_PASSWORD`, `LOCAL_TEST_USER_ID` | L (secrets) | Generated by `make env-local`: the password of your local sign-in user, and its Keycloak user id (a UUID, so your `sub` stays the same when the container is recreated). Only the `keycloak` container reads them. |
 | `LOCAL_TEST_USER_EMAIL` | L | Your sign-in email, asked by `make env-local` (default `git config user.email`, no terminal: `dev@example.com`). One `@`, a dotted domain, only `A-Za-z0-9._:/@+=-`, and not a QA user. `make up` refuses a value that fails this check. |
@@ -833,23 +807,21 @@ graph only; it does not depend on the parser.
 | `SPECFLOW_TEST_MCP_CLAUDE=1` | MCP agent tier: the real `claude` CLI signs in and calls the tools; spends model tokens and needs a signed-in CLI. |
 | `SPECFLOW_TEST_POSTGRES=1` | PostgreSQL tiers: the database layer, the file store for waiting uploads and the parse queue, against a PostgreSQL (scratch databases, a per-run test role). |
 | `SPECFLOW_TEST_LLM_GATEWAY=1` | Spends real model calls (a few per run). |
-| `SPECFLOW_TEST_GRAPH_STORE=neo4j\|arcadedb\|postgres` | The live graph suites against that store (`SPECFLOW_TEST_NEO4J=1` is an alias of `neo4j`). |
+| `SPECFLOW_TEST_GRAPH_STORE=arcadedb\|postgres` | The live graph suites against that store. |
 
 ### Live graph suites per store
 
-`make test-graph-live STORE=neo4j|arcadedb|postgres` runs the live graph suites (probe contract, core, reader, build,
+`make test-graph-live STORE=arcadedb|postgres` runs the live graph suites (probe contract, core, reader, build,
 update, verify, infer, renamed ontology, estimate, golden parity, and the store-specific suites) against one running
 store and skips the suites of the others. It reads `GRAPH_STORE_URI`, `GRAPH_STORE_USER`, `GRAPH_STORE_PASSWORD`,
 `GRAPH_STORE_NAME` (and `GRAPH_STORE_ADMIN_URI` for ArcadeDB) from the shell or the env file
-(`make test-graph-live STORE=arcadedb ENV_FILE=/path/to/file`); for neo4j the `NEO4J_*` names still work and the URI
-defaults to `bolt://localhost:7687`. It starts no server. It leaves out the logging suite (`test_graph_logging.py`, which
+(`make test-graph-live STORE=arcadedb ENV_FILE=/path/to/file`); it starts no server. It leaves out the logging suite (`test_graph_logging.py`, which
 is mostly offline) and the gateway and real-corpus suites (`test_graph_gateway_live.py`, `test_graph_real_live.py`: they
 need an LLM gateway and spend model calls); run those by hand with `SPECFLOW_TEST_GRAPH_STORE=<store>`. CI runs the PostgreSQL suites (job `live-postgres`, a PostgreSQL service container, the live storage and parse-queue tests
-included). Run the Neo4j and ArcadeDB suites by hand before a release, once per store, against a database, schema or
+included). Run the ArcadeDB suite by hand before a release, once per store, against a database, schema or
 graph that holds nothing you need.
 
 | Store | Setting up the run |
 |---|---|
-| neo4j | `make up WITH=neo4j` (or your Neo4j 5.26+); `GRAPH_STORE_PASSWORD` in the env file |
 | arcadedb | `make up WITH=arcadedb`; env file: `GRAPH_STORE_URI=bolt://localhost:7688`, `GRAPH_STORE_ADMIN_URI=http://localhost:2480`, `GRAPH_STORE_USER=root`, `GRAPH_STORE_NAME=<a name that does not exist>` (the run creates it and drops it at the end; `specflow` is never dropped) |
 | postgres | `make up WITH=postgres` and `make postgres-vector` when needed; env file: `GRAPH_STORE_URI=postgresql://localhost:5433/specflow`, `GRAPH_STORE_USER`, `GRAPH_STORE_PASSWORD`, `GRAPH_STORE_NAME=<a scratch schema>` |

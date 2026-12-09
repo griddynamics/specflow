@@ -10,7 +10,7 @@ tags: [graph]
 All functions are `async` unless noted. Every graph function takes `project_id` explicitly. Other
 exports, not described here: identity helpers (`NAMESPACE`, `node_uuid`, `edge_uuid`, `identity_key`,
 `normalise_id`, `normalise_surface`, `slug`, `allocate_spec_id`, `validate_project_id`, `SpecIdRow`),
-configuration (`Neo4jConfig`, `LLMConfig`, `CallBudget`, `CallClass`, `CALL_CLASSES`), `Query`,
+configuration (`LLMConfig`, `CallBudget`, `CallClass`, `CALL_CLASSES`), `Query`,
 `ScopedTransaction`, the errors (`GraphError` and its subclasses), result and record models, step
 constants (`STEPS`, `STEP_FUNCTIONS`, `StepFunctions`, `MAX_FOLLOW_UPS`, `EXTRACTION_KINDS`) and the
 `File*` port implementations.
@@ -20,18 +20,14 @@ constants (`STEPS`, `STEP_FUNCTIONS`, `StepFunctions`, `MAX_FOLLOW_UPS`, `EXTRAC
 | Name | Contract |
 |---|---|
 | `load_ontology(path=None, *, submodule_files=None) -> Ontology` (sync) | Shipped ontology by default; `submodule_files` None merges the installed submodules' `ontology.yaml` files, a list replaces discovery; raises `OntologyError` ([ontology.md](ontology.md)) |
-| `graph.stores.build_store(StoreConfig) -> GraphStore` (sync) | The store of `config.backend` (`neo4j`, `arcadedb`, `postgres`, `tigergraph`); imports only that adapter and its SDK; no connection is opened until first use. A backend without an adapter raises `ConfigurationError("store_not_available", store=...)`, one whose SDK is missing `ConfigurationError("store_sdk_missing", store=..., install_extra=...)`. The host owns the store and calls `close()` |
-| `StoreConfig(backend, uri, user, password, name=None, admin_uri=None, pool_size=None)` | Immutable settings (`password` is a secret); `name` is the backend's database, schema or graph (None: the backend's default); the host builds it from its settings (`GRAPH_STORE_*`, [configuration.md](../configuration.md#graph-store)), the library reads no environment; `Neo4jConfig` still works and converts with `StoreConfig.from_neo4j` |
+| `graph.stores.build_store(StoreConfig) -> GraphStore` (sync) | The store of `config.backend` (`arcadedb`, `postgres`, `tigergraph`); imports only that adapter and its SDK; no connection is opened until first use. A backend without an adapter raises `ConfigurationError("store_not_available", store=...)`, one whose SDK is missing `ConfigurationError("store_sdk_missing", store=..., install_extra=...)`. The host owns the store and calls `close()` |
+| `StoreConfig(backend, uri, user, password, name=None, admin_uri=None, pool_size=None)` | Immutable settings (`password` is a secret); `name` is the backend's database, schema or graph (None: the backend's default); the host builds it from its settings (`GRAPH_STORE_*`, [configuration.md](../configuration.md#graph-store)), the library reads no environment |
 | `GraphStore` | `info` (`StoreInfo`: backend name, server version once read, `capabilities.multi_statement_tx`), `executor()`, `await check()`, `await ensure_schema(ontology, embedding_dim, *, ddl=None) -> tuple[str, ...]`, `await close()` |
 | `ensure_schema(store, ontology, llm_config, database=None, *, ddl=None) -> tuple[str, ...]` | Creates missing constraints and indexes and returns the names it created; checks the server version; idempotent (a second run returns `()`); refuses a vector index of another dimension or similarity. The objects come from the static DDL files (`ddl` None: the shipped `graph/core/ddl/*.cypher`; a sequence of statements replaces them), which must cover the ontology (else `ConfigurationError("schema_ddl_incomplete")`) |
 | `check(store, database=None)` | Raises `InfrastructureUnavailableError` when the store is unreachable, `ConfigurationError` on rejected credentials, denied access or an unknown database |
-| `connect(Neo4jConfig) -> driver` (sync) | Deprecated: creates the Neo4j driver; the host owns and closes it |
 
-Deprecated for one release: passing a Neo4j driver where a store is expected (`ensure_schema`, `check`,
-`GraphReader`, `OwnedWriter`, `BuildContext.driver`, with `database` naming its database; None uses the
-driver's default). The driver is wrapped in the Neo4j store. `Executor` and `ScopedTransaction` are protocols
-(project-scoped query runner and its transaction); `graph.stores.neo4j.Neo4jStore(driver, database).executor()`
-builds one from a driver. Also exported: `require_version`, `server_version` (Neo4j).
+`Executor` and `ScopedTransaction` are protocols (project-scoped query runner and its transaction); a caller hands the
+library a `GraphStore` or an `Executor`.
 
 ## Store errors
 
@@ -60,7 +56,7 @@ backend. Fields never hold server messages, queries' text or secrets.
 | `schema_setup_failed` | `ConfigurationError` | The server refused a schema statement (names the statement, never the server text) |
 | `arcadedb_edge_types_missing`, `arcadedb_unrenderable_edge_type` | `ConformanceError` | ArcadeDB: a merge, move or label repair was planned without the relationship types, or would drop an edge of a type the dialect cannot render: a bug |
 
-`backend_code` carries the server's own error code (for Neo4j and ArcadeDB `Neo.ClientError...`, for PostgreSQL the SQLSTATE). Transient failures
+`backend_code` carries the server's own error code (for ArcadeDB `Neo.ClientError...`, for PostgreSQL the SQLSTATE). Transient failures
 are retried inside the executor (delays 0.1, 0.3 and 1.0 s) before they surface.
 
 ## Owned writes
@@ -169,7 +165,7 @@ and verdict types without changing the core.
 
 | Name | Contract |
 |---|---|
-| `BuildContext` | `project_id`, `rebuild` flag, `BuildOptions`, `BuildSettings`, ontology, `driver` (the `GraphStore`; a Neo4j driver is deprecated), gateway, ports, lineages to retry, `build_id` (none: a new build; set: resume that build from its first unfinished step), `database` (for a driver only; none: the driver's default), `executor` (none: the store's executor; tests may pass one) |
+| `BuildContext` | `project_id`, `rebuild` flag, `BuildOptions`, `BuildSettings`, ontology, `driver` (the `GraphStore`), gateway, ports, lineages to retry, `build_id` (none: a new build; set: resume that build from its first unfinished step), `database` (for a driver only; none: the driver's default), `executor` (none: the store's executor; tests may pass one) |
 | `run_build(context) -> BuildResult` | Runs every step of [build.md](build.md) and the analysis of [analysis.md](analysis.md), then at most 2 follow-up `update` builds for lineages left to retry (retryable codes only; none after a follow-up that recovered nothing), and returns the last build's result ([build.md](build.md) Follow-up builds and settlement); a follow-up that fails raises as any build |
 | Step functions | `graph.build.steps.<name>` (module names would clash with direct exports): `plan`, `extract_nodes`, `resolve`, `extract_edges`, `conform`, `diff`, `persist`, `infer`, `verify`; each reads its inputs from and writes its output to the `BuildStore`, so a host can run and resume steps one by one. `plan(context)` starts a build when `build_id` is None and returns the build id (also `graph.build.plan`); run the other steps with `context.with_build_id(id)`. Steps never finish the build: after the last step call `run_build(context.with_build_id(id))`, which finds no open step, stores the `BuildResult` and starts any follow-up builds. A resumed `infer` reuses the judgements it wrote before it stopped ([analysis.md](analysis.md) Limits and backlog) |
 | `estimate_build(context) -> BuildEstimate` | Cost estimate without model calls or writes, inference included ([build.md](build.md)) |
