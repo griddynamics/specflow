@@ -218,7 +218,7 @@ Admin steps, once per database:
 2. The login (`DATABASE_USER`, or `GRAPH_STORE_USER`) needs `CREATE` on the database, so that the first
    graph build can create the schema, its tables and indexes; it owns them afterwards. The role that owns the
    database has this by default.
-3. The agent role (`DATABASE_AGENT_USER`) gets no grant on the schema: its tools never read the graph.
+3. The second role (`DATABASE_AGENT_USER`) gets no grant on the schema: nothing connects as it.
 
 Notes:
 
