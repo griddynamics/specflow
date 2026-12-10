@@ -74,7 +74,8 @@ Parsed documents are not affected: their text is in PostgreSQL, and nothing but 
    mount), and `DATABASE_AGENT_PASSWORD`. The second PostgreSQL role (`DATABASE_AGENT_USER`, default `specflow_agent`)
    must still exist when a database is migrated for the first time, because the first revisions grant to it; nothing
    connects as it and it needs no password (`ALTER ROLE specflow_agent NOLOGIN PASSWORD NULL` is optional on an
-   existing installation). If you set `WORKER_HEALTH_PORT` for the parser, its name is now `PARSER_HEALTH_PORT`
+   existing installation). `DATABASE_AGENT_USER` must name another role than `DATABASE_USER`: the migrations refuse
+   equal names before they change anything. If you set `WORKER_HEALTH_PORT` for the parser, its name is now `PARSER_HEALTH_PORT`
    (default 8001; the old name is ignored).
    - Skipped, a leftover variable is ignored. A leftover `secretKeyRef` in your own values whose key you deleted from the
      Secret leaves the Pod in `CreateContainerConfigError`.
