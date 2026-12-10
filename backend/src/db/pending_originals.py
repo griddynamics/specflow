@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, BinaryIO, Final, Protocol, runtime_checkable
@@ -71,6 +72,8 @@ class ObjectStore(Protocol):
     async def exists(self, document_id: uuid.UUID) -> bool: ...
 
     async def delete(self, document_id: uuid.UUID) -> None: ...
+
+    async def delete_many(self, document_ids: Sequence[uuid.UUID]) -> None: ...
 
     async def discard(self, document_id: uuid.UUID) -> bool:
         """The end of a parse: delete the file unless its document waits for a parse again; ``True`` when deleted."""
@@ -263,6 +266,12 @@ class PostgresObjectStore:
 
         async with self._engine.begin() as connection:
             await connection.execute(delete(PendingOriginal).where(PendingOriginal.document_id == document_id))
+
+    async def delete_many(self, document_ids: Sequence[uuid.UUID]) -> None:
+        """Delete the files of ``document_ids`` in one transaction; ids without a file count as success."""
+
+        async with self._engine.begin() as connection:
+            await connection.execute(delete(PendingOriginal).where(PendingOriginal.document_id.in_(document_ids)))
 
     async def discard(self, document_id: uuid.UUID) -> bool:
         """Delete the file once its document no longer waits for a parse (the row is gone, or its status is not

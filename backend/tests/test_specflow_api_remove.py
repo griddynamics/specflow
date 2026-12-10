@@ -17,6 +17,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
+from api.routers import source_removal
 from db import removal
 from db.batches import LockTimeoutError
 from db.removal import RevisionChainError
@@ -90,7 +91,7 @@ def trace(harness, monkeypatch):
     enqueue, cancel, delete_object = (
         parses.enqueue,
         imports.cancel,
-        store.delete,
+        store.delete_many,
     )
 
     async def started(session, project_id, document_id):
@@ -101,9 +102,9 @@ def trace(harness, monkeypatch):
         order.append("terminate")
         return await cancel(connection_id)
 
-    async def deleted(document_id):
+    async def deleted(document_ids):
         order.append("delete")
-        return await delete_object(document_id)
+        return await delete_object(document_ids)
 
     remove_source = harness.batches.remove_source
 
@@ -115,7 +116,7 @@ def trace(harness, monkeypatch):
     monkeypatch.setattr(runtime, "transaction", tx)
     monkeypatch.setattr(parses, "enqueue", started)
     monkeypatch.setattr(imports, "cancel", cancelled)
-    monkeypatch.setattr(store, "delete", deleted)
+    monkeypatch.setattr(store, "delete_many", deleted)
 
     monkeypatch.setattr(removal, "remove_source", removing)
     return order
@@ -164,20 +165,20 @@ async def test_the_drive_import_is_cancelled_before_the_objects_are_deleted(harn
         put_doc(harness, pid, drive, f"f{n}.pdf")
     harness.runtime.drive_imports.running.add(drive.id)
     seen: list[str] = []
-    cancel, delete_object = harness.runtime.drive_imports.cancel, harness.store.delete
+    cancel, delete_object = harness.runtime.drive_imports.cancel, harness.store.delete_many
 
     async def cancelled(connection_id):
         seen.append("drive.cancel")
         return await cancel(connection_id)
 
-    async def deleted(document_id):
-        seen.append("store.delete")
-        return await delete_object(document_id)
+    async def deleted(document_ids):
+        seen.append(f"store.delete_many:{len(document_ids)}")
+        return await delete_object(document_ids)
 
     monkeypatch.setattr(harness.runtime.drive_imports, "cancel", cancelled)
-    monkeypatch.setattr(harness.store, "delete", deleted)
+    monkeypatch.setattr(harness.store, "delete_many", deleted)
     assert (await delete(harness, pid, drive.id)).status_code == 204
-    assert seen == ["drive.cancel", *["store.delete"] * 3]
+    assert seen == ["drive.cancel", "store.delete_many:3"]  # one batch
     assert not harness.store.objects
 
 
@@ -256,11 +257,11 @@ async def test_the_waiting_files_are_deleted_before_the_answer(harness, monkeypa
     pid = await project(harness)
     source = await batch_of(harness, pid, 3)
     order: list[str] = []
-    real = harness.store.delete
+    real = harness.store.delete_many
 
-    async def delete_object(document_id):
-        await real(document_id)
-        order.append("deleted")
+    async def delete_object(document_ids):
+        await real(document_ids)
+        order.append(f"deleted:{len(document_ids)}")
 
     async def watched(scope, receive, send):
         async def sending(message):
@@ -270,33 +271,53 @@ async def test_the_waiting_files_are_deleted_before_the_answer(harness, monkeypa
 
         await harness.app(scope, receive, sending)
 
-    monkeypatch.setattr(harness.store, "delete", delete_object)
+    monkeypatch.setattr(harness.store, "delete_many", delete_object)
+    monkeypatch.setattr(source_removal, "DELETE_BATCH", 2)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=watched), base_url="http://test") as client:
         response = await client.delete(url(pid, f"/{source.id}"), headers=bearer(ALICE))
     assert response.status_code == 204
-    assert order == [*["deleted"] * 3, "answer:204"]  # one delete per file, then the answer
+    assert order == ["deleted:2", "deleted:1", "answer:204"]  # batches of the files, then the answer
+    assert not harness.store.objects
+
+
+async def test_only_the_documents_that_have_a_waiting_file_are_deleted(harness, monkeypatch):
+    """Review M1: most removed documents were parsed and have no file; no delete is spent on them."""
+
+    pid = await project(harness)
+    source = await batch_of(harness, pid, 3)
+    ids = sorted(harness.repo.documents)
+    parsed, waiting = ids[:2], ids[2:]
+    for document_id in parsed:
+        del harness.store.objects[document_id]  # their parse deleted the bytes
+    calls: list[list] = []
+    real = harness.store.delete_many
+
+    async def delete_many(document_ids):
+        calls.append(list(document_ids))
+        await real(document_ids)
+
+    monkeypatch.setattr(harness.store, "delete_many", delete_many)
+    assert (await delete(harness, pid, source.id)).status_code == 204
+    assert calls == [waiting]
     assert not harness.store.objects
 
 
 async def test_a_delete_that_fails_is_logged_with_counts_only_and_the_answer_stays_204(harness, monkeypatch, caplog):
     pid = await project(harness)
     source = await batch_of(harness, pid, 3)
-    real = harness.store.delete
     first = min(d.id for d in harness.repo.documents.values())
 
-    async def delete_object(document_id):
-        if document_id == first:
-            raise OSError("store 503")
-        return await real(document_id)
+    async def delete_object(document_ids):
+        raise OSError("store 503")
 
-    monkeypatch.setattr(harness.store, "delete", delete_object)
+    monkeypatch.setattr(harness.store, "delete_many", delete_object)
     with caplog.at_level("INFO"):
         assert (await delete(harness, pid, source.id)).status_code == 204
     [failed] = events(caplog, "api.source.delete_failed")
-    assert (fields(failed)["failed_count"], fields(failed)["error_type"]) == (1, "OSError")
+    assert (fields(failed)["failed_count"], fields(failed)["error_type"]) == (3, "OSError")  # the batch
     assert fields(failed)["source_id"] == str(source.id) and fields(failed)["project_id"] == pid
     assert "store 503" not in caplog.text and str(first) not in caplog.text
-    assert list(harness.store.objects) == [first]  # the others were deleted; the sweep takes this one
+    assert len(harness.store.objects) == 3  # the sweep takes them
     assert len(events(caplog, "api.source.removed")) == 1
 
 

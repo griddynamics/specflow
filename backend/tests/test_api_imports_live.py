@@ -195,12 +195,13 @@ async def test_removing_the_source_deletes_its_documents_and_items_as_an_upload_
     documents = [
         row[0] async for row in _rows(factory, "SELECT id FROM documents WHERE source_id = :s", s=job.source_id)
     ]
+    assert len(documents) == 2
 
     async with factory() as session, session.begin():
         done = await removal.remove_source(session, project, job.source_id)
 
     assert done.kind == "confluence" and not done.handed_over and not done.drive_import_open
-    assert done.waiting_files == sorted(documents)
+    assert done.waiting_files == []  # converted pages keep no file
     assert await scalar(factory, "SELECT count(*) FROM documents WHERE project_id = :p", p=project) == 0
     assert await scalar(factory, "SELECT count(*) FROM connection_items WHERE project_id = :p", p=project) == 0
     assert await scalar(factory, "SELECT count(*) FROM connections WHERE project_id = :p", p=project) == 0

@@ -1,8 +1,7 @@
 """Shared tier-2 fixture: the API on a real, migrated scratch database (no tests in here).
 
-Pending originals use the in-memory store; the parse queue is the real table (``LiveParses`` records what it queued).
-``live`` is registered for the
-whole suite through ``conftest.pytest_plugins``.
+Pending originals are the real tables (``PostgresObjectStore``); the parse queue is the real table (``LiveParses``
+records what it queued). ``live`` is registered for the whole suite through ``conftest.pytest_plugins``.
 """
 
 from __future__ import annotations
@@ -17,9 +16,9 @@ import pytest_asyncio
 from api.app import create_app
 from api.runtime import Runtime
 from db import parse_jobs
+from db.pending_originals import PostgresObjectStore
 from db.session import build_engine, build_session_factory
 from health import Readiness
-from object_store_fake import InMemoryObjectStore
 from settings import load_settings
 from specflow_api_support import FakeDriveImports, FakeGraphStore, FakeParses, Harness
 
@@ -44,7 +43,7 @@ async def open_harness(migrated_database, valid_env):
     engine = build_engine(migrated_database)
     factory = build_session_factory(engine)
     settings = replace(load_settings("api", valid_env), database=migrated_database)
-    store, graph_store = InMemoryObjectStore(), FakeGraphStore()
+    store, graph_store = PostgresObjectStore(engine), FakeGraphStore()
 
     async def ok() -> None:
         return None

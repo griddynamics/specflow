@@ -41,6 +41,18 @@ pytestmark = requires_live("POSTGRES")
 MIN = timedelta(minutes=1)
 
 
+async def put_file(s, document_id: uuid.UUID) -> None:
+    """A waiting file of ``document_id`` (chunk first, header last, as the store writes them)."""
+
+    await s.execute(
+        text("INSERT INTO pending_original_chunks (document_id, seq, data) VALUES (:d, 0, 'x')"), {"d": document_id}
+    )
+    await s.execute(
+        text("INSERT INTO pending_originals (document_id, content_type, size) VALUES (:d, 'application/pdf', 1)"),
+        {"d": document_id},
+    )
+
+
 def drive_file(source, ext) -> uuid.UUID:
     return drive_document_id(source, ext)
 
@@ -75,6 +87,8 @@ async def test_a_drive_source_of_11_files_goes_with_its_rows_and_counts_them(sou
         await put_item(s, p, src, "w2", "processing")
         await put_item(s, p, src, "w3", "processing")
         await put_item(s, p, src, "w4", "pending")
+        await put_file(s, drive_document_id(src, "w2"))  # streamed, waiting for its document row
+        await put_file(s, held[0])  # still waiting for its parse
         return src, other, held, theirs
 
     src, other, held, theirs = await tx(w, build)
@@ -82,9 +96,8 @@ async def test_a_drive_source_of_11_files_goes_with_its_rows_and_counts_them(sou
 
     assert (result.kind, result.file_count, result.drive_import_open) == ("gdrive", 11, True)
     assert result.handed_over == [] and result.reparse == []
-    # a stored-only file ("s1") writes no file: only the processing items and the deleted documents have one
-    want = {drive_file(src, e) for e in ("w2", "w3")} | set(held)
-    assert set(result.waiting_files) == want
+    # only ids that may have a file (processing items, deleted documents) AND have one are listed (review M1)
+    assert set(result.waiting_files) == {drive_file(src, "w2"), held[0]}
 
     async def check(s):
         assert not await source_exists(s, src) and await source_exists(s, other)
@@ -159,12 +172,13 @@ async def test_an_upload_batch_is_removed_with_its_documents(sources_world) -> N
         for n in range(2):
             docs.append(await add_doc(s, p, f"u{n}", status="parsed", source_id=batch))
             await add_item(s, batch, p, f"u{n}", "pending", document_id=docs[-1])
+        await put_file(s, docs[1])
         return batch, docs
 
     batch, docs = await tx(w, build)
     result = await tx(w, lambda s: remove_source(s, p, batch))
     assert (result.kind, result.file_count, result.drive_import_open) == ("upload", 2, False)
-    assert result.waiting_files == sorted(docs)
+    assert result.waiting_files == [docs[1]]  # the parsed one without a file is not deleted again
 
     async def check(s):
         assert not await source_exists(s, batch) and await documents(s, p) == 0
@@ -290,6 +304,8 @@ async def test_r01_a_processing_item_handed_over_keeps_its_object_key(sources_wo
         await put_item(s, p, second, "busy", "duplicate", document_id=doc)
         # a second processing item whose document does not exist yet: all variants go
         await put_item(s, p, src, "early", "processing")
+        await put_file(s, doc)
+        await put_file(s, drive_document_id(src, "early"))
         return src, second, doc
 
     src, second, doc = await tx(w, build)

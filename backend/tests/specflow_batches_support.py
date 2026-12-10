@@ -412,6 +412,7 @@ class FakeBatches:
             file_count=len(mine),
             handed_over=handed,
             reparse=reparse,
-            waiting_files=sorted(deleted),
+            # as the real removal: only the deleted documents that have a waiting file
+            waiting_files=sorted(d for d in deleted if self.store is None or d in self.store.objects),
             drive_import_open=source.kind == "gdrive",
         )

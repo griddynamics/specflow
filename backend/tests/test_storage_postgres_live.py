@@ -168,6 +168,16 @@ async def test_a_deleted_file_takes_its_chunks(store, engine):
     assert await count(engine, "pending_original_chunks") == 0
 
 
+async def test_delete_many_takes_the_listed_files_with_their_chunks_and_ignores_ids_without_one(store, engine):
+    for n in (1, 2, 3):
+        await put(store, key_of(n), b"x")
+
+    await store.delete_many([key_of(1), key_of(3), key_of(9)])
+
+    assert [await store.exists(key_of(n)) for n in (1, 2, 3)] == [False, True, False]
+    assert await count(engine, "pending_original_chunks") == 1
+
+
 async def test_check_passes_on_a_migrated_database(store):
     await store.check()
 

@@ -5,7 +5,8 @@ NFR-MAIN-0002.
 
 One transaction deletes the rows. After the commit, in this order [R09]: cancel the Drive import (it has ended
 when the cancel returns, so nothing writes a file after the deletes), start the re-reads (16 at once, within 20 s
-[R08]), delete the files that waited for the parse of a deleted document, one short transaction each, answer 204.
+[R08]), delete the files that waited for the parse of a deleted document (only those that have one; up to
+``DELETE_BATCH`` per transaction), answer 204.
 The files are not deleted in the removal transaction: deleting the bytes takes time in proportion to their size
 (about 20 s per GB), and that transaction holds the project, source and document rows. A delete that fails is
 logged and left to the sweep of the stored files (``db.parse_jobs.sweep_originals``), as is what an api restart
@@ -38,6 +39,7 @@ router = APIRouter(tags=["sources"])
 
 REPARSE_BUDGET_SECONDS: Final = 20.0  # R08: the re-read starts stop here
 REPARSE_CONCURRENCY: Final = 16  # re-read starts at once
+DELETE_BATCH: Final = 50  # waiting files deleted per statement and transaction
 LOGGED_IDS: Final = 20
 
 
@@ -149,11 +151,13 @@ async def _after_commit(runtime: Runtime, user_id: uuid.UUID, pid: uuid.UUID, si
         )
     failed = 0
     error_type = None
-    for document_id in done.waiting_files:
+    files = done.waiting_files  # only the deleted documents that have a waiting file
+    for start in range(0, len(files), DELETE_BATCH):
+        batch = files[start : start + DELETE_BATCH]
         with Contained() as delete:
-            await runtime.store.delete(document_id)
+            await runtime.store.delete_many(batch)
         if delete.failed:
-            failed, error_type = failed + 1, delete.error_type
+            failed, error_type = failed + len(batch), delete.error_type
     if failed:
         log_event(logger, WARNING, "api.source.delete_failed", **ids, failed_count=failed, error_type=error_type)
 

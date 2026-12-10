@@ -35,7 +35,7 @@ from sqlalchemy.sql.operators import ColumnOperators
 
 from db import repositories as repo
 from db.batches import LockConflictError, LockTimeoutError, SourceNotFoundError, conflict_from, sqlstate
-from db.models import Connection, ConnectionItem, Document, Project
+from db.models import Connection, ConnectionItem, Document, PendingOriginal, Project
 from db.source_repair import LOCK_PROJECT, adopt_unheld
 from drive.importer import drive_document_id
 from file_parsers.formats import format_for_media_type
@@ -279,17 +279,26 @@ async def _remove(session: AsyncSession, project_id: uuid.UUID, source_id: uuid.
     present = (
         set(await session.scalars(select(Document.id).where(_any(Document.id, candidates)))) if candidates else set()
     )
+    may_wait = _waiting_files_for(
+        source_id, kind=kind, items=items, deleted_ids=deleted_ids, protected=set(handed_over) | present
+    )
+    # only the ones that have a file: most deleted documents were parsed and have none (an index lookup, no lock)
+    waiting = (
+        list(
+            await session.scalars(
+                select(PendingOriginal.document_id)
+                .where(_any(PendingOriginal.document_id, may_wait))
+                .order_by(PendingOriginal.document_id)
+            )
+        )
+        if may_wait
+        else []
+    )
     return Removal(
         kind=kind,
         file_count=len(items),
         handed_over=handed_over,
         reparse=reparse,
-        waiting_files=_waiting_files_for(
-            source_id,
-            kind=kind,
-            items=items,
-            deleted_ids=deleted_ids,
-            protected=set(handed_over) | present,
-        ),
+        waiting_files=waiting,
         drive_import_open=import_open,
     )

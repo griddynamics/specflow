@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from db.pending_originals import (
@@ -39,6 +39,10 @@ class InMemoryObjectStore:
     async def delete(self, document_id: uuid.UUID) -> None:
         self.objects.pop(document_id, None)
         self.content_types.pop(document_id, None)
+
+    async def delete_many(self, document_ids: Sequence[uuid.UUID]) -> None:
+        for document_id in document_ids:
+            await self.delete(document_id)
 
     async def discard(self, document_id: uuid.UUID) -> bool:
         if self.waiting(document_id):

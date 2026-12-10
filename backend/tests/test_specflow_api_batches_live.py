@@ -21,7 +21,7 @@ import uuid
 from sqlalchemy import select, text
 
 from db import removal
-from db.models import Connection, ConnectionItem, Document, ParseJobRow, Project
+from db.models import Connection, ConnectionItem, Document, ParseJobRow, PendingOriginal, Project
 from drive.fake import FakeDriveGateway
 from specflow_api_support import PDF, bearer
 from specflow_live import (
@@ -67,6 +67,12 @@ async def end_batch(live, pid, sid, email=ALICE):
 
 async def remove(live, pid, sid, email=ALICE):
     return await live.client.delete(src(pid, f"/{sid}"), headers=bearer(email))
+
+
+async def held(live) -> set:
+    """The documents that have a waiting file (``pending_originals``)."""
+
+    return set(await select_all(live, select(PendingOriginal.document_id)))
 
 
 async def counts(live):
@@ -119,7 +125,7 @@ async def test_add_outcomes_on_the_real_database(live):
     assert moved["outcome"] == "read_again" and moved["file"]["state"] == "processing"
     [doc] = await select_all(live, select(Document))
     assert str(doc.source_id) == three and doc.status == "processing"
-    assert set(live.store.objects) == {doc.id}  # the document keeps its own file; every new upload was deleted
+    assert await held(live) == {doc.id}  # the document's waiting file is the last upload; the others were deleted
     assert uuid.UUID(one) not in {c.id for c in await select_all(live, select(Connection))}
 
 
@@ -131,7 +137,7 @@ async def test_removing_a_batch_deletes_rows_and_objects_and_counts_the_files(li
     await end_batch(live, pid, sid)
     live.parses.calls.clear()
     assert (await remove(live, pid, sid)).status_code == 204
-    assert await counts(live) == (0, 0, 0) and not live.store.objects
+    assert await counts(live) == (0, 0, 0) and await held(live) == set()
     [project] = await select_all(live, select(Project))
     assert project.removed_files == 2
     assert live.parses.calls == []  # a removal queues no parse
