@@ -23,6 +23,9 @@ from object_store_fake import InMemoryObjectStore
 from settings import load_settings
 from specflow_api_support import FakeDriveImports, FakeGraphStore, FakeParses, Harness
 
+#: The real enqueue, kept before ``FakeParses.install`` replaces ``db.parse_jobs.enqueue`` with the fake's.
+_ENQUEUE = parse_jobs.enqueue
+
 
 class LiveParses(FakeParses):
     """``db.parse_jobs.enqueue`` on the scratch database, recording each document it queued."""
@@ -31,7 +34,7 @@ class LiveParses(FakeParses):
         if self.fail is not None:
             raise self.fail
         self.attempts += 1
-        queued = await parse_jobs.enqueue(session, project_id, document_id)
+        queued = await _ENQUEUE(session, project_id, document_id)
         if queued:
             self.calls.append(document_id)
         return queued
