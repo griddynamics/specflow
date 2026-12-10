@@ -328,7 +328,7 @@ def test_the_mcp_role_reads_no_postgres_tls_setting(valid_env: dict[str, str]) -
     assert load_settings("mcp", {**env, "PGSSLMODE": "verify-full", "PGSSLROOTCERT": "/missing.pem"}).mcp
 
 
-@pytest.mark.parametrize("role", ["api", "worker", "migrate"])
+@pytest.mark.parametrize("role", ["api", "parser", "migrate"])
 def test_every_database_role_refuses_to_start_without_a_readable_ca_bundle(
     role: Role, valid_env: dict[str, str], tmp_path: Path
 ) -> None:
@@ -398,8 +398,8 @@ def test_the_graph_store_reuses_the_tls_settings(valid_env: dict[str, str], pki:
     for name in ("GRAPH_STORE_URI", "GRAPH_STORE_USER", "GRAPH_STORE_PASSWORD"):
         env.pop(name, None)
 
-    worker = load_settings("worker", env)
-    assert (worker.database.sslmode, worker.database.sslrootcert) == ("verify-full", str(pki.ca))
+    parser = load_settings("parser", env)
+    assert (parser.database.sslmode, parser.database.sslrootcert) == ("verify-full", str(pki.ca))
 
     store = load_graph_store_settings(env)
     _, args = connection_url(StoreConfig(backend="postgres", uri=store.uri, user="u", password=store.password))

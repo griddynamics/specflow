@@ -12,7 +12,7 @@ from graph.build.models import ChangeSet, DocumentRec, FragmentRec, FragmentStat
 from graph.build.options import BuildOptions
 from graph.build.ports import CorpusRevision
 from graph.build.queries import READ_PERSISTED_DOCUMENTS, READ_PERSISTED_FRAGMENTS, READ_PERSISTED_PRESENCE
-from graph.core.db import Executor
+from graph.core.store import Executor
 
 # Extra cost of a unit cut per heading level below the top, so a higher-level heading is preferred when that
 # costs less size imbalance.

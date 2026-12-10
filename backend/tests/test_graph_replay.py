@@ -63,7 +63,7 @@ async def built(tmp_path: Path, scripted_gateway: Callable[..., ScriptedGateway]
     ctx = BuildContext(
         project_id=PROJECT,
         ontology=ontology,
-        driver=NO_GRAPH,
+        store=NO_GRAPH,
         gateway=shop_gateway(scripted_gateway, ontology),
         registry=stores.registry,
         corpus=shop_v2_corpus(1, state),

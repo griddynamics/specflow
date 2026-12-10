@@ -153,7 +153,7 @@ rules:
     paths:
       exclude:
         # project: src/cli.py is the `specflow` entrypoint and its contract is that a role's
-        # work module (constants `_API_MODULE`, `_WORKER_MODULE`, `_MIGRATE_MODULE`,
+        # work module (constants `_API_MODULE`, `_PARSER_MODULE`, `_MIGRATE_MODULE`,
         # `_HEALTH_MODULE`, all first-party src/ modules of the same lockfile) is imported only
         # when that role's command runs, so `--help`, `--check-config` and a refused
         # configuration never load it, and a module missing from a build is the logged
@@ -161,13 +161,11 @@ rules:
         # top-level import cannot be lazy and an inline one is PLC0415, so the premise
         # ("could have imported with a plain top-level import") does not hold for this file.
         - "**/src/cli.py"
-        # project: src/graph/stores/__init__.py (`build_store`) loads the adapter of the configured
-        # graph backend (`graph.stores.postgres` or `.tigergraph`; first-party
-        # modules of the same lockfile) only when that backend is built, so a process never imports
-        # the SDK of a backend it does not use, an adapter that is not shipped is the
-        # `store_not_available` configuration error and a missing SDK is `store_sdk_missing`
-        # (tests/test_graph_stores.py pins all three). A top-level import cannot be lazy and an inline one is
-        # PLC0415, so the rule's premise does not hold for this file.
+        # project: src/graph/stores/__init__.py (`build_store`) loads the PostgreSQL adapter
+        # (`graph.stores.postgres`, first-party, same lockfile) only when a store is built, so a process
+        # that reads only the store settings (`graph.stores.config`, imported by src/settings.py in every
+        # role) never imports SQLAlchemy and asyncpg (tests/test_graph_stores.py pins it). A top-level
+        # import cannot be lazy and an inline one is PLC0415, so the rule's premise does not hold for this file.
         - "**/src/graph/stores/__init__.py"
         # project: `graph.core` and `graph.plan` also resolve their LLM names (`graph.core.Gateway`, `JudgeRunner`, ...)
         # and the planner names of `graph.plan` on first access: the mcp image installs neither the OpenAI SDK nor
@@ -179,7 +177,7 @@ rules:
         - "**/src/graph/plan/__init__.py"
         # project: src/settings.py is loaded by every role, and the database helpers (`DatabaseSettings.url`,
         # `connect_args`, the TLS validators, the PostgreSQL graph-store URI) need SQLAlchemy and `postgres`, which only
-        # the api, worker and migrate images install. `_postgres()` / `_sqlalchemy()` import them on first use inside a
+        # the api (which runs the parser) and migrate roles install. `_postgres()` / `_sqlalchemy()` import them on first use inside a
         # role that has a database binding, so `specflow mcp` never loads them. Same premise as src/graph/stores/__init__.py.
         - "**/src/settings.py"
     patterns:

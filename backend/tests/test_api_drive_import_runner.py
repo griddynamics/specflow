@@ -694,7 +694,7 @@ async def test_aclose_cancels_the_imports_and_refuses_new_ones(rows):
         runner.start(PID, uuid.uuid4())
 
 
-async def test_the_app_builds_the_runner_on_a_worker_role_gateway_and_runs_the_recovery(rows):
+async def test_the_app_builds_the_runner_on_an_import_role_gateway_and_runs_the_recovery(rows):
     runtime = SimpleNamespace(
         drive_imports=None, cleanups=[], session_factory=None, store=object(), transaction=rows.transaction
     )
@@ -703,7 +703,7 @@ async def test_the_app_builds_the_runner_on_a_worker_role_gateway_and_runs_the_r
 
     runner = runtime.drive_imports
     assert isinstance(runner, DriveImportRunner)
-    assert runner._importer._drive._role == "worker"  # the fake fails ``fake-import-fails`` in this role only
+    assert runner._importer._drive._role == "import"  # the fake fails ``fake-import-fails`` in this role only
     assert [name for name, _ in rows.calls] == ["fail_interrupted", "importing_connections"]
     assert runner.aclose in runtime.cleanups  # closed with the runtime
     for cleanup in reversed(runtime.cleanups):

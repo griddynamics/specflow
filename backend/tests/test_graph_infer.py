@@ -33,12 +33,12 @@ from graph.build.infer_xdoc import CrossDocumentVerdict
 from graph.build.models import BacklogQueue, RuleReport
 from graph.build.spine import SpineEdge, SpineGraph, SpineNode
 from graph.build.validator import InMemoryGraphView, ProposalChecker, ViewEdge, ViewNode
-from graph.core.db import Executor
 from graph.core.errors import ConformanceError, LLMError, OntologyError
 from graph.core.llm import JudgeRunner, Verdict
 from graph.core.llm.judge import EVIDENCE_RULE
 from graph.core.ontology import InferenceRule, InferenceSpec, SpinePath, load_ontology
 from graph.core.ontology.model import CROSS_DOCUMENT, TEMPLATE_PARAMETERS
+from graph.core.store import Executor
 from graph.stores.postgres.dialect import POSTGRES_DIALECT
 from graph_support import (
     FROZEN_ONTOLOGY_FILE,

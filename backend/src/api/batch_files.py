@@ -19,7 +19,6 @@ from datetime import UTC, datetime
 from fastapi import Request
 from sqlalchemy.exc import DBAPIError
 
-from api import workflows
 from api.contained import Contained
 from api.errors import (
     ApiError,
@@ -28,7 +27,7 @@ from api.errors import (
     source_not_found,
     source_not_renamable,
 )
-from api.runtime import Runtime
+from api.runtime import Runtime, queue_parse
 from api.uploads import stream_upload
 from db import batches
 from db import repositories as repo
@@ -142,7 +141,7 @@ async def start_parse_or_mark_failed(
 
     queued = False
     with Contained() as start:
-        queued = await workflows.start_parse(runtime, project_id, document_id)
+        queued = await queue_parse(runtime, project_id, document_id)
     if start.failed:
         log_event(
             logger,

@@ -24,7 +24,7 @@ root_packages = [
     "mcp_server",
     "notion",
     "postgres",
-    "worker",
+    "parser",
 ]
 include_external_packages = true
 
@@ -38,7 +38,7 @@ allow_indirect_imports = true
 source_modules = ["logger"]
 forbidden_modules = [
     "agent_contracts", "agent_runtime", "api", "auth", "db", "drive", "jira", "github", "box", "dropbox", "integrations", "linear", "notion", "file_parsers", "graph", "llm", "mcp_server", "postgres",
-    "worker",
+    "parser",
 ]
 
 # The shared PostgreSQL access (engines and connection transactions of the application database and the
@@ -51,7 +51,7 @@ allow_indirect_imports = true
 source_modules = ["postgres"]
 forbidden_modules = [
     "agent_contracts", "agent_runtime", "api", "auth", "db", "drive", "jira", "github", "box", "dropbox", "integrations", "linear", "notion", "file_parsers", "graph", "llm", "logger", "mcp_server",
-    "worker",
+    "parser",
 ]
 
 # api is the outermost layer (HTTP). Nothing below it reaches back into it.
@@ -62,7 +62,7 @@ type = "forbidden"
 allow_indirect_imports = true
 source_modules = [
     "agent_contracts", "agent_runtime", "auth", "db", "drive", "jira", "github", "box", "dropbox", "integrations", "linear", "notion", "file_parsers", "graph", "llm", "logger", "postgres",
-    "worker",
+    "parser",
 ]
 forbidden_modules = ["api"]
 
@@ -76,7 +76,7 @@ allow_indirect_imports = true
 source_modules = ["agent_contracts"]
 forbidden_modules = [
     "agent_runtime", "api", "auth", "db", "drive", "jira", "github", "box", "dropbox", "integrations", "linear", "notion", "file_parsers", "llm", "logger", "mcp_server", "postgres",
-    "worker", "graph.build", "graph.core", "graph.gap", "graph.stores", "fastapi", "starlette", "sqlalchemy", "asyncpg",
+    "parser", "graph.build", "graph.core", "graph.gap", "graph.stores", "fastapi", "starlette", "sqlalchemy", "asyncpg",
     "httpx",
 ]
 
@@ -89,7 +89,7 @@ type = "forbidden"
 allow_indirect_imports = true
 source_modules = ["graph"]
 forbidden_modules = [
-    "agent_contracts", "agent_runtime", "api", "auth", "db", "drive", "jira", "github", "box", "dropbox", "integrations", "linear", "notion", "file_parsers", "llm", "mcp_server", "worker",
+    "agent_contracts", "agent_runtime", "api", "auth", "db", "drive", "jira", "github", "box", "dropbox", "integrations", "linear", "notion", "file_parsers", "llm", "mcp_server", "parser",
 ]
 
 # The gap library stays free of the agent runtime: its tool agent investigator is host code
@@ -141,7 +141,7 @@ id = "integrations-standalone"
 type = "forbidden"
 allow_indirect_imports = true
 source_modules = ["auth", "drive", "jira", "github", "box", "dropbox", "integrations", "linear", "notion", "llm", "file_parsers"]
-forbidden_modules = ["api", "db", "worker", "agent_runtime", "agent_contracts", "graph", "mcp_server"]
+forbidden_modules = ["api", "db", "parser", "agent_runtime", "agent_contracts", "graph", "mcp_server"]
 # The clone check records its result through db.github (its row store, SessionSnapshotRows).
 # The steps of a Drive import (drive.importer) write the source's rows through db.sources and db.repositories and
 # stream a file to the waiting files (db.pending_originals).
@@ -161,7 +161,7 @@ type = "forbidden"
 allow_indirect_imports = true
 source_modules = [
     "agent_contracts", "agent_runtime", "api", "auth", "db", "drive", "jira", "github", "box", "dropbox", "integrations", "linear", "notion", "file_parsers", "graph", "logger", "mcp_server",
-    "worker",
+    "parser",
 ]
 forbidden_modules = ["claude_agent_sdk", "langfuse"]
 
@@ -171,12 +171,12 @@ id = "web-framework-confined"
 type = "forbidden"
 allow_indirect_imports = true
 source_modules = [
-    "agent_contracts", "agent_runtime", "db", "drive", "jira", "github", "box", "dropbox", "integrations", "linear", "notion", "file_parsers", "graph", "llm", "logger", "worker",
+    "agent_contracts", "agent_runtime", "db", "drive", "jira", "github", "box", "dropbox", "integrations", "linear", "notion", "file_parsers", "graph", "llm", "logger", "parser",
 ]
 forbidden_modules = ["fastapi", "starlette"]
 
 [[tool.importlinter.contracts]]
-name = "The ORM stays in api, db and worker"
+name = "The ORM stays in api, db and parser"
 id = "orm-confined"
 type = "forbidden"
 allow_indirect_imports = true
@@ -205,8 +205,7 @@ ignore_imports = [
     "graph.stores.postgres.** -> postgres",
 ]
 
-# httpx (the MCP API client, the Slack gap notice) and pyTigerGraph (the `tigergraph` extra)
-# belong to named adapters only.
+# httpx (the MCP API client, the Slack gap notice) belongs to named adapters only.
 [[tool.importlinter.contracts]]
 name = "httpx is used by the Jira gateway, reader and OAuth client, the GitHub client and Projects calls, the Linear gateway and OAuth client, the Box and Dropbox clients, the Notion client and connections, the shared pacing, the MCP API client, the Slack gap notice and the public diagram fetch only"
 id = "httpx-confined"
@@ -215,7 +214,7 @@ allow_indirect_imports = true
 unmatched_ignore_imports_alerting = "none"
 source_modules = [
     "agent_contracts", "agent_runtime", "api", "auth", "db", "drive", "jira", "github", "box", "dropbox", "integrations", "linear", "notion", "file_parsers", "graph", "llm", "logger", "mcp_server",
-    "worker",
+    "parser",
 ]
 forbidden_modules = ["httpx"]
 ignore_imports = [
@@ -237,22 +236,6 @@ ignore_imports = [
     "integrations.safe_fetch -> httpx",
 ]
 
-[[tool.importlinter.contracts]]
-name = "pyTigerGraph is used by the TigerGraph graph store only"
-id = "tigergraph-sdk-confined"
-type = "forbidden"
-allow_indirect_imports = true
-unmatched_ignore_imports_alerting = "none"
-source_modules = [
-    "agent_contracts", "agent_runtime", "api", "auth", "db", "drive", "jira", "github", "box", "dropbox", "integrations", "linear", "notion", "file_parsers", "graph", "llm", "logger", "mcp_server",
-    "worker",
-]
-forbidden_modules = ["pyTigerGraph"]
-ignore_imports = [
-    "graph.stores.tigergraph -> pyTigerGraph",
-    "graph.stores.tigergraph.** -> pyTigerGraph",
-]
-
 # Production code reaches no test module and no test-only library, directly or indirectly.
 [[tool.importlinter.contracts]]
 name = "No test code in production"
@@ -260,7 +243,7 @@ id = "no-test-imports"
 type = "forbidden"
 source_modules = [
     "agent_contracts", "agent_runtime", "api", "auth", "db", "drive", "jira", "github", "box", "dropbox", "integrations", "linear", "notion", "file_parsers", "graph", "llm", "logger", "mcp_server",
-    "worker",
+    "parser",
 ]
 forbidden_modules = ["pytest", "_pytest"]
 
@@ -274,7 +257,7 @@ type = "forbidden"
 allow_indirect_imports = true
 source_modules = ["mcp_server"]
 forbidden_modules = [
-    "fastapi", "auth.dependencies", "db", "graph", "worker", "llm", "drive", "jira", "github", "box", "dropbox", "integrations", "linear", "notion", "agent_runtime", "health", "api",
+    "fastapi", "auth.dependencies", "db", "graph", "parser", "llm", "drive", "jira", "github", "box", "dropbox", "integrations", "linear", "notion", "agent_runtime", "health", "api",
 ]
 
 [[tool.importlinter.contracts]]
@@ -294,7 +277,7 @@ allow_indirect_imports = true
 source_modules = ["mcp_server"]
 forbidden_modules = ["sqlalchemy", "asyncpg"]
 
-# Connections are opened in the composition roots only: the REST runtime and the parser's loop (worker.run) build
+# Connections are opened in the composition roots only: the REST runtime and the parser's loop (parser.run) build
 # the engine (db.session) and the graph store (graph.stores) and hand them on. Everything else reaches Postgres
 # through db.repositories and the graph through the graph and plan libraries (GraphReader, PlanReader,
 # PlanService), never through a store or an engine of its own. The MCP role has no connection: it calls the API.
@@ -305,13 +288,13 @@ type = "forbidden"
 allow_indirect_imports = true
 source_modules = [
     "agent_runtime", "api", "auth", "drive", "jira", "github", "box", "dropbox", "integrations", "linear", "notion", "file_parsers", "graph.build", "graph.gap", "graph.plan", "llm", "mcp_server",
-    "worker",
+    "parser",
 ]
 forbidden_modules = ["db.session", "graph.stores", "postgres"]
 ignore_imports = [
     "api.runtime -> db.session",
     "api.runtime -> graph.stores",
-    "worker.run -> db.session",
+    "parser.run -> db.session",
 ]
 
 # The export lift (api.exports) is destination-neutral: the runner, digest, rank planner and run status know no

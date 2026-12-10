@@ -422,7 +422,7 @@ def run_context(stores: FileStores) -> BuildContext:
     return BuildContext(
         project_id="pytest-change-report",
         ontology=frozen_ontology(),
-        driver=NO_GRAPH,
+        store=NO_GRAPH,
         gateway=ScriptedGateway(),
         registry=stores.registry,
         corpus=stores.corpus,

@@ -190,7 +190,7 @@ def dump(value: Any) -> str:
 class GraphProbe(ABC):
     """Test-support access to one graph store (see the module docstring)."""
 
-    #: The backend name (``postgres``, ``tigergraph``).
+    #: The backend name (``postgres``).
     backend: str
 
     #: Whether the store's full-text search has Lucene's behaviour: indexes that span the whole database (a page

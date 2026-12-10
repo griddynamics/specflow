@@ -2,7 +2,7 @@
 
 ``PlanOptions`` are per-run planning inputs; invalid values become ``ConfigurationError("invalid_options")``.
 ``PlanContext`` holds live objects and is never serialised. It mirrors ``BuildContext``: an invalid
-project is refused before a query; ``driver`` is the ``GraphStore`` of the plan and
+project is refused before a query; ``graph_store`` is the ``GraphStore`` of the plan and
 ``query_executor`` None becomes the store's executor. ``on_progress`` (optional) is told how
 many items of a long step are done: the Tasks step reports its planning parts, ``(step, done, total)``.
 """
@@ -31,7 +31,7 @@ class PlanContext:
     project_id: str
     ontology: Ontology
     rules: PlanRules
-    driver: Any
+    graph_store: Any
     gateway: Gateway
     store: PlanStore
     build_id: str
@@ -51,7 +51,7 @@ class PlanContext:
     def __post_init__(self) -> None:
         validate_project_id(self.project_id)
         if self.query_executor is None:
-            object.__setattr__(self, "query_executor", as_executor(self.driver))
+            object.__setattr__(self, "query_executor", as_executor(self.graph_store))
 
     def with_run_id(self, run_id: str) -> PlanContext:
         """The same context bound to ``run_id``; the executor is shared."""

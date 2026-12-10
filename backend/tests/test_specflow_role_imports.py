@@ -190,8 +190,8 @@ def test_the_role_entrypoints_import_with_only_the_roles_extras_installed(role: 
     [
         ("mcp", [], ("mcp_server.server",), "mcp"),  # the mcp role without its extra
         ("api", [], ("api.server",), "fastapi"),  # the api role with only the base install
-        ("api", [], ("worker.run",), "sqlalchemy"),
-        ("api", ["api"], ("worker.parse",), "docling"),  # the parser needs the `parse` extra of the api image
+        ("api", [], ("parser.run",), "sqlalchemy"),
+        ("api", ["api"], ("parser.parse",), "docling"),  # the parser needs the `parse` extra of the api image
     ],
 )
 def test_withholding_a_roles_extra_fails_the_import_so_the_check_can_fail(
@@ -212,7 +212,7 @@ API_PROCESS_MODULES = ("api.server", "api.app", "api.parser_process", "db.migrat
 
 def test_the_api_process_imports_no_parser_library() -> None:
     """The api image carries the `parse` extra for its parser child; the api process itself imports no Docling or torch:
-    its entrypoints import with that extra blocked (the worker role, run as the child, still may import it)."""
+    its entrypoints import with that extra blocked (the parser role, run as the child, still may import it)."""
 
     assert "docling" in blocked_roots(["api"]) and "torch" in blocked_roots(["api"])
     result = import_under_block(["api"], API_PROCESS_MODULES)
@@ -258,7 +258,7 @@ def test_the_child_refuses_to_run_when_a_blocked_module_is_already_imported() ->
 
 # role -> the module its CLI command runs (src/cli.py), as the entrypoints each image must import
 CLI_TARGETS = {
-    "api": ("api.server", "db.migrate", "worker.run"),  # `specflow worker` runs in the api image, as the api's child
+    "api": ("api.server", "db.migrate", "parser.run"),  # `specflow parser` runs in the api image, as the api's child
     "mcp": ("mcp_server.server",),
 }
 
@@ -279,7 +279,7 @@ def cli_modules() -> dict[str, str]:
 
 def test_the_role_entrypoints_cover_every_module_the_cli_runs() -> None:
     constants = cli_modules()
-    assert set(constants) == {"_API_MODULE", "_WORKER_MODULE", "_MCP_MODULE", "_MIGRATE_MODULE", "_HEALTH_MODULE"}
+    assert set(constants) == {"_API_MODULE", "_PARSER_MODULE", "_MCP_MODULE", "_MIGRATE_MODULE", "_HEALTH_MODULE"}
     covered = {module for _service, modules in ROLES.values() for module in modules}
     assert set(constants.values()) <= covered, set(constants.values()) - covered
     for role, targets in CLI_TARGETS.items():
@@ -291,6 +291,6 @@ def test_the_role_entrypoint_lists_are_pinned() -> None:
 
     assert {role: modules for role, (_service, modules) in ROLES.items()} == {
         "base": ("cli", "settings", "auth"),
-        "api": ("api.server", "api.app", "api.parser_process", "db.migrate", "health", "worker.run", "worker.parse"),
+        "api": ("api.server", "api.app", "api.parser_process", "db.migrate", "health", "parser.run", "parser.parse"),
         "mcp": ("mcp_server.server", "mcp_server.app"),
     }

@@ -1,7 +1,7 @@
 """The ``specflow`` command: one entrypoint per deployment role.
 
-``specflow api [--check-config]`` (also checks the settings of the worker role: the api runs the parser as its child) ·
-``specflow worker [--check] [--check-config]`` ·
+``specflow api [--check-config]`` (also checks the settings of the parser role: the api runs the parser as its child) ·
+``specflow parser [--check] [--check-config]`` ·
 ``specflow migrate`` · ``specflow mcp [--check-config]`` · ``specflow preflight`` (probes every dependency).
 A role's work lives in a module that is imported only when its command runs, so ``--check-config`` and
 ``--help`` never depend on it.
@@ -36,7 +36,7 @@ EXIT_FAILED: Final = 1
 EXIT_CONFIGURATION: Final = 2
 
 _API_MODULE: Final = "api.server"
-_WORKER_MODULE: Final = "worker.run"
+_PARSER_MODULE: Final = "parser.run"
 _MCP_MODULE: Final = "mcp_server.server"
 _MIGRATE_MODULE: Final = "db.migrate"
 _HEALTH_MODULE: Final = "health"
@@ -44,12 +44,12 @@ _HEALTH_MODULE: Final = "health"
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="specflow", description="Run a specflow role.")
-    roles = parser.add_subparsers(dest="role", metavar="{api,worker,migrate,mcp,preflight}", required=True)
+    roles = parser.add_subparsers(dest="role", metavar="{api,parser,migrate,mcp,preflight}", required=True)
     api = roles.add_parser("api", help="serve the HTTP API")
     api.add_argument("--check-config", action="store_true", help="validate settings and exit")
-    worker = roles.add_parser("worker", help="parse the queued documents")
-    worker.add_argument("--check", action="store_true", help="probe dependencies and exit 0 or 1")
-    worker.add_argument("--check-config", action="store_true", help="validate settings and exit")
+    parser_role = roles.add_parser("parser", help="parse the queued documents")
+    parser_role.add_argument("--check", action="store_true", help="probe dependencies and exit 0 or 1")
+    parser_role.add_argument("--check-config", action="store_true", help="validate settings and exit")
     roles.add_parser("migrate", help="apply database migrations")
     mcp = roles.add_parser("mcp", help="serve the MCP endpoint")
     mcp.add_argument("--check-config", action="store_true", help="validate settings and exit")
@@ -116,9 +116,9 @@ async def _await(awaitable: Any) -> Any:
 
 def _api(args: argparse.Namespace) -> int:
     settings = _load("api")
-    # The api starts the parser (``specflow worker``, api.parser_process) on the same environment: a setting the
-    # worker role refuses fails the api's start, not the first upload.
-    if settings is None or _load("worker") is None:
+    # The api starts the parser (``specflow parser``, api.parser_process) on the same environment: a setting the
+    # parser role refuses fails the api's start, not the first upload.
+    if settings is None or _load("parser") is None:
         return EXIT_CONFIGURATION
     if args.check_config:
         return EXIT_OK
@@ -134,15 +134,15 @@ def _mcp(args: argparse.Namespace) -> int:
     return _run(_MCP_MODULE, "run", settings)
 
 
-def _worker(args: argparse.Namespace) -> int:
-    settings = _load("worker")
+def _parser_role(args: argparse.Namespace) -> int:
+    settings = _load("parser")
     if settings is None:
         return EXIT_CONFIGURATION
     if args.check_config:
         return EXIT_OK
     if args.check:
-        return _run(_HEALTH_MODULE, "run_checks", "worker", settings=settings)
-    return _run(_WORKER_MODULE, "run", settings)
+        return _run(_HEALTH_MODULE, "run_checks", "parser", settings=settings)
+    return _run(_PARSER_MODULE, "run", settings)
 
 
 def _preflight(_args: argparse.Namespace) -> int:
@@ -161,7 +161,7 @@ def _migrate(_args: argparse.Namespace) -> int:
 
 _COMMANDS: Final[dict[str, Callable[[argparse.Namespace], int]]] = {
     "api": _api,
-    "worker": _worker,
+    "parser": _parser_role,
     "migrate": _migrate,
     "mcp": _mcp,
     "preflight": _preflight,

@@ -1,68 +1,25 @@
-"""Graph stores: one folder per backend behind the ``GraphStore`` port (``graph.core.store``).
+"""Graph stores: the PostgreSQL store behind the ``GraphStore`` port (``graph.core.store``).
 
-``build_store(config)`` is the one place that turns settings into a concrete store: it routes
-``config.backend`` through ``_ADAPTERS`` and imports only the chosen adapter and its SDK. A backend
-whose adapter is not shipped yet raises ``ConfigurationError("store_not_available")``; one whose SDK is
-not installed raises ``ConfigurationError("store_sdk_missing")`` naming the extra that installs it.
+``build_store(config)`` is the one place that turns settings into a concrete store. It imports the
+PostgreSQL adapter (and with it SQLAlchemy and asyncpg) only when called, so a process that reads the
+store settings alone (``graph.stores.config``) does not load the SQL SDKs.
 """
 
 from __future__ import annotations
 
 import importlib
-from collections.abc import Callable
-from dataclasses import dataclass
-from typing import Final, cast
+from typing import cast
 
 # graph.core first: importing it loads the store port in an order that works whichever module of this
 # package a process imports first (test_graph_stores.py runs each as the first import).
-from graph.core.errors import ConfigurationError
-from graph.core.store import STORE_NOT_AVAILABLE, GraphStore
+from graph.core.store import GraphStore
 from graph.stores.config import BACKENDS, StoreConfig
-from logger.logger import ERROR, get_logger, log_event
-
-logger = get_logger("graph.stores")
-
-STORE_SDK_MISSING: Final = "store_sdk_missing"
 
 __all__ = ["BACKENDS", "StoreConfig", "build_store"]
 
 
-@dataclass(frozen=True)
-class _Adapter:
-    module: str  # the adapter module, imported lazily
-    cls: str  # the store class in it; ``cls.from_config(StoreConfig)`` builds the store
-    extra: str  # the pyproject extra that installs the SDK ("" when the base install has it)
-    sdk_roots: tuple[str, ...]  # top-level modules of the SDK
-
-
-_ADAPTERS: Final[dict[str, _Adapter]] = {
-    "postgres": _Adapter("graph.stores.postgres", "PostgresStore", "", ("sqlalchemy", "asyncpg")),
-    "tigergraph": _Adapter("graph.stores.tigergraph", "TigerGraphStore", "tigergraph", ("pyTigerGraph",)),
-}
-
-
-def _load(backend: str) -> Callable[[StoreConfig], GraphStore]:
-    adapter = _ADAPTERS[backend]
-    try:
-        module = importlib.import_module(adapter.module)
-    except ImportError as error:
-        name = error.name or ""
-        if name == adapter.module:
-            raise ConfigurationError(STORE_NOT_AVAILABLE, store=backend) from error
-        # Only a missing SDK is a configuration problem; any other import failure is a bug.
-        if name.split(".")[0] not in adapter.sdk_roots:
-            raise
-        log_event(logger, ERROR, "graph.store.sdk_missing", store=backend, install_extra=adapter.extra)
-        raise ConfigurationError(STORE_SDK_MISSING, store=backend, install_extra=adapter.extra) from error
-    store_class = getattr(module, adapter.cls)
-    return cast(Callable[[StoreConfig], GraphStore], store_class.from_config)
-
-
 def build_store(config: StoreConfig) -> GraphStore:
-    """The store for ``config.backend``.
+    """The PostgreSQL store for ``config``. No connection is opened until first use."""
 
-    No connection is opened until first use. Raises ``ConfigurationError`` with ``store_not_available``
-    for a backend without an adapter and ``store_sdk_missing`` for one whose SDK is not installed.
-    """
-
-    return _load(config.backend)(config)
+    adapter = importlib.import_module("graph.stores.postgres")
+    return cast(GraphStore, adapter.PostgresStore.from_config(config))

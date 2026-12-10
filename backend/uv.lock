@@ -2782,21 +2782,6 @@ wheels = [
 ]
 
 [[package]]
-name = "pytigergraph"
-version = "2.0.5"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "aiohttp" },
-    { name = "httpx" },
-    { name = "requests" },
-    { name = "validators" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/f5/e8/006bdb412d207f43d2c5ce589bb9efadcf4c91249e09d4174f3cba5e6c40/pytigergraph-2.0.5.tar.gz", hash = "sha256:c21d4606cfb1f33ed2ca15b05569b3d367b9a7f75ee3076f01b54beb377a0104", size = 277877, upload-time = "2026-10-05T22:45:44.409Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/72/23/1dcb34d48ff7a0d1a06d918df3060bdc41a6b77fe5999d9a3de017cc66a6/pytigergraph-2.0.5-py3-none-any.whl", hash = "sha256:d03d59bf689d5a2ce6b02969b5929889637258685b36d4543ebbe66ee09bdd30", size = 257483, upload-time = "2026-10-05T22:45:42.986Z" },
-]
-
-[[package]]
 name = "pywin32"
 version = "312"
 source = { registry = "https://pypi.org/simple" }
@@ -3366,13 +3351,6 @@ parse = [
     { name = "torchvision", version = "0.29.2", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux'" },
     { name = "torchvision", version = "0.29.2+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform == 'linux'" },
 ]
-tigergraph = [
-    { name = "pytigergraph" },
-]
-worker = [
-    { name = "asyncpg" },
-    { name = "sqlalchemy", extra = ["asyncio"] },
-]
 
 [package.dev-dependencies]
 dev = [
@@ -3393,7 +3371,6 @@ requires-dist = [
     { name = "alembic", marker = "extra == 'api'", specifier = ">=1.20.1" },
     { name = "anthropic", marker = "extra == 'parse'", specifier = ">=1.1.0" },
     { name = "asyncpg", marker = "extra == 'api'", specifier = ">=0.32.0" },
-    { name = "asyncpg", marker = "extra == 'worker'", specifier = ">=0.32.0" },
     { name = "claude-agent-sdk", marker = "extra == 'parse'", specifier = "==0.2.174" },
     { name = "cryptography", marker = "extra == 'api'", specifier = ">=50.0.1" },
     { name = "defusedxml", marker = "extra == 'parse'", specifier = ">=0.7.1,<1" },
@@ -3419,11 +3396,9 @@ requires-dist = [
     { name = "pyjwt", extras = ["crypto"], marker = "extra == 'api'", specifier = ">=2.15.1" },
     { name = "pyjwt", extras = ["crypto"], marker = "extra == 'mcp'", specifier = ">=2.15.1" },
     { name = "pypdfium2", marker = "extra == 'parse'" },
-    { name = "pytigergraph", marker = "extra == 'tigergraph'", specifier = "==2.0.5" },
     { name = "pyyaml", specifier = ">=6" },
     { name = "slack-bolt", marker = "extra == 'api'", specifier = ">=1.30.0" },
     { name = "sqlalchemy", extras = ["asyncio"], marker = "extra == 'api'", specifier = ">=2.1.6" },
-    { name = "sqlalchemy", extras = ["asyncio"], marker = "extra == 'worker'", specifier = ">=2.1.6" },
     { name = "starlette", marker = "extra == 'api'", specifier = ">=1.10.0" },
     { name = "starlette", marker = "extra == 'mcp'", specifier = ">=1.10.0" },
     { name = "torch", marker = "sys_platform == 'linux' and extra == 'parse'", specifier = "==2.15.0", index = "https://download.pytorch.org/whl/cpu" },
@@ -3433,7 +3408,7 @@ requires-dist = [
     { name = "uvicorn", marker = "extra == 'api'", specifier = ">=0.54.0" },
     { name = "uvicorn", marker = "extra == 'mcp'", specifier = ">=0.54.0" },
 ]
-provides-extras = ["api", "worker", "mcp", "tigergraph", "parse"]
+provides-extras = ["api", "mcp", "parse"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -3863,15 +3838,6 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/da/34/30e9280707135d2cfc589dfff3cb796bd07a3aeb1a3e415ba09dd89d7bb4/uvicorn-0.54.0.tar.gz", hash = "sha256:a2e33cbfaa0306f8e6b0c13e0cb89d7d7a2da3e62b90c66e18c33d9807b28620", size = 112283, upload-time = "2026-09-25T06:52:37.601Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/38/0c/b54a4fdd7f90a3af8b02ebc9ce6712c2c208b7926a2f7bad95c33ebbe943/uvicorn-0.54.0-py3-none-any.whl", hash = "sha256:505bdb0f318731d45f1f712071fc781a8981f6847a31c902c9f5e652d4f67faf", size = 87427, upload-time = "2026-09-25T06:52:35.829Z" },
-]
-
-[[package]]
-name = "validators"
-version = "0.36.0"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/7b/3f/4fe7905f73ba0e768baa102a09ba9458f2f0bb4a676102e1fd7a3cb55c2b/validators-0.36.0.tar.gz", hash = "sha256:92ad9ed00bbed320b784cec0ea90b213cf08904cf605b3d0852cfa4108e32a2c", size = 79234, upload-time = "2026-10-11T11:01:31.682Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/d5/ce/fc5090ea3789bdfd22e90f2515b237194c5dacfc8f26d2082a0b50b2ca86/validators-0.36.0-py3-none-any.whl", hash = "sha256:c52ad00435e385b95fa4d6dd3081cb20c0660e7fd07b214523c8584dd2edba34", size = 46040, upload-time = "2026-10-11T11:01:30.269Z" },
 ]
 
 [[package]]

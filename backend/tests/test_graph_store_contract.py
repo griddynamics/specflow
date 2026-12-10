@@ -1,8 +1,8 @@
 """The store contract suite: what every graph store adapter must do, offline (design D1, D8, D10, D11).
 
 One suite over every harness of ``graph_store_contract.HARNESSES`` (today the PostgreSQL adapter over a fake
-SQLAlchemy engine): the project-id guard, error classes with neutral codes, the retry policy, transactions (or one
-commit per statement when ``multi_statement_tx`` is false), rows as plain data and the property payloads
+SQLAlchemy engine): the project-id guard, error classes with neutral codes, the retry policy, transactions, rows as
+plain data and the property payloads
 (``None`` removes, lists keep their order, scalars keep their type, no map is ever written by the
 library). A new adapter adds its harness and runs the same tests.
 """
@@ -19,7 +19,7 @@ import graph.build.queries as build_queries
 import graph.core.queries as core_queries
 from graph.core import GraphWriteError, NodeRef, OwnedWriter, Query, load_ontology
 from graph.core.errors import ConfigurationError, ConformanceError, GraphError
-from graph.core.store import RETRY_DELAYS_SECONDS, STORE_TRANSACTIONS_UNSUPPORTED, Executor
+from graph.core.store import RETRY_DELAYS_SECONDS, Executor
 from graph_store_contract import (
     CANARY,
     CHECK_FAILURES,
@@ -62,25 +62,14 @@ PLAN_PARAMS: dict[str, Any] = {
 PLAIN_QUERIES = [query for query in SCOPED_QUERIES if query.template not in PLANNED_TEMPLATES]
 
 
-TRANSACTIONAL = sorted(name for name, make in HARNESSES.items() if make().capabilities.multi_statement_tx)
-PER_STATEMENT = sorted(name for name in HARNESSES if name not in TRANSACTIONAL)
-
-
 @pytest.fixture(params=sorted(HARNESSES))
 def harness(request: pytest.FixtureRequest) -> AdapterHarness:
     return HARNESSES[request.param]()
 
 
-@pytest.fixture(params=TRANSACTIONAL)
+@pytest.fixture(params=sorted(HARNESSES))
 def transactional(request: pytest.FixtureRequest) -> AdapterHarness:
-    """A harness of a store with multi-statement transactions (none: its tests are skipped)."""
-
-    return HARNESSES[request.param]()
-
-
-@pytest.fixture(params=PER_STATEMENT)
-def per_statement(request: pytest.FixtureRequest) -> AdapterHarness:
-    """A harness of a store that commits every statement on its own (none yet: its tests are skipped)."""
+    """A harness of a store with multi-statement transactions (every store has them)."""
 
     return HARNESSES[request.param]()
 
@@ -283,29 +272,12 @@ async def test_a_transaction_rolls_back_when_the_block_raises(transactional: Ada
     assert transactional.events == ["begin", "statement", "rollback"]
 
 
-async def test_a_store_without_multi_statement_transactions_commits_every_statement(
-    per_statement: AdapterHarness,
-) -> None:
-    async with executor(per_statement).tx(PID) as tx:
-        await tx.run(PLAIN_QUERIES[0])
-        await tx.run(PLAIN_QUERIES[1])
-    assert per_statement.events == ["begin", "statement", "commit", "begin", "statement", "commit"]
-
-
 async def test_the_writer_transaction_opens_on_a_transactional_store(transactional: AdapterHarness) -> None:
     store = transactional.store()
-    assert store.info.backend == transactional.backend and store.info.capabilities.multi_statement_tx
+    assert store.info.backend == transactional.backend
     async with OwnedWriter(store, load_ontology(), "build", PID).transaction():
         pass
     assert transactional.events == ["begin", "commit"]
-
-
-async def test_the_writer_transaction_is_refused_on_a_per_statement_store(per_statement: AdapterHarness) -> None:
-    writer = OwnedWriter(per_statement.store(), load_ontology(), "build", PID)
-    with pytest.raises(ConfigurationError) as raised:
-        async with writer.transaction():
-            pass
-    assert raised.value.code == STORE_TRANSACTIONS_UNSUPPORTED
 
 
 # Rows ---------------------------------------------------------------------------------------------
@@ -390,11 +362,10 @@ def _ref(label: str, key: str) -> NodeRef:
     return NodeRef(label, key)
 
 
-def test_every_query_harness_declares_its_backend_and_capabilities() -> None:
+def test_every_query_harness_declares_its_backend() -> None:
     for name, factory in HARNESSES.items():
         built = factory()
         assert built.backend == name or built.backend
-        assert isinstance(built.capabilities.multi_statement_tx, bool)
         assert built.store().info.backend == built.backend
 
 

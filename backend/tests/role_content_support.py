@@ -12,11 +12,11 @@ from __future__ import annotations
 # `dotenv` below is the separate PyPI distribution of that name, which only the parse extra installs; Docling's
 # distribution is `docling-slim`. `mcp` and `uvicorn` are not in the absent sets of the other roles: openai-agents
 # requires `mcp`, which requires `uvicorn`.
-# The api image also runs the parser (`specflow worker`, a child process of the api: api.parser_process), so it carries
+# The api image also runs the parser (`specflow parser`, a child process of the api: api.parser_process), so it carries
 # the `parse` extra; that the api process itself imports none of it is test_specflow_role_imports.py's check.
 ROLE_IMAGE_CONTENT = {
     "api": (
-        ("api.server", "api.app", "api.parser_process", "db.migrate", "health", "worker.run", "worker.parse"),
+        ("api.server", "api.app", "api.parser_process", "db.migrate", "health", "parser.run", "parser.parse"),
         (
             "fastapi",
             "uvicorn",
@@ -32,7 +32,7 @@ ROLE_IMAGE_CONTENT = {
             "docling-slim",
             "docling-core",
         ),
-        ("pytigergraph",),  # the tigergraph extra is not installed
+        (),
     ),
     "mcp": (
         ("mcp_server.server", "mcp_server.app"),

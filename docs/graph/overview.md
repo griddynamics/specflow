@@ -76,7 +76,7 @@ Quality is shown by tests, verification checks and the metrics each build report
 | C4 | No build deletes a project's graph wholesale; a build deletes only what it owns. |
 | C5 | Document text and model output never become query text or instructions: values are query parameters, names come from the validated ontology, prompts mark document text as untrusted. |
 | C6 | The library reads no environment variables and writes to disk only through file port implementations. |
-| C7 | The graph store: PostgreSQL 15 or later with pgvector 0.8 or later. TigerGraph is planned, not supported. |
+| C7 | The graph store: PostgreSQL 15 or later with pgvector 0.8 or later. |
 
 ## Key terms
 

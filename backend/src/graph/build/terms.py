@@ -26,9 +26,9 @@ from graph.build.prompts import BREADCRUMB_SEPARATOR, KNOWN_TERM_ALIASES_SHOWN, 
 from graph.build.queries import READ_PERSISTED_HUBS
 from graph.build.resolve import hub_surface, hub_value_words, hub_words, surface_values, tokens
 from graph.build.vectors import Vector, VectorCache
-from graph.core.db import Executor
 from graph.core.identity import STOP_WORDS
 from graph.core.ontology import Ontology
+from graph.core.store import Executor
 from logger.logger import WARNING, get_logger, log_event
 
 logger = get_logger("graph.build.terms")

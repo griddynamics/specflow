@@ -8,7 +8,7 @@ Scenario (one file of each type, through the fake Drive and the real parse job):
     parse job (real ``conversion.convert`` + Docling) <-- the file of that id and the media type of that row
 
 Sequence:  api -> Drive: iter_download(id) -> store: file of the document id -> db: insert(media_type)
-           worker -> ParseWorker.run_one -> store: download -> Docling -> db: mark_parsed
+           parser -> ParseWorker.run_one -> store: download -> Docling -> db: mark_parsed
 
 The hostile files of G12 are in ``test_drive_import_hostile.py``; the time limits are at the end of this file.
 """
@@ -41,8 +41,8 @@ from drive_import_offline_support import (
 )
 from file_parsers.engines.docling import engine_id
 from object_store_fake import InMemoryObjectStore
-from worker.parse import ParseWorker
-from worker_parse_support import FakeQueue, FakeRows, FakeSessions, install_queue, install_rows
+from parser.parse import ParseWorker
+from parser_parse_support import FakeQueue, FakeRows, FakeSessions, install_queue, install_rows
 
 OFFICE = "application/vnd.openxmlformats-officedocument."
 DOCX = OFFICE + "wordprocessingml.document"

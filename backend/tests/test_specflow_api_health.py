@@ -102,7 +102,7 @@ async def test_the_graph_probe_wraps_the_raising_store_check():
     assert report["graph"].ok is False and report["graph"].detail == "unavailable"
 
 
-async def test_run_checks_for_the_worker_covers_the_database(monkeypatch, valid_env):
+async def test_run_checks_for_the_parser_covers_the_database(monkeypatch, valid_env):
 
     async def ok() -> None:
         return None
@@ -116,7 +116,7 @@ async def test_run_checks_for_the_worker_covers_the_database(monkeypatch, valid_
     monkeypatch.setattr("db.session.build_engine", lambda _settings: Engine())
     monkeypatch.setattr(health, "database_probe", lambda _engine: ok)
 
-    report = await run_checks("worker", settings=load_settings("worker", valid_env))
+    report = await run_checks("parser", settings=load_settings("parser", valid_env))
     assert set(report) == {"database"} and int(report) == 0
     assert closed == ["engine"]
 
@@ -131,7 +131,7 @@ async def test_run_checks_exit_code_is_one_when_a_dependency_is_down(monkeypatch
 
     monkeypatch.setattr("db.session.build_engine", lambda _s: SimpleNamespace(dispose=ok))
     monkeypatch.setattr(health, "database_probe", lambda _e: down)
-    report = await run_checks("worker", settings=load_settings("worker", valid_env))
+    report = await run_checks("parser", settings=load_settings("parser", valid_env))
     assert int(report) == 1 and report["database"].ok is False
 
 
@@ -145,7 +145,7 @@ def test_the_runtime_dataclass_is_the_only_shared_state():
     } <= set(Runtime.__dataclass_fields__)
 
 
-@pytest.mark.parametrize("code", ["store_not_available", "store_sdk_missing"])
+@pytest.mark.parametrize("code", ["store_uri_invalid", "store_name_invalid"])
 async def test_run_checks_reports_a_store_that_cannot_be_built_as_unavailable_with_its_code(
     monkeypatch, valid_env, code
 ):
@@ -153,7 +153,7 @@ async def test_run_checks_reports_a_store_that_cannot_be_built_as_unavailable_wi
         return None
 
     def refuse(_config):
-        raise ConfigurationError(code, store="postgres", install_extra="secret-extra")
+        raise ConfigurationError(code, store="postgres", detail="secret-detail")
 
     logged: list[dict] = []
     monkeypatch.setattr(health, "log_event", lambda _l, _level, event, **f: logged.append({"event": event, **f}))
@@ -167,4 +167,4 @@ async def test_run_checks_reports_a_store_that_cannot_be_built_as_unavailable_wi
     assert int(report) == 1
     assert (report["graph"].ok, report["graph"].detail) == (False, f"unavailable ({code})")
     assert {"event": "health.graph.store_unbuildable", "code": code} in logged
-    assert "secret-extra" not in repr(logged)
+    assert "secret-detail" not in repr(logged)

@@ -275,7 +275,7 @@ class GraphReader:
 
     def __init__(
         self,
-        driver_or_executor: Any,
+        store_or_executor: Any,
         ontology: Ontology,
         gateway: Any = None,
         *,
@@ -287,7 +287,7 @@ class GraphReader:
         if not _is_fraction(vector_floor):
             raise ConfigurationError("invalid_vector_floor")
         self._vector_floor = float(vector_floor)
-        self._executor = as_executor(driver_or_executor)
+        self._executor = as_executor(store_or_executor)
         self._ontology = ontology
         self._gateway = gateway
         self._spec_labels = tuple(label for label in ontology.labels if ontology.owner_of(label) == BUILD)

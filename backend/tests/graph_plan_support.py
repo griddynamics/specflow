@@ -427,7 +427,7 @@ async def shop_snapshot(
         project_id="shop",
         ontology=ontology,
         rules=plan_rules(ontology),
-        driver=NO_GRAPH,
+        graph_store=NO_GRAPH,
         gateway=None,
         store=_MemoryPlanStore(
             revisions=revisions,
@@ -469,13 +469,13 @@ def planning_context(
     options: PlanOptions | None = None,
     replan: bool = False,
 ) -> PlanContext:
-    """A context bound to a run for the planning steps (no driver: they make no query)."""
+    """A context bound to a run for the planning steps (no graph store: they make no query)."""
 
     return PlanContext(
         project_id="shop",
         ontology=plan_ontology(),
         rules=view.rules,
-        driver=NO_GRAPH,
+        graph_store=NO_GRAPH,
         gateway=gateway,
         store=store,
         build_id=view.snapshot.build_id,
@@ -599,7 +599,7 @@ def live_context(project: GraphProject, project_id: str, store: PlanStore, gatew
         "project_id": project_id,
         "ontology": ontology,
         "rules": plan_rules(ontology),
-        "driver": project.store,
+        "graph_store": project.store,
         "gateway": gateway,
         "store": store,
         "build_id": "build-1",
@@ -855,7 +855,7 @@ async def fixture_view(reader: ShopGraphReader, ontology: Ontology, rules: PlanR
         project_id="shop",
         ontology=ontology,
         rules=rules,
-        driver=NO_GRAPH,
+        graph_store=NO_GRAPH,
         gateway=None,
         store=_MemoryPlanStore(),
         build_id="build-2",

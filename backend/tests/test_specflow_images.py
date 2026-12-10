@@ -467,12 +467,12 @@ def test_the_start_order_follows_the_blueprint():
 
 
 def test_the_api_gives_its_parser_time_to_stop():
-    """The parser's own grace (15 s, worker.run) < the api's SIGKILL of it (20 s, api.parser_process) < this."""
+    """The parser's own grace (15 s, parser.run) < the api's SIGKILL of it (20 s, api.parser_process) < this."""
 
     api = services()["api"]
-    port = RUNTIME_DEFAULTS["WORKER_HEALTH_PORT"]
+    port = RUNTIME_DEFAULTS["PARSER_HEALTH_PORT"]
     assert api["stop_grace_period"] == "30s"
-    assert env_of(api)["WORKER_HEALTH_PORT"] == str(port)  # inside the container (the api checks it): not published
+    assert env_of(api)["PARSER_HEALTH_PORT"] == str(port)  # inside the container (the api checks it): not published
     assert f"127.0.0.1:{port}:{port}" not in api["ports"]
 
 
@@ -625,8 +625,8 @@ def test_the_backend_control_runs_pass_check_config():
     env = {**DEPLOYED_BACKEND_ENV, "AUTH_MODE": "oidc"}
     result = docker_run(API_IMAGE, env, "specflow", "api", "--check-config")
     assert result.returncode == 0, shown(result)[-400:]
-    worker = docker_run(API_IMAGE, env, "specflow", "worker", "--check-config")  # the api's parser child
-    assert worker.returncode == 0, shown(worker)[-400:]
+    parser = docker_run(API_IMAGE, env, "specflow", "parser", "--check-config")  # the api's parser child
+    assert parser.returncode == 0, shown(parser)[-400:]
 
 
 MCP_ONLY_ENV = {
@@ -699,7 +699,7 @@ def test_the_api_image_carries_the_migrations_and_the_three_roles():
     script = "test -f /app/alembic.ini && test -d /app/migrations/versions && specflow --help"
     result = docker_run(API_IMAGE, {}, "-c", script, entrypoint="sh")
     assert result.returncode == 0, shown(result)[-400:]
-    assert all(role in result.stdout for role in ("api", "worker", "migrate"))
+    assert all(role in result.stdout for role in ("api", "parser", "migrate"))
 
 
 @needs_docker

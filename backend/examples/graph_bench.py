@@ -1208,7 +1208,7 @@ async def main() -> None:
         ctx = BuildContext(
             project_id=args.project,
             ontology=ontology,
-            driver=store,
+            store=store,
             gateway=gateway,
             registry=stores.registry,
             corpus=stores.corpus,

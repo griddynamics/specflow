@@ -2,8 +2,8 @@
 
 ``StoreConfig`` follows the library's settings pattern (``graph.core.config.FrozenModel``): frozen, no
 unknown fields, invalid values raise ``ConfigurationError`` naming the fields, never their values. The
-library never reads environment variables; the secret is a ``SecretStr``. What ``uri`` and ``name`` mean
-is the backend's (schema for PostgreSQL, graph for TigerGraph).
+library never reads environment variables; the secret is a ``SecretStr``. ``uri`` names the PostgreSQL
+database and ``name`` the schema in it.
 """
 
 from __future__ import annotations
@@ -14,8 +14,8 @@ from pydantic import Field, SecretStr
 
 from graph.core.config import FrozenModel
 
-Backend = Literal["postgres", "tigergraph"]
-BACKENDS: Final[tuple[Backend, ...]] = ("postgres", "tigergraph")
+Backend = Literal["postgres"]
+BACKENDS: Final[tuple[Backend, ...]] = ("postgres",)
 DEFAULT_BACKEND: Final[Backend] = "postgres"
 
 

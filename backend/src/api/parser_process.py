@@ -1,24 +1,24 @@
-"""The parser as a child process of the api: ``specflow worker`` (``worker.run``), started, restarted and stopped here.
+"""The parser as a child process of the api: ``specflow parser`` (``parser.run``), started, restarted and stopped here.
 
 The api's lifespan starts it once the runtime is built and stops it first at shutdown (``api.app``). A process, not a
 thread: Docling and PyTorch hold the interpreter for long stretches and can crash natively; a child keeps the api's
 event loop free, gives its memory back when it is restarted, and the api process imports no Docling (this module
-imports nothing of ``worker`` or ``file_parsers``).
+imports nothing of ``parser`` or ``file_parsers``).
 
-- The child gets ``env`` (the runtime passes ``api.runtime.parser_environment``: the worker role's settings and the
+- The child gets ``env`` (the runtime passes ``api.runtime.parser_environment``: the parser role's settings and the
   process variables, no integration secret); its stdout and stderr are the api's (no pipe that can fill), so its JSON
   log lines go where the api's go.
 - A child that exits for any reason while the api runs is started again after ``RESTART_DELAY``; the delay doubles up
   to ``RESTART_DELAY_MAX`` and goes back to ``RESTART_DELAY`` after a child ran ``STEADY_RUN`` seconds. A child that
   cannot be started (``OSError``) is logged and tried again the same way: the api keeps serving (``/readyz`` does not
   depend on the parser). The job a dead child held is taken again after its lease (``db.parse_jobs``).
-- With a ``HealthCheck`` (the runtime passes the worker's liveness port, ``worker.health_server``) the child is polled
+- With a ``HealthCheck`` (the runtime passes the parser's liveness port, ``parser.health_server``) the child is polled
   every ``HEALTH_INTERVAL`` seconds, ``HEALTH_TIMEOUT`` each, as the platform's liveness probe once did: after
   ``HEALTH_FAILURES`` failed checks in a row it is killed (SIGKILL) and the restart above takes over. Only a child that
   has answered at least once since it started is killed: one that never answered (the port may be another process's
   on a developer's machine) is logged once (``api.parser.health_unknown``) and left alone.
 - ``aclose``: no restart and no health check any more; SIGTERM, then SIGKILL after ``STOP_TIMEOUT``. ``STOP_TIMEOUT``
-  is longer than the worker's own grace (``worker.run.GRACEFUL_SHUTDOWN``), so a parse cut off by a stop is given back
+  is longer than the parser's own grace (``parser.run.GRACEFUL_SHUTDOWN``), so a parse cut off by a stop is given back
   without spending its attempt; the platform's grace period (compose ``stop_grace_period``,
   ``terminationGracePeriodSeconds``) is longer than both.
 
@@ -53,13 +53,13 @@ STOP_TIMEOUT: Final = 20.0  # seconds between SIGTERM and SIGKILL at shutdown
 HEALTH_INTERVAL: Final = 30.0  # seconds between two checks of the child's health port
 HEALTH_TIMEOUT: Final = 5.0  # seconds one check may take
 HEALTH_FAILURES: Final = 3  # failed checks in a row that get a child killed (once it has answered)
-#: ``specflow worker``: the entry point of the ``specflow`` console script (``cli:main``) on this interpreter, so it
+#: ``specflow parser``: the entry point of the ``specflow`` console script (``cli:main``) on this interpreter, so it
 #: runs the same in the image and under ``uv run``.
-WORKER_ARGV: Final[tuple[str, ...]] = (
+PARSER_ARGV: Final[tuple[str, ...]] = (
     sys.executable,
     "-c",
     "import sys; from cli import main; sys.exit(main())",
-    "worker",
+    "parser",
 )
 
 #: The clock a child's run time is measured on (tests replace it).
@@ -100,11 +100,11 @@ class HealthCheck:
 
 
 class ParserProcess:
-    """One ``specflow worker`` child at a time, restarted while the api runs."""
+    """One ``specflow parser`` child at a time, restarted while the api runs."""
 
     def __init__(
         self,
-        argv: Sequence[str] = WORKER_ARGV,
+        argv: Sequence[str] = PARSER_ARGV,
         *,
         env: Mapping[str, str] | None = None,
         restart_delay: float = RESTART_DELAY,

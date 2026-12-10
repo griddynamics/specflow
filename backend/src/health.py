@@ -43,7 +43,7 @@ Probe = Callable[[], Awaitable[None]]
 @dataclass(frozen=True, slots=True)
 class CheckResult:
     """One dependency check: ``ok`` plus a fixed ``detail`` code (never exception text). A library
-    ``ConfigurationError`` adds its own code, e.g. ``unavailable (store_sdk_missing)``."""
+    ``ConfigurationError`` adds its own code, e.g. ``unavailable (store_uri_invalid)``."""
 
     name: str
     ok: bool
@@ -160,8 +160,8 @@ def graph_probe(store: Any) -> Probe:
 
 
 def _graph_unconfigured(code: str) -> Probe:
-    """A probe for a store that cannot be built (unknown adapter, missing SDK): reported as unavailable
-    with the ``ConfigurationError`` code ``build_store`` raised (``store_not_available``, ``store_sdk_missing``)."""
+    """A probe for a store that cannot be built (an invalid URI or schema name): reported as unavailable
+    with the ``ConfigurationError`` code ``build_store`` raised (``store_uri_invalid``, ``store_name_invalid``)."""
 
     async def probe() -> None:
         raise ConfigurationError(code)
@@ -248,13 +248,12 @@ async def _fetch_json(url: str, *, limit_seconds: float) -> Any:
 
 
 def _graph_environment_probe(graph: Any) -> Probe:
-    """``store.check()``, then what the store itself says about its server (the PostgreSQL store's
-    ``unmet_requirement``: server and ``vector`` versions); a store without that method has nothing more to ask."""
+    """``store.check()``, then what the PostgreSQL store says about its server (``unmet_requirement``: server and
+    ``vector`` versions)."""
 
     async def probe() -> None:
         await graph.check()
-        unmet = getattr(graph, "unmet_requirement", None)
-        if unmet is not None and (code := await unmet()) is not None:
+        if (code := await graph.unmet_requirement()) is not None:
             raise _RefusedError(code)
 
     return probe

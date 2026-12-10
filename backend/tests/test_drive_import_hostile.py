@@ -37,8 +37,8 @@ from office_support import (
     single_entry_zip,
     with_dtd,
 )
-from worker.parse import ParseWorker
-from worker_parse_support import FakeQueue, FakeRows, FakeSessions, install_queue, install_rows
+from parser.parse import ParseWorker
+from parser_parse_support import FakeQueue, FakeRows, FakeSessions, install_queue, install_rows
 
 TOO_LARGE = "document_too_large"
 PARSE_FAILED = "document_parse_failed"

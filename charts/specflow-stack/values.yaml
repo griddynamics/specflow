@@ -10,7 +10,7 @@ api:
 
   # The Secret `specflow` (see the header). Tracing is off: to turn it on add LANGFUSE_BASE_URL, LANGFUSE_PUBLIC_KEY
   # and LANGFUSE_SECRET_KEY entries to api.env.
-  # The api starts the parser (`specflow worker`: Docling and the models baked into the image) as its child process
+  # The api starts the parser (`specflow parser`: Docling and the models baked into the image) as its child process
   # and restarts it when it dies; on SIGTERM it stops the parser first (SIGKILL after 20 s), hence the grace period below.
 
   image:
@@ -44,7 +44,7 @@ api:
     - name: TMPDIR
       value: /var/tmp/specflow
     # The parser child's liveness port: inside the Pod only (no containerPort, no Service, no probe).
-    - name: WORKER_HEALTH_PORT
+    - name: PARSER_HEALTH_PORT
       value: "8001"
     - name: AUTH_TOKEN_TYPE
       value: keycloak

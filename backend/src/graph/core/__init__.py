@@ -51,15 +51,14 @@ from graph.core.reader import (
     Provenance,
     Statement,
 )
-from graph.core.schema import ensure_schema
-from graph.core.store import Executor, GraphStore, ScopedTransaction, StoreCapabilities, StoreInfo, check
+from graph.core.store import Executor, GraphStore, ScopedTransaction, StoreInfo, check, ensure_schema
 from graph.core.trace import TraceNode, TraceOwner, TraceResult
 from graph.core.writer import NodeRef, OwnedWriter
 
 # These names load an SDK (the LLM gateway and judge: ``openai``), so they resolve on first access (PEP 562):
 # importing ``graph.core`` does not import it, and a process that only reads settings or the plan models (the mcp
 # role) does not need it installed.
-_LAZY_SHIMS: Final = {
+_LAZY_NAMES: Final = {
     "Evidence": "graph.core.llm",
     "Gateway": "graph.core.llm",
     "JudgeFailure": "graph.core.llm",
@@ -73,7 +72,7 @@ _LAZY_SHIMS: Final = {
 
 
 def __getattr__(name: str) -> Any:
-    module = _LAZY_SHIMS.get(name)
+    module = _LAZY_NAMES.get(name)
     if module is None:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
     value = getattr(importlib.import_module(module), name)
@@ -123,7 +122,6 @@ __all__ = [
     "SpecIdRegistry",
     "SpecIdRow",
     "Statement",
-    "StoreCapabilities",
     "StoreInfo",
     "TraceNode",
     "TraceOwner",

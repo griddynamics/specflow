@@ -22,7 +22,6 @@ from typing import Any, Final
 
 from fastapi import APIRouter, Response
 
-from api import workflows
 from api.batch_files import retry_once, start_parse_or_mark_failed
 from api.contained import Contained
 from api.deps import RuntimeDep, UserDep
@@ -88,12 +87,35 @@ async def _attempt(runtime: Runtime, pid: uuid.UUID, sid: uuid.UUID) -> Removal:
         return await removal.remove_source(session, pid, sid)
 
 
+async def _stop_drive_import(runtime: Runtime, sid: uuid.UUID) -> None:
+    """Best-effort stop of the removed source's Drive import; never raises (SPECS 6.2). No running import (finished,
+    never started) is the normal case. Late writes of a Drive thread that outlives the task are fenced in the
+    database."""
+
+    runner = runtime.drive_imports
+    outcome, error_type = "not_running", None
+    with Contained() as cancel:
+        if runner is not None and runner.is_running(sid):
+            await runner.cancel(sid)
+            outcome = "cancelled"
+    if cancel.failed:
+        outcome, error_type = "failed", cancel.error_type
+    log_event(
+        logger,
+        WARNING if outcome == "failed" else INFO,
+        "api.source.drive_terminate",
+        source_id=str(sid),
+        outcome=outcome,
+        error_type=error_type,
+    )
+
+
 async def _after_commit(runtime: Runtime, user_id: uuid.UUID, pid: uuid.UUID, sid: uuid.UUID, done: Removal) -> None:
     """Cancel the import, re-read, delete the waiting files (R09). Each step is isolated: the answer is 204."""
 
     ids: dict[str, Any] = {"project_id": str(pid), "source_id": str(sid)}
     if done.kind == "gdrive":
-        await workflows.terminate_drive_import(runtime, sid)  # never raises; the import has ended when it returns
+        await _stop_drive_import(runtime, sid)  # never raises; the import has ended when it returns
 
     async def reparse(document_id: uuid.UUID) -> None:
         with Contained() as start:  # the deletes and the next read are unaffected

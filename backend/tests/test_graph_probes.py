@@ -93,14 +93,6 @@ def test_a_mistyped_store_is_an_error_not_a_skip(clean_env: pytest.MonkeyPatch) 
         selected_backend()
 
 
-def test_a_store_without_a_probe_cannot_be_opened(clean_env: pytest.MonkeyPatch) -> None:
-    clean_env.setenv("SPECFLOW_TEST_GRAPH_STORE", "tigergraph")
-    clean_env.setenv("GRAPH_STORE_URI", "http://tg.example.test:14240")
-    clean_env.setenv("GRAPH_STORE_USER", "svc")
-    with pytest.raises(RuntimeError, match="no live probe"):
-        open_probe()
-
-
 def test_the_connection_comes_from_the_graph_store_names(clean_env: pytest.MonkeyPatch) -> None:
     clean_env.setenv("SPECFLOW_TEST_GRAPH_STORE", "postgres")
     clean_env.setenv("GRAPH_STORE_URI", "postgresql://new.example.test:5432/graph")
@@ -473,7 +465,7 @@ def test_golden_snapshots_hold_no_project_id_or_clock() -> None:
 def test_golden_data_is_written_from_the_reference_store_only(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("graph_probes.golden.SNAPSHOT_DIR", tmp_path / "snapshots")
     monkeypatch.setattr("graph_probes.golden.RANKINGS_FILE", tmp_path / "rankings.json")
-    for backend in ("tigergraph", "memory"):
+    for backend in ("memory",):
         with pytest.raises(PermissionError):
             write_snapshot(backend, "build", {"nodes": [], "edges": []}, {})
         with pytest.raises(PermissionError):

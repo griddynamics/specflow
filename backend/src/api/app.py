@@ -12,7 +12,6 @@ from typing import Any
 
 from fastapi import FastAPI
 
-from api import workflows
 from api.batch_files import start_parse_or_mark_failed
 from api.contained import Contained
 from api.drive_import.runner import DriveImportRunner
@@ -62,7 +61,7 @@ from api.routers import (
     sources,
     users,
 )
-from api.runtime import DriveTimeoutError, Runtime, RuntimeFactory, build_runtime
+from api.runtime import DriveTimeoutError, Runtime, RuntimeFactory, build_runtime, queue_parse
 from api.slack.app import start_slack
 from auth.dependencies import AGENT_VERIFIER_STATE_ATTR, VERIFIER_STATE_ATTR
 from auth.jwks import JwksCache
@@ -128,7 +127,7 @@ async def select_drive(runtime: Runtime, app_env: str) -> None:
 
 
 async def start_drive_imports(runtime: Runtime, app_env: str) -> None:
-    """The Drive import runner (``Runtime.drive_imports``) on a gateway of its own in the ``worker`` role (the fake
+    """The Drive import runner (``Runtime.drive_imports``) on a gateway of its own in the ``import`` role (the fake
     fails the listing of ``fake-import-fails`` in that role only), then its recovery of the imports a stopped process
     left. A runtime that already has one (a test's) keeps it. Closed with the runtime, before the engine and the
     store."""
@@ -137,11 +136,9 @@ async def start_drive_imports(runtime: Runtime, app_env: str) -> None:
         return
     pool = ThreadPoolExecutor(DRIVE_IMPORT_THREADS, "drive-import")
     runtime.cleanups.append(functools.partial(asyncio.to_thread, pool.shutdown, wait=False))
-    drive = build_drive_gateway(app_env, role="worker")
+    drive = build_drive_gateway(app_env, role="import")
     importer = DriveImporter(runtime.session_factory, runtime.store, drive, pool)
-    runner = DriveImportRunner(
-        importer, functools.partial(workflows.start_parse, runtime), transaction=runtime.transaction
-    )
+    runner = DriveImportRunner(importer, functools.partial(queue_parse, runtime), transaction=runtime.transaction)
     runtime.drive_imports = runner
     runtime.cleanups.append(runner.aclose)
     await runner.start_recovery()

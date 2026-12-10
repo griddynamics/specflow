@@ -63,7 +63,7 @@ def test_the_store_binding_reads_its_own_names(valid_env):
     assert "graph-pass-1d2e" not in repr(store)
 
 
-@pytest.mark.parametrize("backend", ["neo4j", "arcadedb"])
+@pytest.mark.parametrize("backend", ["neo4j", "arcadedb", "tigergraph"])
 def test_a_removed_store_is_refused_like_any_unknown_backend(valid_env, backend):
     assert refused("api", _primary(valid_env, {"GRAPH_STORE": backend})) == ("GRAPH_STORE",)
 
@@ -88,14 +88,13 @@ def test_the_admin_uri_of_a_removed_store_is_ignored_like_any_unknown_variable(v
     assert "admin.example.test" not in repr(config) and "admin_uri" not in StoreConfig.model_fields
 
 
-@pytest.mark.parametrize("backend", ["postgres", "tigergraph"])
-def test_the_backends_take_their_own_names(valid_env, backend):
-    env = _primary(valid_env, {"GRAPH_STORE": backend})
+def test_the_store_takes_its_own_names(valid_env):
+    env = _primary(valid_env, {"GRAPH_STORE": "postgres"})
     env.update(GRAPH_STORE_POOL_SIZE="7", GRAPH_STORE_NAME="shop")
 
     config = load_settings("api", env).graph_store.to_store_config()
 
-    assert (config.backend, config.name, config.pool_size) == (backend, "shop", 7)
+    assert (config.backend, config.name, config.pool_size) == ("postgres", "shop", 7)
 
 
 def test_an_unknown_backend_and_a_bad_pool_size_are_refused_by_name(valid_env):
@@ -162,12 +161,11 @@ def test_postgres_with_a_uri_keeps_its_own_login(valid_env):
     assert config.password.get_secret_value() == "graph-pass-1d2e"
 
 
-@pytest.mark.parametrize("backend", ["tigergraph"])
-def test_the_other_stores_still_require_and_use_the_graph_password(valid_env, backend):
-    config = load_settings("api", _primary(valid_env, {"GRAPH_STORE": backend})).graph_store.to_store_config()
+def test_a_store_with_its_own_uri_requires_and_uses_the_graph_password(valid_env):
+    config = load_settings("api", _primary(valid_env)).graph_store.to_store_config()
     assert config.password.get_secret_value() == "graph-pass-1d2e"
 
-    env = _primary(valid_env, {"GRAPH_STORE": backend})
+    env = _primary(valid_env)
     del env["GRAPH_STORE_PASSWORD"]
     assert "GRAPH_STORE_PASSWORD" in refused("api", env)
 
@@ -198,7 +196,7 @@ def test_a_blank_store_password_is_accepted_locally(valid_env):
 
 
 def test_a_store_that_needs_its_own_login_is_required_by_the_store_roles_only(valid_env):
-    valid_env["GRAPH_STORE"] = "tigergraph"
-    assert set(refused("api", valid_env)) == {"GRAPH_STORE_URI", "GRAPH_STORE_USER", "GRAPH_STORE_PASSWORD"}
-    assert load_settings("worker", valid_env).graph_store is None
+    valid_env["GRAPH_STORE_URI"] = "postgresql://graph.example.test:5432/graphs"  # its own login is not set
+    assert set(refused("api", valid_env)) == {"GRAPH_STORE_USER", "GRAPH_STORE_PASSWORD"}
+    assert load_settings("parser", valid_env).graph_store is None
     assert load_settings("migrate", valid_env).graph_store is None

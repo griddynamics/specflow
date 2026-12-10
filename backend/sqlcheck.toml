@@ -52,11 +52,7 @@ complete_lists = []
 query_suffixes = [".sql"]
 migration_dirs = ["migrations"]
 orphan_roots = ["src", "migrations"]
-# All of src/graph is judged (its statements are the .sql files of the PostgreSQL store); only the
-# TigerGraph adapter folder is left out.
-exclude = [
-    "src/graph/stores/tigergraph/*",
-]
+# All of src/graph is judged (its statements are the .sql files of the PostgreSQL store).
 
 [inline_queries.loaders]
 # Loader function name = directory (relative to this file) its path argument is relative to.

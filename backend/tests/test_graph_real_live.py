@@ -241,7 +241,7 @@ async def build_once(
         ctx = BuildContext(
             project_id=project.project_id,
             ontology=project.ontology,
-            driver=project.store,
+            store=project.store,
             gateway=gateway,
             registry=stores.registry,
             corpus=stores.corpus,

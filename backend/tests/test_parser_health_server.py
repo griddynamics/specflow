@@ -1,4 +1,4 @@
-"""Tier 1 tests of the worker liveness endpoint (``GET /healthz``); the loop serving it is in ``test_worker_run``."""
+"""Tier 1 tests of the parser's liveness endpoint (``GET /healthz``); the loop serving it is in ``test_parser_run``."""
 
 from __future__ import annotations
 
@@ -8,9 +8,9 @@ import socket
 
 import pytest
 
+from parser import health_server
 from runtime_defaults_support import RUNTIME_DEFAULTS
 from settings import ConfigurationError, load_settings
-from worker import health_server
 
 LOCAL = "127.0.0.1"
 
@@ -68,23 +68,23 @@ def test_close_frees_the_port():
 
 
 def test_a_port_in_use_is_logged_and_not_fatal(caplog):
-    caplog.set_level("ERROR", logger="worker.health_server")
+    caplog.set_level("ERROR", logger="parser.health_server")
     with socket.socket() as taken:
         taken.bind((LOCAL, 0))
         taken.listen()
 
         assert health_server.start(taken.getsockname()[1], host=LOCAL) is None
 
-    record = next(r for r in caplog.records if r.getMessage() == "worker.health.unavailable")
+    record = next(r for r in caplog.records if r.getMessage() == "parser.health.unavailable")
     assert record.error_type == "OSError"
 
 
 def test_the_port_defaults_to_8001_and_is_validated(valid_env):
-    default_port = RUNTIME_DEFAULTS["WORKER_HEALTH_PORT"]
-    assert load_settings("worker", valid_env).app.worker_health_port == default_port
-    assert load_settings("worker", {**valid_env, "WORKER_HEALTH_PORT": ""}).app.worker_health_port == default_port
-    assert load_settings("worker", {**valid_env, "WORKER_HEALTH_PORT": "9101"}).app.worker_health_port == 9101
+    default_port = RUNTIME_DEFAULTS["PARSER_HEALTH_PORT"]
+    assert load_settings("parser", valid_env).app.parser_health_port == default_port
+    assert load_settings("parser", {**valid_env, "PARSER_HEALTH_PORT": ""}).app.parser_health_port == default_port
+    assert load_settings("parser", {**valid_env, "PARSER_HEALTH_PORT": "9101"}).app.parser_health_port == 9101
 
     with pytest.raises(ConfigurationError) as raised:
-        load_settings("worker", {**valid_env, "WORKER_HEALTH_PORT": "0"})
-    assert raised.value.variables == ("WORKER_HEALTH_PORT",)
+        load_settings("parser", {**valid_env, "PARSER_HEALTH_PORT": "0"})
+    assert raised.value.variables == ("PARSER_HEALTH_PORT",)

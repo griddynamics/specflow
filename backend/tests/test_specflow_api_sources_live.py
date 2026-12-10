@@ -12,7 +12,6 @@ import uuid
 
 from sqlalchemy import select
 
-from api import workflows
 from db import sources as sources_repo
 from db.models import Connection, ConnectionItem
 from drive.fake import FakeDriveGateway
@@ -67,19 +66,15 @@ async def test_concurrent_saves_create_exactly_one_source(live):
     assert len(await select_all(live, select(Connection))) == 1
 
 
-async def test_a_failed_import_start_deletes_the_new_source(live, monkeypatch):
+async def test_a_failed_import_start_deletes_the_new_source(live):
     live.runtime.drive = FakeDriveGateway(app_env="local", file_delay_s=0)
     pid = await make_project(live)
-
-    async def boom(runtime, project_id, connection_id, exclude=()):
-        raise RuntimeError("import down")
-
-    monkeypatch.setattr(workflows, "start_drive_import", boom)
+    live.runtime.drive_imports.start_error = RuntimeError("import down")
     response = await post(live, pid, "", FOLDER)
     assert response.status_code == 502
     assert response.json()["error"]["code"] == "unknown_error"
     assert not await select_all(live, select(Connection))
-    monkeypatch.undo()
+    live.runtime.drive_imports.start_error = None
     assert (await post(live, pid, "", FOLDER)).status_code == 201
 
 

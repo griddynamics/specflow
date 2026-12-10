@@ -1,6 +1,6 @@
-"""Tier 1: the parser's loop (``worker.run``): claim until stopped, SIGTERM waits for the running job, liveness.
+"""Tier 1: the parser's loop (``parser.run``): claim until stopped, SIGTERM waits for the running job, liveness.
 
-The parse worker is a fake (``worker.run.build_worker`` is replaced); a real SIGTERM is delivered to the loop.
+The parse worker is a fake (``parser.run.build_worker`` is replaced); a real SIGTERM is delivered to the loop.
 """
 
 from __future__ import annotations
@@ -21,9 +21,9 @@ import pytest
 import logger.logger as central
 from db.parse_jobs import ParseJob
 from file_parsers.convert import PARSE_TEMP_PREFIX
+from parser import health_server
+from parser import run as parser_run
 from settings import load_settings
-from worker import health_server
-from worker import run as worker_run
 
 UNTIL_SECONDS = 5.0
 LOCAL = "127.0.0.1"
@@ -133,33 +133,33 @@ def loop_env(valid_env, monkeypatch, tmp_path):
         fake.closed = True
         events.append("close")
 
-    monkeypatch.setattr(worker_run, "build_worker", lambda _settings: (fake, close))
-    monkeypatch.setattr(worker_run, "POLL_SECONDS", 0.001)
-    monkeypatch.setattr(worker_run, "_clock", lambda: fake.clock)
+    monkeypatch.setattr(parser_run, "build_worker", lambda _settings: (fake, close))
+    monkeypatch.setattr(parser_run, "POLL_SECONDS", 0.001)
+    monkeypatch.setattr(parser_run, "_clock", lambda: fake.clock)
     stops: list[asyncio.Event] = []
-    real_install = worker_run._install_signal_handlers
+    real_install = parser_run._install_signal_handlers
 
     def install(stop: asyncio.Event) -> None:
         stops.append(stop)  # the loop's stop event: a test may set it inside a step, as a signal would
         real_install(stop)
 
-    monkeypatch.setattr(worker_run, "_install_signal_handlers", install)
+    monkeypatch.setattr(parser_run, "_install_signal_handlers", install)
     # No real health server: it binds the fixed port 8001 (shared by parallel test workers).
-    monkeypatch.setattr(worker_run.health_server, "start", lambda *_args, **_kwargs: None)
-    return types.SimpleNamespace(events=events, worker=fake, stops=stops, settings=load_settings("worker", valid_env))
+    monkeypatch.setattr(parser_run.health_server, "start", lambda *_args, **_kwargs: None)
+    return types.SimpleNamespace(events=events, worker=fake, stops=stops, settings=load_settings("parser", valid_env))
 
 
 @pytest.fixture
 def drains(loop_env, monkeypatch) -> None:
     """``_drain`` logs a ``drain`` event before it runs (the stop signal has been seen)."""
 
-    real_drain = worker_run._drain
+    real_drain = parser_run._drain
 
     async def drain(parser, job, running):
         loop_env.events.append("drain")
         await real_drain(parser, job, running)
 
-    monkeypatch.setattr(worker_run, "_drain", drain)
+    monkeypatch.setattr(parser_run, "_drain", drain)
 
 
 def _sigterm() -> None:
@@ -169,7 +169,7 @@ def _sigterm() -> None:
 
 async def test_the_loop_claims_until_stopped(loop_env):
     loop_env.worker.jobs = [_job(1), _job(2)]
-    task = asyncio.create_task(worker_run.run(loop_env.settings))
+    task = asyncio.create_task(parser_run.run(loop_env.settings))
 
     await _until(loop_env.events, lambda: loop_env.events.count("claim:None") >= 2)
     _sigterm()
@@ -184,7 +184,7 @@ async def test_the_loop_claims_until_stopped(loop_env):
 
 async def test_a_stop_signal_waits_for_the_running_job(loop_env, drains):
     loop_env.worker.jobs, loop_env.worker.hold = [_job(1)], True
-    task = asyncio.create_task(worker_run.run(loop_env.settings))
+    task = asyncio.create_task(parser_run.run(loop_env.settings))
     await _until(loop_env.events, lambda: "start:d1" in loop_env.events)
 
     _sigterm()
@@ -199,7 +199,7 @@ async def test_a_stop_signal_waits_for_the_running_job(loop_env, drains):
 
 async def test_nothing_is_claimed_after_the_stop_signal(loop_env):
     loop_env.worker.jobs, loop_env.worker.hold = [_job(1), _job(2)], True
-    task = asyncio.create_task(worker_run.run(loop_env.settings))
+    task = asyncio.create_task(parser_run.run(loop_env.settings))
     await _until(loop_env.events, lambda: "start:d1" in loop_env.events)
 
     _sigterm()
@@ -220,7 +220,7 @@ async def test_a_stop_signal_during_the_reap_or_the_sweep_claims_nothing(loop_en
 
     setattr(loop_env.worker, f"during_{step}", signal_arrives)
 
-    code = await asyncio.wait_for(worker_run.run(loop_env.settings), UNTIL_SECONDS)
+    code = await asyncio.wait_for(parser_run.run(loop_env.settings), UNTIL_SECONDS)
 
     assert code == 0
     assert not [e for e in loop_env.events if e.startswith(("claim:", "start:"))]
@@ -228,9 +228,9 @@ async def test_a_stop_signal_during_the_reap_or_the_sweep_claims_nothing(loop_en
 
 
 async def test_a_stop_gives_the_running_job_back_without_spending_the_attempt(loop_env, monkeypatch):
-    monkeypatch.setattr(worker_run, "GRACEFUL_SHUTDOWN", timedelta(seconds=0.05))
+    monkeypatch.setattr(parser_run, "GRACEFUL_SHUTDOWN", timedelta(seconds=0.05))
     loop_env.worker.jobs, loop_env.worker.hold = [_job(1)], True  # a job that never ends
-    task = asyncio.create_task(worker_run.run(loop_env.settings))
+    task = asyncio.create_task(parser_run.run(loop_env.settings))
     await _until(loop_env.events, lambda: "start:d1" in loop_env.events)
 
     _sigterm()
@@ -245,7 +245,7 @@ async def test_a_stop_gives_the_running_job_back_without_spending_the_attempt(lo
 
 async def test_a_job_that_ends_within_the_grace_is_completed(loop_env, drains):
     loop_env.worker.jobs, loop_env.worker.hold = [_job(1)], True
-    task = asyncio.create_task(worker_run.run(loop_env.settings))
+    task = asyncio.create_task(parser_run.run(loop_env.settings))
     await _until(loop_env.events, lambda: "start:d1" in loop_env.events)
 
     _sigterm()
@@ -275,14 +275,14 @@ def overrun(loop_env, monkeypatch) -> _Exits:
     """A held job, a watchdog that looks every round of the loop, a fake exit and a clock that counts its reads."""
 
     exits = _Exits(loop_env.events)
-    monkeypatch.setattr(worker_run, "_exit", exits)
-    monkeypatch.setattr(worker_run, "WATCHDOG_SECONDS", 0.001)
+    monkeypatch.setattr(parser_run, "_exit", exits)
+    monkeypatch.setattr(parser_run, "WATCHDOG_SECONDS", 0.001)
 
     def clock() -> float:
         loop_env.events.append("clock")
         return loop_env.worker.clock
 
-    monkeypatch.setattr(worker_run, "_clock", clock)
+    monkeypatch.setattr(parser_run, "_clock", clock)
     loop_env.worker.jobs, loop_env.worker.hold = [_job(1)], True
     return exits
 
@@ -290,7 +290,7 @@ def overrun(loop_env, monkeypatch) -> _Exits:
 async def _held_until(loop_env, ran: float, predicate) -> None:
     """Run the loop until the job runs, move the clock on by ``ran`` seconds, wait for ``predicate``, then stop."""
 
-    task = asyncio.create_task(worker_run.run(loop_env.settings))
+    task = asyncio.create_task(parser_run.run(loop_env.settings))
     try:
         await _until(loop_env.events, lambda: "start:d1" in loop_env.events)
         loop_env.worker.clock += ran
@@ -302,18 +302,18 @@ async def _held_until(loop_env, ran: float, predicate) -> None:
 
 
 async def test_an_attempt_over_the_limit_ends_the_process(loop_env, overrun, caplog):
-    caplog.set_level("ERROR", logger="worker.run")
-    limit = (worker_run.ATTEMPT_LIMIT + worker_run.ATTEMPT_OVERRUN).total_seconds()
+    caplog.set_level("ERROR", logger="parser.run")
+    limit = (parser_run.ATTEMPT_LIMIT + parser_run.ATTEMPT_OVERRUN).total_seconds()
 
     await _held_until(loop_env, limit + 5, lambda: "exit" in loop_env.events)
 
-    assert overrun == [worker_run.EXIT_FAILED] and worker_run.EXIT_FAILED != 0
-    [record] = [r for r in caplog.records if r.getMessage() == "worker.attempt.overrun"]
+    assert overrun == [parser_run.EXIT_FAILED] and parser_run.EXIT_FAILED != 0
+    [record] = [r for r in caplog.records if r.getMessage() == "parser.attempt.overrun"]
     assert (record.document_id, record.attempt, record.seconds) == (str(UUID(int=1)), 1, round(limit + 5))
 
 
 async def test_an_attempt_within_the_limit_is_left_alone(loop_env, overrun):
-    limit = (worker_run.ATTEMPT_LIMIT + worker_run.ATTEMPT_OVERRUN).total_seconds()
+    limit = (parser_run.ATTEMPT_LIMIT + parser_run.ATTEMPT_OVERRUN).total_seconds()
 
     # The watchdog looks again and again (each look reads the clock) and finds the attempt 1 s inside its limit.
     await _held_until(loop_env, limit - 1, lambda: loop_env.events.count("clock") >= 50)
@@ -323,8 +323,8 @@ async def test_an_attempt_within_the_limit_is_left_alone(loop_env, overrun):
 
 
 def test_the_overrun_is_a_minute_past_the_attempt_limit():
-    assert timedelta(seconds=60) == worker_run.ATTEMPT_OVERRUN
-    assert worker_run._exit is os._exit
+    assert timedelta(seconds=60) == parser_run.ATTEMPT_OVERRUN
+    assert parser_run._exit is os._exit
 
 
 async def test_the_parse_directories_a_killed_parser_left_are_removed_before_the_first_claim(
@@ -338,7 +338,7 @@ async def test_the_parse_directories_a_killed_parser_left_are_removed_before_the
     kept.mkdir()
     seen: list[bool] = []
     loop_env.worker.during_reap = lambda: seen.append(left.exists())  # each round reaps right before it claims
-    task = asyncio.create_task(worker_run.run(loop_env.settings))
+    task = asyncio.create_task(parser_run.run(loop_env.settings))
 
     await _until(loop_env.events, lambda: "claim:None" in loop_env.events)
     _sigterm()
@@ -350,7 +350,7 @@ async def test_the_parse_directories_a_killed_parser_left_are_removed_before_the
 
 async def test_a_failed_removal_of_parse_directories_does_not_stop_the_start(loop_env, tmp_path, monkeypatch):
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "missing"))
-    task = asyncio.create_task(worker_run.run(loop_env.settings))
+    task = asyncio.create_task(parser_run.run(loop_env.settings))
 
     await _until(loop_env.events, lambda: "claim:None" in loop_env.events)
     _sigterm()
@@ -359,16 +359,16 @@ async def test_a_failed_removal_of_parse_directories_does_not_stop_the_start(loo
 
 
 def test_graceful_shutdown_is_15_seconds_the_poll_2_and_the_sweep_60():
-    assert timedelta(seconds=15) == worker_run.GRACEFUL_SHUTDOWN
-    assert worker_run.POLL_SECONDS == 2.0
-    assert worker_run.SWEEP_INTERVAL_SECONDS == 60.0
+    assert timedelta(seconds=15) == parser_run.GRACEFUL_SHUTDOWN
+    assert parser_run.POLL_SECONDS == 2.0
+    assert parser_run.SWEEP_INTERVAL_SECONDS == 60.0
 
 
 async def test_the_sweep_runs_once_per_interval_not_per_poll(loop_env):
     """Each poll moves the fake clock on by 2 s: 300 polls are 600 s, so ten sweeps (0, 60, ..., 540 s)."""
 
     loop_env.worker.tick = 2.0
-    task = asyncio.create_task(worker_run.run(loop_env.settings))
+    task = asyncio.create_task(parser_run.run(loop_env.settings))
 
     await _until(loop_env.events, lambda: loop_env.events.count("claim:None") >= 300)
     _sigterm()
@@ -384,14 +384,14 @@ async def test_the_sweep_runs_once_per_interval_not_per_poll(loop_env):
 async def test_a_failing_sweep_does_not_stop_the_loop(loop_env, caplog):
     loop_env.worker.tick, loop_env.worker.sweep_fails = 30.0, 1
     loop_env.worker.jobs = [_job(1)]
-    caplog.set_level("WARNING", logger="worker.run")
-    task = asyncio.create_task(worker_run.run(loop_env.settings))
+    caplog.set_level("WARNING", logger="parser.run")
+    task = asyncio.create_task(parser_run.run(loop_env.settings))
 
     await _until(loop_env.events, lambda: len(loop_env.worker.sweeps) >= 2 and "end:d1" in loop_env.events)
     _sigterm()
     assert await asyncio.wait_for(task, UNTIL_SECONDS) == 0
 
-    [failed] = [r for r in caplog.records if r.getMessage() == "worker.sweep.failed"]
+    [failed] = [r for r in caplog.records if r.getMessage() == "parser.sweep.failed"]
     assert failed.error_type == "ConnectionError"
     assert "secret-looking-detail-4410" not in caplog.text
     assert loop_env.worker.sweeps[1] >= 60.0  # tried again at the next interval
@@ -401,8 +401,8 @@ async def test_the_queue_is_kept_fresh_once_per_interval_and_a_failure_does_not_
     """Each poll moves the fake clock on by 2 s; the first call fails and is tried again at the next interval."""
 
     loop_env.worker.tick, loop_env.worker.fresh_fails = 2.0, 1
-    caplog.set_level("WARNING", logger="worker.run")
-    task = asyncio.create_task(worker_run.run(loop_env.settings))
+    caplog.set_level("WARNING", logger="parser.run")
+    task = asyncio.create_task(parser_run.run(loop_env.settings))
 
     await _until(loop_env.events, lambda: loop_env.events.count("claim:None") >= 300)
     _sigterm()
@@ -411,21 +411,21 @@ async def test_the_queue_is_kept_fresh_once_per_interval_and_a_failure_does_not_
     fresh = loop_env.worker.fresh
     assert fresh[:10] == [60.0 * n for n in range(10)]
     assert fresh == loop_env.worker.sweeps  # at the sweep's cadence, never per poll
-    [failed] = [r for r in caplog.records if r.getMessage() == "worker.keep_fresh.failed"]
+    [failed] = [r for r in caplog.records if r.getMessage() == "parser.keep_fresh.failed"]
     assert failed.error_type == "ConnectionError"
     assert "secret-looking-detail-6620" not in caplog.text
 
 
 async def test_a_failed_poll_is_logged_with_the_type_only_and_the_loop_goes_on(loop_env, caplog):
     loop_env.worker.claim_fails, loop_env.worker.jobs = 2, [_job(1)]
-    caplog.set_level("WARNING", logger="worker.run")
-    task = asyncio.create_task(worker_run.run(loop_env.settings))
+    caplog.set_level("WARNING", logger="parser.run")
+    task = asyncio.create_task(parser_run.run(loop_env.settings))
 
     await _until(loop_env.events, lambda: "end:d1" in loop_env.events)
     _sigterm()
     assert await asyncio.wait_for(task, UNTIL_SECONDS) == 0
 
-    failed = [r for r in caplog.records if r.getMessage() == "worker.poll.failed"]
+    failed = [r for r in caplog.records if r.getMessage() == "parser.poll.failed"]
     assert len(failed) == 2 and failed[0].error_type == "ConnectionError"
     assert "secret-looking-detail-7710" not in caplog.text
 
@@ -434,13 +434,13 @@ async def test_a_startup_failure_is_logged_with_the_type_only(loop_env, monkeypa
     def refuse(settings: Any):
         raise RuntimeError("secret-looking-detail-5530")
 
-    monkeypatch.setattr(worker_run, "build_worker", refuse)
-    caplog.set_level("ERROR", logger="worker.run")
+    monkeypatch.setattr(parser_run, "build_worker", refuse)
+    caplog.set_level("ERROR", logger="parser.run")
 
-    code = await asyncio.wait_for(worker_run.run(loop_env.settings), UNTIL_SECONDS)
+    code = await asyncio.wait_for(parser_run.run(loop_env.settings), UNTIL_SECONDS)
 
     assert code == 1
-    record = next(r for r in caplog.records if r.getMessage() == "worker.run.failed")
+    record = next(r for r in caplog.records if r.getMessage() == "parser.run.failed")
     assert record.error_type == "RuntimeError"
     assert "secret-looking-detail-5530" not in caplog.text
 
@@ -448,7 +448,7 @@ async def test_a_startup_failure_is_logged_with_the_type_only(loop_env, monkeypa
 async def test_the_loop_never_closes_the_logger_the_entrypoint_does(loop_env, monkeypatch):
     closed: list[str] = []
     monkeypatch.setattr(central, "close", lambda: closed.append("close"))
-    task = asyncio.create_task(worker_run.run(loop_env.settings))
+    task = asyncio.create_task(parser_run.run(loop_env.settings))
     await _until(loop_env.events, lambda: "claim:None" in loop_env.events)
 
     _sigterm()
@@ -473,11 +473,11 @@ def _get(port: int) -> int:
 
 
 async def test_the_health_port_answers_while_a_job_runs(loop_env, valid_env, monkeypatch):
-    monkeypatch.setattr(worker_run.health_server, "start", REAL_HEALTH_START)
+    monkeypatch.setattr(parser_run.health_server, "start", REAL_HEALTH_START)
     port = _free_port()
-    settings = load_settings("worker", {**valid_env, "WORKER_HEALTH_PORT": str(port)})
+    settings = load_settings("parser", {**valid_env, "PARSER_HEALTH_PORT": str(port)})
     loop_env.worker.jobs, loop_env.worker.hold = [_job(1)], True
-    task = asyncio.create_task(worker_run.run(settings))
+    task = asyncio.create_task(parser_run.run(settings))
     try:
         await _until(loop_env.events, lambda: "start:d1" in loop_env.events)
         assert await asyncio.to_thread(_get, port) == 200
@@ -513,10 +513,10 @@ def _build(monkeypatch, valid_env, engine: _Engine) -> tuple[Any, _Store]:
         stores.append(_Store(bound))
         return stores[-1]
 
-    monkeypatch.setattr(worker_run, "build_engine", lambda _database: engine)
-    monkeypatch.setattr(worker_run, "PostgresObjectStore", store_of)
-    monkeypatch.setattr(worker_run, "build_session_factory", lambda _engine: None)
-    _parser, close = worker_run.build_worker(load_settings("worker", valid_env))
+    monkeypatch.setattr(parser_run, "build_engine", lambda _database: engine)
+    monkeypatch.setattr(parser_run, "PostgresObjectStore", store_of)
+    monkeypatch.setattr(parser_run, "build_session_factory", lambda _engine: None)
+    _parser, close = parser_run.build_worker(load_settings("parser", valid_env))
     return close, stores[0]
 
 

@@ -40,8 +40,6 @@ STORE_VERSION_UNSUPPORTED: Final = "store_version_unsupported"
 STORE_WRITE_FAILED: Final = "store_write_failed"
 STORE_QUERY_REJECTED: Final = "store_query_rejected"
 STORE_READ_FAILED: Final = "store_read_failed"
-STORE_NOT_AVAILABLE: Final = "store_not_available"
-STORE_TRANSACTIONS_UNSUPPORTED: Final = "store_transactions_unsupported"
 # Raised by an adapter when the backend refuses a search text as too complex (design D6).
 QUERY_TOO_COMPLEX: Final = "query_too_complex"
 
@@ -55,23 +53,11 @@ RETRY_DELAYS_SECONDS: Final = (0.1, 0.3, 1.0)
 
 
 @dataclass(frozen=True, slots=True)
-class StoreCapabilities:
-    """What a backend can do beyond the common contract.
-
-    ``multi_statement_tx`` false: ``Executor.tx`` commits each statement on its own, so callers
-    that need an all-or-nothing group must refuse the store (``OwnedWriter.transaction()`` does).
-    """
-
-    multi_statement_tx: bool = True
-
-
-@dataclass(frozen=True, slots=True)
 class StoreInfo:
     """Which backend a store is. ``server_version`` is ``None`` until the store has read it (``check``
     or ``ensure_schema``); its form is the backend's own."""
 
     backend: str
-    capabilities: StoreCapabilities = StoreCapabilities()
     server_version: str | None = None
 
 
@@ -206,16 +192,6 @@ def as_store(source: Any) -> GraphStore:
     if is_store(source):
         return cast(GraphStore, source)
     raise TypeError(f"not a GraphStore: {type(source).__name__}")
-
-
-def multi_statement_tx(source: Any, executor: Any) -> bool:
-    """Whether ``Executor.tx`` of ``source`` is one all-or-nothing transaction: the store's
-    ``info.capabilities``, else the executor's ``capabilities`` attribute, else true."""
-
-    if is_store(source):
-        return bool(source.info.capabilities.multi_statement_tx)
-    capabilities = getattr(executor, "capabilities", None)
-    return True if capabilities is None else bool(capabilities.multi_statement_tx)
 
 
 def as_executor(source: Any) -> Executor:

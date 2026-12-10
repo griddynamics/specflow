@@ -251,17 +251,6 @@ async def test_a_store_that_reports_an_unmet_requirement_fails_the_graph_check(s
     assert int(report) == 1
 
 
-async def test_a_store_without_requirements_has_nothing_more_to_check(settings, probes, monkeypatch):
-    async def ok() -> None:
-        return None
-
-    monkeypatch.setattr(health, "build_store", lambda _c: SimpleNamespace(close=_noop, check=ok))  # none
-
-    report = await run_preflight(settings, **fakes())
-
-    assert report["graph"].ok
-
-
 async def test_a_slow_main_model_still_lets_the_small_model_be_tried(settings, probes):
     models = FakeModels()
     asked: list[str] = []

@@ -17,11 +17,11 @@ from fastapi import APIRouter, Response
 
 from api.contained import Contained
 from api.deps import MemberDep, RuntimeDep, UserDep
+from api.errors import required
 from api.github import github_connections, github_error, repository_exists, repository_not_found
 from api.project_integrations import acting_member
 from api.runtime import Runtime
 from api.schemas import ProjectRepositoriesOut, ProjectRepositoryIn, ProjectRepositoryOut
-from api.workflows import start_github_snapshot
 from db import github as github_db
 from db.github import RepositoryExistsError, RepositoryRow
 from db.integrations import GITHUB
@@ -79,7 +79,7 @@ async def _start(runtime: Runtime, pid: uuid.UUID, rid: uuid.UUID) -> None:
     """Start the clone check; a start that fails is ``failed`` with ``github_clone_failed`` (the owner retries)."""
 
     with Contained() as started:
-        await start_github_snapshot(runtime, pid, rid)
+        required(runtime.github_clones, "the clone checks exist when GitHub is configured").start(pid, rid)
     if started.failed:
         log_event(logger, WARNING, "api.github.snapshot.start_failed", repository_id=str(rid), error=started.error_type)
         async with runtime.transaction() as session:

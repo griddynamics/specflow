@@ -1,4 +1,4 @@
-"""The parser's loop: ``run(settings)`` is the work-module contract of ``specflow worker``.
+"""The parser's loop: ``run(settings)`` is the work-module contract of ``specflow parser``.
 
 Until a stop signal (SIGTERM or SIGINT) it reaps the jobs no attempt is left for (``ParseWorker.reap``), claims the
 next job and runs it, or sleeps ``POLL_SECONDS`` when the queue is empty. At most once every ``SWEEP_INTERVAL_SECONDS``
@@ -10,7 +10,7 @@ One job at a time: the next is claimed only when the running one ended. A failed
 is logged with its type and tried again at the next round.
 
 A watchdog looks at the running job every ``WATCHDOG_SECONDS``: when it has run longer than ``ATTEMPT_LIMIT +
-ATTEMPT_OVERRUN`` (the heartbeat stopped extending its lease at ``ATTEMPT_LIMIT``) it logs ``worker.attempt.overrun``
+ATTEMPT_OVERRUN`` (the heartbeat stopped extending its lease at ``ATTEMPT_LIMIT``) it logs ``parser.attempt.overrun``
 and ends the process with ``EXIT_FAILED`` through ``os._exit``: a conversion stuck in native code cannot be cancelled,
 and with one serial parser it would stop every parse. The api starts the process again (``api.parser_process``); the
 next claim takes the job as its next attempt, or the reap fails the document ``internal_error``.
@@ -47,11 +47,11 @@ from file_parsers.convert import PARSE_TEMP_PREFIX
 from file_parsers.leftovers import remove_leftovers
 from logger.containment import Contain
 from logger.logger import ERROR, INFO, WARNING, flush, get_logger, log_event
+from parser import health_server
+from parser.parse import ParseWorker
 from settings import RoleSettings
-from worker import diagnostics, health_server
-from worker.parse import ParseWorker
 
-logger = get_logger("worker.run")
+logger = get_logger("parser.run")
 
 POLL_SECONDS: Final = 2.0
 SWEEP_INTERVAL_SECONDS: Final = 60.0
@@ -134,7 +134,7 @@ async def _drain(parser: ParseWorker, job: ParseJob, running: asyncio.Task[None]
     log_event(
         logger,
         WARNING,
-        "worker.shutdown.job_refunded" if refunded else "worker.shutdown.job_left",
+        "parser.shutdown.job_refunded" if refunded else "parser.shutdown.job_left",
         document_id=str(job.document_id),
         attempt=job.attempt,
         grace_s=GRACEFUL_SHUTDOWN.total_seconds(),
@@ -154,7 +154,7 @@ async def _watch_attempt(job: ParseJob, started: float) -> None:
     log_event(
         logger,
         ERROR,
-        "worker.attempt.overrun",
+        "parser.attempt.overrun",
         document_id=str(job.document_id),
         attempt=job.attempt,
         seconds=round(ran),
@@ -173,11 +173,11 @@ async def work(parser: ParseWorker, stop: asyncio.Event) -> None:
             with Contain() as swept:
                 await parser.sweep()
             if swept.error is not None:
-                log_event(logger, WARNING, "worker.sweep.failed", error_type=swept.error_type)
+                log_event(logger, WARNING, "parser.sweep.failed", error_type=swept.error_type)
             with Contain() as touched:
                 await parser.keep_fresh()
             if touched.error is not None:
-                log_event(logger, WARNING, "worker.keep_fresh.failed", error_type=touched.error_type)
+                log_event(logger, WARNING, "parser.keep_fresh.failed", error_type=touched.error_type)
         job = None
         with Contain() as polled:
             await parser.reap()
@@ -186,7 +186,7 @@ async def work(parser: ParseWorker, stop: asyncio.Event) -> None:
         if stop.is_set() and job is None:
             return  # a job claimed as the signal came is run and drained below, not left to its lease
         if polled.error is not None:
-            log_event(logger, WARNING, "worker.poll.failed", error_type=polled.error_type)
+            log_event(logger, WARNING, "parser.poll.failed", error_type=polled.error_type)
         if job is None:
             await _sleep_or_stop(stop, POLL_SECONDS)
             continue
@@ -210,31 +210,26 @@ async def run(settings: RoleSettings) -> int:
     stop = asyncio.Event()
     _install_signal_handlers(stop)  # first: a signal during the start still runs the cleanup
     # Liveness for the platform probe; up until the loop has ended.
-    health = health_server.start(settings.app.worker_health_port)
-    # TEMPORARY (parser freeze investigation): after the signal handlers,
-    # so the faulthandler SIGTERM dump chains to them.
-    diag = diagnostics.start()
+    health = health_server.start(settings.app.parser_health_port)
     close: Close | None = None
     code = EXIT_OK
     try:
         with Contain() as contained:
             parser, close = build_worker(settings)
             await remove_leftovers(PARSE_TEMP_PREFIX)  # what a killed parser left; none of this one's runs yet
-            log_event(logger, INFO, "worker.started", poll_s=POLL_SECONDS)
+            log_event(logger, INFO, "parser.started", poll_s=POLL_SECONDS)
             await work(parser, stop)
         if contained.error is not None:
             # The type only, never the message; logged before the entrypoint closes the logger.
             code = EXIT_FAILED
-            log_event(logger, ERROR, "worker.run.failed", error_type=contained.error_type)
+            log_event(logger, ERROR, "parser.run.failed", error_type=contained.error_type)
     finally:
         if close is not None:
             with Contain() as closing:
                 await close()
             if closing.error is not None:
-                log_event(logger, WARNING, "worker.close.failed", error_type=closing.error_type)
-        log_event(logger, INFO, "worker.stopped")
+                log_event(logger, WARNING, "parser.close.failed", error_type=closing.error_type)
+        log_event(logger, INFO, "parser.stopped")
         if health is not None:
             health.close()
-        if diag is not None:
-            diag.stop()
     return code

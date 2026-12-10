@@ -46,13 +46,13 @@ class TaskLifecycle:
 
     def __init__(
         self,
-        driver_or_executor: Any,
+        store_or_executor: Any,
         ontology: Ontology,
         rules: PlanRules,
         *,
         clock: Callable[[], datetime] | None = None,
     ) -> None:
-        self._executor = executor_of(driver_or_executor)
+        self._executor = executor_of(store_or_executor)
         self._reader = PlanReader(self._executor, ontology, rules)
         self._ontology = ontology
         self._rules = rules

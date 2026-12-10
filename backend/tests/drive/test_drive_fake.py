@@ -108,14 +108,14 @@ def test_import_fails_api_role_passes_check_and_listing(gw):
     assert (len(listing.items), listing.folder_count) == (23, same.folder_count)
 
 
-def test_import_fails_worker_role_passes_check_then_fails_listing(google_samples):
-    worker = FakeDriveGateway(app_env="local", google_samples=google_samples, file_delay_s=0, role="worker")
-    assert worker.check_folder("fake-import-fails").id == "fake-import-fails"
+def test_import_fails_import_role_passes_check_then_fails_listing(google_samples):
+    drive = FakeDriveGateway(app_env="local", google_samples=google_samples, file_delay_s=0, role="import")
+    assert drive.check_folder("fake-import-fails").id == "fake-import-fails"
     with pytest.raises(DriveError) as raised:
-        worker.list_all("fake-import-fails")
+        drive.list_all("fake-import-fails")
     assert raised.value.reason is Reason.NO_ACCESS
     # the role changes nothing else
-    assert len(worker.list_all("fake-synthetic-23").items) == 23
+    assert len(drive.list_all("fake-synthetic-23").items) == 23
 
 
 def test_an_unknown_role_is_refused():
