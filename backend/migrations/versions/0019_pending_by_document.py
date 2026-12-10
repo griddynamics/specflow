@@ -22,7 +22,9 @@ the next start of the api retries the revision. Stop every api replica of the pr
 downgrade() returns to the 0018_drop_unused_columns schema: ``documents.original_key`` is filled for every document
 with the key the previous release would have written (``projects/{project_id}/documents/{id}/original.<ext>``, the
 extension of the media type, ``original.json`` for a converted answer, ``original`` for a type with none) and each
-waiting file gets the key of its document; a waiting file without a document row is DELETED.
+waiting file gets the key of its document; a waiting file without a document row is DELETED. Filling the column
+rewrites EVERY row of ``documents`` under the ACCESS EXCLUSIVE lock of the revision: on a large installation the
+downgrade takes time in proportion to the table (the upgrade drops the column without a rewrite).
 
 Revision ID: 0019_pending_by_document
 Revises: 0018_drop_unused_columns
@@ -133,7 +135,8 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    """Downgrade schema to 0018_drop_unused_columns: the keys of the previous release come back."""
+    """Downgrade schema to 0018_drop_unused_columns: the keys of the previous release come back. Rewrites every
+    ``documents`` row (it fills ``original_key``)."""
 
     set_lock_timeout(read_migration_sql(LOCK_TIMEOUT))
     documents, originals, chunks = _tables()
