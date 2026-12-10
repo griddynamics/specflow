@@ -1,6 +1,6 @@
 """The parse queue in PostgreSQL (``parse_jobs``, migration ``0017_parse_jobs``).
 
-One row per document whose parse is open. The api queues it (``enqueue``); the parser process (``specflow worker``)
+One row per document whose parse is open. The api queues it (``enqueue``); the parser process (``specflow parser``)
 takes the oldest job nobody holds (``claim``: one statement, ``FOR UPDATE SKIP LOCKED``, so two parsers never get the
 same job), holds it with a lease it extends while it parses (``extend``), and deletes the row when the parse ends
 (``complete``) or puts it back for another attempt after ``RETRY_DELAY`` (``release``). A parser that is stopped

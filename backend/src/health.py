@@ -1,4 +1,4 @@
-"""Dependency health checks shared by ``/readyz`` and ``specflow worker --check``.
+"""Dependency health checks shared by ``/readyz`` and ``specflow parser --check``.
 
 A check never reports exception text: ``detail`` is one of the fixed codes
 below. Each probe has its own 2 s timeout and the API caches a whole snapshot
@@ -29,7 +29,7 @@ logger = get_logger("health")
 
 CHECK_TIMEOUT_SECONDS: Final = 2.0
 CACHE_SECONDS: Final = 10.0
-CLI_TIMEOUT_SECONDS: Final = 5.0  # `worker --check` connects from scratch
+CLI_TIMEOUT_SECONDS: Final = 5.0  # `parser --check` connects from scratch
 DETAIL_OK: Final = "ok"
 DETAIL_TIMEOUT: Final = "timeout"
 DETAIL_UNAVAILABLE: Final = "unavailable"
@@ -197,7 +197,7 @@ async def run_checks(role: DatabaseRole, *, settings: RoleSettings | None = None
     """Check every dependency ``role`` needs, with throwaway connections.
 
     Loads the settings from the environment unless given. ``int(report)`` is the
-    exit code ``specflow worker --check`` returns.
+    exit code ``specflow parser --check`` returns.
     """
 
     if settings is None:

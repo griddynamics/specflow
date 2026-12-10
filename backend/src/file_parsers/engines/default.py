@@ -1,7 +1,7 @@
 """The engine used when a caller names none: one ``DoclingEngine`` per process.
 
 Importing this module imports Docling and torch (the ``parse`` extra of the api image). Only the parse
-job (``worker.conversion``) imports ``file_parsers.convert``, and only the parser process (``specflow worker``, the
+job (``parser.conversion``) imports ``file_parsers.convert``, and only the parser process (``specflow parser``, the
 api's child) runs it; the api process never imports this package's parser modules.
 """
 

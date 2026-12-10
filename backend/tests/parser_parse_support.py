@@ -1,5 +1,5 @@
 """Fakes of one parse job's collaborators (no tests here): the queue functions of ``db.parse_jobs``, the repository
-functions and a session factory. ``test_worker_parse`` and the Drive import tests run ``worker.parse.ParseWorker``
+functions and a session factory. ``test_parser_parse`` and the Drive import tests run ``parser.parse.ParseWorker``
 on them.
 """
 

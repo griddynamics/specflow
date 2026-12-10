@@ -25,7 +25,6 @@ ENVIRONMENT: Final = {
     "DATABASE_NAME": "archkit",
     "DATABASE_USER": "archkit",
     "DATABASE_PASSWORD": "archkit-hermetic-value",
-    "DATABASE_AGENT_USER": "archkit_agent",
     "OIDC_ISSUER": "https://idp.archkit.invalid/realms/archkit",
     "AUTH_JWKS_URL": "https://idp.archkit.invalid/realms/archkit/certs",
     "AUTH_ALLOWED_EMAIL_DOMAINS": "example.com",

@@ -5,7 +5,7 @@ Routes by media type (``file_parsers.formats``) to an engine behind the ``Docume
 ``OfficeStructure``. The three draw.io types skip the engine: ``file_parsers.diagrams`` (stdlib only) decodes them
 (parser id ``drawio-convert``). Any other type raises ``UnsupportedFormatError``. The default engine is Docling
 (``file_parsers.engines.default``); the import is eager. Only the parser process
-(``worker.conversion``) imports this module: the api process never does.
+(``parser.conversion``) imports this module: the api process never does.
 """
 
 from __future__ import annotations
@@ -29,8 +29,8 @@ class PdfParseError(Exception):
 
 
 DRAWIO_PARSER_ID = "drawio-convert"
-#: The name of a parse's temporary directory starts with this (here and in ``worker.parse``); the parser removes what a
-#: killed parser left when it starts (``worker.run``).
+#: The name of a parse's temporary directory starts with this (here and in ``parser.parse``); the parser removes what a
+#: killed parser left when it starts (``parser.run``).
 PARSE_TEMP_PREFIX = "specflow-parse-"
 _DRAWIO_FORMATS = frozenset({DocumentFormat.DRAWIO, DocumentFormat.DRAWIO_SVG, DocumentFormat.DRAWIO_PNG})
 

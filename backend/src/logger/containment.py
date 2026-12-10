@@ -1,6 +1,6 @@
 """``Contain``: one audited boundary that keeps an unexpected failure from escaping.
 
-The parse job, the diagnostics thread, the worker loop and the api's runners each
+The parse job, the parser loop and the api's runners each
 have a boundary where *any* ``Exception`` must be turned into a fixed outcome
 (database or Google errors can carry statement parameters, file names or
 document text): a fixed code on a row, a logged warning, or a default value. ``Contain`` is that boundary, written once:
