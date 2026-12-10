@@ -27,13 +27,14 @@ Create the application role, the database, the second role and the extension. Ru
 ```sql
 CREATE ROLE specflow LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS PASSWORD '<database-password>';
 CREATE DATABASE specflow OWNER specflow;
-CREATE ROLE specflow_agent LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '<other-password>';
+CREATE ROLE specflow_agent NOLOGIN NOSUPERUSER NOBYPASSRLS;
 \c specflow
 CREATE EXTENSION IF NOT EXISTS vector;
 ```
 
 The api creates the schema on its first start (`specflow migrate`). The role `specflow_agent` (`DATABASE_AGENT_USER`)
-must exist, because the migrations create row-level-security policies for it. Nothing connects as that role.
+must exist when the database is first migrated, because the early migrations grant to it (the latest takes it all
+back). Nothing connects as that role; it needs no password.
 
 ## 3. Create the Secret
 

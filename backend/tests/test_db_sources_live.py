@@ -32,9 +32,7 @@ from drive.model import DriveItem
 from settings import DatabaseSettings
 from specflow_db_live_support import (
     AgentRole,
-    agent_scope,
-    build_agent_session_factory,
-    dispose_agent_session_factory,
+    read_as_role,
 )
 from specflow_live import requires_live
 from specflow_sources_live_support import add_item, make_batch
@@ -940,11 +938,12 @@ async def test_a_document_gets_its_holder_from_insert_connection_document(sessio
 
 
 async def test_the_agent_role_has_no_grant_on_the_holder_column(
-    agent_factory: async_sessionmaker[AsyncSession], world: World
+    migrated_database: DatabaseSettings, agent_role: AgentRole, world: World
 ) -> None:
     with pytest.raises(DBAPIError) as caught:
-        async with agent_scope(agent_factory, world.project_a) as session:
-            await session.execute(text("SELECT source_id FROM documents"))
+        await read_as_role(
+            migrated_database, agent_role.name, "SELECT source_id FROM documents", project_id=world.project_a
+        )
     assert "permission denied" in str(caught.value.orig)
 
 
@@ -966,57 +965,36 @@ async def test_a_non_member_gets_project_not_found_through_require_project(
     assert (caught.value.status, caught.value.code) == (404, "project_not_found")
 
 
-@pytest_asyncio.fixture
-async def agent_factory(
-    migrated_database: DatabaseSettings, agent_role: AgentRole
-) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
-    factory = build_agent_session_factory(migrated_database, agent_role)
-    try:
-        yield factory
-    finally:
-        await dispose_agent_session_factory(factory)
-
-
-# (table, ids, project ids, one) reads of the agent role, per source table of migration 0001_initial
+# (table, ids) reads of the agent role, per source table of migration 0001_initial
 AGENT_READS = (
-    ("connections", "SELECT id FROM connections", "SELECT project_id FROM connections", "SELECT 1 FROM connections"),
-    (
-        "connection_items",
-        "SELECT id FROM connection_items",
-        "SELECT project_id FROM connection_items",
-        "SELECT 1 FROM connection_items",
-    ),
+    ("connections", "SELECT id FROM connections"),
+    ("connection_items", "SELECT id FROM connection_items"),
 )
 
 
 async def test_the_agent_role_has_no_grant_on_the_new_tables(
-    agent_factory: async_sessionmaker[AsyncSession], world: World
+    migrated_database: DatabaseSettings, agent_role: AgentRole, world: World
 ) -> None:
-    for _table, read_ids, _read_projects, _read_one in AGENT_READS:
+    for _table, read_ids in AGENT_READS:
         with pytest.raises(DBAPIError) as caught:
-            async with agent_scope(agent_factory, world.project_a) as session:
-                await session.execute(text(read_ids))
+            await read_as_role(migrated_database, agent_role.name, read_ids, project_id=world.project_a)
         assert "permission denied" in str(caught.value.orig)
 
 
-async def test_the_rls_policy_scopes_the_agent_role_to_its_project(
-    agent_factory: async_sessionmaker[AsyncSession], agent_role: AgentRole, world: World
+async def test_a_grant_alone_shows_the_agent_role_no_source_row(
+    migrated_database: DatabaseSettings, agent_role: AgentRole, world: World
 ) -> None:
-    # Skipped like the migration's agent role check when the agent role does not exist: the
-    # ``agent_role`` fixture creates it, so it runs wherever the live tier runs.
+    """Revision 0020 dropped the policy that scoped the role to a project: with row-level security on and no policy,
+    a role given SELECT reads no row, in its project, another one or none."""
+
     async with world.factory() as session, session.begin():
         for project in (world.project_a, world.project_b):
             conn = await connect(session, world, project)
             await sources.upsert_items(session, conn.id, project, [item(1)])
-        # The scratch database is the test's own: grant only here to exercise the policy.
+        # The scratch database is the test's own: grant only here.
         role = f'"{agent_role.name}"'
         await session.execute(text(f"GRANT SELECT ON connections, connection_items TO {role}"))
 
-    for _table, _read_ids, read_projects, read_one in AGENT_READS:
-        async with agent_scope(agent_factory, world.project_a) as session:
-            rows = (await session.execute(text(read_projects))).all()
-        assert {r.project_id for r in rows} == {world.project_a}
-        async with agent_scope(agent_factory, uuid.uuid4()) as session:
-            assert (await session.execute(text(read_one))).all() == []
-        async with agent_factory() as session:  # no scope set
-            assert (await session.execute(text(read_one))).all() == []
+    for _table, read_ids in AGENT_READS:
+        for scope in (world.project_a, uuid.uuid4(), None):
+            assert await read_as_role(migrated_database, agent_role.name, read_ids, project_id=scope) == []

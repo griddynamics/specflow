@@ -269,7 +269,7 @@ def test_secret_variables_reach_only_their_roles():
     def holders(var):
         return {s for s, n in names.items() if var in n}
 
-    assert holders("DATABASE_AGENT_PASSWORD") == {"postgres"}  # only the role script creates the role
+    assert holders("DATABASE_AGENT_PASSWORD") == set()  # the agent role has no password
     # The api runs the graph build in-process (POST /projects/{pid}/graph_build).
     assert holders("LLM_GATEWAY_API_KEY") == {"api"}
     assert holders("GRAPH_STORE_PASSWORD") == set()  # the graph uses the DATABASE_* login
@@ -561,7 +561,6 @@ DEPLOYED_BACKEND_ENV = {
     "DATABASE_USER": "app_user",
     "DATABASE_PASSWORD": "synthetic-db-password-1",
     "DATABASE_AGENT_USER": "agent_user",
-    "DATABASE_AGENT_PASSWORD": "synthetic-agent-password-1",
     "OIDC_ISSUER": "https://sso.invalid/realms/app",
     "AUTH_JWKS_URL": "https://sso.invalid/realms/app/certs",
     "AUTH_API_AUDIENCE": "specflow-api",
@@ -834,7 +833,6 @@ def test_compose_config_resolves_with_synthetic_values_and_the_graph_in_postgres
             for name in (
                 "POSTGRES_ADMIN_PASSWORD",
                 "DATABASE_PASSWORD",
-                "DATABASE_AGENT_PASSWORD",
                 "AUTH_DEV_SIGNING_KEY",
                 "SESSION_SECRET",
             )

@@ -31,22 +31,8 @@ def deployed(env: dict[str, str], app_env: str = "dev") -> dict[str, str]:
 # --- AC-1.2 ---------------------------------------------------------------
 
 
-@pytest.mark.parametrize("app_env", ["local", "dev", "prod"])
-def test_the_worker_refuses_the_agent_user_equal_to_the_database_user(app_env, valid_env):
-    valid_env = deployed(valid_env, app_env)
-    valid_env["DATABASE_AGENT_USER"] = "APP_user"
-
-    assert refused("worker", valid_env) == ("DATABASE_AGENT_USER",)
-
-
-def test_the_worker_accepts_distinct_database_users(valid_env):
+def test_the_worker_loads_in_a_deployed_environment(valid_env):
     load_settings("worker", deployed(valid_env))
-
-
-def test_the_agent_user_guard_is_a_worker_guard(valid_env):
-    valid_env["DATABASE_AGENT_USER"] = "app_user"
-
-    load_settings("api", valid_env)
 
 
 # --- AC-1.3 ---------------------------------------------------------------

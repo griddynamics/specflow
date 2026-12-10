@@ -158,7 +158,7 @@ def test_run_upgrades_to_head_with_the_role_settings(
 
     ((cfg, revision),) = calls
     assert revision == "head"
-    assert cfg.attributes["agent_user"] == "agent_user"
+    assert "agent_user" not in cfg.attributes  # migrations/env.py reads DATABASE_AGENT_USER itself
     assert cfg.attributes["database_url"].database == "specgraph"
     assert cfg.config_file_name == str(REPO_ROOT / "backend" / "alembic.ini")
 
@@ -171,16 +171,16 @@ def test_the_role_script_is_valid_bash_and_executable() -> None:
     subprocess.run([BASH, "-n", str(ROLE_SCRIPT)], check=True)
 
 
-def test_the_role_script_keeps_the_passwords_out_of_argv_and_output() -> None:
+def test_the_role_script_keeps_the_password_out_of_argv_and_output() -> None:
     script = ROLE_SCRIPT.read_text()
 
     assert "\\getenv app_password DATABASE_PASSWORD" in script
-    assert "\\getenv agent_password DATABASE_AGENT_PASSWORD" in script
     assert "%L" in script
     assert "LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS" in script
-    assert "LOGIN NOBYPASSRLS NOSUPERUSER NOCREATEDB NOCREATEROLE" in script
+    assert "NOLOGIN NOBYPASSRLS NOSUPERUSER NOCREATEDB NOCREATEROLE" in script  # the agent role has no login
+    assert "DATABASE_AGENT_PASSWORD" not in script
     # The shell never expands a password; only the presence loop reads it indirectly.
-    assert re.findall(r"\$\{?(DATABASE_PASSWORD|DATABASE_AGENT_PASSWORD)\b", script) == []
+    assert re.findall(r"\$\{?DATABASE_PASSWORD\b", script) == []
     assert "set -x" not in script
 
 
@@ -190,7 +190,6 @@ ALL_ROLE_VARS = {
     "DATABASE_USER": "specflow",
     "DATABASE_PASSWORD": "pw-canary-app",
     "DATABASE_AGENT_USER": "specflow_agent",
-    "DATABASE_AGENT_PASSWORD": "pw-canary-8c1",
 }
 
 
@@ -209,8 +208,8 @@ def run_role_script(env: dict[str, str]) -> subprocess.CompletedProcess[str]:
     [
         ({}, list(ALL_ROLE_VARS)),
         (
-            {k: v for k, v in ALL_ROLE_VARS.items() if k != "DATABASE_AGENT_PASSWORD"},
-            ["DATABASE_AGENT_PASSWORD"],
+            {k: v for k, v in ALL_ROLE_VARS.items() if k != "DATABASE_AGENT_USER"},
+            ["DATABASE_AGENT_USER"],
         ),
     ],
 )

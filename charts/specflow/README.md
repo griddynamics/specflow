@@ -52,9 +52,9 @@ installing Specflow. PostgreSQL is required; Langfuse is optional.
   image runs the shipped database migration during startup, so the application
   login must be allowed to apply those migrations.
 - Create the application database, `DATABASE_USER`, and the separate
-  `DATABASE_AGENT_USER` role. The migrations create row-level-security policies for that role;
-  nothing connects as it, but it must exist. Grant only the permissions
-  required by the application and its row-level-security model.
+  `DATABASE_AGENT_USER` role (`NOLOGIN`, `NOBYPASSRLS`). The early migrations grant to that role
+  and the latest takes it all back: the role must exist when the database is first migrated; nothing connects as it; it needs no password. Grant only the permissions
+  required by the application.
 - Supply `DATABASE_HOST`, `DATABASE_NAME`, `DATABASE_USER`, and
   `DATABASE_PASSWORD` through the API Secret.
   `DATABASE_PORT` defaults to `5432`.

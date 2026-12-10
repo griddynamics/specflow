@@ -3,7 +3,7 @@
 Needs ``SPECFLOW_TEST_POSTGRES=1`` and the local stack's ``postgres`` service
 (``pgvector/pgvector:0.8.7-pg17`` with ``backend/postgres-init/`` mounted). Its init script
 ``10-specflow-roles.sh`` creates the app role (owner of the database, not a superuser)
-and the agent role (row-level security applies, limited). This test only reads
+and the agent role (no login, row-level security applies). This test only reads
 ``pg_roles`` and ``pg_database`` as the app role; it changes nothing.
 """
 
@@ -68,17 +68,9 @@ def test_the_app_role_owns_the_database_and_is_a_plain_role(
     assert database_owner(configured_database) == configured_database.user
 
 
-def test_the_agent_role_is_limited_and_subject_to_row_level_security(
+def test_the_agent_role_has_no_login_and_is_subject_to_row_level_security(
     configured_database: DatabaseSettings,
 ) -> None:
     name = os.environ.get("DATABASE_AGENT_USER") or "specflow_agent"
 
-    assert role(configured_database, name) == (
-        True,
-        False,
-        False,
-        False,
-        False,
-        20,
-        ["idle_in_transaction_session_timeout=60s", "statement_timeout=30s"],
-    )
+    assert role(configured_database, name) == (False, False, False, False, False, -1, [])

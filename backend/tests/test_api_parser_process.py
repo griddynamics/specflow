@@ -314,7 +314,8 @@ def test_the_parser_environment_holds_no_integration_secret(valid_env):
 
 def test_the_parser_environment_keeps_what_the_worker_role_reads():
     names = worker_variables()
-    assert {"APP_ENV", "WORKER_HEALTH_PORT", "DATABASE_PASSWORD", "PGSSLMODE", "DATABASE_AGENT_USER"} <= set(names)
+    assert {"APP_ENV", "WORKER_HEALTH_PORT", "DATABASE_PASSWORD", "PGSSLMODE"} <= set(names)
+    assert "DATABASE_AGENT_USER" not in names  # only the migrations read it
     source = {name: f"value-{n}" for n, name in enumerate(names)}
     runtime = {"PATH": "/usr/bin", "LC_ALL": "C.UTF-8", "HF_HUB_OFFLINE": "1", "OMP_NUM_THREADS": "4"}
 

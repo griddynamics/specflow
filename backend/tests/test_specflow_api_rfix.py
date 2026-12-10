@@ -190,7 +190,7 @@ async def test_the_parser_is_built_with_the_parser_environment_only(monkeypatch,
         environment = runtime.parser._env
         assert environment is not None
         assert "GITHUB_TOKEN_KEY" not in environment
-        assert environment["DATABASE_AGENT_USER"] == "agent-of-the-environment"
+        assert "DATABASE_AGENT_USER" not in environment  # only the migrations read it
     finally:
         await runtime.aclose()
 

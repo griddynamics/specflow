@@ -58,11 +58,10 @@ def connect_args() -> dict[str, Any]:
 
 
 def agent_user() -> str:
-    """Return the agent role name that revision 0001_initial grants to.
+    """Return the agent role name that revisions 0001 to 0014 grant to and 0020 revokes from.
 
-    ``config.attributes["agent_user"]`` (tests, ``specflow migrate``) wins,
-    then ``DATABASE_AGENT_USER``, then ``specflow_agent``. Only the name is
-    read; the agent password never reaches the migrations.
+    ``config.attributes["agent_user"]`` (tests) wins, then ``DATABASE_AGENT_USER``,
+    then ``specflow_agent``. Only the name is read: nothing connects as the role.
     """
 
     name = config.attributes.get("agent_user")

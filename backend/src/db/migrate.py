@@ -48,13 +48,12 @@ def find_alembic_ini(environ: Mapping[str, str] | None = None) -> Path:
 
 
 def build_config(settings: RoleSettings, ini: Path | None = None) -> Config:
-    """An Alembic config bound to the role's database (with its TLS) and agent role name."""
+    """An Alembic config bound to the role's database (with its TLS); ``migrations/env.py`` reads the agent role's
+    name (``DATABASE_AGENT_USER``)."""
 
     cfg = Config(str(ini or find_alembic_ini()))
     cfg.attributes["database_url"] = settings.database.url()
     cfg.attributes["connect_args"] = settings.database.connect_args()
-    if settings.agent_database is not None:
-        cfg.attributes["agent_user"] = settings.agent_database.user
     return cfg
 
 

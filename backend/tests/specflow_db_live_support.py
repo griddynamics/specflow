@@ -11,19 +11,21 @@ plugin, so the fixture names need no import)::
 
     async def test_x(migrated_database, agent_role):
         app_settings = migrated_database              # DatabaseSettings, app role
-        # build_agent_session_factory(migrated_database, agent_role) ...
+        # run_as_role(migrated_database, agent_role.name, "SELECT ...") ...
 
 Rules (parallel-safe; AC-3.2b):
 - ``migrated_database`` / ``scratch_database``: a fresh database
   ``specflow_pytest_<hex12>`` per test, dropped (WITH (FORCE)) afterwards. The
   dev database ``DATABASE_NAME`` is never migrated or written.
 - ``agent_role``: the agent role of THIS pytest session,
-  ``specflow_agent_test_<hex8>`` (``SESSION_AGENT_ROLE``), with a random
-  password, created once and dropped at session end. Every session (and every
+  ``specflow_agent_test_<hex8>`` (``SESSION_AGENT_ROLE``), NOLOGIN with no
+  password (nothing connects as it), created once and dropped at session end. Every session (and every
   xdist worker) has its own name, so parallel sessions never touch each
   other's role. Never create, alter or drop roles yourself; never use
   ``specflow_agent``.
 - ``alembic_config(db)`` binds a scratch database and the session role.
+- ``read_as_role(db, role, statement)`` (``run_as_role`` in a sync test): one statement on a scratch database as
+  a role the admin switches to (``SET LOCAL ROLE``), rolled back: what that role may read, without a login.
 - Creating and dropping databases and roles uses the Postgres admin
   (``postgres`` with ``POSTGRES_ADMIN_PASSWORD``, as in the local stack's
   Postgres image). The app role ``DATABASE_USER`` stays a plain role and owns
@@ -34,11 +36,9 @@ from __future__ import annotations
 
 import asyncio
 import os
-import secrets
 import uuid
 import warnings
-from collections.abc import AsyncIterator, Iterator
-from contextlib import asynccontextmanager
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
@@ -46,13 +46,11 @@ from typing import Final
 import pytest
 from alembic import command
 from alembic.config import Config
-from pydantic import SecretStr
 from sqlalchemy import text
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.exc import DBAPIError
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import create_async_engine
 
-from db.session import build_engine, build_session_factory
 from settings import DatabaseSettings
 
 ALEMBIC_INI: Final = Path(__file__).resolve().parents[1] / "alembic.ini"
@@ -68,32 +66,9 @@ FORBIDDEN_ROLE: Final = "specflow_agent"
 @dataclass(frozen=True)
 class AgentRole:
     name: str
-    password: str
 
 
 SET_PROJECT_SCOPE: Final = text("SELECT set_config('app.project_id', :pid, true)")
-
-
-def build_agent_session_factory(db: DatabaseSettings, agent: AgentRole) -> async_sessionmaker[AsyncSession]:
-    """A session factory that logs in as the row-level-security role (no service does: only these tests)."""
-
-    login = db.model_copy(update={"user": agent.name, "password": SecretStr(agent.password)})
-    return build_session_factory(build_engine(login))
-
-
-async def dispose_agent_session_factory(factory: async_sessionmaker[AsyncSession]) -> None:
-    engine = factory.kw.get("bind")
-    if isinstance(engine, AsyncEngine):
-        await engine.dispose()
-
-
-@asynccontextmanager
-async def agent_scope(factory: async_sessionmaker[AsyncSession], project_id: uuid.UUID) -> AsyncIterator[AsyncSession]:
-    """One transaction whose first statement scopes RLS to ``project_id`` (``set_config(..., true)``)."""
-
-    async with factory() as session, session.begin():
-        await session.execute(SET_PROJECT_SCOPE, {"pid": str(project_id)})
-        yield session
 
 
 def quote(name: str) -> str:
@@ -126,6 +101,33 @@ def run_admin(configured: DatabaseSettings, *statements: str, params: dict | Non
     asyncio.run(execute())
 
 
+async def read_as_role(db: DatabaseSettings, role: str, statement: str, *, project_id: uuid.UUID | None = None) -> list:
+    """One statement on the scratch database ``db`` as ``role``: the admin switches to it (``SET LOCAL ROLE``; the
+    role needs no login), scoped to ``project_id`` when given; rolled back. Returns the rows."""
+
+    assert db.name.startswith(SCRATCH_PREFIX), "not a scratch database"
+    admin = create_async_engine(admin_url(db).set(database=db.name), connect_args=db.connect_args())
+    try:
+        async with admin.connect() as connection:
+            transaction = await connection.begin()
+            try:
+                await connection.execute(text(f"SET LOCAL ROLE {quote(role)}"))
+                if project_id is not None:
+                    await connection.execute(SET_PROJECT_SCOPE, {"pid": str(project_id)})
+                result = await connection.execute(text(statement))
+                return [tuple(row) for row in result] if result.returns_rows else []
+            finally:
+                await transaction.rollback()
+    finally:
+        await admin.dispose()
+
+
+def run_as_role(db: DatabaseSettings, role: str, statement: str, *, project_id: uuid.UUID | None = None) -> list:
+    """``read_as_role`` for a sync test (the Alembic tests)."""
+
+    return asyncio.run(read_as_role(db, role, statement, project_id=project_id))
+
+
 def query_column(settings: DatabaseSettings, statement: str) -> list:
     assert settings.name.startswith(SCRATCH_PREFIX), "not a scratch database"
 
@@ -145,29 +147,16 @@ def _set_role(configured: DatabaseSettings, role: AgentRole) -> None:
 
     async def execute() -> None:
         admin = create_async_engine(
-            admin_url(configured),
-            isolation_level="AUTOCOMMIT",
-            hide_parameters=True,  # the role password is a bound parameter
-            connect_args=configured.connect_args(),
+            admin_url(configured), isolation_level="AUTOCOMMIT", connect_args=configured.connect_args()
         )
         try:
             async with admin.connect() as connection:
                 exists = await connection.scalar(text("SELECT 1 FROM pg_roles WHERE rolname = :n"), {"n": role.name})
                 if exists is None:
                     await connection.execute(text(f"CREATE ROLE {quote(role.name)}"))
-                statement = await connection.scalar(
-                    text(
-                        "SELECT format('ALTER ROLE %I LOGIN NOBYPASSRLS NOSUPERUSER "
-                        "NOCREATEDB NOCREATEROLE PASSWORD %L', "
-                        "CAST(:n AS text), CAST(:p AS text))"
-                    ),
-                    {"n": role.name, "p": role.password},
+                await connection.execute(
+                    text(f"ALTER ROLE {quote(role.name)} NOLOGIN NOBYPASSRLS NOSUPERUSER NOCREATEDB NOCREATEROLE")
                 )
-                try:
-                    await connection.execute(text(statement))
-                except DBAPIError:
-                    # The statement text holds the password: never surface it.
-                    raise RuntimeError(f"could not configure the role {role.name}") from None
         finally:
             await admin.dispose()
 
@@ -181,9 +170,9 @@ def configured_database() -> DatabaseSettings:
 
 @pytest.fixture(scope="session")
 def agent_role(configured_database: DatabaseSettings) -> Iterator[AgentRole]:
-    """The test agent role with a fresh random password; dropped at session end."""
+    """The test agent role (no login, no password); dropped at session end."""
 
-    role = AgentRole(SESSION_AGENT_ROLE, secrets.token_urlsafe(24))
+    role = AgentRole(SESSION_AGENT_ROLE)
     _set_role(configured_database, role)
     try:
         yield role

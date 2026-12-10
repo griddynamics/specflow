@@ -12,7 +12,7 @@ import cli
 from health import CheckReport, CheckResult
 from logger.correlation import current_request_id
 from logger.logger import ERROR
-from settings import AUTH_MODE_REMOVED_HINT
+from settings import AUTH_MODE_REMOVED_HINT, ConfigurationError
 
 
 class Spy:
@@ -170,7 +170,14 @@ def test_the_api_start_fails_when_a_parser_setting_is_missing(env, work, spy):
     """The api starts the parser (``specflow worker``) as its child: a setting the worker role alone refuses fails the
     api's start with the error the worker gives, not the first upload."""
 
-    env.setenv("DATABASE_AGENT_USER", "app_user")  # the worker role requires an agent user other than DATABASE_USER
+    load = cli.load_settings
+
+    def worker_refuses(role, *args):
+        if role == "worker":  # a setting only the worker role refuses
+            raise ConfigurationError(["WORKER_HEALTH_PORT"])
+        return load(role, *args)
+
+    env.setattr(cli, "load_settings", worker_refuses)
 
     assert cli.main(["worker", "--check-config"]) == 2
     worker_refusal = spy.events[-1]
@@ -181,7 +188,7 @@ def test_the_api_start_fails_when_a_parser_setting_is_missing(env, work, spy):
     assert worker_refusal == (
         ERROR,
         "config.validation.failed",
-        {"role": "worker", "variables": ["DATABASE_AGENT_USER"]},
+        {"role": "worker", "variables": ["WORKER_HEALTH_PORT"]},
     )
     assert work.calls == {}
 

@@ -69,7 +69,8 @@ HEAD_0015 = "0015_drawio_source"
 HEAD_0016 = "0016_pending_originals"
 HEAD_0017 = "0017_parse_jobs"
 HEAD_0018 = "0018_drop_unused_columns"
-HEAD = "0019_pending_by_document"
+HEAD_0019 = "0019_pending_by_document"
+HEAD = "0020_drop_agent_access"
 # SHA-256 of versions/0001_initial.py as 2.0.0 shipped it; a mismatch means a frozen revision was edited.
 FROZEN_0001_SHA256 = "ebc6d2e0f6ca8eef9bcbc5acde990ed151fe17fbc1945c75e5d6289a455948dc"
 INITIAL_TABLES = (
@@ -194,6 +195,7 @@ def test_the_migration_history_is_the_initial_the_collaborators_the_gap_and_the_
     assert script.get_bases() == [FIRST]
     assert [revision.revision for revision in script.walk_revisions()] == [
         HEAD,
+        HEAD_0019,
         HEAD_0018,
         HEAD_0017,
         HEAD_0016,
@@ -231,7 +233,8 @@ def test_the_migration_history_is_the_initial_the_collaborators_the_gap_and_the_
     assert script.get_revision(HEAD_0016).down_revision == HEAD_0015
     assert script.get_revision(HEAD_0017).down_revision == HEAD_0016
     assert script.get_revision(HEAD_0018).down_revision == HEAD_0017
-    assert script.get_revision(HEAD).down_revision == HEAD_0018
+    assert script.get_revision(HEAD_0019).down_revision == HEAD_0018
+    assert script.get_revision(HEAD).down_revision == HEAD_0019
 
 
 # T9 ------------------------------------------------------------------------
@@ -433,7 +436,7 @@ def test_offline_downgrade_to_base_drops_every_table_newest_first() -> None:
     sql = buffer.getvalue()
     assert re.findall(r"DROP TABLE (?:IF EXISTS )?(\w+)", sql) == list(reversed(APP_TABLES))
     assert "DELETE FROM alembic_version" in sql
-    assert SKIP_COMMENT not in sql  # the downgrade needs no agent role
+    assert sql.count(SKIP_COMMENT) == 1  # only the downgrade of 0020, which grants to the agent role again, needs it
 
 
 # The collaborator schema, added by revision 0002 on top of the frozen 0001_initial ---------------
@@ -1386,7 +1389,7 @@ def test_the_downgrade_of_0018_brings_the_columns_back_empty_and_allows_storage_
 def test_0019_keys_the_waiting_files_by_document_and_drops_the_original_key() -> None:
     cfg, buffer = offline_config()
 
-    command.upgrade(cfg, f"{HEAD_0018}:{HEAD}", sql=True)
+    command.upgrade(cfg, f"{HEAD_0018}:{HEAD_0019}", sql=True)
 
     sql = buffer.getvalue()
     carried = (
@@ -1414,7 +1417,7 @@ def test_0019_keys_the_waiting_files_by_document_and_drops_the_original_key() ->
 def test_the_downgrade_of_0019_rebuilds_the_keys_from_the_documents() -> None:
     cfg, buffer = offline_config()
 
-    command.downgrade(cfg, f"{HEAD}:{HEAD_0018}", sql=True)
+    command.downgrade(cfg, f"{HEAD_0019}:{HEAD_0018}", sql=True)
 
     sql = buffer.getvalue()
     assert "ALTER TABLE documents ADD COLUMN original_key TEXT" in sql
@@ -1426,3 +1429,35 @@ def test_the_downgrade_of_0019_rebuilds_the_keys_from_the_documents() -> None:
         "FOREIGN KEY(key) REFERENCES pending_originals (key) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED"
     ) in sql
     assert "UPDATE alembic_version SET version_num='0018_drop_unused_columns'" in sql
+
+
+# The agent role loses its policies and its grant, revision 0020 on top of 0019 ----------------------------------------
+
+
+def test_0020_drops_every_policy_and_revokes_the_grant_and_keeps_row_level_security() -> None:
+    cfg, buffer = offline_config()
+
+    command.upgrade(cfg, f"{HEAD_0019}:{HEAD}", sql=True)
+
+    sql = buffer.getvalue()
+    dropped = re.findall(r"DROP POLICY IF EXISTS agent_project_scope ON (\w+);", sql)
+    assert sorted(dropped) == sorted([table for table, _ in SCOPED_TABLES] + [INVITES[0]])
+    assert 'REVOKE ALL ON documents FROM "specflow_agent";' in sql
+    assert "-- agent role existence check skipped (offline)" in sql
+    assert "ROW LEVEL SECURITY" not in sql and "DROP ROLE" not in sql and "GRANT" not in sql
+    assert sql.index("-- lock_timeout skipped (offline)") < sql.index("DROP POLICY")
+    assert "UPDATE alembic_version SET version_num='0020_drop_agent_access'" in sql
+
+
+def test_the_downgrade_of_0020_brings_back_the_policies_and_the_grant() -> None:
+    cfg, buffer = offline_config()
+
+    command.downgrade(cfg, f"{HEAD}:{HEAD_0019}", sql=True)
+
+    sql = buffer.getvalue()
+    created = re.findall(r"CREATE POLICY agent_project_scope ON (\w+) TO \"specflow_agent\" USING", sql)
+    assert sorted(created) == sorted([table for table, _ in SCOPED_TABLES] + [INVITES[0]])
+    assert 'CREATE POLICY agent_project_scope ON projects TO "specflow_agent" USING (id = ' in sql
+    assert AGENT_GRANT.format(role='"specflow_agent"') + ";" in sql
+    assert sql.index(SKIP_COMMENT) < sql.index("CREATE POLICY")
+    assert "UPDATE alembic_version SET version_num='0019_pending_by_document'" in sql

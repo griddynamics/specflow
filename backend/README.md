@@ -62,8 +62,7 @@ Each role requires only its own variables (`api`, `worker`, `migrate`, `mcp`). T
 child process, so it checks the worker's settings at start too. `mcp` needs `MCP_RESOURCE_URL` (https outside local),
 `API_INTERNAL_URL` and the auth variables, never a database, graph store or LLM gateway setting: it reads through the API.
 Outside `APP_ENV=local` startup is refused for: a non-https issuer, a JWKS URL on
-another host, an empty secret, or `specflow-smoke` in `AUTH_API_CLIENT_IDS`. Always: the worker
-refuses `DATABASE_AGENT_USER` equal to `DATABASE_USER`; `api` and `mcp` refuse a
+another host, an empty secret, or `specflow-smoke` in `AUTH_API_CLIENT_IDS`. Always: `api` and `mcp` refuse a
 missing `OIDC_ISSUER` and `AUTH_MODE=dev`. There is one sign-in mode, OIDC: `AUTH_MODE`
 is not a setting, the value `dev` stops startup with a hint to delete it, and
 `AUTH_DEV_SIGNING_KEY` is ignored. Variable names and meaning: `.env.example`; the full table with roles and
@@ -327,18 +326,17 @@ in that database (`make postgres-vector` does it on an existing volume). The `ap
 `specflow migrate` every time it starts.
 
 **Set the passwords before the first `make up`.** Run `make env-local` (repository
-root): it writes `.env.local` with random `POSTGRES_ADMIN_PASSWORD`, `DATABASE_PASSWORD` and
-`DATABASE_AGENT_PASSWORD`. There is no default: a blank password stops the stack,
+root): it writes `.env.local` with random `POSTGRES_ADMIN_PASSWORD` and `DATABASE_PASSWORD`.
+There is no default: a blank password stops the stack,
 and the backend rejects it too. `make up` starts no Langfuse; it uses
 your own, or add the bundled one with `make up WITH=langfuse`
-(see `docs/configuration.md`). `DATABASE_AGENT_PASSWORD` only creates the second role in a new local database: no
-process reads it at run time. The data volume keeps the credentials it was first
+(see `docs/configuration.md`). The second role (`DATABASE_AGENT_USER`) has no login and no password: the role must exist when the database is first migrated; nothing connects as it; it needs no password. The data volume keeps the credentials it was first
 initialised with, so changing `.env.local` later does not change the database roles.
 
 ```shell
 make up                        # repository root; postgres on 127.0.0.1:5433 (DATABASE_PORT)
 make db-upgrade                # alembic upgrade head from the host (root or backend/)
-cd backend && uv run --env-file ../.env.local alembic current   # 0017_parse_jobs (head)
+cd backend && uv run --env-file ../.env.local alembic current   # 0020_drop_agent_access (head)
 cd backend && uv run --env-file ../.env.local alembic check     # the models match the revision
 # never recreate for a schema change; only a DB stamped with a vanished revision is recreated (make down-volumes && make up)
 ```

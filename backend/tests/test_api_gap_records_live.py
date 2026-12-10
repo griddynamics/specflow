@@ -36,10 +36,8 @@ from graph.gap.models import AssignmentRow, EventRow, NoiseRuleRow, NoteRow, Run
 from settings import DatabaseSettings
 from specflow_db_live_support import (
     AgentRole,
-    agent_scope,
-    build_agent_session_factory,
-    dispose_agent_session_factory,
     query_column,
+    read_as_role,
 )
 from specflow_live import requires_live
 
@@ -141,7 +139,7 @@ async def test_fr_gown_02_the_postgres_adapters_keep_the_relational_port_contrac
     await case(backend)
 
 
-def test_fr_gown_04_every_gap_table_has_the_agent_policy_and_row_level_security(
+def test_fr_gown_04_every_gap_table_has_row_level_security_and_no_policy_since_0020(
     migrated_database: DatabaseSettings,
 ) -> None:
     secured = query_column(
@@ -156,21 +154,18 @@ def test_fr_gown_04_every_gap_table_has_the_agent_policy_and_row_level_security(
     )
 
     assert tuple(secured) == GAP_TABLES
-    assert tuple(policies) == GAP_TABLES
+    assert tuple(policies) == ()  # revision 0020 dropped the agent role's
 
 
 async def test_the_agent_role_has_no_grant_on_the_gap_tables(
     migrated_database: DatabaseSettings, agent_role: AgentRole, world: World
 ) -> None:
-    factory = build_agent_session_factory(migrated_database, agent_role)
-    try:
-        for table in GAP_TABLES:
-            with pytest.raises(DBAPIError) as caught:
-                async with agent_scope(factory, uuid.UUID(world.project_a)) as session:
-                    await session.execute(select(literal(1)).select_from(Base.metadata.tables[table]))
-            assert "permission denied" in str(caught.value.orig)
-    finally:
-        await dispose_agent_session_factory(factory)
+    for table in GAP_TABLES:
+        query = select(literal(1)).select_from(Base.metadata.tables[table])
+        read = str(query.compile(compile_kwargs={"literal_binds": True}))
+        with pytest.raises(DBAPIError) as caught:
+            await read_as_role(migrated_database, agent_role.name, read, project_id=uuid.UUID(world.project_a))
+        assert "permission denied" in str(caught.value.orig)
 
 
 async def test_the_database_keeps_one_recommended_option_and_the_rank_range(world: World) -> None:

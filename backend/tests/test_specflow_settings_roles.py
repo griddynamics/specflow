@@ -33,14 +33,14 @@ REQUIRED = {
 }
 # What a role must not need: removing it keeps the role loadable.
 NOT_NEEDED = {
-    "migrate": ("DATABASE_PORT", *AUTH, *GRAPH_STORE_LOGIN, *GATEWAY, "DATABASE_AGENT_PASSWORD"),
+    "migrate": ("DATABASE_PORT", *AUTH, *GRAPH_STORE_LOGIN, *GATEWAY, "DATABASE_AGENT_USER"),
     "api": (
-        "DATABASE_AGENT_PASSWORD",
+        "DATABASE_AGENT_USER",
         *GATEWAY,
         # optional: a default exists
         "DATABASE_PORT",
     ),
-    "worker": (*AUTH, *GRAPH_STORE_LOGIN, *GATEWAY, "DATABASE_AGENT_PASSWORD", "DATABASE_PORT"),
+    "worker": (*AUTH, *GRAPH_STORE_LOGIN, *GATEWAY, "DATABASE_AGENT_USER", "DATABASE_PORT"),
 }
 
 
@@ -60,10 +60,8 @@ def test_bindings_present_per_role(valid_env):
     migrate = load_settings("migrate", valid_env)
 
     assert api.auth and api.graph_store and api.langfuse
-    assert api.agent_database is None
-    assert worker.agent_database and worker.auth is None
+    assert worker.auth is None
     assert (worker.graph_store, worker.langfuse) == (None, None)  # the parser opens no graph store and traces nothing
-    assert migrate.agent_database is not None
     assert (migrate.auth, migrate.graph_store, migrate.langfuse) == (None,) * 3
     assert not any(hasattr(settings, "temporal") for settings in (api, worker, migrate))
 
@@ -174,7 +172,6 @@ def test_blank_optional_variables_fall_back_to_their_defaults(valid_env):
         GRAPH_STORE_URI="",
         GRAPH_STORE_NAME="",
         LANGFUSE_SECRET_KEY="",
-        DATABASE_AGENT_USER="",
     )
 
     api = load_settings("api", valid_env)
@@ -199,20 +196,13 @@ def test_the_worker_does_not_need_the_graph_store(valid_env):
     assert worker.graph_store is None
 
 
-def test_no_role_reads_the_agent_password_or_the_removed_summariser_settings(valid_env):
+def test_no_role_reads_the_agent_role_or_the_removed_summariser_settings(valid_env):
     assert not hasattr(settings_module, "AgentRunSettings")
     assert not hasattr(settings_module, "AgentSettings")
-    assert not hasattr(settings_module.AgentDatabaseSettings, "as_database_settings")
-    assert set(settings_module.AgentDatabaseSettings.model_fields) == {"user"}
+    assert not hasattr(settings_module, "AgentDatabaseSettings")  # only the migrations read DATABASE_AGENT_USER
     for role in ("api", "worker", "migrate"):
         bindings = vars(load_settings(role, valid_env))
-        assert "agent_run" not in bindings and "agent" not in bindings
-
-
-def test_the_agent_database_role_name_is_all_a_role_keeps(valid_env):
-    assert load_settings("migrate", valid_env).agent_database.user == "agent_user"
-    assert load_settings("worker", valid_env).agent_database.user == "agent_user"
-    assert load_settings("api", valid_env).agent_database is None
+        assert "agent_run" not in bindings and "agent" not in bindings and "agent_database" not in bindings
 
 
 def test_graph_store_settings_map_onto_the_store_config(valid_env):

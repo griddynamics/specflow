@@ -135,8 +135,6 @@ def valid_env(run_idp: Any) -> dict[str, str]:
         "DATABASE_NAME": "specgraph",
         "DATABASE_USER": "app_user",
         "DATABASE_PASSWORD": "db-pass-9f1c",
-        "DATABASE_AGENT_USER": "agent_user",
-        "DATABASE_AGENT_PASSWORD": "agent-pass-7b2d",
         "OIDC_ISSUER": run_idp.issuer,
         "AUTH_JWKS_URL": run_idp.jwks_url,
         "AUTH_ALLOWED_EMAIL_DOMAINS": "example.com",

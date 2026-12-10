@@ -33,7 +33,6 @@ services:
       DATABASE_USER: "specflow"
       DATABASE_PASSWORD: "${DATABASE_PASSWORD:?set DATABASE_PASSWORD in .env.local}"
       DATABASE_AGENT_USER: "specflow_agent"
-      DATABASE_AGENT_PASSWORD: "${DATABASE_AGENT_PASSWORD:?set DATABASE_AGENT_PASSWORD in .env.local}"
     volumes:
       - specflow-postgres-data:/var/lib/postgresql/data
       - ./backend/postgres-init:/docker-entrypoint-initdb.d:ro

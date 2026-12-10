@@ -375,14 +375,6 @@ class AppSettings(_MappedSettings):
     worker_health_port: int = Field(default=WORKER_HEALTH_PORT, ge=1, le=65535, validation_alias="WORKER_HEALTH_PORT")
 
 
-class AgentDatabaseSettings(_MappedSettings):
-    """The row-level-security role the migrations grant on (``DATABASE_AGENT_USER``); no process logs in as it."""
-
-    blank_is_unset: ClassVar[tuple[str, ...]] = ("DATABASE_AGENT_USER",)
-
-    user: Text = Field(default="specflow_agent", validation_alias="DATABASE_AGENT_USER")
-
-
 class AuthSettings(_MappedSettings):
     """Token verification settings: OIDC only."""
 
@@ -1048,7 +1040,6 @@ class RoleSettings:
     role: str
     app: AppSettings
     database: DatabaseSettings
-    agent_database: AgentDatabaseSettings | None = None
     auth: AuthSettings | None = None
     graph_store: GraphStoreSettings | None = None
     langfuse: LangfuseSettings | None = None
@@ -1147,7 +1138,6 @@ class _Bindings:
 
     app: AppSettings | None = None
     database: DatabaseSettings | None = None
-    agent_database: AgentDatabaseSettings | None = None
     auth: AuthSettings | None = None
     graph_store: GraphStoreSettings | None = None
     langfuse: LangfuseSettings | None = None
@@ -1225,12 +1215,12 @@ def _build_notion(role: str, source: Mapping[str, str], bad: list[str]) -> Notio
 
 
 def worker_variables() -> tuple[str, ...]:
-    """Every variable the ``worker`` role's settings read (``_build_bindings``): ``AppSettings``, ``DatabaseSettings``
-    and ``AgentDatabaseSettings``. The api gives its parser child these (``api.runtime.parser_environment``)."""
+    """Every variable the ``worker`` role's settings read (``_build_bindings``): ``AppSettings`` and
+    ``DatabaseSettings``. The api gives its parser child these (``api.runtime.parser_environment``)."""
 
     fields = DatabaseSettings.model_fields.items()
     database = tuple(str(field.validation_alias or f"DATABASE_{name.upper()}") for name, field in fields)
-    return (*AppSettings.variables(), *database, *AgentDatabaseSettings.variables())
+    return (*AppSettings.variables(), *database)
 
 
 def _build_bindings(role: str, source: Mapping[str, str], bad: list[str]) -> _Bindings:
@@ -1239,7 +1229,6 @@ def _build_bindings(role: str, source: Mapping[str, str], bad: list[str]) -> _Bi
     found = _Bindings(app=_build(AppSettings, source, bad))
     if role != "mcp":  # the mcp role reads no DATABASE_* and no GRAPH_STORE_*: it calls the API
         found.database = _build_database(source, bad)
-        found.agent_database = _build(AgentDatabaseSettings, source, bad)
     if role == "api":  # Langfuse traces the api's in-process agent runs; no other role traces
         found.langfuse = _build(LangfuseSettings, source, bad)
     if role in ("api", "mcp"):
@@ -1368,20 +1357,17 @@ def load_settings(role: Role, env: Mapping[str, str] | None = None) -> RoleSetti
     bad: list[str] = []
     found = _build_bindings(role, source, bad)
     _apply_guards(role, source, bad, found)
-    app, database, agent_database = found.app, found.database, found.agent_database
+    app, database = found.app, found.database
     if role == "mcp":
         if bad or app is None or found.auth is None or found.mcp is None or found.api_internal is None:
             raise ConfigurationError(bad, AUTH_MODE_REMOVED_HINT if "AUTH_MODE" in bad else "")
         return McpRoleSettings(app=app, auth=found.auth, mcp=found.mcp, api_internal=found.api_internal)
-    if bad or app is None or database is None or agent_database is None:
+    if bad or app is None or database is None:
         raise ConfigurationError(bad, AUTH_MODE_REMOVED_HINT if "AUTH_MODE" in bad else "")
-    if role == "api":
-        agent_database = None
     return RoleSettings(
         role=role,
         app=app,
         database=database,
-        agent_database=agent_database,
         auth=found.auth,
         graph_store=found.graph_store,
         langfuse=found.langfuse,
@@ -1424,15 +1410,8 @@ def _apply_guards(
     reported; the non-local guards then wait for it to be fixed.
     """
 
-    database, agent_database, auth = found.database, found.agent_database, found.auth
+    auth = found.auth
     graph_store, langfuse, graph_build = found.graph_store, found.langfuse, found.graph_build
-    if (
-        role == "worker"
-        and database is not None
-        and agent_database is not None
-        and agent_database.user.lower() == database.user.lower()
-    ):
-        _flag(bad, "DATABASE_AGENT_USER")
     if langfuse is not None and langfuse.enabled and langfuse.base_url is None:
         _flag(bad, "LANGFUSE_BASE_URL")
     if role in ("api", "mcp"):

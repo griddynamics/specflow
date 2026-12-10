@@ -13,7 +13,6 @@ import yaml
 import specflow_live
 from runtime_defaults_support import RUNTIME_DEFAULTS
 from settings import (
-    AgentDatabaseSettings,
     ApiInternalSettings,
     AppSettings,
     AtlassianOAuthSettings,
@@ -38,7 +37,6 @@ from specflow_settings_support import example_entries
 
 SETTINGS_CLASSES = (
     AppSettings,
-    AgentDatabaseSettings,
     AuthSettings,
     GraphStoreSettings,
     GraphBuildSettings,
@@ -125,7 +123,6 @@ OPTIONAL_KEYS = frozenset(
 # Names only the local stack reads (`make env-local` writes them, docker-compose.yml and the Keycloak realm use them).
 STACK_KEYS = frozenset(
     {
-        "DATABASE_AGENT_PASSWORD",
         "LOCAL_TEST_USER_EMAIL",
         "LOCAL_TEST_USER_PASSWORD",
         "LOCAL_TEST_USER_ID",
@@ -140,6 +137,7 @@ ENV_READERS = (
     "src/settings.py",
     "src/cli.py",
     "src/db/migrate.py",
+    "migrations/env.py",
     "src/logger/config.py",
     "src/worker/diagnostics.py",
     "src/agent_runtime/tracing.py",
@@ -183,7 +181,7 @@ def test_the_env_template_has_exactly_the_documented_keys():
     assert set(example_entries()) == REQUIRED_KEYS | OPTIONAL_KEYS | STACK_KEYS
     assert len(REQUIRED_KEYS) == 19
     assert len(OPTIONAL_KEYS) == 38
-    assert len(STACK_KEYS) == 7
+    assert len(STACK_KEYS) == 6
 
 
 def test_every_local_stack_key_is_used_by_the_compose_file():
