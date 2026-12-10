@@ -1652,3 +1652,38 @@ def run_admin_on(db: DatabaseSettings):
         asyncio.run(go())
 
     return execute
+
+
+def test_l41_an_agent_role_named_like_the_application_role_is_refused_before_any_revision(
+    scratch_database: DatabaseSettings,
+) -> None:
+    """Review I2: with ``DATABASE_AGENT_USER`` equal to ``DATABASE_USER``, revision 0020 would revoke the application
+    role's own rights on ``documents``. The run is refused before it starts."""
+
+    cfg = alembic_config(scratch_database, scratch_database.user.upper())
+
+    with pytest.raises(RuntimeError, match="DATABASE_AGENT_USER must differ from DATABASE_USER"):
+        command.upgrade(cfg, "head")
+
+    assert query_column(scratch_database, TABLES_SQL) == []
+
+
+def test_l42_0020_never_revokes_from_the_owner_of_documents_or_the_role_that_runs_it(
+    scratch_database: DatabaseSettings, agent_role: AgentRole
+) -> None:
+    """The revision's own guard: run by the admin with the application role (the owner of ``documents``) named as the
+    agent role, it skips the REVOKE, and the application keeps its access; its downgrade skips the GRANT."""
+
+    command.upgrade(alembic_config(scratch_database, agent_role.name), HEAD_0019)
+    admin = alembic_config(scratch_database, scratch_database.user)
+    admin.attributes["database_url"] = admin_url(scratch_database).set(database=scratch_database.name)
+
+    command.upgrade(admin, HEAD)
+
+    assert stamped_versions(scratch_database) == [HEAD]
+    assert run_app(scratch_database, "SELECT count(*) FROM documents") == [0]
+    assert run_app(
+        scratch_database, "SELECT has_table_privilege('documents', 'SELECT,INSERT,UPDATE,DELETE')::text"
+    ) == ["true"]
+    command.downgrade(admin, HEAD_0019)
+    assert run_app(scratch_database, "SELECT count(*) FROM documents") == [0]  # still the owner's full access

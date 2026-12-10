@@ -413,6 +413,21 @@ def test_offline_upgrade_takes_the_role_from_the_environment(
     assert AGENT_CRED not in sql
 
 
+@pytest.mark.parametrize("agent", ["dummy", "DUMMY", " Dummy "])
+def test_an_agent_role_named_like_the_database_user_is_refused_before_any_revision(
+    agent: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review I2: revision 0020 revokes the agent role's rights; with the application's own name it would lock the
+    application out. The name is refused, case-insensitively, before any revision runs."""
+
+    monkeypatch.setenv("DATABASE_AGENT_USER", agent)
+    cfg, buffer = offline_config()  # the database user of DUMMY_URL is "dummy"
+
+    with pytest.raises(RuntimeError, match="DATABASE_AGENT_USER must differ from DATABASE_USER"):
+        command.upgrade(cfg, "head", sql=True)
+    assert "CREATE TABLE" not in buffer.getvalue()
+
+
 def test_offline_upgrade_prefers_the_config_attribute_and_quotes_it(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1443,7 +1458,7 @@ def test_0020_drops_every_policy_and_revokes_the_grant_and_keeps_row_level_secur
     dropped = re.findall(r"DROP POLICY IF EXISTS agent_project_scope ON (\w+);", sql)
     assert sorted(dropped) == sorted([table for table, _ in SCOPED_TABLES] + [INVITES[0]])
     assert 'REVOKE ALL ON documents FROM "specflow_agent";' in sql
-    assert "-- agent role existence check skipped (offline)" in sql
+    assert "-- agent role owner check skipped (offline)" in sql
     assert "ROW LEVEL SECURITY" not in sql and "DROP ROLE" not in sql and "GRANT" not in sql
     assert sql.index("-- lock_timeout skipped (offline)") < sql.index("DROP POLICY")
     assert "UPDATE alembic_version SET version_num='0020_drop_agent_access'" in sql
