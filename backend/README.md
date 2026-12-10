@@ -27,8 +27,7 @@ extras). The `api` image also runs the `parser` role: the api starts it as its c
 | `agent_contracts/` | Tool models, error codes and route paths shared by the API's agent routes and the MCP server (pure pydantic) |
 | `mcp_server/` | The `mcp` role: MCP endpoint that turns each tool call into a `GET` on an API agent route; no database or graph access |
 | `auth/` | Token claims, OIDC verifier with a throttled JWKS cache (the only verifier, shared by the API and MCP) |
-| `db/` | Models, repositories, async engine, `migrate` |
-| `storage/` | `ObjectStore` protocol, the PostgreSQL store that holds an uploaded file until it is parsed (`pending_originals`), in-memory store (tests only) |
+| `db/` | Models, repositories, async engine, `migrate`; `pending_originals.py`: the store that holds an uploaded file, keyed by its document id, until it is parsed (`ObjectStore`, `PostgresObjectStore`; the offline tests use `tests/object_store_fake.py`) |
 | `graph/` | The graph library (`docs/graph/`); the host builds the graph store (`graph.stores.build_store`: PostgreSQL) and uses it for readiness |
 | `parser/` | The parser (`specflow parser`): the loop that works off the parse queue (`run.py`), one parse job (`parse.py`), the liveness port |
 | `agent_runtime/` | Gap investigator, Langfuse tracing |
