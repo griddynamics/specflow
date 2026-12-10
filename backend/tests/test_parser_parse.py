@@ -305,6 +305,48 @@ async def test_a_released_job_keeps_its_bytes(queue, rows, store, executor):
     assert store.objects == {KEY: b"%PDF-fake"}
 
 
+async def test_a_read_again_between_the_end_and_the_delete_keeps_the_new_upload(
+    queue, rows, store, executor, monkeypatch
+):
+    """Review I1: the parse ends failed; before its delete, an upload of the same content reads the document again (it
+    is ``processing`` again and its file is the new upload). The delete of the ended parse must not remove that file,
+    and the next parse reads the new bytes."""
+
+    store.waiting = lambda _document_id: rows.status in ("uploaded", "processing")
+    mark_failed = rows.mark_failed
+
+    async def failed_then_read_again(*args: Any) -> bool:
+        found = await mark_failed(*args)
+        rows.status, store.objects[DOC] = "processing", b"%PDF-new upload"  # the read-again commits in between
+        return found
+
+    monkeypatch.setattr(parser_parse.repositories, "mark_failed", failed_then_read_again)
+
+    await build(store, executor, raises(PdfParseError("x"))).run_one(job())
+
+    assert store.objects == {DOC: b"%PDF-new upload"}  # kept: the document waits for its new parse
+    seen: list[bytes] = []
+
+    def reads(path: Path, *_args: object) -> ParsedMarkdown:
+        seen.append(path.read_bytes())
+        return ParsedMarkdown(markdown="# again", parser="docling")
+
+    await build(store, executor, reads).run_one(job(attempt=2))
+
+    assert seen == [b"%PDF-new upload"] and rows.parsed == (PID, DOC, "# again", "docling")
+    assert store.objects == {}  # parsed: now the bytes go
+
+
+async def test_the_bytes_of_a_document_that_waits_again_are_not_deleted(queue, rows, store, executor):
+    """The guard of the parse-end delete: it deletes only once the document no longer waits for a parse."""
+
+    store.waiting = lambda _document_id: True  # a read-again made the document wait again
+
+    await build(store, executor).run_one(job())
+
+    assert rows.parsed is not None and store.objects == {DOC: b"%PDF-fake"}
+
+
 async def test_a_failed_delete_does_not_change_the_outcome(*, queue, rows, store, executor, monkeypatch, caplog):
     async def refuse(_key: UUID) -> None:
         raise OSError("connection lost")

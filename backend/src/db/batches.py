@@ -74,10 +74,9 @@ class AddOutcome:
 
     ``reparse_document_id`` is the document the router starts a parse for after the
     commit (``added`` and ``read_again``), else ``None``. ``discard`` is the id of the file
-    no document uses, which the router deletes after the commit: ``None`` for ``added``; the
-    file just uploaded for ``already_in_project`` and ``duplicate``, and for ``read_again`` when
-    the document's own file of the same content still waits (else ``read_again`` moved the
-    upload to the document's id in this transaction).
+    no document uses, which the router deletes after the commit: ``None`` for ``added`` and
+    ``read_again`` (it moved the upload to the document's id in this transaction); the file
+    just uploaded for ``already_in_project`` and ``duplicate``.
     ``holder`` is the source that holds the content (only for ``already_in_project``).
     """
 
@@ -669,8 +668,8 @@ async def _move_here(
     uploaded: uuid.UUID,
 ) -> AddOutcome:
     """``read_again``: the Failed file of an older batch moves into this batch and is read again. The upload just
-    streamed (``uploaded``, the same content) becomes the file of the document's id in this transaction, unless the
-    document's own file still waits (a stale document): then that one is read and the upload is discarded."""
+    streamed (``uploaded``, the same content) becomes the file of the document's id in this transaction, in place of
+    any file the document still has."""
 
     project_id, batch_id = fields["project_id"], fields["batch_id"]
     # first: a stale document is only taken while its old updated_at still shows
@@ -683,10 +682,13 @@ async def _move_here(
         )
     )
     document.source_id = batch_id
-    own = select(PendingOriginal.document_id).where(PendingOriginal.document_id == document.id)
+    # The document row is locked (``_read_document(lock=True)``) until the commit, so the delete of an ended parse
+    # (``ObjectStore.discard``, which takes a share lock of it) runs wholly before or after this. A file the document
+    # still has (that delete did not run yet) is replaced by the upload: the waiting file is always the new one.
+    await session.execute(delete(PendingOriginal).where(PendingOriginal.document_id == document.id))
     moved = await session.scalar(  # the chunks follow (ON UPDATE CASCADE)
         update(PendingOriginal)
-        .where(PendingOriginal.document_id == uploaded, ~exists(own))
+        .where(PendingOriginal.document_id == uploaded)
         .values(document_id=document.id)
         .returning(PendingOriginal.document_id)
         .execution_options(synchronize_session=False)

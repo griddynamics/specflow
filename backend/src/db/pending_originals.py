@@ -24,7 +24,8 @@ from sqlalchemy import delete, func, insert, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncTransaction
 
-from db.models import PendingOriginal, PendingOriginalChunk
+from db.models import Document, PendingOriginal, PendingOriginalChunk
+from db.parse_jobs import WAITING
 
 MiB: Final = 1024 * 1024
 #: Chunk size of the pending_original_chunks rows. 8 MiB grew RSS by ~120 MiB per 200 MiB on macOS
@@ -70,6 +71,10 @@ class ObjectStore(Protocol):
     async def exists(self, document_id: uuid.UUID) -> bool: ...
 
     async def delete(self, document_id: uuid.UUID) -> None: ...
+
+    async def discard(self, document_id: uuid.UUID) -> bool:
+        """The end of a parse: delete the file unless its document waits for a parse again; ``True`` when deleted."""
+        ...
 
     async def check(self) -> None: ...
 
@@ -258,6 +263,26 @@ class PostgresObjectStore:
 
         async with self._engine.begin() as connection:
             await connection.execute(delete(PendingOriginal).where(PendingOriginal.document_id == document_id))
+
+    async def discard(self, document_id: uuid.UUID) -> bool:
+        """Delete the file once its document no longer waits for a parse (the row is gone, or its status is not
+        ``uploaded``/``processing``); ``False`` when it is kept.
+
+        Decided and done in one transaction under a share lock of the document row. A read-again of the same document
+        (``db.batches``) locks that row for update before it looks at the file and until it commits: either it runs
+        first, and this sees the document waiting again and keeps its new file, or this runs first, and the read-again
+        then finds no file of the document and puts the new upload in its place. So the delete of an ended parse never
+        removes the file of a later read-again.
+        """
+
+        async with self._engine.begin() as connection:
+            status = await connection.scalar(
+                select(Document.status).where(Document.id == document_id).with_for_update(read=True)
+            )
+            if status in WAITING:
+                return False
+            await connection.execute(delete(PendingOriginal).where(PendingOriginal.document_id == document_id))
+        return True
 
     async def check(self) -> None:
         async with self._engine.connect() as connection:

@@ -14,10 +14,11 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from datetime import timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from api.runtime import queue_parse
@@ -28,10 +29,11 @@ from db.parse_jobs import ParseJob
 from db.pending_originals import PostgresObjectStore
 from db.session import build_engine, build_session_factory
 from db.sources import DocumentFile
-from file_parsers.convert import ParsedMarkdown
+from file_parsers.convert import ParsedMarkdown, PdfParseError
 from parser.parse import ParseWorker
 from settings import DatabaseSettings
 from specflow_live import requires_live
+from specflow_sources_write_support import wait_until_blocked
 
 pytestmark = requires_live("POSTGRES")
 
@@ -452,6 +454,94 @@ async def test_a_reaped_job_fails_its_document_and_drops_its_bytes(sessions, sto
         document = await repo.get_document(session, project_id, did)
     assert (document.status, document.error) == ("failed", "internal_error")
     assert await job_rows(sessions) == [] and await held_keys(sessions) == set()
+
+
+# ------------------------------------------------------------------- the delete of an ended parse and a read-again
+async def read_again(sessions, store: PostgresObjectStore, did: uuid.UUID, data: bytes) -> None:
+    """What ``db.batches`` does for a read-again, on the rows: lock the document, mark it ``processing``, put the new
+    upload (streamed under another id) in place of any file the document still has."""
+
+    upload = uuid.uuid4()
+    await put(store, upload, data)
+    async with sessions() as session, session.begin():
+        await session.execute(select(Document.id).where(Document.id == did).with_for_update())
+        await session.execute(update(Document).where(Document.id == did).values(status="processing", error=None))
+        await session.execute(delete(PendingOriginal).where(PendingOriginal.document_id == did))
+        await session.execute(
+            update(PendingOriginal).where(PendingOriginal.document_id == upload).values(document_id=did)
+        )
+
+
+async def test_a_read_again_before_the_delete_of_a_failed_parse_keeps_its_upload(sessions, store, engine, project_id):
+    """Review I1: the parse fails; before its delete a read-again of the same document commits. The delete keeps the
+    new upload, and the next parse reads the new bytes."""
+
+    (did,) = await queued(sessions, project_id)
+    await put(store, did, b"%PDF-old")
+
+    class ReadAgainFirst(PostgresObjectStore):
+        """The store whose delete comes after a read-again of the same document committed."""
+
+        async def discard(self, document_id: uuid.UUID) -> bool:
+            await read_again(sessions, store, document_id, b"%PDF-new")
+            return await super().discard(document_id)
+
+    racing = ReadAgainFirst(engine)
+
+    def fails(_path: Path, *_args: object) -> ParsedMarkdown:
+        raise PdfParseError("x")
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        await ParseWorker(sessions, racing, executor, parse=fails).run_one(await claim(sessions))
+
+    assert await held_keys(sessions) == {did}
+    async with sessions() as session, session.begin():
+        assert await parse_jobs.enqueue(session, project_id, did) is True
+    seen: list[bytes] = []
+
+    def reads(path: Path, *_args: object) -> ParsedMarkdown:
+        seen.append(path.read_bytes())
+        return ParsedMarkdown(markdown="# Again", parser="fake@1")
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        await ParseWorker(sessions, store, executor, parse=reads).run_one(await claim(sessions))
+    assert seen == [b"%PDF-new"] and await held_keys(sessions) == set()
+
+
+async def test_the_delete_of_an_ended_parse_waits_for_a_read_again_and_then_keeps_its_file(sessions, store, project_id):
+    """The delete takes a share lock of the document row: a read-again that holds the row is waited for, and the
+    document it leaves waiting keeps its file."""
+
+    did = await add_document(sessions, project_id, status="failed")
+    await put(store, did, b"%PDF-new")
+    async with sessions() as session, session.begin():
+        await session.execute(select(Document.id).where(Document.id == did).with_for_update())
+        deleting = asyncio.ensure_future(store.discard(did))
+        await wait_until_blocked(SimpleNamespace(factory=sessions))  # it waits for the read-again's lock
+        assert not deleting.done()
+        await session.execute(update(Document).where(Document.id == did).values(status="processing"))
+    assert await asyncio.wait_for(deleting, timeout=5) is False
+    assert await held_keys(sessions) == {did}
+
+
+@pytest.mark.parametrize(
+    ("status", "deleted"),
+    [("uploaded", False), ("processing", False), ("failed", True), ("parsed", True), (None, True)],
+)
+async def test_the_delete_of_an_ended_parse_removes_only_bytes_no_waiting_document_needs(
+    sessions, store, project_id, status, deleted
+):
+    """The guard the key of the read file gave before: an ended parse deletes the file of its document only when that
+    document no longer waits for a parse (or is gone)."""
+
+    did = await add_document(sessions, project_id, status=status or "failed")
+    if status is None:
+        async with sessions() as session, session.begin():
+            await session.delete(await session.get(Document, did))
+    await put(store, did)
+
+    assert await store.discard(did) is deleted
+    assert await held_keys(sessions) == (set() if deleted else {did})
 
 
 # ---------------------------------------------------------------------- a live parser keeps its queue fresh

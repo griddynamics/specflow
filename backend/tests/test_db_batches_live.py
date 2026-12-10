@@ -429,7 +429,10 @@ async def test_read_again_moves_the_new_upload_to_the_document(sources_world) ->
     assert await tx(w, pending) == {doc: b"%PDF-new"}  # the header and its chunks moved together
 
 
-async def test_read_again_keeps_the_documents_own_waiting_file_and_discards_the_upload(sources_world) -> None:
+async def test_read_again_replaces_a_file_the_document_still_has_with_the_new_upload(sources_world) -> None:
+    """Review I1: the document's own file can still be there (its parse ended but has not deleted it yet). The new
+    upload takes its place, so the delete of the ended parse cannot leave the read-again without a file."""
+
     w = sources_world
     doc, batch = await failed_upload(w, "kept")
     upload = uuid.uuid4()
@@ -438,8 +441,8 @@ async def test_read_again_keeps_the_documents_own_waiting_file_and_discards_the_
 
     outcome = await tx(w, lambda s: add_file(s, w, batch, "kept", document_id=upload))
 
-    assert (outcome.outcome, outcome.discard) == ("read_again", upload)
-    assert await tx(w, pending) == {doc: b"%PDF-own", upload: b"%PDF-new"}  # the router deletes the upload
+    assert (outcome.outcome, outcome.discard) == ("read_again", None)
+    assert await tx(w, pending) == {doc: b"%PDF-new"}
 
 
 async def test_a_duplicate_upload_discards_the_new_file(sources_world) -> None:

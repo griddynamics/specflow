@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 
 from db.pending_originals import (
@@ -21,6 +22,8 @@ class InMemoryObjectStore:
     def __init__(self) -> None:
         self.objects: dict[uuid.UUID, bytes] = {}
         self.content_types: dict[uuid.UUID, str] = {}
+        #: Whether a document waits for a parse (the PostgreSQL store reads its row); a test sets it.
+        self.waiting: Callable[[uuid.UUID], bool] = lambda _document_id: False
 
     async def open_writer(self, document_id: uuid.UUID, *, content_type: str) -> ObjectWriter:
         return _MemoryWriter(self, document_id, content_type)
@@ -36,6 +39,12 @@ class InMemoryObjectStore:
     async def delete(self, document_id: uuid.UUID) -> None:
         self.objects.pop(document_id, None)
         self.content_types.pop(document_id, None)
+
+    async def discard(self, document_id: uuid.UUID) -> bool:
+        if self.waiting(document_id):
+            return False
+        await self.delete(document_id)
+        return True
 
     async def check(self) -> None:
         return None

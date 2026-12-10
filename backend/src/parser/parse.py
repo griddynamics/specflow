@@ -350,11 +350,12 @@ class ParseWorker:
             )
 
     async def _discard(self, stored: Sequence[tuple[uuid.UUID, ParseJob]]) -> None:
-        """The parse ended: its bytes go (no file is kept). A failed delete is logged and left to the sweep."""
+        """The parse ended: its bytes go (no file is kept), unless the document waits for a parse again (a read-again
+        put a new upload under its id; ``ObjectStore.discard``). A failed delete is logged and left to the sweep."""
 
         for key, job in stored:
             with Contain() as contained:
-                await self._store.delete(key)
+                await self._store.discard(key)
             if contained.error is not None:
                 log_event(
                     logger,
