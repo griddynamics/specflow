@@ -1,4 +1,4 @@
-"""Tier 1: the temporary directories a killed process left (``storage.leftovers``) are removed at start.
+"""Tier 1: the temporary directories a killed process left (``file_parsers.leftovers``) are removed at start.
 
 The temporary directory is ``tmp_path`` (``tempfile.tempdir``): nothing outside it is touched.
 """
@@ -11,8 +11,8 @@ from pathlib import Path
 
 import pytest
 
-from storage import leftovers
-from storage.leftovers import remove_leftovers
+from file_parsers import leftovers
+from file_parsers.leftovers import remove_leftovers
 
 PREFIX = "gh-clone-"
 
@@ -33,7 +33,7 @@ def leftover(root: Path, name: str) -> Path:
 
 
 async def test_leftovers_with_the_prefix_are_removed_and_nothing_else(temp_root: Path, caplog):
-    caplog.set_level("INFO", logger="storage.leftovers")
+    caplog.set_level("INFO", logger="file_parsers.leftovers")
     gone = [leftover(temp_root, f"{PREFIX}{n}") for n in range(3)]
     other = leftover(temp_root, "specflow-parse-1")  # another prefix
     similar = leftover(temp_root, "my-gh-clone-1")  # the prefix inside the name, not at its start
@@ -59,7 +59,7 @@ async def test_a_symlink_out_of_the_temp_directory_is_not_followed(temp_root: Pa
 
 
 async def test_a_removal_error_is_logged_with_a_count_and_never_raised(temp_root: Path, monkeypatch, caplog):
-    caplog.set_level("INFO", logger="storage.leftovers")
+    caplog.set_level("INFO", logger="file_parsers.leftovers")
     leftover(temp_root, f"{PREFIX}stuck")
     freed = leftover(temp_root, f"{PREFIX}free")
     real = shutil.rmtree
@@ -81,7 +81,7 @@ async def test_a_removal_error_is_logged_with_a_count_and_never_raised(temp_root
 
 async def test_an_unreadable_temp_directory_does_not_stop_the_start(tmp_path: Path, monkeypatch, caplog):
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "missing"))
-    caplog.set_level("INFO", logger="storage.leftovers")
+    caplog.set_level("INFO", logger="file_parsers.leftovers")
 
     assert await remove_leftovers(PREFIX) == 0
 

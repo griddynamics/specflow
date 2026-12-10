@@ -37,8 +37,8 @@ from api.imports.model import (
 from api.imports.writer import ImportWriter, ParseStarter
 from db import imports as imports_db
 from db import sources as sources_db
+from db.pending_originals import ObjectStore
 from logger.logger import INFO, WARNING, get_logger, log_event
-from storage.base import ObjectStore
 
 logger = get_logger("api.imports")
 

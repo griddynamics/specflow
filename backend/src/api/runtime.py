@@ -45,6 +45,7 @@ from db.dropbox import connection_store as dropbox_connection_store
 from db.github import connection_store
 from db.models import Project
 from db.notion import connection_store as notion_connection_store
+from db.pending_originals import POOL_OVERFLOW, POOL_SIZE, PostgresObjectStore
 from db.session import is_database_unreachable
 from dropbox.connections import DropboxConnections
 from github.clone_check import CloneCheck, SessionSnapshotRows
@@ -67,7 +68,6 @@ from settings import (
     RoleSettings,
     worker_variables,
 )
-from storage.postgres import POOL_OVERFLOW, POOL_SIZE, PostgresObjectStore
 from worker import health_server
 
 logger = get_logger("api.runtime")

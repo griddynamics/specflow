@@ -26,8 +26,8 @@ from typing import Final
 from fastapi import Request
 
 from api.errors import ApiError
+from db.pending_originals import CHUNK_SIZE, MiB, ObjectStore, ObjectWriter, StoredObject
 from file_parsers.formats import FORMATS, DocumentFormat, FormatSpec, format_for_upload
-from storage.base import CHUNK_SIZE, MiB, ObjectStore, ObjectWriter, StoredObject
 
 PDF_MAGIC: Final = b"%PDF-"
 ZIP_MAGIC: Final = b"PK\x03\x04"

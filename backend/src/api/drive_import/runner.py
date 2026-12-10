@@ -55,7 +55,7 @@ __all__ = ["BATCH_SIZE", "ITEM_MAX_ATTEMPTS", "DriveImportRunner", "DriveImportR
 ITEM_CONCURRENCY: Final = 4
 #: File steps (read or download, conversion, write) at once across all the imports of this process: the 4 threads of
 #: the import's Drive pool (``api.app.DRIVE_IMPORT_THREADS``); it bounds the Google conversions in memory. The object
-#: store's writers (``storage.postgres.MAX_WRITERS``) count these and the Box and Dropbox downloads, and keep 4 more
+#: store's writers (``db.pending_originals.MAX_WRITERS``) count these and the Box and Dropbox downloads, and keep 4 more
 #: that only uploads get.
 FILES_IN_FLIGHT: Final = 4
 #: Parses started and waited for at once per import.

@@ -44,6 +44,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from db import repositories, sources
 from db.models import Connection, ConnectionItem, Document
+from db.pending_originals import ObjectAlreadyExistsError, ObjectStore, ObjectStoreError
 from drive.categories import Category, ProcessingClass, drive_format
 from drive.convert import to_markdown
 from drive.gateway import DriveError, DriveGateway
@@ -66,7 +67,6 @@ from drive.model import summarize
 from drive.reasons import FileErrorReason, Reason
 from logger.containment import Contain
 from logger.logger import ERROR, INFO, WARNING, get_logger, log_event
-from storage import ObjectAlreadyExistsError, ObjectStore, ObjectStoreError
 
 logger = get_logger("drive.importer")
 

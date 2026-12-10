@@ -11,10 +11,10 @@ from api.imports import box as box_import
 from api.imports import dropbox as dropbox_import
 from api.imports.runner import MAX_CONCURRENT_IMPORTS
 from api.parser_process import ParserProcess
+from db.pending_originals import MAX_WRITERS
 from logger_harness import events, fields
 from settings import load_settings
 from specflow_api_support import PDF, bearer
-from storage.postgres import MAX_WRITERS
 
 UPLOAD_WRITERS = 4  # the writers no import can take
 

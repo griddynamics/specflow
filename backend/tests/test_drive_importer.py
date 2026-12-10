@@ -17,6 +17,7 @@ import pytest
 
 from db import repositories
 from db import sources as sources_repo
+from db.pending_originals import ObjectStoreError
 from drive import importer as imp
 from drive.fake import TINY_PDF, FakeDriveGateway
 from drive.gateway import DriveError
@@ -38,8 +39,7 @@ from drive_import_offline_support import (
     make_item,
 )
 from logger_harness import events, fields
-from storage import ObjectStoreError
-from storage.memory import InMemoryObjectStore
+from object_store_fake import InMemoryObjectStore
 
 
 # ----------------------------------------------------------------- constants, ids
@@ -64,7 +64,7 @@ def pool():
 
 @pytest.fixture
 def store():
-    return InMemoryObjectStore(app_env="local")
+    return InMemoryObjectStore()
 
 
 async def test_a_pdf_streams_to_the_store_hashed_and_asks_for_the_parse(monkeypatch, store, pool):
@@ -343,7 +343,7 @@ async def test_a_store_failure_is_store_failed_after_retries_and_leaves_no_objec
         async def open_writer(self, *_args, **_kwargs):
             raise ObjectStoreError("secret store text")
 
-    store = Broken(app_env="local")
+    store = Broken()
     importer, drive = build(store, pool)
     pdf = fake_item_of(drive, "application/pdf")
     item = make_item(file_id=pdf.id)

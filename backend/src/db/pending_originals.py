@@ -1,26 +1,78 @@
-"""The object store on PostgreSQL: an uploaded file waits in ``pending_originals`` until it is parsed.
+"""The files that wait for their parse: ``pending_originals`` (migrations 0016 and 0019).
+
+An uploaded file waits in PostgreSQL, keyed by the id of its document, until it is parsed; then its rows are deleted.
+``ObjectStore`` is what the upload, the importers, the source removal and the parser use; ``PostgresObjectStore`` is
+the store (the offline tests use an in-memory fake of the same contract, ``tests/object_store_fake.py``).
 
 A file is a header row (``pending_originals``: its document's id, content type, size) and its bytes in chunk rows
 (``pending_original_chunks``, ``CHUNK_SIZE`` each, the last one shorter, in ``seq`` order). One writer holds one
 connection and one transaction from ``open_writer`` to ``close()``/``abort()``: the chunks are inserted as the buffer
 fills, the header last, and the commit makes the file visible whole. A second file of the same document is refused
 with ``ObjectAlreadyExistsError`` (the primary keys); a dropped connection rolls back by itself, so no half file stays.
-The engine belongs to the caller: ``close()`` releases nothing.
+The engine belongs to the caller.
 """
 
 from __future__ import annotations
 
 import asyncio
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, BinaryIO, Final
+from typing import Any, BinaryIO, Final, Protocol, runtime_checkable
 
 from sqlalchemy import delete, func, insert, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncTransaction
 
 from db.models import PendingOriginal, PendingOriginalChunk
-from storage.base import CHUNK_SIZE, ObjectAlreadyExistsError, ObjectNotFoundError, ObjectStoreError, StoredObject
+
+MiB: Final = 1024 * 1024
+#: Chunk size of the pending_original_chunks rows. 8 MiB grew RSS by ~120 MiB per 200 MiB on macOS
+#: (SP-B); 4 MiB stays flat.
+CHUNK_SIZE: Final = 4 * MiB
+
+
+class ObjectStoreError(Exception):
+    """Base class for the failures of the store."""
+
+
+class ObjectAlreadyExistsError(ObjectStoreError):
+    """A create-only write hit a document that has a file already."""
+
+
+class ObjectNotFoundError(ObjectStoreError):
+    """The document has no file."""
+
+
+@dataclass(frozen=True, slots=True)
+class StoredObject:
+    document_id: uuid.UUID
+    size: int
+
+
+@runtime_checkable
+class ObjectWriter(Protocol):
+    async def write(self, chunk: bytes) -> None: ...
+
+    async def close(self) -> StoredObject: ...
+
+    async def abort(self) -> None: ...
+
+
+@runtime_checkable
+class ObjectStore(Protocol):
+    """The file of a document while it waits for its parse, keyed by the document's id."""
+
+    async def open_writer(self, document_id: uuid.UUID, *, content_type: str) -> ObjectWriter: ...
+
+    async def download_to_path(self, document_id: uuid.UUID, path: Path) -> int: ...
+
+    async def exists(self, document_id: uuid.UUID) -> bool: ...
+
+    async def delete(self, document_id: uuid.UUID) -> None: ...
+
+    async def check(self) -> None: ...
+
 
 _UNIQUE_VIOLATION: Final = "23505"
 #: Writers open at once; each holds a connection and a transaction, so the store's pool needs this many (plus reads).
@@ -210,6 +262,3 @@ class PostgresObjectStore:
     async def check(self) -> None:
         async with self._engine.connect() as connection:
             await connection.execute(select(1).select_from(PendingOriginal).limit(1))
-
-    async def close(self) -> None:
-        """Nothing to release: the engine belongs to the caller."""

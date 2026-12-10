@@ -18,7 +18,7 @@ import pytest
 from api.imports import ImportJob, ImportWriter, OriginalTooLargeError, SourceGoneError
 from db import imports as imports_db
 from db import sources as sources_db
-from storage.memory import InMemoryObjectStore
+from object_store_fake import InMemoryObjectStore
 
 JOB = ImportJob(uuid.UUID(int=1), uuid.UUID(int=2), uuid.UUID(int=3), "box")
 PDF = b"%PDF-1.7 " + b"x" * 100
@@ -73,7 +73,7 @@ async def chunks(*pieces: bytes):
 class Rig:
     def __init__(self, db: Db) -> None:
         self.db = db
-        self.store = InMemoryObjectStore(app_env="local")
+        self.store = InMemoryObjectStore()
         self.started: list[tuple[uuid.UUID, uuid.UUID]] = []
         self.writer = ImportWriter(JOB, transaction=transaction, store=self.store, start_parse=self.start_parse)
 
@@ -175,7 +175,7 @@ async def test_a_source_that_is_gone_drops_the_object_and_raises(rig) -> None:
 async def test_without_a_parse_starter_the_document_is_still_stored(monkeypatch) -> None:
     db = Db()
     db.install(monkeypatch)
-    writer = ImportWriter(JOB, transaction=transaction, store=InMemoryObjectStore(app_env="local"))
+    writer = ImportWriter(JOB, transaction=transaction, store=InMemoryObjectStore())
 
     assert (
         await writer.add_file("file:1", name="a.pdf", chunks=chunks(PDF), media_type="application/pdf", max_bytes=1000)

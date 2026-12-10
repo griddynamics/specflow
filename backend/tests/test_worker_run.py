@@ -493,10 +493,7 @@ async def test_the_health_port_answers_while_a_job_runs(loop_env, valid_env, mon
 # ------------------------------------------------------------------------------------------------ build_worker.close
 class _Store:
     def __init__(self, engine: Any) -> None:
-        self.engine, self.closed = engine, 0
-
-    async def close(self) -> None:
-        self.closed += 1
+        self.engine = engine
 
 
 class _Engine:
@@ -523,23 +520,23 @@ def _build(monkeypatch, valid_env, engine: _Engine) -> tuple[Any, _Store]:
     return close, stores[0]
 
 
-async def test_close_closes_the_store_and_the_engine_once_and_is_idempotent(monkeypatch, valid_env):
+async def test_close_disposes_the_engine_once_and_is_idempotent(monkeypatch, valid_env):
     engine = _Engine()
     close, store = _build(monkeypatch, valid_env, engine)
 
     await close()
     await close()
 
-    assert (store.closed, engine.disposed) == (1, 1)
+    assert engine.disposed == 1
     assert store.engine is engine
 
 
-async def test_close_releases_the_store_even_when_the_engine_dispose_fails(monkeypatch, valid_env):
+async def test_a_failed_dispose_is_not_tried_twice(monkeypatch, valid_env):
     engine = _Engine(dispose_fails=True)
-    close, store = _build(monkeypatch, valid_env, engine)
+    close, _store = _build(monkeypatch, valid_env, engine)
 
     with pytest.raises(ConnectionError):
         await close()
     await close()  # nothing is closed twice
 
-    assert (store.closed, engine.disposed) == (1, 1)
+    assert engine.disposed == 1

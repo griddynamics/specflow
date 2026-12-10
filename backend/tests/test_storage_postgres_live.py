@@ -1,4 +1,4 @@
-"""Tier 2: ``storage.postgres.PostgresObjectStore`` and revisions 0016 and 0019 on a migrated scratch database.
+"""Tier 2: ``db.pending_originals.PostgresObjectStore`` and revisions 0016 and 0019 on a migrated scratch database.
 
 An uploaded file waits in ``pending_originals`` / ``pending_original_chunks`` until it is parsed, keyed by its
 document's id.
@@ -22,12 +22,19 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engin
 
 from db import parse_jobs
 from db.models import PendingOriginal, PendingOriginalChunk
+from db.pending_originals import (
+    CHUNK_SIZE,
+    MiB,
+    ObjectAlreadyExistsError,
+    ObjectNotFoundError,
+    ObjectStoreError,
+    PostgresObjectStore,
+    StoredObject,
+)
 from db.session import build_engine
 from settings import DatabaseSettings
 from specflow_db_live_support import AgentRole, alembic_config
 from specflow_live import requires_live
-from storage.base import CHUNK_SIZE, MiB, ObjectAlreadyExistsError, ObjectNotFoundError, ObjectStoreError, StoredObject
-from storage.postgres import PostgresObjectStore
 
 pytestmark = requires_live("POSTGRES")
 
@@ -162,8 +169,6 @@ async def test_a_deleted_file_takes_its_chunks(store, engine):
 
 
 async def test_check_passes_on_a_migrated_database(store):
-    await store.check()
-    await store.close()  # does nothing: the engine stays the caller's
     await store.check()
 
 

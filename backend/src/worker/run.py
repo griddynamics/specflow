@@ -22,7 +22,7 @@ lease. A process that is killed (SIGKILL, out of memory) still spends its attemp
 thread cannot be interrupted, so the interpreter lives until it ends; the api kills the process after its
 ``STOP_TIMEOUT``.
 
-At start, before its first claim, it removes the parse directories a killed parser left (``storage.leftovers``).
+At start, before its first claim, it removes the parse directories a killed parser left (``file_parsers.leftovers``).
 
 The liveness port (``health_server``) is up from the start until the loop has ended. The process entrypoint
 (``cli.main``) calls ``logger.close()`` exactly once, after ``run`` returned; this module never closes the logger.
@@ -41,13 +41,13 @@ from datetime import timedelta
 from typing import Final
 
 from db.parse_jobs import ATTEMPT_LIMIT, ParseJob
+from db.pending_originals import PostgresObjectStore
 from db.session import build_engine, build_session_factory
 from file_parsers.convert import PARSE_TEMP_PREFIX
+from file_parsers.leftovers import remove_leftovers
 from logger.containment import Contain
 from logger.logger import ERROR, INFO, WARNING, flush, get_logger, log_event
 from settings import RoleSettings
-from storage.leftovers import remove_leftovers
-from storage.postgres import PostgresObjectStore
 from worker import diagnostics, health_server
 from worker.parse import ParseWorker
 
@@ -82,17 +82,14 @@ def build_worker(settings: RoleSettings) -> tuple[ParseWorker, Close]:
     closed = False
 
     async def close() -> None:
-        """Release the thread, the store and the engine once; the store goes even when the engine's dispose fails."""
+        """Release the thread and the engine once (the store holds nothing of its own)."""
 
         nonlocal closed
         if closed:
             return
         closed = True
         executor.shutdown(wait=False)
-        try:
-            await store.close()
-        finally:
-            await engine.dispose()
+        await engine.dispose()
 
     return ParseWorker(build_session_factory(engine), store, executor), close
 

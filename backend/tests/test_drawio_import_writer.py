@@ -26,7 +26,7 @@ from api.imports.drawio import DrawioImport, DrawioImporter
 from db import imports as imports_db
 from db import sources as sources_db
 from file_parsers import diagrams
-from storage.memory import InMemoryObjectStore
+from object_store_fake import InMemoryObjectStore
 
 FIXTURES = Path(__file__).parent / "fixtures" / "drawio"
 PROJECT, SOURCE, USER = uuid.UUID(int=1), uuid.UUID(int=2), uuid.UUID(int=3)
@@ -81,7 +81,7 @@ def writer_of(database: FakeDatabase, store: InMemoryObjectStore) -> ImportWrite
 
 
 async def test_the_pages_of_a_diagram_are_one_document_each_and_none_is_deduped(database) -> None:
-    store = InMemoryObjectStore(app_env="local")
+    store = InMemoryObjectStore()
     found = diagrams.decode((FIXTURES / "structure.drawio").read_bytes(), hint="structure.drawio")
     job = ImportJob(PROJECT, SOURCE, USER, "drawio")
 
@@ -97,7 +97,7 @@ async def test_the_pages_of_a_diagram_are_one_document_each_and_none_is_deduped(
 
 
 async def test_the_stand_in_dedupes_equal_originals_so_the_test_above_proves_something(database) -> None:
-    store = InMemoryObjectStore(app_env="local")
+    store = InMemoryObjectStore()
     writer = writer_of(database, store)
 
     assert await writer.add("a", name="A", original=b"same", markdown="# A") == "added"
@@ -106,7 +106,7 @@ async def test_the_stand_in_dedupes_equal_originals_so_the_test_above_proves_som
 
 
 async def test_a_source_removed_during_the_import_stops_it_and_stores_no_object(database) -> None:
-    store = InMemoryObjectStore(app_env="local")
+    store = InMemoryObjectStore()
     found = diagrams.decode((FIXTURES / "structure.drawio").read_bytes(), hint="structure.drawio")
     job = ImportJob(PROJECT, SOURCE, USER, "drawio")
     database.gone_after = 1  # the source is removed once the first page is stored

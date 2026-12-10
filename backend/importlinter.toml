@@ -24,7 +24,6 @@ root_packages = [
     "mcp_server",
     "notion",
     "postgres",
-    "storage",
     "worker",
 ]
 include_external_packages = true
@@ -38,7 +37,7 @@ type = "forbidden"
 allow_indirect_imports = true
 source_modules = ["logger"]
 forbidden_modules = [
-    "agent_contracts", "agent_runtime", "api", "auth", "db", "drive", "jira", "github", "box", "dropbox", "integrations", "linear", "notion", "file_parsers", "graph", "llm", "mcp_server", "postgres", "storage",
+    "agent_contracts", "agent_runtime", "api", "auth", "db", "drive", "jira", "github", "box", "dropbox", "integrations", "linear", "notion", "file_parsers", "graph", "llm", "mcp_server", "postgres",
     "worker",
 ]
 
@@ -51,7 +50,7 @@ type = "forbidden"
 allow_indirect_imports = true
 source_modules = ["postgres"]
 forbidden_modules = [
-    "agent_contracts", "agent_runtime", "api", "auth", "db", "drive", "jira", "github", "box", "dropbox", "integrations", "linear", "notion", "file_parsers", "graph", "llm", "logger", "mcp_server", "storage",
+    "agent_contracts", "agent_runtime", "api", "auth", "db", "drive", "jira", "github", "box", "dropbox", "integrations", "linear", "notion", "file_parsers", "graph", "llm", "logger", "mcp_server",
     "worker",
 ]
 
@@ -63,7 +62,7 @@ type = "forbidden"
 allow_indirect_imports = true
 source_modules = [
     "agent_contracts", "agent_runtime", "auth", "db", "drive", "jira", "github", "box", "dropbox", "integrations", "linear", "notion", "file_parsers", "graph", "llm", "logger", "postgres",
-    "storage", "worker",
+    "worker",
 ]
 forbidden_modules = ["api"]
 
@@ -76,7 +75,7 @@ type = "forbidden"
 allow_indirect_imports = true
 source_modules = ["agent_contracts"]
 forbidden_modules = [
-    "agent_runtime", "api", "auth", "db", "drive", "jira", "github", "box", "dropbox", "integrations", "linear", "notion", "file_parsers", "llm", "logger", "mcp_server", "postgres", "storage",
+    "agent_runtime", "api", "auth", "db", "drive", "jira", "github", "box", "dropbox", "integrations", "linear", "notion", "file_parsers", "llm", "logger", "mcp_server", "postgres",
     "worker", "graph.build", "graph.core", "graph.gap", "graph.stores", "fastapi", "starlette", "sqlalchemy", "asyncpg",
     "httpx",
 ]
@@ -90,7 +89,7 @@ type = "forbidden"
 allow_indirect_imports = true
 source_modules = ["graph"]
 forbidden_modules = [
-    "agent_contracts", "agent_runtime", "api", "auth", "db", "drive", "jira", "github", "box", "dropbox", "integrations", "linear", "notion", "file_parsers", "llm", "mcp_server", "storage", "worker",
+    "agent_contracts", "agent_runtime", "api", "auth", "db", "drive", "jira", "github", "box", "dropbox", "integrations", "linear", "notion", "file_parsers", "llm", "mcp_server", "worker",
 ]
 
 # The gap library stays free of the agent runtime: its tool agent investigator is host code
@@ -141,13 +140,13 @@ name = "Integration packages do not know the service layers"
 id = "integrations-standalone"
 type = "forbidden"
 allow_indirect_imports = true
-source_modules = ["auth", "drive", "jira", "github", "box", "dropbox", "integrations", "linear", "notion", "llm", "storage", "file_parsers"]
+source_modules = ["auth", "drive", "jira", "github", "box", "dropbox", "integrations", "linear", "notion", "llm", "file_parsers"]
 forbidden_modules = ["api", "db", "worker", "agent_runtime", "agent_contracts", "graph", "mcp_server"]
-# The PostgreSQL object store writes the tables of its own two models (pending_originals, migration 0016).
 # The clone check records its result through db.github (its row store, SessionSnapshotRows).
-# The steps of a Drive import (drive.importer) write the source's rows through db.sources and db.repositories.
+# The steps of a Drive import (drive.importer) write the source's rows through db.sources and db.repositories and
+# stream a file to the waiting files (db.pending_originals).
 ignore_imports = [
-    "storage.postgres -> db.models",
+    "drive.importer -> db.pending_originals",
     "github.clone_check -> db.github",
     "drive.importer -> db.models",
     "drive.importer -> db.repositories",
@@ -161,7 +160,7 @@ id = "llm-sdk-confined"
 type = "forbidden"
 allow_indirect_imports = true
 source_modules = [
-    "agent_contracts", "agent_runtime", "api", "auth", "db", "drive", "jira", "github", "box", "dropbox", "integrations", "linear", "notion", "file_parsers", "graph", "logger", "mcp_server", "storage",
+    "agent_contracts", "agent_runtime", "api", "auth", "db", "drive", "jira", "github", "box", "dropbox", "integrations", "linear", "notion", "file_parsers", "graph", "logger", "mcp_server",
     "worker",
 ]
 forbidden_modules = ["claude_agent_sdk", "langfuse"]
@@ -172,7 +171,7 @@ id = "web-framework-confined"
 type = "forbidden"
 allow_indirect_imports = true
 source_modules = [
-    "agent_contracts", "agent_runtime", "db", "drive", "jira", "github", "box", "dropbox", "integrations", "linear", "notion", "file_parsers", "graph", "llm", "logger", "storage", "worker",
+    "agent_contracts", "agent_runtime", "db", "drive", "jira", "github", "box", "dropbox", "integrations", "linear", "notion", "file_parsers", "graph", "llm", "logger", "worker",
 ]
 forbidden_modules = ["fastapi", "starlette"]
 
@@ -181,11 +180,10 @@ name = "The ORM stays in api, db and worker"
 id = "orm-confined"
 type = "forbidden"
 allow_indirect_imports = true
-source_modules = ["agent_contracts", "agent_runtime", "auth", "drive", "jira", "github", "box", "dropbox", "integrations", "linear", "notion", "file_parsers", "llm", "logger", "storage"]
+source_modules = ["agent_contracts", "agent_runtime", "auth", "drive", "jira", "github", "box", "dropbox", "integrations", "linear", "notion", "file_parsers", "llm", "logger"]
 forbidden_modules = ["sqlalchemy", "asyncpg", "alembic"]
-# The object store holds a file in PostgreSQL until its parse (storage.postgres, on the app's engine); the Drive import's
-# steps (drive.importer) read and lock the source's rows.
-ignore_imports = ["storage.postgres -> sqlalchemy", "drive.importer -> sqlalchemy"]
+# The Drive import's steps (drive.importer) read and lock the source's rows.
+ignore_imports = ["drive.importer -> sqlalchemy"]
 
 # Inside graph, each graph store SDK stays in the folders of the adapters that use it (design D3). The
 # ignore lists are the allowances; a folder that does not exist yet (its adapter is not shipped) is
@@ -216,7 +214,7 @@ type = "forbidden"
 allow_indirect_imports = true
 unmatched_ignore_imports_alerting = "none"
 source_modules = [
-    "agent_contracts", "agent_runtime", "api", "auth", "db", "drive", "jira", "github", "box", "dropbox", "integrations", "linear", "notion", "file_parsers", "graph", "llm", "logger", "mcp_server", "storage",
+    "agent_contracts", "agent_runtime", "api", "auth", "db", "drive", "jira", "github", "box", "dropbox", "integrations", "linear", "notion", "file_parsers", "graph", "llm", "logger", "mcp_server",
     "worker",
 ]
 forbidden_modules = ["httpx"]
@@ -246,7 +244,7 @@ type = "forbidden"
 allow_indirect_imports = true
 unmatched_ignore_imports_alerting = "none"
 source_modules = [
-    "agent_contracts", "agent_runtime", "api", "auth", "db", "drive", "jira", "github", "box", "dropbox", "integrations", "linear", "notion", "file_parsers", "graph", "llm", "logger", "mcp_server", "storage",
+    "agent_contracts", "agent_runtime", "api", "auth", "db", "drive", "jira", "github", "box", "dropbox", "integrations", "linear", "notion", "file_parsers", "graph", "llm", "logger", "mcp_server",
     "worker",
 ]
 forbidden_modules = ["pyTigerGraph"]
@@ -261,7 +259,7 @@ name = "No test code in production"
 id = "no-test-imports"
 type = "forbidden"
 source_modules = [
-    "agent_contracts", "agent_runtime", "api", "auth", "db", "drive", "jira", "github", "box", "dropbox", "integrations", "linear", "notion", "file_parsers", "graph", "llm", "logger", "mcp_server", "storage",
+    "agent_contracts", "agent_runtime", "api", "auth", "db", "drive", "jira", "github", "box", "dropbox", "integrations", "linear", "notion", "file_parsers", "graph", "llm", "logger", "mcp_server",
     "worker",
 ]
 forbidden_modules = ["pytest", "_pytest"]
@@ -276,7 +274,7 @@ type = "forbidden"
 allow_indirect_imports = true
 source_modules = ["mcp_server"]
 forbidden_modules = [
-    "fastapi", "auth.dependencies", "db", "graph", "worker", "storage", "llm", "drive", "jira", "github", "box", "dropbox", "integrations", "linear", "notion", "agent_runtime", "health", "api",
+    "fastapi", "auth.dependencies", "db", "graph", "worker", "llm", "drive", "jira", "github", "box", "dropbox", "integrations", "linear", "notion", "agent_runtime", "health", "api",
 ]
 
 [[tool.importlinter.contracts]]
@@ -307,7 +305,7 @@ type = "forbidden"
 allow_indirect_imports = true
 source_modules = [
     "agent_runtime", "api", "auth", "drive", "jira", "github", "box", "dropbox", "integrations", "linear", "notion", "file_parsers", "graph.build", "graph.gap", "graph.plan", "llm", "mcp_server",
-    "storage", "worker",
+    "worker",
 ]
 forbidden_modules = ["db.session", "graph.stores", "postgres"]
 ignore_imports = [

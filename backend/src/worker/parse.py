@@ -42,12 +42,12 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from db import parse_jobs, repositories
 from db.parse_jobs import ATTEMPT_LIMIT, HEARTBEAT_SECONDS, MAX_ATTEMPTS, ParseJob
+from db.pending_originals import ObjectNotFoundError, ObjectStore
 from file_parsers.convert import PARSE_TEMP_PREFIX, ParsedMarkdown, PdfParseError
 from file_parsers.engines.port import UnsupportedFormatError
 from file_parsers.limits import DocumentParseFailedError, DocumentTooLargeError
 from logger.containment import Contain
 from logger.logger import ERROR, INFO, WARNING, get_logger, log_event
-from storage import ObjectNotFoundError, ObjectStore
 from worker import diagnostics  # TEMPORARY (freeze investigation)
 from worker.conversion import ParseFunction, Progress, convert, local_name
 

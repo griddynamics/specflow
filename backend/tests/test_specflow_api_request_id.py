@@ -19,10 +19,10 @@ from drive.fake import FakeDriveGateway
 from health import Readiness
 from logger.correlation import current_request_id, new_request_context
 from logger.logger import INFO, get_logger, log_event
+from object_store_fake import InMemoryObjectStore
 from settings import load_settings
 from specflow_api_support import FakeGraphStore, bearer
 from specflow_sources_support import SYNTHETIC, new_project
-from storage.memory import InMemoryObjectStore
 from test_specflow_api_fakes import FakeRepo
 
 thread_logger = get_logger("tests.request_id")
@@ -99,7 +99,7 @@ async def test_startup_lines_keep_the_process_id(logs, valid_env, monkeypatch):
         return Runtime(
             settings=settings,
             session_factory=repo,
-            store=InMemoryObjectStore(app_env="local"),
+            store=InMemoryObjectStore(),
             graph_store=FakeGraphStore(),
             readiness=Readiness({"database": ok}, ttl=0),
         )

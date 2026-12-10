@@ -19,9 +19,9 @@ from api.runtime import Runtime
 from db import parse_jobs
 from db.session import build_engine, build_session_factory
 from health import Readiness
+from object_store_fake import InMemoryObjectStore
 from settings import load_settings
 from specflow_api_support import FakeDriveImports, FakeGraphStore, FakeParses, Harness
-from storage.memory import InMemoryObjectStore
 
 
 class LiveParses(FakeParses):
@@ -41,7 +41,7 @@ async def open_harness(migrated_database, valid_env):
     engine = build_engine(migrated_database)
     factory = build_session_factory(engine)
     settings = replace(load_settings("api", valid_env), database=migrated_database)
-    store, graph_store = InMemoryObjectStore(app_env="local"), FakeGraphStore()
+    store, graph_store = InMemoryObjectStore(), FakeGraphStore()
 
     async def ok() -> None:
         return None

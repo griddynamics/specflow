@@ -35,12 +35,12 @@ from graph.core import (
 )
 from graph_support import shipped_ontology
 from health import Readiness
+from object_store_fake import InMemoryObjectStore
 from plan_support import FakePlanService
 from settings import RoleSettings, load_settings
 from specflow_api_support import FakeGraphStore
 from specflow_api_support import token as web_token
 from specflow_auth_support import session_idp
-from storage.memory import InMemoryObjectStore
 from test_specflow_api_fakes import FakeRepo
 
 ALPHA, BETA, GAMMA, FOREIGN = (f"00000000-0000-4000-8000-00000000000{n}" for n in (1, 2, 3, 4))
@@ -362,7 +362,7 @@ async def serve_agent(
         return Runtime(
             settings=role,
             session_factory=session_factory or repo,
-            store=InMemoryObjectStore(app_env="local"),
+            store=InMemoryObjectStore(),
             graph_store=executor if lazy else FakeGraphStore(),  # a lazy load builds its reader on the store
             readiness=Readiness(dict.fromkeys(("database", "graph"), ok), ttl=0),
         )

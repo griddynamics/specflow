@@ -19,10 +19,10 @@ import pytest
 from api import batch_files, errors, schemas
 from db import repositories as repo
 from db.batches import LockTimeoutError
+from db.pending_originals import CHUNK_SIZE
 from logger_harness import events, fields
 from specflow_api_support import PDF, bearer
 from specflow_sources_support import new_project
-from storage.base import CHUNK_SIZE
 
 CONTRACT = json.loads((Path(__file__).parents[1] / "src/api/fixtures/sources-contract.json").read_text())
 PDF_HEADERS = {"Content-Type": "application/pdf"}

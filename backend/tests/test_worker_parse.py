@@ -29,8 +29,8 @@ from file_parsers.convert import ParsedMarkdown, PdfParseError
 from file_parsers.engines.docling import engine_id
 from file_parsers.engines.port import UnsupportedFormatError
 from file_parsers.limits import MAX_PDF_PAGES, DocumentParseFailedError, DocumentTooLargeError
+from object_store_fake import InMemoryObjectStore
 from pdf_builder_support import build_pdf
-from storage.memory import InMemoryObjectStore
 from worker import conversion
 from worker import parse as worker_parse
 from worker.parse import ParseWorker
@@ -58,7 +58,7 @@ def rows(monkeypatch) -> FakeRows:
 
 @pytest.fixture
 def store() -> InMemoryObjectStore:
-    store = InMemoryObjectStore(app_env="local")
+    store = InMemoryObjectStore()
     store.objects[KEY] = b"%PDF-fake"
     return store
 
@@ -127,7 +127,7 @@ async def test_an_expected_failure_fails_the_document_and_is_not_tried_again(
 
 
 async def test_a_missing_original_fails_the_document(queue, rows, executor):
-    await build(InMemoryObjectStore(app_env="local"), executor).run_one(job())
+    await build(InMemoryObjectStore(), executor).run_one(job())
 
     assert rows.failed == "original_not_found"
     assert queue.completed == [job()]
@@ -249,7 +249,7 @@ async def test_a_parsed_row_without_bytes_completes_without_a_second_parse(queue
         calls.append(path)
         return ParsedMarkdown(markdown="again", parser="docling")
 
-    await build(InMemoryObjectStore(app_env="local"), executor, parse).run_one(job())
+    await build(InMemoryObjectStore(), executor, parse).run_one(job())
 
     assert calls == [] and rows.failed is None and rows.parsed is None
     assert queue.completed == [job()]
@@ -464,7 +464,7 @@ def recorder(monkeypatch) -> Recorder:
 
 
 def store_with(key: UUID, content: bytes) -> InMemoryObjectStore:
-    store = InMemoryObjectStore(app_env="local")
+    store = InMemoryObjectStore()
     store.objects[key] = content
     return store
 
@@ -483,7 +483,7 @@ async def test_the_file_of_the_document_is_downloaded_under_the_name_of_its_type
 
 
 async def test_a_missing_stored_original_is_original_not_found(queue, rows, executor, recorder):
-    await real(InMemoryObjectStore(app_env="local"), executor).run_one(job())
+    await real(InMemoryObjectStore(), executor).run_one(job())
 
     assert rows.failed == "original_not_found"
     assert recorder.calls == []

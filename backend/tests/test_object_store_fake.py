@@ -1,4 +1,4 @@
-"""In-memory store: same contract as the PostgreSQL store, local only (AC-4.3, AC-4.6)."""
+"""The in-memory fake the offline tests use: the same contract as the PostgreSQL store (AC-4.3)."""
 
 from __future__ import annotations
 
@@ -6,27 +6,16 @@ import uuid
 
 import pytest
 
-from storage.base import (
-    ObjectAlreadyExistsError,
-    ObjectNotFoundError,
-    ObjectStore,
-    ObjectStoreError,
-)
-from storage.memory import InMemoryObjectStore
-
-
-@pytest.mark.parametrize("env", ["dev", "prod", "", "LOCAL"])
-def test_refused_outside_local(env):
-    with pytest.raises(ObjectStoreError):
-        InMemoryObjectStore(app_env=env)
+from db.pending_originals import ObjectAlreadyExistsError, ObjectNotFoundError, ObjectStore
+from object_store_fake import InMemoryObjectStore
 
 
 def test_satisfies_the_protocol():
-    assert isinstance(InMemoryObjectStore(app_env="local"), ObjectStore)
+    assert isinstance(InMemoryObjectStore(), ObjectStore)
 
 
 async def test_write_download_exists_delete(tmp_path):
-    store = InMemoryObjectStore(app_env="local")
+    store = InMemoryObjectStore()
     document = uuid.uuid4()
     w = await store.open_writer(document, content_type="application/pdf")
     await w.write(b"he")
@@ -46,7 +35,7 @@ async def test_write_download_exists_delete(tmp_path):
 
 
 async def test_create_only_and_abort_leave_nothing():
-    store = InMemoryObjectStore(app_env="local")
+    store = InMemoryObjectStore()
     document, other = uuid.uuid4(), uuid.uuid4()
     first = await store.open_writer(document, content_type="x/y")
     await first.write(b"1")

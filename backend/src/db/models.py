@@ -1159,8 +1159,8 @@ class LinearGapIssue(Base):
 
 class PendingOriginal(Base):
     """An uploaded file that waits for its parse (migrations ``0016_pending_originals`` and
-    ``0019_pending_by_document``): the header of ``storage.postgres.PostgresObjectStore``, inserted last, so
-    a file with a header is complete. Keyed by the id of its document (at most one waiting file per document); no
+    ``0019_pending_by_document``): the header of ``db.pending_originals.PostgresObjectStore``, inserted last, so a file
+    with a header is complete. Keyed by the id of its document (at most one waiting file per document); no
     foreign key to ``documents``, as the file is stored before its document row. The bytes are the rows of
     ``pending_original_chunks``; the parse deletes both when the Markdown is stored. The app role only (no row-level
     security, no grant to the agent role)."""
@@ -1174,9 +1174,9 @@ class PendingOriginal(Base):
 
 
 class PendingOriginalChunk(Base):
-    """One piece (``storage.base.CHUNK_SIZE`` bytes, the last one shorter) of a pending original, in ``seq`` order. The
-    header is inserted after its chunks, in the same transaction: the foreign key is checked at the commit. A new id of
-    the header (an upload that reads a failed document again) moves the chunks with it."""
+    """One piece (``db.pending_originals.CHUNK_SIZE`` bytes, the last one shorter) of a pending original, in ``seq``
+    order. The header is inserted after its chunks, in the same transaction: the foreign key is checked at the commit. A
+    new id of the header (an upload that reads a failed document again) moves the chunks with it."""
 
     __tablename__ = "pending_original_chunks"
     __table_args__ = (PrimaryKeyConstraint("document_id", "seq"),)

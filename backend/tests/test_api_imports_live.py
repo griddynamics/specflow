@@ -41,9 +41,9 @@ from jira.confluence_links import PageTarget
 from notion.fake import PRD_PAGE_ID, WIKI_PAGE_ID
 from notion.links import NotionLink
 from notion_support import FakeNotionConnections
+from object_store_fake import InMemoryObjectStore
 from settings import DatabaseSettings
 from specflow_live import requires_live
-from storage.memory import InMemoryObjectStore
 from test_api_import_notion import FAKE_CONVERTER, ONBOARDING
 
 pytestmark = requires_live("POSTGRES")
@@ -65,7 +65,7 @@ async def factory(migrated_database: DatabaseSettings) -> AsyncIterator[async_se
 
 @pytest.fixture
 def store() -> InMemoryObjectStore:
-    return InMemoryObjectStore(app_env="local")
+    return InMemoryObjectStore()
 
 
 @pytest.fixture

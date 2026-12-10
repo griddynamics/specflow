@@ -22,10 +22,10 @@ import pytest
 
 from api import uploads
 from db import batches
+from db.pending_originals import CHUNK_SIZE, MiB
 from file_parsers import limits
 from file_parsers.formats import FORMATS, DocumentFormat
 from specflow_api_support import PDF, bearer
-from storage.base import CHUNK_SIZE, MiB
 
 ALICE = "alice@example.com"
 ZIP = b"PK\x03\x04" + b"\x00" * 30 + b"synthetic ooxml body"

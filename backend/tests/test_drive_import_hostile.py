@@ -22,6 +22,7 @@ from db.parse_jobs import ParseJob
 from drive.importer import drive_document_id
 from drive_import_offline_support import CID, PID, Repo, Served, build, data, kind_of, mixed_drive, row_of
 from file_parsers import limits
+from object_store_fake import InMemoryObjectStore
 from office_support import (
     DOCX,
     PPTX,
@@ -36,7 +37,6 @@ from office_support import (
     single_entry_zip,
     with_dtd,
 )
-from storage.memory import InMemoryObjectStore
 from worker.parse import ParseWorker
 from worker_parse_support import FakeQueue, FakeRows, FakeSessions, install_queue, install_rows
 
@@ -65,7 +65,7 @@ def pool():
 
 @pytest.fixture
 def store():
-    return InMemoryObjectStore(app_env="local")
+    return InMemoryObjectStore()
 
 
 async def through_drive(tmp_path, monkeypatch, store, pool, *, mime: str, content: bytes):

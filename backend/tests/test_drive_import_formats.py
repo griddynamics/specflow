@@ -40,7 +40,7 @@ from drive_import_offline_support import (
     row_of,
 )
 from file_parsers.engines.docling import engine_id
-from storage.memory import InMemoryObjectStore
+from object_store_fake import InMemoryObjectStore
 from worker.parse import ParseWorker
 from worker_parse_support import FakeQueue, FakeRows, FakeSessions, install_queue, install_rows
 
@@ -78,7 +78,7 @@ def pool():
 
 @pytest.fixture
 def store():
-    return InMemoryObjectStore(app_env="local")
+    return InMemoryObjectStore()
 
 
 # --- the routing decision ------------------------------------------------------------------------------------

@@ -25,7 +25,7 @@ from api.contained import Contained
 from api.imports.model import ImportJob, OriginalTooLargeError, SourceGoneError
 from db import imports as imports_db
 from db import sources as sources_db
-from storage.base import ObjectStore, ObjectWriter
+from db.pending_originals import ObjectStore, ObjectWriter
 
 JSON_MEDIA_TYPE = "application/json"
 MARKDOWN_MEDIA_TYPE = "text/markdown"

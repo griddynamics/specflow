@@ -25,7 +25,7 @@ from github import clone as git
 from github.client import SIZE_LIMIT_KB, Repository
 from github.clone_check import CloneCheck, CloneCheckError, CloneCheckOptions, Target
 from github.codes import CLONE_FAILURE_CODES, GitHubCode, GitHubError
-from storage.memory import InMemoryObjectStore
+from object_store_fake import InMemoryObjectStore
 
 pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="git is not installed")
 
@@ -398,7 +398,7 @@ def _temp_left(tmp: Path) -> list[str]:
 
 
 async def test_a_good_clone_records_the_facts_and_stores_no_object(origin, tmp_path):
-    store = InMemoryObjectStore(app_env="local")
+    store = InMemoryObjectStore()
     check, rows = _check(origin, tmp=tmp_path)
 
     assert await check.run(PID, RID, last_attempt=False) is None

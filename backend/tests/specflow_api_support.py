@@ -21,10 +21,10 @@ from api import workflows
 from api.app import create_app
 from api.runtime import Runtime
 from health import Readiness
+from object_store_fake import InMemoryObjectStore
 from settings import RoleSettings, load_settings
 from specflow_auth_support import session_idp
 from specflow_batches_support import FakeBatches
-from storage.memory import InMemoryObjectStore
 from test_specflow_api_fakes import FakeRepo
 
 PDF = b"%PDF-1.4\n" + b"synthetic body\n" * 20
@@ -150,7 +150,7 @@ async def harness(monkeypatch, valid_env):
     batches = FakeBatches(fake)
     batches.install(monkeypatch)
     store, parses, graph_store = (
-        InMemoryObjectStore(app_env="local"),
+        InMemoryObjectStore(),
         FakeParses(),
         FakeGraphStore(),
     )

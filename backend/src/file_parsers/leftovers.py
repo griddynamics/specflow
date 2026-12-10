@@ -22,7 +22,7 @@ from pathlib import Path
 from logger.containment import Contain
 from logger.logger import INFO, WARNING, get_logger, log_event
 
-logger = get_logger("storage.leftovers")
+logger = get_logger("file_parsers.leftovers")
 
 
 def _remove(root: Path, prefix: str) -> tuple[int, int, str | None]:

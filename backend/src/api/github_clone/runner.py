@@ -21,10 +21,10 @@ from typing import Any, Final
 
 from api.contained import Contained
 from db import github as github_db
+from file_parsers.leftovers import remove_leftovers
 from github.clone_check import CLONE_PREFIX, CloneCheck
 from github.codes import GitHubCode
 from logger.logger import INFO, WARNING, get_logger, log_event
-from storage.leftovers import remove_leftovers
 
 logger = get_logger("api.github_clone")
 

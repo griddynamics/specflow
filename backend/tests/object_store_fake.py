@@ -1,4 +1,4 @@
-"""In-memory object store. Tests only; refused outside ``APP_ENV=local`` (AC-4.6)."""
+"""The in-memory fake of ``db.pending_originals.ObjectStore`` that the offline tests use."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import asyncio
 import uuid
 from pathlib import Path
 
-from storage.base import (
+from db.pending_originals import (
     ObjectAlreadyExistsError,
     ObjectNotFoundError,
     ObjectStoreError,
@@ -18,9 +18,7 @@ from storage.base import (
 class InMemoryObjectStore:
     """Dict-backed store with the same create-only and abort semantics as the PostgreSQL store."""
 
-    def __init__(self, *, app_env: str) -> None:
-        if app_env != "local":
-            raise ObjectStoreError("the in-memory object store is allowed only when APP_ENV=local")
+    def __init__(self) -> None:
         self.objects: dict[uuid.UUID, bytes] = {}
         self.content_types: dict[uuid.UUID, str] = {}
 
@@ -41,9 +39,6 @@ class InMemoryObjectStore:
 
     async def check(self) -> None:
         return None
-
-    async def close(self) -> None:
-        """No client to release."""
 
     def _get(self, document_id: uuid.UUID) -> bytes:
         try:

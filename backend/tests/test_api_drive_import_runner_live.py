@@ -28,8 +28,8 @@ from db.models import Connection, ConnectionItem, Document, User
 from db.session import build_session_factory
 from drive.fake import FakeDriveGateway
 from drive.importer import DriveImporter
+from object_store_fake import InMemoryObjectStore
 from specflow_live import requires_live
-from storage.memory import InMemoryObjectStore
 
 pytestmark = requires_live("POSTGRES")
 
@@ -133,7 +133,7 @@ async def world(migrated_database) -> AsyncIterator[World]:
         project = await repositories.create_project(session, user.id, "pytest drive")
     pool = ThreadPoolExecutor(4, "drive-import-test")
     try:
-        yield World(engine, sessions, InMemoryObjectStore(app_env="local"), project.id, user.id, pool, [])
+        yield World(engine, sessions, InMemoryObjectStore(), project.id, user.id, pool, [])
     finally:
         pool.shutdown(wait=True)
         await engine.dispose()
