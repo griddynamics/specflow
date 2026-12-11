@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 import string
 import unicodedata
@@ -10,7 +11,7 @@ import uuid
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
-from typing import Final, Literal, Protocol
+from typing import Any, Final, Literal, Protocol
 
 from graph.core.errors import ConfigurationError
 
@@ -169,6 +170,18 @@ def identity_key(scope: str, kind: IdentityKind, value: str) -> str:
     """``<scope>|<kind>|<value>``; ``value`` must already be normalised for its kind."""
 
     return f"{scope}|{kind}|{value}"
+
+
+def canonical_json(value: Any) -> str:
+    """The canonical JSON of ``value``: sorted keys, no spaces, non-ASCII kept."""
+
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def sha256_hex(value: Any) -> str:
+    """SHA-256 (hex) of the canonical JSON of ``value``."""
+
+    return hashlib.sha256(canonical_json(value).encode("utf-8")).hexdigest()
 
 
 KEY_VALUE_MAX_CHARS: Final = 500

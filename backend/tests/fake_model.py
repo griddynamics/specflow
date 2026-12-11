@@ -726,7 +726,8 @@ def assert_all_recorded(*gateways: ReplayGateway) -> None:
 
 class RecordingGateway:
     """Wraps a real gateway and keeps the answer (or ``LLMError``) of every structured call of a recorded role by input
-    hash; ``write`` adds them to the recordings files ``ReplayGateway`` replays. Every other call is passed on as is."""
+    hash; ``write`` adds them to the recordings files ``ReplayGateway`` replays. Every other call of the model port
+    is passed on as is."""
 
     def __init__(self, gateway: Any, *, role_of: RoleFunction, note: NoteFunction | None = None) -> None:
         self._gateway = gateway
@@ -734,8 +735,32 @@ class RecordingGateway:
         self._note = note or (lambda prompt, _messages: f"recorded call of {prompt}")
         self.recorded: dict[str, dict[str, Recording]] = {}
 
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self._gateway, name)
+    @property
+    def config(self) -> LLMConfig:
+        return self._gateway.config
+
+    def untrusted(self, label: str, text: str) -> str:
+        return self._gateway.untrusted(label, text)
+
+    def usage(self) -> UsageSnapshot:
+        return self._gateway.usage()
+
+    async def aclose(self) -> None:
+        await self._gateway.aclose()
+
+    async def warm_up(
+        self,
+        call_class: CallClass,
+        model: str | None,
+        messages: Sequence[Mapping[str, Any]],
+        output_type: type[BaseModel],
+        *,
+        prompt: str,
+    ) -> None:
+        await self._gateway.warm_up(call_class, model, messages, output_type, prompt=prompt)
+
+    async def embed(self, texts: Sequence[str]) -> list[list[float]]:
+        return await self._gateway.embed(texts)
 
     async def structured(
         self,

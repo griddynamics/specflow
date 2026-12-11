@@ -35,8 +35,8 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Final, Literal
 
+from graph.core.identity import canonical_json, sha256_hex
 from graph.core.reader import GraphNode
-from graph.gap.identity import canonical_json, sha256_hex
 from graph.gap.models import SeedRow, SiteRow, VerdictRow, Witness
 from graph.gap.names import RunMode
 from graph.gap.ports import GapRecords, PlanView
