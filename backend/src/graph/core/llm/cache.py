@@ -15,11 +15,15 @@ from typing import Any, Protocol, TypeVar
 from pydantic import BaseModel
 
 from graph.core.config import CallClass, LLMConfig
+from graph.core.errors import GraphError
 from graph.core.identity import sha256_hex
 from graph.core.llm.port import ModelPort
 from graph.core.llm.usage import UsageRecorder, UsageSnapshot
+from logger.logger import WARNING, get_logger, log_event
 
 T = TypeVar("T", bound=BaseModel)
+
+logger = get_logger("graph.core.llm.cache")
 
 
 def model_input_hash(
@@ -48,7 +52,7 @@ def model_input_hash(
 
 
 class AnswerStore(Protocol):
-    """Stored answers (JSON text) by ``model_input_hash``."""
+    """Stored answers (JSON text) by ``model_input_hash``; a failed ``put`` raises ``GraphError`` or ``OSError``."""
 
     async def get(self, key: str) -> str | None: ...
 
@@ -71,9 +75,11 @@ class MemoryAnswerStore:
 class CachingModel:
     """A ``ModelPort`` that answers a repeated structured call from ``store`` instead of the wrapped model.
 
-    Only answers are stored, never a failure. Calls with the same input wait for each other, so they make one model
-    call. ``usage`` is the wrapped model's (a stored answer costs no tokens); ``cache_hits`` counts the stored answers
-    returned, as ``calls`` per call class and prompt name. ``prompt_versions`` maps a prompt name to its version.
+    Only answers are stored, never a failure, and only an answer that its stored text gives back equal (one with a
+    non-default ``exclude`` field is not); an answer the store fails to keep is returned uncached. Calls with the same
+    input wait for each other, so they make one model call. ``usage`` is the wrapped model's (a stored answer costs no
+    tokens); ``cache_hits`` counts the stored answers returned, as ``calls`` per call class and prompt name.
+    ``prompt_versions`` maps a prompt name to its version.
     """
 
     def __init__(
@@ -125,7 +131,20 @@ class CachingModel:
                 self._hits.call(call_class, prompt, duration_s=0.0, failed=False)
                 return output_type.model_validate_json(stored)
             result = await self._model.structured(call_class, model, messages, output_type, prompt=prompt)
-            await self._store.put(key, result.model_dump_json())
+            answer = result.model_dump_json(by_alias=True, round_trip=True)
+            if output_type.model_validate_json(answer) != result:
+                return result
+            try:
+                await self._store.put(key, answer)
+            except (GraphError, OSError) as error:
+                log_event(
+                    logger,
+                    WARNING,
+                    "graph.llm.cache_put_failed",
+                    call_class=call_class,
+                    prompt=prompt,
+                    error=type(error).__name__,
+                )
             return result
 
     async def warm_up(

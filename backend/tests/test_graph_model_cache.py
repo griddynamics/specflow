@@ -7,11 +7,12 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from fake_model import RecordingGateway, ReplayGateway, ScriptedGateway, ScriptedRequest, llm_config
 from graph.core import LLMError
 from graph.core.llm import CachingModel, Gateway, MemoryAnswerStore, ModelPort, model_input_hash
+from logger_harness import events, fields
 
 MESSAGES = [{"role": "system", "content": "sys"}, {"role": "user", "content": "hi"}]
 
@@ -23,6 +24,24 @@ class Answer(BaseModel):
 
 class OtherAnswer(BaseModel):
     name: str
+
+
+class Aliased(BaseModel):
+    spec_id: str = Field(alias="specId")
+    count: int
+
+
+class Excluding(BaseModel):
+    name: str
+    hidden: str = Field(default="none", exclude=True)
+
+
+ALIASED = Aliased.model_validate({"specId": "S1", "count": 2})
+
+
+class Nested(BaseModel):
+    items: list[Aliased]
+    inner: Answer | None = None
 
 
 def _key(**overrides: Any) -> str:
@@ -162,3 +181,54 @@ async def test_everything_else_passes_through() -> None:
     assert len(gateway.warm_ups) == 1
     assert gateway.closed
     assert store.answers == {}
+
+
+@pytest.mark.parametrize(
+    ("output_type", "answer"),
+    [
+        (Aliased, ALIASED),
+        (Nested, Nested(items=[ALIASED], inner=Answer(name="x", count=1))),
+    ],
+)
+async def test_a_hit_equals_the_model_answer_field_by_field(output_type: type[BaseModel], answer: BaseModel) -> None:
+    gateway = ScriptedGateway().handle("p", lambda _: answer)
+    cached, store = _cached(gateway)
+
+    first = await cached.structured("small", None, MESSAGES, output_type, prompt="p")
+    hit = await cached.structured("small", None, MESSAGES, output_type, prompt="p")
+
+    assert len(gateway.calls) == 1
+    assert len(store.answers) == 1
+    assert {name: getattr(hit, name) for name in output_type.model_fields} == {
+        name: getattr(first, name) for name in output_type.model_fields
+    }
+
+
+async def test_an_answer_with_an_excluded_field_is_not_cached() -> None:
+    gateway = ScriptedGateway().handle("p", lambda _: Excluding(name="x", hidden="kept"))
+    cached, store = _cached(gateway)
+
+    first = await cached.structured("small", None, MESSAGES, Excluding, prompt="p")
+    second = await cached.structured("small", None, MESSAGES, Excluding, prompt="p")
+
+    assert (first.name, first.hidden) == (second.name, second.hidden) == ("x", "kept")
+    assert len(gateway.calls) == 2
+    assert store.answers == {}
+    assert cached.cache_hits().entries == ()
+
+
+class FailingStore(MemoryAnswerStore):
+    async def put(self, _key: str, _answer: str) -> None:
+        raise OSError("store down")
+
+
+async def test_an_answer_the_store_cannot_keep_is_returned_and_logged(caplog: pytest.LogCaptureFixture) -> None:
+    gateway = ScriptedGateway().answer("p", None, {"name": "secret text", "count": 1})
+    cached = CachingModel(gateway, FailingStore())
+
+    assert await cached.structured("small", None, MESSAGES, Answer, prompt="p") == Answer(name="secret text", count=1)
+
+    [record] = events(caplog, "graph.llm.cache_put_failed")
+    logged = fields(record)
+    assert (logged["call_class"], logged["prompt"], logged["error"]) == ("small", "p", "OSError")
+    assert "secret text" not in str(logged)
