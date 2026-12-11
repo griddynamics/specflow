@@ -14,6 +14,7 @@ import pytest
 import yaml
 
 import graph.core.ontology as ontology_package
+from fake_model import RecordedCall
 from graph.build.consolidate import (
     BLOCK_OVERLAP,
     BLOCK_SIZE,
@@ -83,7 +84,6 @@ from graph.core.errors import LLMError, LLMFatalError
 from graph.core.llm.gateway import UNTRUSTED_CLOSE, UNTRUSTED_OPEN
 from graph_extraction_store_support import MemoryStore
 from graph_support import (
-    RecordedCall,
     ScriptedGateway,
     ScriptedRequest,
     frozen_ontology,

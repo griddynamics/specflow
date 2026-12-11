@@ -19,6 +19,7 @@ import graph.build.queries as build_queries
 import graph.core.queries as core_queries
 import graph.gap.queries as gap_queries
 import graph.plan.queries as plan_queries
+from fake_model import assert_all_scripted
 from graph.core.errors import InfrastructureUnavailableError
 from graph.core.queries import Query
 from graph.stores.postgres.dialect import POSTGRES_DIALECT
@@ -29,7 +30,6 @@ from graph_support import (
     GraphProject,
     ScriptedGateway,
     ShopBuilds,
-    assert_all_scripted,
     live_embedding_dim,
     llm_config,
     open_graph_project,

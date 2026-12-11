@@ -15,6 +15,7 @@ import numpy as np
 import pytest
 from pydantic import BaseModel
 
+from fake_model import UnscriptedRequestError, assert_all_scripted
 from graph.build import extract, open_file_stores, steps
 from graph.build.answers import HUBS_LIST, STATEMENTS_LIST, NodeList, edge_answer_model, node_answer_model
 from graph.build.models import PlanArtifact
@@ -41,8 +42,6 @@ from graph_support import (
     ScriptedRequest,
     ScriptError,
     ShopAnswers,
-    UnscriptedRequestError,
-    assert_all_scripted,
     llm_config,
     shipped_ontology,
     shop_answer_data,

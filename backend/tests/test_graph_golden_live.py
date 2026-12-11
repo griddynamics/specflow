@@ -27,6 +27,7 @@ from typing import Any
 import pytest
 import pytest_asyncio
 
+from fake_model import assert_all_scripted
 from graph.core import load_ontology
 from graph_probes import requires_live_graph, selected_backend
 from graph_probes import scenarios as scenario_module
@@ -39,7 +40,7 @@ from graph_probes.golden import (
     write_rankings,
     write_snapshot,
 )
-from graph_support import GraphProject, ScriptedGateway, assert_all_scripted, open_graph_project, shipped_ontology
+from graph_support import GraphProject, ScriptedGateway, open_graph_project, shipped_ontology
 from test_graph_renamed_ontology_live import ANSWER_RENAME, write_renamed_ontology
 
 pytest_plugins = ["graph_support"]

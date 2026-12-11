@@ -13,6 +13,7 @@ from typing import Any, Final
 import pytest
 import pytest_asyncio
 
+from fake_model import assert_all_scripted
 from graph.build import BuildResult, run_build
 from graph.core import ConfigurationError
 from graph_probes import requires_live_graph
@@ -21,7 +22,6 @@ from graph_support import (
     GraphProject,
     ScriptedGateway,
     ShopBuilds,
-    assert_all_scripted,
     frozen_ontology,
     live_llm_config,
     open_graph_project,

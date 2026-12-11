@@ -15,6 +15,7 @@ import pytest
 import pytest_asyncio
 import yaml
 
+from fake_model import assert_all_scripted
 from graph.build import BuildResult
 from graph.build.models import InferenceReport, VerificationMetrics
 from graph.core import Ontology, load_ontology
@@ -23,7 +24,6 @@ from graph_support import (
     FROZEN_ONTOLOGY_FILE,
     ScriptedGateway,
     ShopBuilds,
-    assert_all_scripted,
     frozen_ontology,
     open_graph_project,
     outside_untrusted,
