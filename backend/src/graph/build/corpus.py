@@ -4,49 +4,35 @@ from __future__ import annotations
 
 import bisect
 import hashlib
-import re
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Final
 
 from graph.build.models import FragmentRec
 from graph.build.options import BuildOptions
 from graph.build.ports import CorpusRevision
+from graph.core.markdown import (
+    Section,
+    comment_lines,
+    common_prefix,
+    fences,
+    headings,
+    line_paths,
+    path_slug,
+    section_tree,
+    split_lines,
+)
 
 # ceil(len / 3.6) in integer arithmetic: len / 3.6 == len * 5 / 18.
 _TOKEN_NUMERATOR: Final = 5
 _TOKEN_DENOMINATOR: Final = 18
 ID_HEX_CHARS: Final = 8
-SLUG_PART_MAX_CHARS: Final = 48
-EMPTY_PATH_SLUG: Final = "_"
-EMPTY_PART_SLUG: Final = "section"
-
-# An info string of only emphasis markers is no fence: docling writes italic inline code as "*```" / code / "```*".
-_FENCE_OPEN: Final = re.compile(r"^ {0,3}(`{3,}|~{3,})(?![`~]*[ \t]*[*_]+[ \t]*$)(.*)$")
-_FENCE_CLOSE: Final = re.compile(r"^ {0,3}(`{3,}|~{3,})[ \t]*$")
-_HEADING: Final = re.compile(r"^ {0,3}(#{1,6})(?:[ \t]+(.*?))?[ \t]*$")
-_CLOSING_HASHES: Final = re.compile(r"(?:^|[ \t]+)#+$")
-_SLUG_SEPARATORS: Final = re.compile(r"[\W_]+")
-_COMMENT_OPEN: Final = "<!--"
-_COMMENT_CLOSE: Final = "-->"
 
 
 def estimate_tokens(text: str) -> int:
     """Estimated tokens of ``text``: ``ceil(len(text) / 3.6)``."""
 
     return -(-len(text) * _TOKEN_NUMERATOR // _TOKEN_DENOMINATOR)
-
-
-def split_lines(markdown: str) -> list[str]:
-    """The lines of a revision as numbered by the build (index ``i`` is line ``i + 1``)."""
-
-    return [line.removesuffix("\r") for line in markdown.split("\n")]
-
-
-def masked_lines(markdown: str) -> frozenset[int]:
-    """Line numbers (1-based) of ``<!--..."""
-
-    return _Layout.of(split_lines(markdown)).masked
 
 
 def first_heading(markdown: str) -> str | None:
@@ -79,10 +65,10 @@ def segment_revision(revision: CorpusRevision, options: BuildOptions) -> Segment
 
     lines = split_lines(revision.markdown)
     layout = _Layout.of(lines)
-    root = _section_tree(layout)
+    root = section_tree(layout.headings, len(lines))
     packer = _Packer(layout, options)
     pieces = packer.pack(root)
-    paths = _line_paths(root, len(lines))
+    paths = line_paths(root, len(lines))
     fragments: list[FragmentRec] = []
     seen: dict[str, int] = {}
     for piece_start, piece_end in pieces:
@@ -90,8 +76,8 @@ def segment_revision(revision: CorpusRevision, options: BuildOptions) -> Segment
         if trimmed is None:
             continue
         start, end = trimmed
-        heading_path = _common_prefix([paths[number] for number in range(start, end + 1)])
-        base = "#".join((revision.lineage_id, _path_slug(heading_path), layout.anchor_hex(start, end)))
+        heading_path = common_prefix([paths[number] for number in range(start, end + 1)])
+        base = "#".join((revision.lineage_id, path_slug(heading_path), layout.anchor_hex(start, end)))
         seen[base] = seen.get(base, 0) + 1
         fragment_id = base if seen[base] == 1 else f"{base}~{seen[base]}"
         text = "\n".join(layout.visible(number) for number in range(start, end + 1))
@@ -131,20 +117,12 @@ class _Layout:
 
     @classmethod
     def of(cls, lines: list[str]) -> _Layout:
-        fence_of = _fences(lines)
-        masked = _comment_lines(lines, fence_of)
-        headings: dict[int, tuple[int, str]] = {}
-        for number, line in enumerate(lines, start=1):
-            if number in fence_of or number in masked:
-                continue
-            match = _HEADING.match(line)
-            if match:
-                title = _CLOSING_HASHES.sub("", (match.group(2) or "").strip()).strip()
-                headings[number] = (len(match.group(1)), title)
+        fence_of = fences(lines)
+        masked = comment_lines(lines, fence_of)
         cumulative = [0]
         for number, line in enumerate(lines, start=1):
             cumulative.append(cumulative[-1] + (0 if number in masked else len(line)) + 1)
-        return cls(lines, fence_of, masked, headings, cumulative)
+        return cls(lines, fence_of, masked, headings(lines, fence_of, masked), cumulative)
 
     def visible(self, number: int) -> str:
         return "" if number in self.masked else self.lines[number - 1]
@@ -196,120 +174,6 @@ class _Layout:
         return hashlib.sha256("\n".join(kept).encode("utf-8")).hexdigest()
 
 
-def _fences(lines: Sequence[str]) -> dict[int, tuple[int, int]]:
-    blocks: list[tuple[int, int]] = []
-    number = 1
-    while number <= len(lines):
-        match = _FENCE_OPEN.match(lines[number - 1])
-        if match is None or (match.group(1)[0] == "`" and "`" in match.group(2)):
-            number += 1
-            continue
-        marker = match.group(1)
-        close = len(lines)
-        for candidate in range(number + 1, len(lines) + 1):
-            closing = _FENCE_CLOSE.match(lines[candidate - 1])
-            if closing and closing.group(1)[0] == marker[0] and len(closing.group(1)) >= len(marker):
-                close = candidate
-                break
-        blocks.append((number, close))
-        number = close + 1
-    return {line: block for block in blocks for line in range(block[0], block[1] + 1)}
-
-
-def _comment_lines(lines: Sequence[str], fence_of: dict[int, tuple[int, int]]) -> frozenset[int]:
-    masked: set[int] = set()
-    count = len(lines)
-    number = 1
-    while number <= count:
-        line = lines[number - 1]
-        body = line.lstrip()
-        if number in fence_of or not body.startswith(_COMMENT_OPEN):
-            number += 1
-            continue
-        close_line = number
-        close_at = line.find(_COMMENT_CLOSE, len(line) - len(body) + len(_COMMENT_OPEN))
-        while close_at == -1 and close_line < count:
-            close_line += 1
-            close_at = lines[close_line - 1].find(_COMMENT_CLOSE)
-        if close_at == -1:
-            break  # unclosed: no ``-->`` follows, so no later opening closes either
-        tail_blank = not lines[close_line - 1][close_at + len(_COMMENT_CLOSE) :].strip()
-        last = close_line if tail_blank else close_line - 1
-        masked.update(masked_number for masked_number in range(number, last + 1) if masked_number not in fence_of)
-        number = close_line + 1
-    return frozenset(masked)
-
-
-# Heading tree
-
-
-@dataclass
-class _Section:
-    level: int
-    path: tuple[str, ...]
-    start: int
-    end: int
-    children: list[_Section] = field(default_factory=list)
-
-    @property
-    def own_end(self) -> int:
-        """Last line of the section's own text: the line before its first child's heading."""
-
-        return self.children[0].start - 1 if self.children else self.end
-
-
-def _section_tree(layout: _Layout) -> _Section:
-    root = _Section(level=0, path=(), start=1, end=len(layout.lines))
-    stack = [root]
-    for number in sorted(layout.headings):
-        level, title = layout.headings[number]
-        while stack[-1].level >= level:
-            closed = stack.pop()
-            closed.end = number - 1
-        parent = stack[-1]
-        section = _Section(level=level, path=(*parent.path, title), start=number, end=len(layout.lines))
-        parent.children.append(section)
-        stack.append(section)
-    return root
-
-
-def _line_paths(root: _Section, count: int) -> list[tuple[str, ...]]:
-    """Heading path of every line (index = line number; index 0 unused)."""
-
-    paths: list[tuple[str, ...]] = [()] * (count + 1)
-
-    def visit(section: _Section) -> None:
-        for number in range(section.start, section.own_end + 1):
-            paths[number] = section.path
-        for child in section.children:
-            visit(child)
-
-    visit(root)
-    return paths
-
-
-def _common_prefix(paths: Sequence[tuple[str, ...]]) -> tuple[str, ...]:
-    if not paths:
-        return ()
-    prefix = paths[0]
-    for path in paths[1:]:
-        size = 0
-        while size < min(len(prefix), len(path)) and prefix[size] == path[size]:
-            size += 1
-        prefix = prefix[:size]
-    return prefix
-
-
-def _path_slug(path: tuple[str, ...]) -> str:
-    if not path:
-        return EMPTY_PATH_SLUG
-    parts = []
-    for part in path:
-        slug = _SLUG_SEPARATORS.sub("-", part.casefold()).strip("-")[:SLUG_PART_MAX_CHARS].strip("-")
-        parts.append(slug or EMPTY_PART_SLUG)
-    return "/".join(parts)
-
-
 # Packing
 
 
@@ -326,7 +190,7 @@ class _Packer:
     def _tokens(self, piece: Piece) -> int:
         return self._layout.tokens(*piece)
 
-    def pack(self, section: _Section) -> list[Piece]:
+    def pack(self, section: Section) -> list[Piece]:
         whole = (section.start, section.end)
         if section.end < section.start:
             return []

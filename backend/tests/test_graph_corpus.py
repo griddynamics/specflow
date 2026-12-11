@@ -11,10 +11,11 @@ from pathlib import Path
 import pytest
 
 from graph.build.changes import change_set, dirty_windows, plan_units, window_tokens
-from graph.build.corpus import estimate_tokens, first_heading, masked_lines, segment, segment_revision
+from graph.build.corpus import estimate_tokens, first_heading, segment, segment_revision
 from graph.build.models import ChangeSet, DocumentRec, FragmentRec, Unit
 from graph.build.options import BuildOptions, FragmentTokens
 from graph.build.ports import CorpusRevision
+from graph.core.markdown import masked_lines
 from runtime_defaults_support import RUNTIME_DEFAULTS
 
 SHOP_1 = Path(__file__).parent / "fixtures" / "graph" / "shop" / "1"
