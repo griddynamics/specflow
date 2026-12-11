@@ -15,9 +15,18 @@ from typing import Any
 
 import pytest
 
-from graph.build.corpus import _Layout, _Section, _section_tree, first_heading, masked_lines, segment, split_lines
+from graph.build.corpus import first_heading, segment
 from graph.build.options import BuildOptions, FragmentTokens
 from graph.build.ports import CorpusRevision
+from graph.core.markdown import (
+    Section,
+    comment_lines,
+    fences,
+    headings,
+    masked_lines,
+    section_tree,
+    split_lines,
+)
 
 FIXTURES = Path(__file__).parent / "fixtures"
 PINS = FIXTURES / "graph" / "markdown_pins.json"
@@ -54,7 +63,7 @@ def documents() -> dict[str, str]:
     return {**found, **{f"synthetic/{name}": markdown for name, markdown in SYNTHETIC.items()}}
 
 
-def tree(section: _Section) -> list[Any]:
+def tree(section: Section) -> list[Any]:
     return [
         section.level,
         list(section.path),
@@ -67,13 +76,14 @@ def tree(section: _Section) -> list[Any]:
 
 def record(name: str, markdown: str) -> dict[str, Any]:
     lines = split_lines(markdown)
+    fence_of = fences(lines)
     revision = CorpusRevision(lineage_id=name, revision_id="r", version=1, path=name, title=name, markdown=markdown)
     return {
         "lines": hashlib.sha256(json.dumps(lines).encode("utf-8")).hexdigest(),
         "line_count": len(lines),
         "masked": sorted(masked_lines(markdown)),
         "first_heading": first_heading(markdown),
-        "tree": tree(_section_tree(_Layout.of(lines))),
+        "tree": tree(section_tree(headings(lines, fence_of, comment_lines(lines, fence_of)), len(lines))),
         "fragments": {
             key: [
                 [
