@@ -7,7 +7,7 @@ calls one library call (``GapService.raise_gap`` or ``add_note``, ``PlanService.
 ``complete_story``) and maps its refusals to the tool codes; nothing is written on a refusal. The library checks under
 the story lock that the caller holds the story the token claims (the claim token alone is not enough). The
 ``api.agent.written`` event carries ids, the outcome and ``repeat`` only: never finding text, a note, a label or a
-claim token. Nothing here writes SQL or Cypher.
+claim token. Nothing here writes SQL.
 """
 
 from __future__ import annotations

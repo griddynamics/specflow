@@ -61,7 +61,6 @@ const wireRepo = (over: Record<string, unknown> = {}) => ({
   head_sha: "abcdef1234",
   file_count: 10,
   size_bytes: 2048,
-  snapshot_bytes: 1024,
   checked_at: "2026-11-21T10:00:00Z",
   cloned_at: "2026-11-21T10:00:00Z",
   created_at: "2026-11-20T09:30:00Z",
@@ -211,5 +210,6 @@ test("the clone check a repository add starts moves it from pending to cloned wi
   const done = (await github.list(pid)).repositories[0];
   assert.equal(done.cloneState, "cloned");
   assert.equal(done.fileCount, 1204);
-  assert.ok(done.headSha !== null && done.snapshotBytes !== null && done.clonedAt !== null);
+  assert.ok(done.headSha !== null && done.clonedAt !== null);
+  assert.equal(done.sizeBytes, 9_437_184); // the size shown is the repository's
 });

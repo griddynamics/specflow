@@ -1393,7 +1393,7 @@ async def test_persist_applies_merges_updates_carry_overs_and_deletes_in_phase_o
     # every relationship type build does not own moves to the survivor
     assert merge_params["owned_types"] == sorted({"CONTAINS", "REFERENCED_BY", "MENTIONED_IN", *ONT.relations})
     # What the merge query does with foreign relationships (moved both ways, no duplicate, none between
-    # the merged nodes, E18) is asserted on Neo4j: test_graph_update_live.py,.
+    # the merged nodes, E18) is asserted on a live store: test_graph_update_live.py.
     assert executor.runs[2][1] == [
         {"uuid": "s", "props": {"name": "S", "name_embedding": [0.5, 0.5]}},
         {"uuid": "c", "props": {"name": "C2"}},

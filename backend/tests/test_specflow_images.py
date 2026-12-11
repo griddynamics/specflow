@@ -7,39 +7,23 @@ Static checks read the repo files and need no docker. The image tests are gated 
 the built images with synthetic, otherwise valid NON-local settings and ``AUTH_MODE=dev``
 and expect a refusal that names ``AUTH_MODE``, then a control run that passes. All
 values are synthetic; no secret is read, printed or sent anywhere.
-
-The AC-4.2 RSS test (``SPECFLOW_IMAGE_RSS=1``) needs no docker itself: ``make rss-test``
-runs it in a throwaway Linux Python container, against a local fake of the GCS
-resumable-upload endpoint, so no real object is written.
 """
 
 from __future__ import annotations
 
-import asyncio
-import base64
 import json
-import multiprocessing
 import os
 import re
-import resource
 import shlex
 import shutil
 import subprocess
-import sys
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path, PurePosixPath
 
-import google_crc32c
 import pytest
 import yaml
-from google.auth.credentials import AnonymousCredentials
-from google.cloud import storage
 
 from role_content_support import ROLE_IMAGE_CONTENT
 from runtime_defaults_support import RUNTIME_DEFAULTS
-from settings import StorageSettings
-from storage.base import CHUNK_SIZE
-from storage.gcs import GcsObjectStore
 
 ROOT = Path(__file__).resolve().parents[2]
 COMPOSE = ROOT / "docker-compose.yml"
@@ -48,36 +32,25 @@ OWNED = [
     ROOT / "Makefile",
     ROOT / "backend" / "Makefile",
     ROOT / "backend" / "docker" / "api" / "Dockerfile",
-    ROOT / "backend" / "docker" / "worker-agents" / "Dockerfile",
-    ROOT / "backend" / "docker" / "worker-parse" / "Dockerfile",
     ROOT / "backend" / "docker" / "mcp" / "Dockerfile",
     ROOT / "backend" / ".dockerignore",
 ]
 API_IMAGE = os.environ.get("SPECFLOW_API_IMAGE", "specflow-api:local")
-WORKER_IMAGE = os.environ.get("SPECFLOW_WORKER_AGENTS_IMAGE", "specflow-worker-agents:local")
-WORKER_PARSE_IMAGE = os.environ.get("SPECFLOW_WORKER_PARSE_IMAGE", "specflow-worker-parse:local")
 MCP_IMAGE = os.environ.get("SPECFLOW_MCP_IMAGE", "specflow-mcp:local")
 FRONTEND_IMAGE = os.environ.get("SPECFLOW_FRONTEND_IMAGE", "specflow-frontend:local")
 
 # App service -> (build context, Dockerfile), as in the deployment.
 BUILT = {
     "api": ("./backend", "docker/api/Dockerfile"),
-    "worker-parse": ("./backend", "docker/worker-parse/Dockerfile"),
-    "worker-agents": ("./backend", "docker/worker-agents/Dockerfile"),
     "mcp": ("./backend", "docker/mcp/Dockerfile"),
     "frontend": (".", "frontend/Dockerfile"),
     "site": (".", "site/Dockerfile"),
 }
 # Database service -> public image.
-PUBLIC = {"postgres": "pgvector/pgvector:0.8.7-pg17", "neo4j": "neo4j:5.26.30-community"}
-# The services of the graph store backends that have a compose profile (`make up WITH=<backend>`), by profile.
-GRAPH_STORE_PROFILES = {"neo4j": {"neo4j"}, "arcadedb": {"arcadedb", "arcadedb-init"}}
+PUBLIC = {"postgres": "pgvector/pgvector:0.8.7-pg17"}
 # Local-only platform services this file runs itself (a deployment provides them in its own cluster).
 LOCAL_PLATFORM = {
-    "temporal",
     "keycloak",
-    "rustfs",
-    "rustfs-init",
     "langfuse-postgres",
     "langfuse-clickhouse",
     "langfuse-redis",
@@ -85,16 +58,14 @@ LOCAL_PLATFORM = {
     "langfuse-worker",
     "langfuse-web",
 }
-BACKEND_SERVICES = ("api", "worker-parse", "worker-agents")
+BACKEND_SERVICES = ("api",)  # the api container runs the api process and its child, the parser
 KEYCLOAK_ISSUER = "http://localhost:8180/realms/specflow"
 KEYCLOAK_JWKS_URL = "http://specflow-keycloak:8080/realms/specflow/protocol/openid-connect/certs"
-MCP_SERVICE = "mcp"  # its own image with `specflow mcp`; no Temporal, storage or LLM variables
-DOCKERFILES = ("api", "worker-agents", "worker-parse", "mcp")  # service = directory under backend/docker/
+MCP_SERVICE = "mcp"  # its own image with `specflow mcp`; no database or LLM variables
+DOCKERFILES = ("api", "mcp")  # service = directory under backend/docker/
 # The extras each Dockerfile syncs, in order (the licence gate roles in backend/licence-gate.toml are the same lists).
 ROLE_EXTRAS = {
-    "api": ["api", "gcp", "aws"],
-    "worker-agents": ["worker", "gcp", "aws"],
-    "worker-parse": ["worker", "parse", "gcp", "aws"],
+    "api": ["api", "parse"],
     "mcp": ["mcp"],
 }
 
@@ -103,7 +74,7 @@ def dockerfile_of(service: str) -> Path:
     return ROOT / "backend" / "docker" / service / "Dockerfile"
 
 
-# Packages only the worker-parse image may carry (the `parse` extra and what it pulls in).
+# Packages only the api image may carry (the `parse` extra of its parser and what it pulls in).
 PARSE_ONLY_MODULES = ("docling", "torch", "pymupdf", "pymupdf4llm", "cv2", "pypdfium2")
 
 images_enabled = os.environ.get("SPECFLOW_TEST_IMAGES") == "1"
@@ -117,11 +88,6 @@ needs_docker = pytest.mark.skipif(
 needs_compose_cli = pytest.mark.skipif(
     shutil.which("docker") is None,
     reason="the docker CLI is needed (compose config needs no daemon)",
-)
-
-needs_rss = pytest.mark.skipif(
-    os.environ.get("SPECFLOW_IMAGE_RSS") != "1",
-    reason="SPECFLOW_IMAGE_RSS=1 (run by `make rss-test` in a Linux container)",
 )
 
 
@@ -144,8 +110,7 @@ def env_of(service: dict) -> dict[str, str]:
 
 def test_the_stack_is_the_built_services_the_databases_and_the_local_platform_services():
     svcs = services()
-    extra = set().union(*GRAPH_STORE_PROFILES.values())
-    assert set(svcs) == set(BUILT) | set(PUBLIC) | LOCAL_PLATFORM | extra
+    assert set(svcs) == set(BUILT) | set(PUBLIC) | LOCAL_PLATFORM
     for name, svc in svcs.items():
         assert svc["container_name"] == f"specflow-{name}", name
     assert compose()["name"] == "specflow"
@@ -187,42 +152,36 @@ def test_the_file_uses_no_anchors_merge_keys_or_extension_fields():
 DEFAULT_SERVICES = {
     "postgres",
     "keycloak",
-    "rustfs",
-    "rustfs-init",
     "api",
     "mcp",
-    "worker-parse",
-    "worker-agents",
     "frontend",
     "site",
 }
 LANGFUSE_SERVICES = {f"langfuse-{n}" for n in ("postgres", "clickhouse", "redis", "minio", "worker", "web")}
 
 
-def test_temporal_and_langfuse_are_optional_profiles_and_keycloak_is_always_started():
-    """D32: the default stack starts no Temporal or Langfuse (WITH=... turns them on); Keycloak has no profile. A
-    graph store with a server of its own is a profile too: the Makefile starts neo4j unless WITH names another store."""
+def test_langfuse_is_an_optional_profile_and_keycloak_is_always_started():
+    """D32: the default stack starts no Langfuse (WITH=langfuse turns it on) and no Temporal; Keycloak has no
+    profile. The graph lives in the postgres service: no other service is behind a profile."""
 
     svcs = services()
     by_profile = {}
     for name, svc in svcs.items():
         for profile in svc.get("profiles", []):
             by_profile.setdefault(profile, set()).add(name)
-    assert by_profile == {"temporal": {"temporal"}, "langfuse": LANGFUSE_SERVICES, **GRAPH_STORE_PROFILES}
+    assert by_profile == {"langfuse": LANGFUSE_SERVICES}
+    assert not any("temporal" in name for name in svcs)
     assert {n for n, svc in svcs.items() if "profiles" not in svc} == DEFAULT_SERVICES
 
 
-def test_the_app_reaches_an_external_temporal_and_langfuse_by_default():
+def test_the_api_reaches_an_external_langfuse_by_default_and_no_service_names_temporal():
     for name in BACKEND_SERVICES:
-        svc = services()[name]
-        env = env_of(svc)
-        assert env["TEMPORAL_ADDRESS"] == "${TEMPORAL_ADDRESS:-host.docker.internal:7233}", name
-        assert "host.docker.internal:host-gateway" in svc["extra_hosts"], name
-        assert env["TEMPORAL_NAMESPACE"] == "${TEMPORAL_NAMESPACE:-specflow-local}", name
-    for name in ("api", "worker-agents"):  # tracing off while both keys are empty
         env = env_of(services()[name])
-        for key in ("LANGFUSE_BASE_URL", "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY"):
-            assert env[key] == f"${{{key}:-}}", (name, key)
+        assert not [key for key in env if key.startswith("TEMPORAL_") or key == "WORKER_QUEUES"], name
+    assert "host.docker.internal:host-gateway" in services()["api"]["extra_hosts"]
+    env = env_of(services()["api"])  # tracing off while the keys are empty
+    for key in ("LANGFUSE_BASE_URL", "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY"):
+        assert env[key] == f"${{{key}:-}}", key
 
 
 def test_make_up_with_selects_the_profiles_and_points_the_app_at_them():
@@ -233,13 +192,13 @@ def test_make_up_with_selects_the_profiles_and_points_the_app_at_them():
     dry_run = subprocess.run(
         [make, "-n", "down"], cwd=ROOT, capture_output=True, text=True, check=True, env=environment
     ).stdout
-    assert f"COMPOSE_PROFILES=temporal,langfuse,{','.join(GRAPH_STORE_PROFILES)} " in dry_run
+    assert "COMPOSE_PROFILES=langfuse " in dry_run
     keycloak = make_dry_run("up", WITH="keycloak")  # WITH=keycloak is refused: Keycloak is always started
-    assert keycloak.returncode != 0 and "WITH accepts temporal langfuse" in keycloak.stderr
+    assert keycloak.returncode != 0 and "WITH accepts langfuse" in keycloak.stderr
     # Local sign-in is always Keycloak: no override block, no names make assigns for the services.
     assert not re.search(r"MCP_OIDC_ENV|KEYCLOAK_ISSUER|-u MCP_|MCP_AUTH_|AUTH_DEV_SIGNING_KEY|AUTH_MODE", makefile)
     assert not re.search(r"(?<![A-Z_])(OIDC_ISSUER|AUTH_JWKS_URL)=", makefile)
-    assert "specflow-temporal:7233" in makefile
+    assert "TEMPORAL" not in makefile
     assert "LANGFUSE_BASE_URL=http://specflow-langfuse-web:3000" in makefile
     recipe_uses_all_profiles = r"^{}:.*\n(?:\t@?if[^\n]*\n(?:\t[^\n]*\n)*?)?\t[^\n]*\$\(COMPOSE_ALL\)"
     for target in ("down", "down-volumes", "logs", "ps"):
@@ -265,21 +224,16 @@ def test_every_published_port_is_loopback_and_never_3000_8080_or_5432():
                 assert not re.fullmatch(r"(3000|8080|5432)", host_port), (name, text)
     expected = {
         "postgres",
-        "neo4j",
         "api",
         "frontend",
         "site",
-        "temporal",
         "langfuse-web",
-        "rustfs",
-        "arcadedb",
         "keycloak",
         "mcp",
     }
     assert {name for name, _ in seen} == expected
     assert services()["frontend"]["ports"] == ["127.0.0.1:${FRONTEND_PORT:-3001}:3000"]
     assert services()["site"]["ports"] == ["127.0.0.1:3002:8080"]
-    assert services()["rustfs"]["ports"] == ["127.0.0.1:${RUSTFS_HOST_PORT:-19000}:9000"]
     assert services()["keycloak"]["ports"] == ["127.0.0.1:8180:8080"]
     assert services()["mcp"]["ports"] == ["127.0.0.1:8002:8002"]
 
@@ -298,13 +252,12 @@ def test_in_network_values_use_the_deployment_host_names():
         assert env["DATABASE_HOST"] == "specflow-postgres", name
         assert env["DATABASE_NAME"] == env["DATABASE_USER"] == "specflow", name
     assert not {"DATABASE_HOST", "DATABASE_PASSWORD"} & set(env_of(services()["mcp"]))  # the router holds no database
-    for name in ("api", "worker-agents"):
-        env = env_of(services()[name])
-        # The defaults are the neo4j of the stack; `make up WITH=<store>` passes the values of another store.
-        assert env["GRAPH_STORE"] == "${GRAPH_STORE:-neo4j}", name
-        assert env["GRAPH_STORE_URI"] == "${GRAPH_STORE_URI:-bolt://specflow-neo4j:7687}", name
-        assert env["GRAPH_STORE_USER"] == "${GRAPH_STORE_USER:-neo4j}", name
-        assert env["GRAPH_STORE_NAME"] == "${GRAPH_STORE_NAME:-neo4j}", name
+    env = env_of(services()["api"])
+    # The graph of the stack is in PostgreSQL over the DATABASE_* login: the file holds no graph login, and the store
+    # is a fixed value, so a GRAPH_STORE line of the env file cannot change what the containers run on.
+    assert env["GRAPH_STORE"] == "postgres"
+    assert not {"GRAPH_STORE_URI", "GRAPH_STORE_USER", "GRAPH_STORE_PASSWORD", "GRAPH_STORE_NAME"} & set(env)
+    assert services()["postgres"]["mem_limit"] == "2g"  # 512 MiB was killed while the graph lived in it
     assert env_of(services()["frontend"])["API_INTERNAL_URL"] == "http://specflow-api:8000"
 
 
@@ -316,11 +269,11 @@ def test_secret_variables_reach_only_their_roles():
     def holders(var):
         return {s for s, n in names.items() if var in n}
 
-    assert holders("DATABASE_AGENT_PASSWORD") == {"postgres", "worker-agents"}
+    assert holders("DATABASE_AGENT_PASSWORD") == set()  # the agent role has no password
     # The api runs the graph build in-process (POST /projects/{pid}/graph_build).
-    assert holders("LLM_GATEWAY_API_KEY") == {"api", "worker-agents"}
-    assert holders("GRAPH_STORE_PASSWORD") == {"api", "worker-agents"}
-    assert holders("DATABASE_PASSWORD") == {"postgres", "api", "worker-parse", "worker-agents"}
+    assert holders("LLM_GATEWAY_API_KEY") == {"api"}
+    assert holders("GRAPH_STORE_PASSWORD") == set()  # the graph uses the DATABASE_* login
+    assert holders("DATABASE_PASSWORD") == {"postgres", "api"}
     assert holders("POSTGRES_PASSWORD") == {"postgres", "langfuse-postgres"}  # the latter is its own store
     assert holders("AUTH_DEV_SIGNING_KEY") == set()
     assert holders("AUTH_MODE") == set()
@@ -365,8 +318,8 @@ def test_base_images_are_pinned_to_exact_tags():
         assert re.search(r"pip install uv==\d+\.\d+\.\d+\b", dockerfile_of(name).read_text()), name
 
 
-def test_the_cloud_profile_mount_no_adc_and_no_log_files_for_the_backend_services():
-    """The cloud profile is read-only; no ADC file, no log volume, no file-log env."""
+def test_no_adc_no_storage_and_no_log_files_for_the_backend_services():
+    """No ADC file, no object storage, no log volume, no file-log env."""
 
     text = COMPOSE.read_text()
     for forbidden in (
@@ -378,40 +331,17 @@ def test_the_cloud_profile_mount_no_adc_and_no_log_files_for_the_backend_service
         "LOGS_RETENTION_DAYS",
         "LOGS_STDOUT_FORMAT",
         "STORAGE_BUCKET",
+        "SPECFLOW_CONFIG_FILE",
+        "rustfs",
+        "AWS_",
     ):
         assert forbidden not in text, forbidden
     for name in BACKEND_SERVICES:
         svc = services()[name]
-        profile = [m for m in svc["volumes"] if m["target"] == "/etc/specflow/cloud.yaml"]
-        assert len(profile) == 1 and profile[0]["read_only"] is True, name
-        assert profile[0]["source"].endswith("config/cloud.local.yaml"), name
-        # The api also keeps the graph build state on a named volume; worker-agents its TMPDIR (GitHub clone checks).
-        expected = 2 if name in ("api", "worker-agents") else 1
-        assert len(svc["volumes"]) == expected, name
-        env = env_of(svc)
-        assert env["SPECFLOW_CONFIG_FILE"] == "/etc/specflow/cloud.yaml", name
-        assert env["AWS_ACCESS_KEY_ID"].startswith("${RUSTFS_ACCESS_KEY:?"), name
-        assert env["AWS_SECRET_ACCESS_KEY"].startswith("${RUSTFS_SECRET_KEY:?"), name
-        assert env["LOGS_STDOUT_LEVEL"] == "INFO", name
-
-
-def test_rustfs_is_pinned_needs_both_keys_and_has_a_one_shot_bucket_init():
-    svcs = services()
-    rustfs = svcs["rustfs"]
-    assert re.fullmatch(r"rustfs/rustfs:\d+\.\d+\.\d+@sha256:[0-9a-f]{64}", rustfs["image"])
-    assert env_of(rustfs)["RUSTFS_ACCESS_KEY"].startswith("${RUSTFS_ACCESS_KEY:?")
-    assert env_of(rustfs)["RUSTFS_SECRET_KEY"].startswith("${RUSTFS_SECRET_KEY:?")
-    assert "healthcheck" in rustfs and rustfs["volumes"] == ["specflow-rustfs-data:/data"]
-    init = svcs["rustfs-init"]
-    assert init["restart"] == "no"
-    assert init["depends_on"] == {"rustfs": {"condition": "service_healthy"}}
-    assert env_of(init)["INIT_BUCKET"] == "specflow-local"
-    # Off-the-shelf image pinned by tag and digest; it builds nothing and reuses no image of ours.
-    assert re.fullmatch(r"amazon/aws-cli:\d+\.\d+\.\d+@sha256:[0-9a-f]{64}", init["image"])
-    assert "build" not in init
-    script = init["entrypoint"]
-    assert script[:2] == ["/bin/sh", "-c"]
-    assert "aws s3api create-bucket" in script[2] and "|| aws s3api head-bucket" in script[2]
+        # The api keeps the graph build state and its TMPDIR (the GitHub clone checks) on named volumes.
+        expected = 2 if name == "api" else 0
+        assert len(svc.get("volumes", [])) == expected, name
+        assert env_of(svc)["LOGS_STDOUT_LEVEL"] == "INFO", name
 
 
 def test_the_mcp_role_runs_its_own_image_against_the_bundled_keycloak():
@@ -434,9 +364,9 @@ def test_the_mcp_role_runs_its_own_image_against_the_bundled_keycloak():
     assert env["AUTH_JWKS_URL"] == KEYCLOAK_JWKS_URL
     assert env["AUTH_ALLOWED_EMAIL_DOMAINS"] == "${AUTH_ALLOWED_EMAIL_DOMAINS:-example.com}"
     assert not {"AUTH_MODE", "AUTH_DEV_SIGNING_KEY"} & set(env)
-    prefixes = ("TEMPORAL_", "AWS_", "LLM_", "LANGFUSE_", "GRAPH_", "AGENT_", "DATABASE_", "NEO4J_")
+    prefixes = ("TEMPORAL_", "AWS_", "LLM_", "LANGFUSE_", "GRAPH_", "AGENT_", "DATABASE_")
     unused = [key for key in env if key.startswith(prefixes)]
-    assert [*unused, *(key for key in env if key == "SPECFLOW_CONFIG_FILE")] == []
+    assert unused == []
     claims = {"AUTH_SUBJECT_CLAIM", "AUTH_CLIENT_ID_CLAIM", "AUTH_EMAIL_CLAIM", "AUTH_EMAIL_VERIFIED_CLAIM"}
     claims |= {
         "AUTH_TOKEN_TYPE",
@@ -500,16 +430,19 @@ def test_keycloak_is_pinned_always_started_and_imports_the_realm_read_only():
 
 
 def test_the_backend_services_run_on_a_read_only_root_filesystem():
-    """AC-15: read_only on the backend services, mcp and the static site, as on Kubernetes; tmpfs /tmp on workers."""
+    """AC-15: read_only on the backend services, mcp and the static site, as on Kubernetes; tmpfs /tmp on the api."""
 
     svcs = services()
     readonly = {name for name, svc in svcs.items() if svc.get("read_only") is True}
     assert readonly == set(BACKEND_SERVICES) | {MCP_SERVICE, "site"}  # and the static site
-    assert svcs["worker-parse"]["tmpfs"] == [f"{PurePosixPath('/', 'tmp')}:size=1g"]
-    assert svcs["worker-parse"]["mem_limit"] == "3g"  # Docling; the 1 GB tmpfs counts against it
-    assert svcs["worker-parse"]["image"] == "specflow-worker-parse:local"
-    assert svcs["worker-agents"]["tmpfs"] == [f"{PurePosixPath('/', 'tmp')}:size=256m"]
-    assert "tmpfs" not in svcs["api"]
+    assert svcs["api"]["tmpfs"] == [f"{PurePosixPath('/', 'tmp')}:size=1g"]  # the parser runs in the api container
+    assert svcs["api"]["mem_limit"] == "4g"  # Docling; the 1 GB tmpfs counts against it
+    assert svcs["api"]["image"] == "specflow-api:local"
+    assert "worker-agents" not in svcs and "worker-parse" not in svcs  # the clone check and the parser run in the api
+    # The clone check writes its clones under TMPDIR, a disk volume (the root filesystem is read-only).
+    clones = str(PurePosixPath("/", "var", "tmp", "specflow"))
+    assert env_of(svcs["api"])["TMPDIR"] == clones
+    assert {"type": "volume", "source": "specflow-api-tmp", "target": clones} in svcs["api"]["volumes"]
     assert "tmpfs" not in svcs[MCP_SERVICE]
     assert not (ROOT / "docker-compose.readonly.yml").exists()
     makefile = (ROOT / "Makefile").read_text()
@@ -522,18 +455,9 @@ def test_the_start_order_follows_the_blueprint():
     assert svcs["api"]["depends_on"] == {
         "postgres": {"condition": "service_healthy"},
         "keycloak": {"condition": "service_healthy"},
-        # Present only when the profile of the store (neo4j, arcadedb) or of temporal / langfuse is on.
-        "neo4j": {"condition": "service_healthy", "required": False},
-        "arcadedb-init": {"condition": "service_completed_successfully", "required": False},
-        "temporal": {"condition": "service_healthy", "required": False},
+        # Present only when the profile of langfuse is on.
         "langfuse-web": {"condition": "service_healthy", "required": False},
-        "rustfs-init": {"condition": "service_completed_successfully"},
     }
-    for name in ("worker-parse", "worker-agents"):
-        assert svcs[name]["depends_on"] == {
-            "api": {"condition": "service_healthy"},
-            "rustfs-init": {"condition": "service_completed_successfully"},
-        }, name
     healthy = {"condition": "service_healthy"}  # api has migrated; keycloak holds the realm they check tokens against
     assert svcs["frontend"]["depends_on"] == {"api": healthy, "keycloak": healthy}
     assert svcs[MCP_SERVICE]["depends_on"] == {  # no database or graph store: everything goes through the api
@@ -542,20 +466,18 @@ def test_the_start_order_follows_the_blueprint():
     }
 
 
-def test_each_worker_polls_one_queue_and_drains_on_stop():
-    svcs = services()
-    assert env_of(svcs["worker-parse"])["WORKER_QUEUES"] == "parse"
-    assert env_of(svcs["worker-agents"])["WORKER_QUEUES"] == "agents"
-    for name in ("worker-parse", "worker-agents"):
-        assert svcs[name]["stop_grace_period"] == "150s", name
-    for name in BACKEND_SERVICES:
-        env = env_of(svcs[name])
-        assert env["TEMPORAL_QUEUE_PARSE"] == "specflow-parse", name
-        assert env["TEMPORAL_QUEUE_AGENTS"] == "specflow-agents", name
+def test_the_api_gives_its_parser_time_to_stop():
+    """The parser's own grace (15 s, parser.run) < the api's SIGKILL of it (20 s, api.parser_process) < this."""
+
+    api = services()["api"]
+    port = RUNTIME_DEFAULTS["PARSER_HEALTH_PORT"]
+    assert api["stop_grace_period"] == "30s"
+    assert env_of(api)["PARSER_HEALTH_PORT"] == str(port)  # inside the container (the api checks it): not published
+    assert f"127.0.0.1:{port}:{port}" not in api["ports"]
 
 
 def test_no_host_absolute_path_in_the_files_this_step_owns():
-    pattern = re.compile(r"/[U]sers/|/private/|/home/(?!specflow|arcadedb)|[A-Z]:\\\\")
+    pattern = re.compile(r"/[U]sers/|/private/|/home/(?!specflow)|[A-Z]:\\\\")
     for path in [*OWNED, Path(__file__)]:
         for number, line in enumerate(path.read_text().splitlines(), 1):
             if path == Path(__file__) and "pattern = re.compile" in line:
@@ -573,7 +495,7 @@ def test_the_backend_dockerignore_keeps_secrets_tests_and_caches_out():
 
 
 def test_the_backend_dockerfiles_have_the_runtime_contract():
-    """AC-14.1 (static part) for the api and the two worker images."""
+    """AC-14.1 (static part) for the api and mcp images."""
 
     for name in DOCKERFILES:
         text = dockerfile_of(name).read_text()
@@ -588,28 +510,29 @@ def test_the_backend_dockerfiles_have_the_runtime_contract():
     api = dockerfile_of("api").read_text()
     assert 'CMD ["sh", "-c", "specflow migrate && exec specflow api"]' in api
     assert "COPY alembic.ini" in api and "COPY migrations" in api
-    for name in ("worker-agents", "worker-parse"):
-        worker = dockerfile_of(name).read_text()
-        assert 'CMD ["specflow", "worker"]' in worker and "EXPOSE 8001" in worker, name
+    assert (
+        "git" in api and "install -d -o 10001 -g 10001 -m 0700 /var/tmp/specflow" in api
+    )  # the clone check's tool and folder
+    assert "EXPOSE 8001" not in api  # the parser's liveness port stays inside the container
     mcp = dockerfile_of("mcp").read_text()
     assert 'CMD ["specflow", "mcp"]' in mcp and "EXPOSE 8002" in mcp
     code = "\n".join(line for line in mcp.splitlines() if not line.startswith("#"))
     assert not [word for word in ("alembic", "migrations", "ALEMBIC_CONFIG", "/var/lib/specflow") if word in code]
 
 
-def test_only_the_worker_parse_image_installs_the_parse_extra():
+def test_only_the_api_image_installs_the_parse_extra():
     """Per-role images: Docling, torch and PyMuPDF reach no other image through any extra."""
 
-    for name in ("api", "worker-agents", "mcp"):
-        text = dockerfile_of(name).read_text()
-        assert "--extra parse" not in text and "--all-extras" not in text, name
-    parse = dockerfile_of("worker-parse").read_text()
+    mcp = dockerfile_of("mcp").read_text()
+    assert "--extra parse" not in mcp and "--all-extras" not in mcp
+    parse = dockerfile_of("api").read_text()
     assert parse.count("uv sync --frozen --no-dev") == 2
-    assert parse.count("--extra worker --extra parse --extra gcp --extra aws") == 2
+    assert parse.count("--extra api --extra parse") == 2
+    assert not (ROOT / "backend" / "docker" / "worker-parse").exists()
 
 
-def test_the_worker_parse_image_bakes_the_pinned_models_and_runs_offline():
-    text = dockerfile_of("worker-parse").read_text()
+def test_the_api_image_bakes_the_pinned_models_and_runs_offline():
+    text = dockerfile_of("api").read_text()
     runtime = text[text.rindex("\nFROM ") :]
     for repo in ("docling-project/docling-layout-heron", "docling-project/docling-models"):
         assert repo in text, repo
@@ -638,22 +561,14 @@ DEPLOYED_BACKEND_ENV = {
     "DATABASE_USER": "app_user",
     "DATABASE_PASSWORD": "synthetic-db-password-1",
     "DATABASE_AGENT_USER": "agent_user",
-    "DATABASE_AGENT_PASSWORD": "synthetic-agent-password-1",
     "OIDC_ISSUER": "https://sso.invalid/realms/app",
     "AUTH_JWKS_URL": "https://sso.invalid/realms/app/certs",
     "AUTH_API_AUDIENCE": "specflow-api",
     "AUTH_API_CLIENT_IDS": "specflow-web",
     "AUTH_ALLOWED_EMAIL_DOMAINS": "example.com",
-    "STORAGE_BACKEND": "gcs",
-    "STORAGE_BUCKET": "synthetic-bucket",
-    "STORAGE_PREFIX": "dev/",
-    "GOOGLE_CLOUD_PROJECT": "synthetic-project",
-    "TEMPORAL_ADDRESS": "temporal.invalid:7233",
-    "TEMPORAL_NAMESPACE": "synthetic",
-    "GRAPH_STORE_URI": "bolt://neo4j.invalid:7687",
-    "GRAPH_STORE_USER": "neo4j",
-    "GRAPH_STORE_PASSWORD": "synthetic-neo4j-password-1",
-    "AGENT_MODEL": "synthetic/model",
+    "GRAPH_STORE_URI": "postgresql://graph.invalid:5432/app",
+    "GRAPH_STORE_USER": "graph_user",
+    "GRAPH_STORE_PASSWORD": "synthetic-graph-password-1",
     "LLM_GATEWAY_URL": "https://gateway.invalid/openai",
     "LLM_GATEWAY_API_KEY": "synthetic-gateway-key-1",
 }
@@ -710,15 +625,8 @@ def test_the_backend_control_runs_pass_check_config():
     env = {**DEPLOYED_BACKEND_ENV, "AUTH_MODE": "oidc"}
     result = docker_run(API_IMAGE, env, "specflow", "api", "--check-config")
     assert result.returncode == 0, shown(result)[-400:]
-    for queues, image in (("parse", WORKER_PARSE_IMAGE), ("agents", WORKER_IMAGE)):
-        worker = docker_run(
-            image,
-            {**env, "WORKER_QUEUES": queues},
-            "specflow",
-            "worker",
-            "--check-config",
-        )
-        assert worker.returncode == 0, (queues, shown(worker)[-400:])
+    parser = docker_run(API_IMAGE, env, "specflow", "parser", "--check-config")  # the api's parser child
+    assert parser.returncode == 0, shown(parser)[-400:]
 
 
 MCP_ONLY_ENV = {
@@ -736,7 +644,7 @@ MCP_ONLY_ENV = {
 def test_the_mcp_role_control_run_passes_check_config_with_only_its_own_variables():
     """FR-MCP-OPS-08: the mcp image runs `specflow mcp --check-config` without Temporal, storage or LLM variables."""
 
-    assert not {"TEMPORAL_ADDRESS", "STORAGE_BACKEND", "AGENT_MODEL", "LLM_GATEWAY_URL"} & set(MCP_ONLY_ENV)
+    assert not {"TEMPORAL_ADDRESS", "AGENT_MODEL", "LLM_GATEWAY_URL"} & set(MCP_ONLY_ENV)
     result = docker_run(MCP_IMAGE, MCP_ONLY_ENV, "specflow", "mcp", "--check-config")
     assert result.returncode == 0, shown(result)[-400:]
 
@@ -757,7 +665,7 @@ def test_the_frontend_control_run_passes_check_env():
 
 
 @needs_docker
-@pytest.mark.parametrize("image", [API_IMAGE, WORKER_IMAGE, WORKER_PARSE_IMAGE, MCP_IMAGE])
+@pytest.mark.parametrize("image", [API_IMAGE, MCP_IMAGE])
 def test_the_backend_image_layout_and_user(image):
     """AC-14: non-root 10001, no tests, no env files, no deploy/, no /app/logs, specflow importable."""
 
@@ -771,7 +679,7 @@ def test_the_backend_image_layout_and_user(image):
 
 
 @needs_docker
-@pytest.mark.parametrize("image", [API_IMAGE, WORKER_IMAGE, WORKER_PARSE_IMAGE, MCP_IMAGE])
+@pytest.mark.parametrize("image", [API_IMAGE, MCP_IMAGE])
 def test_the_backend_image_logs_json_to_stdout_on_a_read_only_filesystem(image):
     """AC-14: --read-only, no network: bootstrap, log one event, rc 0, JSON line, no logger stderr."""
 
@@ -791,12 +699,12 @@ def test_the_api_image_carries_the_migrations_and_the_three_roles():
     script = "test -f /app/alembic.ini && test -d /app/migrations/versions && specflow --help"
     result = docker_run(API_IMAGE, {}, "-c", script, entrypoint="sh")
     assert result.returncode == 0, shown(result)[-400:]
-    assert all(role in result.stdout for role in ("api", "worker", "migrate"))
+    assert all(role in result.stdout for role in ("api", "parser", "migrate"))
 
 
 @needs_docker
-@pytest.mark.parametrize("image", [API_IMAGE, WORKER_IMAGE, MCP_IMAGE])
-def test_the_api_worker_agents_and_mcp_images_carry_no_parser_packages(image):
+@pytest.mark.parametrize("image", [MCP_IMAGE])
+def test_the_mcp_image_carries_no_parser_packages(image):
     """Per-role images: Docling, torch, PyMuPDF, OpenCV and pypdfium2 are not installed (and `pip list` agrees)."""
 
     code = (
@@ -812,7 +720,7 @@ def test_the_api_worker_agents_and_mcp_images_carry_no_parser_packages(image):
     assert not [n for n in names if n.startswith(("docling", "torch", "pymupdf", "nvidia", "opencv"))], names
 
 
-ROLE_IMAGES = {"api": API_IMAGE, "worker-agents": WORKER_IMAGE, "worker-parse": WORKER_PARSE_IMAGE, "mcp": MCP_IMAGE}
+ROLE_IMAGES = {"api": API_IMAGE, "mcp": MCP_IMAGE}
 ROLE_PROBE = """
 import importlib, importlib.metadata as md, json, sys
 modules, present, absent = (json.loads(arg) for arg in sys.argv[1:4])
@@ -845,7 +753,7 @@ def test_each_backend_image_imports_its_entrypoints_and_carries_only_its_roles_d
 
 
 @needs_docker
-def test_the_worker_parse_image_imports_the_parser_and_converts_a_pdf_offline():
+def test_the_api_image_imports_the_parser_and_converts_a_pdf_offline():
     """Models are baked in: no network (`--network none`), read-only root, uid 10001, HF_HUB_OFFLINE=1."""
 
     pdf = ROOT / "backend" / "tests" / "data" / "specs" / "extraction.pdf"
@@ -865,7 +773,7 @@ def test_the_worker_parse_image_imports_the_parser_and_converts_a_pdf_offline():
         "print('md-ok', len(md))"
     )
     result = docker_run(
-        WORKER_PARSE_IMAGE,
+        API_IMAGE,
         {},
         "-c",
         code,
@@ -876,190 +784,19 @@ def test_the_worker_parse_image_imports_the_parser_and_converts_a_pdf_offline():
     assert result.returncode == 0 and "md-ok" in result.stdout, shown(result)[-600:]
 
 
-# --- AC-4.2 on Linux: 100 MiB through the real GCS writer, fake transport ---------------
-
-MiB = 1024 * 1024
-
-
-class _FakeGcs(BaseHTTPRequestHandler):
-    """Just enough of the resumable-upload protocol: discards the bytes, counts them."""
-
-    received = 0
-    crc = None
-
-    def log_message(self, *_args):
-        return
-
-    def _reply(self, code, headers=None, body=b""):
-        self.send_response(code)
-        for name, value in (headers or {}).items():
-            self.send_header(name, value)
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-    def do_POST(self):
-        length = int(self.headers.get("Content-Length", 0))
-        self.rfile.read(length)
-        host = self.headers["Host"]
-        self._reply(200, {"Location": f"http://{host}/session/1"})
-
-    def do_PUT(self):
-        length = int(self.headers.get("Content-Length", 0))
-        remaining = length
-        while remaining:
-            piece = self.rfile.read(min(remaining, 256 * 1024))
-            remaining -= len(piece)
-            _FakeGcs.crc.update(piece)
-        _FakeGcs.received += length
-        total = self.headers.get("Content-Range", "").rsplit("/", 1)[-1]
-        if total.isdigit():
-            body = json.dumps(
-                {
-                    "name": "x",
-                    "bucket": "b",
-                    "size": total,
-                    "generation": "1",
-                    "crc32c": base64.b64encode(_FakeGcs.crc.digest()).decode(),
-                }
-            ).encode()
-            self._reply(200, {"Content-Type": "application/json"}, body)
-        else:
-            self._reply(308, {"Range": f"bytes=0-{_FakeGcs.received - 1}"})
-
-
-def _serve(port_queue):
-    _FakeGcs.crc = google_crc32c.Checksum()
-    server = ThreadingHTTPServer(("127.0.0.1", 0), _FakeGcs)
-    port_queue.put(server.server_address[1])
-    server.serve_forever()
-
-
-def _peak_mib() -> float:
-    raw = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-    return raw / MiB if sys.platform == "darwin" else raw / 1024
-
-
-@needs_rss
-async def test_ac_4_2_rss_for_100_mib_with_four_mib_chunks_against_a_fake_transport(
-    record_property,
-):
-    """Same measurement as the live GCS test (peak RSS growth over the write loop), no real object."""
-
-    assert 4 * MiB == CHUNK_SIZE
-    queue = multiprocessing.get_context("spawn" if sys.platform == "darwin" else "fork").Queue()
-    server = multiprocessing.get_context("spawn" if sys.platform == "darwin" else "fork").Process(
-        target=_serve, args=(queue,), daemon=True
-    )
-    server.start()
-    port = queue.get(timeout=20)
-    try:
-        client = await asyncio.to_thread(
-            storage.Client,
-            project="synthetic",
-            credentials=AnonymousCredentials(),
-            client_options={"api_endpoint": f"http://127.0.0.1:{port}"},
-        )
-        store = GcsObjectStore(
-            StorageSettings(
-                STORAGE_BUCKET="b",
-                STORAGE_PREFIX="dev/local/pytest/fake/",
-                GOOGLE_CLOUD_PROJECT="synthetic",
-            ),
-            client=client,
-        )
-        writer = await store.open_writer("big/100mib.bin", content_type="application/octet-stream")
-        block = os.urandom(MiB)
-        # Warm-up: the first chunk starts the session and loads the transport modules.
-        base = _peak_mib()
-        for _ in range(100):
-            await writer.write(block)
-        stored = await writer.close()
-        growth = _peak_mib() - base
-    finally:
-        server.terminate()
-    record_property("rss_growth_mib", round(growth, 1))
-    sys.stderr.write(f"\nAC-4.2 RSS growth for 100 MiB (fake transport, {sys.platform}): {growth:.1f} MiB\n")
-    assert stored.size == 100 * MiB
-    assert growth < 64, f"RSS grew {growth:.1f} MiB for 100 MiB (limit 64)"
-
-
-def test_the_graph_store_password_falls_back_to_the_older_env_file_name():
-    """An ``.env.local`` written before GRAPH_STORE_PASSWORD existed has only NEO4J_PASSWORD. The inner default is
-    never a required variable: Compose v2 evaluates one inside a default even when the outer variable is set, so
-    ``make up`` checks that one of them is set (``check-graph-store-env``)."""
+def test_the_graph_store_password_is_never_a_required_variable_and_no_file_names_a_graph_server() -> None:
+    """The stack asks for no graph login: the graph lives in postgres over the DATABASE_* login. No compose file
+    starts a Neo4j or ArcadeDB server (the repository carries no such engine)."""
 
     text = (ROOT / "docker-compose.yml").read_text()
-    fallback = "${GRAPH_STORE_PASSWORD:-${NEO4J_PASSWORD:-}}"
 
-    assert "${NEO4J_PASSWORD:?" not in text
-    assert text.count(fallback) == 3  # the neo4j login, api and worker-agents
-    for name in ("api", "worker-agents"):
-        assert fallback in env_of(services()[name])["GRAPH_STORE_PASSWORD"]
-    assert fallback in env_of(services()["neo4j"])["NEO4J_AUTH"]
-
-
-@pytest.mark.parametrize(
-    ("lines", "selection", "ok"),
-    [
-        ("GRAPH_STORE_PASSWORD=a\n", "", True),
-        ("NEO4J_PASSWORD=a\n", "arcadedb", True),
-        ("GRAPH_STORE_PASSWORD=\nNEO4J_PASSWORD=\n", "", False),
-        ("DATABASE_PASSWORD=a\n", "arcadedb", False),
-        ("DATABASE_PASSWORD=a\n", "postgres", True),  # the graph lives in postgres, over the DATABASE_* login
-    ],
-)
-def test_make_up_refuses_a_stack_without_a_graph_password_and_never_prints_one(
-    lines: str, selection: str, *, ok: bool, tmp_path: Path
-) -> None:
-    env_file = tmp_path / "stack.env"
-    env_file.write_text(lines)
-    environment = {name: value for name, value in os.environ.items() if name not in ("GRAPH_STORE", "WITH")}
-    result = subprocess.run(
-        [str(shutil.which("make")), "check-graph-store-env", f"WITH={selection}", f"ENV_FILE={env_file}"],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        env=environment,
-        check=False,
-    )
-    assert (result.returncode == 0) is ok, result.stderr
-    assert ("set GRAPH_STORE_PASSWORD" in result.stderr) is (not ok)
-    assert "=a" not in result.stdout + result.stderr
-
-
-def test_the_arcadedb_profile_is_pinned_limited_loopback_only_and_keeps_its_password_in_a_secret() -> None:
-    """ArcadeDB runs the pinned image with 4g, publishes on loopback only and gets the root password as a file."""
-
-    svcs = services()
-    server, init = svcs["arcadedb"], svcs["arcadedb-init"]
-    assert server["image"] == init["image"] == "arcadedata/arcadedb:26.10.2"  # never latest
-    assert server["mem_limit"] == "4g" and init["mem_limit"]
-    assert server["profiles"] == init["profiles"] == ["arcadedb"]
-    assert all(str(port).startswith("127.0.0.1:") for port in server["ports"])
-    assert server["ports"] == [
-        "127.0.0.1:${ARCADEDB_BOLT_HOST_PORT:-7688}:7687",
-        "127.0.0.1:${ARCADEDB_HTTP_HOST_PORT:-2480}:2480",
-    ]
-    java = env_of(server)["JAVA_OPTS"]
-    assert "-Darcadedb.server.rootPasswordPath=/run/secrets/arcadedb_root_password" in java
-    assert "rootPassword=" not in java  # the password is never a Java option
-    assert "BoltProtocolPlugin" in java
-    for service in (server, init):
-        assert service["secrets"] == ["arcadedb_root_password"]
-        assert not any("PASSWORD" in key for key in env_of(service)), "no password in environment"
-        assert "GRAPH_STORE_PASSWORD" not in str(service.get("environment"))
-    assert compose()["secrets"]["arcadedb_root_password"] == {"environment": "GRAPH_STORE_PASSWORD"}
-    assert server["volumes"] == ["specflow-arcadedb-data:/home/arcadedb/databases"]
-
-
-POSTGRES_OVERRIDE = ROOT / "config" / "compose.graph-postgres.yaml"
-STORE_SELECTIONS = {
-    "": ("neo4j", "neo4j", "bolt://specflow-neo4j:7687"),
-    "neo4j": ("neo4j", "neo4j", "bolt://specflow-neo4j:7687"),
-    "arcadedb": ("arcadedb", "arcadedb", "bolt://specflow-arcadedb:7687"),
-    "postgres": ("postgres", None, None),
-}
+    assert "${GRAPH_STORE_PASSWORD" not in text
+    assert "secrets" not in compose()
+    for compose_file in [ROOT / "docker-compose.yml", *sorted((ROOT / "config").glob("compose*.yaml"))]:
+        for engine in ("neo4j", "arcadedb"):
+            assert engine not in compose_file.read_text().lower(), (compose_file.name, engine)
+    assert not list((ROOT / "config").glob("compose.graph-*.yaml"))
+    assert not any("arcadedb" in name or "neo4j" in name for name in services())
 
 
 def make_dry_run(target: str, **variables: str) -> subprocess.CompletedProcess[str]:
@@ -1074,52 +811,20 @@ def make_dry_run(target: str, **variables: str) -> subprocess.CompletedProcess[s
     )
 
 
-def profiles_of(dry_run: str) -> list[str]:
-    found = re.search(r"COMPOSE_PROFILES=([\w,-]*)", dry_run)
-    return found.group(1).split(",") if found else []
+@pytest.mark.parametrize("selection", ["arcadedb", "neo4j", "postgres"])
+def test_make_up_refuses_with_a_graph_engine_like_any_unknown_value(selection: str) -> None:
+    """The graph has one home, the postgres service: WITH names a graph engine no more."""
 
-
-@pytest.mark.parametrize("selection", list(STORE_SELECTIONS))
-def test_make_up_with_a_store_starts_its_profile_and_hands_its_settings_to_the_containers(selection: str) -> None:
-    store, profile, uri = STORE_SELECTIONS[selection]
     result = make_dry_run("up", WITH=selection)
-    assert result.returncode == 0, result.stderr
-    assert f"GRAPH_STORE={store} " in result.stdout + " "
-    assert (f"GRAPH_STORE_URI={uri} " in result.stdout) is (uri is not None)
-    assert [name for name in profiles_of(result.stdout) if name in GRAPH_STORE_PROFILES] == (
-        [profile] if profile else []
-    )
-    assert ("-f config/compose.graph-postgres.yaml" in result.stdout) is (store == "postgres")
-    if store == "arcadedb":
-        assert "GRAPH_STORE_USER=root GRAPH_STORE_NAME=" in result.stdout
-
-
-def test_make_up_refuses_two_stores_and_a_graph_store_that_disagrees_with_with() -> None:
-    both = make_dry_run("up", WITH="arcadedb,postgres")
-    assert both.returncode != 0 and "more than one graph store" in both.stderr
-    mismatch = make_dry_run("up", GRAPH_STORE="arcadedb")
-    assert mismatch.returncode != 0 and "use WITH=arcadedb" in mismatch.stderr
-    assert make_dry_run("up", WITH="arcadedb", GRAPH_STORE="arcadedb").returncode == 0
-    for host_target in ("api", "worker", "test-graph-live"):  # host targets take any store
-        assert make_dry_run(host_target, GRAPH_STORE="arcadedb").returncode == 0, host_target
-
-
-def test_the_postgres_override_leaves_the_graph_connection_to_the_database_settings() -> None:
-    text = POSTGRES_OVERRIDE.read_text()
-    override = yaml.safe_load(text.replace("!reset null", "null"))["services"]  # `!reset null` reads as null
-    assert set(override) == {"api", "worker-agents"}
-    reset = ("GRAPH_STORE_URI", "GRAPH_STORE_USER", "GRAPH_STORE_PASSWORD", "GRAPH_STORE_NAME")
-    for name, svc in override.items():
-        env = svc["environment"]
-        assert env["GRAPH_STORE"] == "postgres", name
-        assert {key for key, value in env.items() if value is None} == set(reset), name
-    assert text.count("!reset null") == 2 * len(reset)
+    assert result.returncode != 0 and "WITH accepts" in result.stderr and selection in result.stderr.split("got:")[1]
 
 
 @needs_compose_cli
-@pytest.mark.parametrize("selection", ["", "arcadedb", "postgres"])
-def test_compose_config_resolves_for_each_store_with_synthetic_values(selection: str, tmp_path: Path) -> None:
-    """The stack resolves on neo4j (default), ArcadeDB and PostgreSQL; the PostgreSQL one carries no graph login."""
+@pytest.mark.parametrize("selection", ["", "langfuse"])
+def test_compose_config_resolves_with_synthetic_values_and_the_graph_in_postgres(
+    selection: str, tmp_path: Path
+) -> None:
+    """The stack resolves and carries no graph login: the graph is in the postgres service."""
 
     env_file = tmp_path / "stack.env"
     env_file.write_text(
@@ -1128,15 +833,12 @@ def test_compose_config_resolves_for_each_store_with_synthetic_values(selection:
             for name in (
                 "POSTGRES_ADMIN_PASSWORD",
                 "DATABASE_PASSWORD",
-                "DATABASE_AGENT_PASSWORD",
-                "GRAPH_STORE_PASSWORD",
                 "AUTH_DEV_SIGNING_KEY",
                 "SESSION_SECRET",
-                "RUSTFS_ACCESS_KEY",
-                "RUSTFS_SECRET_KEY",
             )
         )
-        + "\nGRAPH_STORE_URI=bolt://localhost:7687\n"  # a host address in the env file never reaches the containers
+        # a host address and a store of an older set-up in the env file never reach the containers
+        + "\nGRAPH_STORE_URI=postgresql://localhost:5433/x\nGRAPH_STORE=arcadedb\n"
     )
     dry_run = make_dry_run("up", WITH=selection, ENV_FILE=str(env_file)).stdout
     command = re.search(r"^(env .*docker compose .*) up", dry_run, re.MULTILINE)
@@ -1150,10 +852,8 @@ def test_compose_config_resolves_for_each_store_with_synthetic_values(selection:
     )
     assert shell.returncode == 0, shell.stderr
     resolved = json.loads(shell.stdout)["services"]
-    store, _, uri = STORE_SELECTIONS[selection]
-    assert ("neo4j" in resolved) is (store == "neo4j") and ("arcadedb" in resolved) is (store == "arcadedb")
-    for name in ("api", "worker-agents"):
-        env = resolved[name]["environment"]
-        assert env["GRAPH_STORE"] == store, name
-        assert env.get("GRAPH_STORE_URI") == uri, name
-        assert ("GRAPH_STORE_PASSWORD" in env) is (store != "postgres"), name
+    assert not any("arcadedb" in name or "neo4j" in name for name in resolved)
+    env = resolved["api"]["environment"]
+    assert env["GRAPH_STORE"] == "postgres"
+    assert not {"GRAPH_STORE_URI", "GRAPH_STORE_USER", "GRAPH_STORE_PASSWORD"} & set(env)
+    assert resolved["postgres"]["mem_limit"] == str(2 * 1024**3)

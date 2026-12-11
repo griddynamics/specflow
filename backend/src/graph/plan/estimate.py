@@ -46,9 +46,7 @@ from graph.plan.view import PlanView
 async def estimate_plan(context: PlanContext) -> PlanEstimate:
     """Calls and input tokens per planning step of the run ``context`` would start."""
 
-    return await estimate_with(
-        context, GraphReader(context.query_executor, context.ontology, database=context.database)
-    )
+    return await estimate_with(context, GraphReader(context.query_executor, context.ontology))
 
 
 async def estimate_with(context: PlanContext, reader: Any) -> PlanEstimate:

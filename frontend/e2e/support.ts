@@ -1,11 +1,10 @@
-// Shared helpers for the browser-level specs. Secrets are read from the env FILE here, kept in
-// memory and sent only as HTTP basic auth to the local Langfuse; nothing is printed.
-import { execFileSync } from "node:child_process";
+// Shared helpers for the browser-level specs. Secrets are read from the env FILE here and kept in
+// memory; nothing is printed.
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { request, test as base, expect, type BrowserContext, type Locator, type Page, type Request } from "@playwright/test";
+import { test as base, expect, type BrowserContext, type Locator, type Page, type Request } from "@playwright/test";
 
 export { expect };
 
@@ -68,62 +67,17 @@ function readEnvFile(keys: string[]): Record<string, string> {
 
 export const uniqueName = (prefix: string) => `${prefix}-${Date.now().toString(36)}-${randomBytes(3).toString("hex")}`;
 
-// ---------------------------------------------------------------- storage (AC-4.7, D6)
-export interface ObjectCounts {
-  project_id: string;
-  before: number;
-  deleted: number;
-  after: number;
-}
-
-// `uv` is found on PATH unless E2E_UV names its location.
-const UV_COMMAND = process.env.E2E_UV ?? "uv";
-
-/**
- * Environment of the cleanup child: the local cloud profile (S3 on RustFS) with the host endpoint and
- * the RustFS keys from the env file. Variables already set in the shell win, as in the Makefile.
- */
-function storageEnv(): NodeJS.ProcessEnv {
-  const keys = readEnvFile(["RUSTFS_ACCESS_KEY", "RUSTFS_SECRET_KEY", "RUSTFS_HOST_PORT"]);
-  const port = process.env.RUSTFS_HOST_PORT ?? ("RUSTFS_HOST_PORT" in keys ? keys.RUSTFS_HOST_PORT : "19000");
-  return {
-    ...process.env,
-    SPECFLOW_CONFIG_FILE: process.env.SPECFLOW_CONFIG_FILE ?? path.join(ROOT, "config", "cloud.local.yaml"),
-    AWS_ENDPOINT_URL_S3: process.env.AWS_ENDPOINT_URL_S3 ?? `http://localhost:${port}`,
-    AWS_ACCESS_KEY_ID: process.env.AWS_ACCESS_KEY_ID ?? process.env.RUSTFS_ACCESS_KEY ?? keys.RUSTFS_ACCESS_KEY,
-    AWS_SECRET_ACCESS_KEY: process.env.AWS_SECRET_ACCESS_KEY ?? process.env.RUSTFS_SECRET_KEY ?? keys.RUSTFS_SECRET_KEY,
-  };
-}
-
-/** Counts or deletes the objects under `{STORAGE_PREFIX}projects/{pid}/` through the backend script. */
-export function storageCleanup(projectId: string, countOnly: boolean): ObjectCounts {
-  const args = ["--directory", path.join(ROOT, "backend"), "run", "python", "examples/storage_cleanup.py", "--project-id", projectId];
-  if (countOnly) args.push("--count-only");
-  const out = execFileSync(UV_COMMAND, args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: storageEnv() });
-  return JSON.parse(out.trim().split("\n").pop() ?? "{}") as ObjectCounts;
-}
-
+// ---------------------------------------------------------------- projects (AC-4.7, D6)
 interface Fixtures {
-  /** Registers a project id; its objects are deleted (and counted) when the case ends, pass or fail. */
+  /** Registers a project id in the evidence. The app keeps no file of a project: there is no object to clean up. */
   track: (projectId: string) => void;
 }
 
 export const test = base.extend<Fixtures>({
   track: async ({}, provide, testInfo) => {
-    const ids: string[] = [];
     await provide((id) => {
-      ids.push(id);
       evidence({ test: testInfo.title, event: "project.created", project_id: id });
     });
-    for (const id of ids) {
-      const counts = storageCleanup(id, false);
-      evidence({ test: testInfo.title, event: "storage.cleanup", ...counts });
-      testInfo.annotations.push({
-        type: "objects",
-        description: `${id}: before=${String(counts.before)} deleted=${String(counts.deleted)} after=${String(counts.after)}`,
-      });
-      expect(counts.after, "objects left after cleanup").toBe(0);
-    }
   },
 });
 
@@ -219,106 +173,6 @@ export function fileBodyStream(file: string): ReadableStream<Uint8Array> {
       controller.enqueue(buf.subarray(0, bytesRead));
     },
   });
-}
-
-// ---------------------------------------------------------------- Langfuse (AC-11.3, exact v2 queries)
-type Row = Record<string, unknown> & {
-  name?: string;
-  type?: string;
-  sessionId?: string;
-  traceId?: string;
-  usageDetails?: { input?: number };
-};
-
-export interface TraceFacts {
-  traceId: string;
-  agentIsRoot: boolean;
-  generations: number;
-  toolNames: string[];
-  agentNames: string[];
-  secretInIo: boolean;
-  rows: number;
-}
-
-export class Langfuse {
-  private readonly base: string;
-  private readonly auth: string;
-  private readonly secrets: string[];
-
-  constructor() {
-    const keys = [
-      "LANGFUSE_BASE_URL",
-      "LANGFUSE_PUBLIC_KEY",
-      "LANGFUSE_SECRET_KEY",
-      "LLM_GATEWAY_API_KEY",
-      "KEYCLOAK_QA_PASSWORD",
-      "KEYCLOAK_WEB_CLIENT_SECRET",
-      "LOCAL_TEST_USER_PASSWORD",
-      "SESSION_SECRET",
-      "DATABASE_PASSWORD",
-      "GRAPH_STORE_PASSWORD",
-      "NEO4J_PASSWORD", // an older .env.local
-    ];
-    const env = readEnvFile(keys);
-    this.base = env.LANGFUSE_BASE_URL.replace(/\/$/, "");
-    this.auth = "Basic " + Buffer.from(`${env.LANGFUSE_PUBLIC_KEY}:${env.LANGFUSE_SECRET_KEY}`).toString("base64");
-    this.secrets = keys
-      .slice(1)
-      .map((k) => env[k])
-      .filter((v): v is string => !!v && v.length >= 8);
-  }
-
-  private async get(params: Record<string, string>): Promise<{ data: Row[] }> {
-    const client = await request.newContext();
-    try {
-      const res = await client.get(`${this.base}/api/public/v2/observations`, { params, headers: { authorization: this.auth } });
-      expect(res.status(), "Langfuse v2 observations status").toBe(200);
-      return (await res.json()) as { data: Row[] };
-    } finally {
-      await client.dispose();
-    }
-  }
-
-  /**
-   * The AGENT `summarize-document` of this workflow within 60 s: first with the exact AC-11.3 root
-   * query; if that finds nothing, with the same query without `isRootObservation`, because in the
-   * live stack the API's own HTTP span is the trace root and the agent is its descendant.
-   */
-  async traceFor(workflowId: string, startedAt: Date): Promise<TraceFacts> {
-    const since = new Date(startedAt.getTime() - 5_000).toISOString();
-    const startedPolling = Date.now();
-    const result: { row?: Row } = {};
-    let agentIsRoot = true;
-    await expect
-      .poll(
-        async () => {
-          const base = { fromStartTime: since, fields: "core,basic,trace_context", limit: "1000" };
-          const isAgent = (r: Row) => r.sessionId === workflowId && r.name === "summarize-document" && r.type === "AGENT";
-          result.row = (await this.get({ isRootObservation: "true", ...base })).data.find(isAgent);
-          if (result.row === undefined && Date.now() - startedPolling > 6_000) {
-            result.row = (await this.get(base)).data.find(isAgent);
-            agentIsRoot = false;
-          }
-          return result.row !== undefined;
-        },
-        { message: "no summarize-document observation in Langfuse within 60 s", timeout: 60_000, intervals: [3_000] },
-      )
-      .toBe(true);
-    const root = result.row;
-    if (root === undefined) throw new Error("no summarize-document observation in Langfuse");
-    const traceId = String(root.traceId);
-    const rows = (await this.get({ traceId, fromStartTime: since, fields: "core,basic,model,usage", limit: "200" })).data;
-    const withIo = JSON.stringify(await this.get({ traceId, fromStartTime: since, fields: "core,basic,model,usage,io", limit: "200" }));
-    return {
-      traceId,
-      agentIsRoot,
-      rows: rows.length,
-      generations: rows.filter((r) => r.type === "GENERATION" && (r.usageDetails?.input ?? 0) > 0).length,
-      toolNames: [...new Set(rows.filter((r) => r.type === "TOOL").map((r) => String(r.name)))].toSorted((a, b) => a.localeCompare(b)),
-      agentNames: [...new Set(rows.filter((r) => r.type === "AGENT").map((r) => String(r.name)))].toSorted((a, b) => a.localeCompare(b)),
-      secretInIo: this.secrets.some((s) => withIo.includes(s)),
-    };
-  }
 }
 
 /** Returns `value` once it is known to be present; fails the scenario with `what` otherwise. */

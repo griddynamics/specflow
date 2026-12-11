@@ -1,6 +1,6 @@
 """Live graph-store tests of the agent reads of ``GraphReader``: ``hops`` (and the search near a node it ranks),
-``similar``, ``evidence``, ``paths`` and ``expand`` on the store the switch selects (Neo4j or PostgreSQL), through the
-real templates of that store (``read_trace_hop``, ``read_edges``, ``read_node_vectors``, the vector search,
+``similar``, ``evidence``, ``paths`` and ``expand`` on the store the switch selects (PostgreSQL), through
+the real templates of that store (``read_trace_hop``, ``read_edges``, ``read_node_vectors``, the vector search,
 ``read_fragments``, ``read_nodes_for_lines``).
 
 Each answer is compared with the same read over the same graph offline (``graph_reads_support.ReadsExecutor``), so the

@@ -1,0 +1,198 @@
+suite: Stack
+templates:
+  - charts/api/templates/deployment.yaml
+  - charts/frontend/templates/deployment.yaml
+  - charts/mcp/templates/deployment.yaml
+  - charts/site/templates/deployment.yaml
+  - charts/api/templates/pvc.yaml
+  - charts/api/templates/service.yaml
+  - charts/frontend/templates/service.yaml
+  - charts/mcp/templates/service.yaml
+  - charts/site/templates/service.yaml
+  - charts/api/templates/validate.yaml
+  - templates/tests/preflight.yaml
+tests:
+  - it: installs four workloads
+    asserts:
+      - hasDocuments: { count: 1 }
+        template: charts/api/templates/deployment.yaml
+      - hasDocuments: { count: 1 }
+        template: charts/frontend/templates/deployment.yaml
+      - hasDocuments: { count: 1 }
+        template: charts/mcp/templates/deployment.yaml
+      - hasDocuments: { count: 1 }
+        template: charts/site/templates/deployment.yaml
+
+  - it: renders the other three workloads when the landing page is left out
+    set: { site.enabled: false }
+    asserts:
+      - hasDocuments: { count: 1 }
+        template: charts/api/templates/deployment.yaml
+      - hasDocuments: { count: 1 }
+        template: charts/frontend/templates/deployment.yaml
+      - hasDocuments: { count: 1 }
+        template: charts/mcp/templates/deployment.yaml
+      # helm-unittest cannot select a template that is not rendered, so the absence of the site Deployment is
+      # checked by the publish workflow (helm template --set site.enabled=false) instead.
+
+  - it: names every resource apart
+    asserts:
+      - equal: { path: "metadata.name", value: specflow-api }
+        template: charts/api/templates/deployment.yaml
+      - equal: { path: "metadata.name", value: specflow-frontend }
+        template: charts/frontend/templates/deployment.yaml
+      - equal: { path: "metadata.name", value: specflow-mcp }
+        template: charts/mcp/templates/deployment.yaml
+      - equal: { path: "metadata.name", value: specflow-site }
+        template: charts/site/templates/deployment.yaml
+      - equal: { path: "metadata.name", value: specflow-api }
+        template: charts/api/templates/service.yaml
+      - equal: { path: "metadata.name", value: specflow-frontend }
+        template: charts/frontend/templates/service.yaml
+      - equal: { path: "metadata.name", value: specflow-mcp }
+        template: charts/mcp/templates/service.yaml
+      - equal: { path: "metadata.name", value: specflow-site }
+        template: charts/site/templates/service.yaml
+
+  - it: reads every secret value of the api from the one Secret
+    template: charts/api/templates/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == "DATABASE_PASSWORD")].valueFrom.secretKeyRef.name
+          value: specflow
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == "OIDC_ISSUER")].valueFrom.secretKeyRef.name
+          value: specflow
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            valueFrom:
+              secretKeyRef:
+                name: specflow-api
+                key: DATABASE_PASSWORD
+
+  - it: reads every secret value of the frontend from the one Secret
+    template: charts/frontend/templates/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == "SESSION_SECRET")].valueFrom.secretKeyRef.name
+          value: specflow
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == "OIDC_CLIENT_SECRET")].valueFrom.secretKeyRef.name
+          value: specflow
+
+  - it: reads every secret value of the mcp server from the one Secret
+    template: charts/mcp/templates/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == "MCP_RESOURCE_URL")].valueFrom.secretKeyRef.name
+          value: specflow
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == "OIDC_ISSUER")].valueFrom.secretKeyRef.name
+          value: specflow
+
+  - it: names no other Secret in any workload
+    asserts:
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].env[?(@.valueFrom)].valueFrom.secretKeyRef.name
+          pattern: "^specflow-"
+        template: charts/api/templates/deployment.yaml
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].env[?(@.valueFrom)].valueFrom.secretKeyRef.name
+          pattern: "^specflow-"
+        template: charts/frontend/templates/deployment.yaml
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].env[?(@.valueFrom)].valueFrom.secretKeyRef.name
+          pattern: "^specflow-"
+        template: charts/mcp/templates/deployment.yaml
+
+  - it: sets no variable of a removed service
+    asserts:
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].env[*].name
+          pattern: "^(TEMPORAL_|STORAGE_|WORKER_QUEUES|AGENT_MODEL|GOOGLE_CLOUD_PROJECT|LANGFUSE_)"
+        template: charts/api/templates/deployment.yaml
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].env[*].name
+          pattern: "^(TEMPORAL_|STORAGE_|WORKER_QUEUES|AGENT_MODEL|GOOGLE_CLOUD_PROJECT|LANGFUSE_)"
+        template: charts/frontend/templates/deployment.yaml
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].env[*].name
+          pattern: "^(TEMPORAL_|STORAGE_|WORKER_QUEUES|AGENT_MODEL|GOOGLE_CLOUD_PROJECT|LANGFUSE_)"
+        template: charts/mcp/templates/deployment.yaml
+
+  - it: keeps the graph in PostgreSQL
+    template: charts/api/templates/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: GRAPH_STORE, value: postgres }
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].env[*].name
+          pattern: "^GRAPH_STORE_(URI|USER|PASSWORD)$"
+
+  - it: runs the api as one replica with its parser, its volume and its memory
+    asserts:
+      - equal: { path: "spec.replicas", value: 1 }
+        template: charts/api/templates/deployment.yaml
+      - equal: { path: "spec.strategy.type", value: Recreate }
+        template: charts/api/templates/deployment.yaml
+      - equal: { path: "spec.template.spec.terminationGracePeriodSeconds", value: 30 }
+        template: charts/api/templates/deployment.yaml
+      - equal: { path: "spec.template.spec.containers[0].resources.limits.cpu", value: "4" }
+        template: charts/api/templates/deployment.yaml
+      - equal: { path: "spec.template.spec.containers[0].resources.limits.memory", value: 4Gi }
+        template: charts/api/templates/deployment.yaml
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: graph-state
+            persistentVolumeClaim:
+              claimName: specflow-api-graph-state
+        template: charts/api/templates/deployment.yaml
+      - isKind: { of: PersistentVolumeClaim }
+        template: charts/api/templates/pvc.yaml
+      - equal: { path: "metadata.name", value: specflow-api-graph-state }
+        template: charts/api/templates/pvc.yaml
+
+  - it: reaches the api by its service name
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: API_INTERNAL_URL, value: "http://specflow-api:8000" }
+        template: charts/frontend/templates/deployment.yaml
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: API_INTERNAL_URL, value: "http://specflow-api:8000" }
+        template: charts/mcp/templates/deployment.yaml
+
+  - it: refuses a second api replica
+    set: { api.replicaCount: 2 }
+    template: charts/api/templates/validate.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: api requires replicaCount to be 0 or 1
+
+  - it: runs the preflight as a helm test
+    template: templates/tests/preflight.yaml
+    release: { name: specflow, namespace: specflow }
+    asserts:
+      - isKind: { of: Pod }
+      - equal:
+          path: metadata.annotations["helm.sh/hook"]
+          value: test
+      - equal: { path: "spec.restartPolicy", value: Never }
+      - equal: { path: "spec.containers[0].command", value: [specflow, preflight] }
+      - equal: { path: "spec.containers[0].image", value: "docker.io/griddynamics/specflow-api:2.0.0" }
+      - contains:
+          path: spec.containers[0].env
+          content: { name: GRAPH_STORE, value: postgres }
+      - equal:
+          path: spec.containers[0].env[?(@.name == "DATABASE_PASSWORD")].valueFrom.secretKeyRef.name
+          value: specflow
+
+  - it: runs the preflight with the api image of the values
+    template: templates/tests/preflight.yaml
+    set: { api.image.tag: "abc123" }
+    asserts:
+      - equal: { path: "spec.containers[0].image", value: "docker.io/griddynamics/specflow-api:abc123" }

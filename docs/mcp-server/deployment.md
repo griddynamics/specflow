@@ -11,7 +11,7 @@ tags: [mcp, deployment]
 
 | Item | Value |
 |---|---|
-| Container | its own (compose service `mcp`, its own deployment) from its own image `specflow-mcp` (`backend/docker/mcp/Dockerfile`, only the `mcp` dependency extra; Docker Hub `griddynamics/specflow-mcp`); part of every SpecFlow deployment, like `api` and the workers |
+| Container | its own (compose service `mcp`, its own deployment) from its own image `specflow-mcp` (`backend/docker/mcp/Dockerfile`, only the `mcp` dependency extra; Docker Hub `griddynamics/specflow-mcp`); part of every SpecFlow deployment, like `api` |
 | Command | `specflow mcp` (the image's default command) |
 | Port | `MCP_PORT` ([architecture.md](architecture.md#settings)) |
 | Replicas | stateless; any number behind a load balancer, no affinity |
@@ -190,8 +190,7 @@ setting when the two differ. The web app refuses a value that breaks the rule, w
 
 `make up` always starts the bundled Keycloak and the `mcp` role. Keycloak is the identity provider of every local
 service: the web app, the REST API and `mcp` sign in and validate tokens against it, so one local user is the same
-person everywhere. There is no dev login and no `AUTH_MODE`. `make up WITH=keycloak` is refused (`WITH` accepts `temporal` and
-`langfuse`).
+person everywhere. There is no dev login and no `AUTH_MODE`. `make up WITH=keycloak` is refused (`WITH` accepts `langfuse` and `tls`).
 
 | Service | Compose profile | Image | Host port | Role |
 |---|---|---|---|---|
@@ -225,7 +224,7 @@ Keycloak has no data volume, by design. Recreating the container imports the rea
 | `make down`, then `make up` | New Keycloak container: all Keycloak sessions end. Sign in again in the browser and in Claude Code. Users and ids are the same, so the `sub` and the projects stay |
 | A value Keycloak reads changes in `.env.local` (password, email) | `make up` recreates the container; the new value takes effect |
 | `config/keycloak/specflow-realm.json` changes | The bind mount alone does not recreate the container: run `make down` and `make up` |
-| `make down-volumes` | Deletes the application data (Postgres, Neo4j, RustFS, Temporal, Langfuse); Keycloak has none. Run it once after upgrading from the dev login, whose `dev:<email>` data is not migrated ([QUICKSTART.md](../../QUICKSTART.md#upgrading-from-the-dev-login)) |
+| `make down-volumes` | Deletes the application data (Postgres, which holds the graph; Langfuse); Keycloak has none. Run it once after upgrading from the dev login, whose `dev:<email>` data is not migrated ([QUICKSTART.md](../../QUICKSTART.md#upgrading-from-the-dev-login)) |
 
 The web app signs out through the IdP (RP-initiated logout) when the IdP advertises an end-session endpoint, as Keycloak does.
 

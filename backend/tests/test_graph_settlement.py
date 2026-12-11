@@ -48,7 +48,7 @@ def context(stores: FileStores, **overrides: Any) -> BuildContext:
     values: dict[str, Any] = {
         "project_id": PROJECT,
         "ontology": frozen_ontology(),
-        "driver": None,
+        "store": None,
         "gateway": ScriptedGateway(),
         "registry": stores.registry,
         "corpus": stores.corpus,

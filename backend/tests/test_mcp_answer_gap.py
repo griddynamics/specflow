@@ -25,7 +25,8 @@ from starlette.applications import Starlette
 from gap_agent_support import ALPHA, QUESTION
 from gap_port_fakes import MemoryBuildRequests
 from mcp_gap_support import WEB, Served, serve_mcp_gaps
-from mcp_server.registry import APPLIED, CONTRADICTION_OWN, NOT_SHOWN, STAGED
+from mcp_server import descriptions
+from mcp_server.registry import APPLIED, CONTRADICTION_OWN, NO_FINDING, NOT_SHOWN, STAGED
 from mcp_support import ALICE, MCP_HOST, MCP_URL, call, sdk_session
 from specflow_api_agent_support import FOREIGN
 
@@ -205,6 +206,7 @@ async def test_a_client_on_an_older_protocol_gets_the_web_link_instead_of_a_dial
     outcome = result.structured_content
     assert outcome is not None and (outcome["answered"], outcome["action"]) == (False, "no_dialog")
     assert "the dialog needs 2026-07-28" in outcome["note"] and outcome["web_url"] is not None
+    assert outcome["note"].endswith(NO_FINDING)
 
 
 async def test_a_client_without_forms_gets_the_web_link_instead_of_a_dialog(served) -> None:
@@ -215,6 +217,16 @@ async def test_a_client_without_forms_gets_the_web_link_instead_of_a_dialog(serv
 
     outcome = result.structured_content
     assert outcome is not None and outcome["action"] == "no_dialog" and "shows no forms" in outcome["note"]
+    assert outcome["note"].endswith(NO_FINDING)
+
+
+def test_an_answer_that_could_not_be_given_is_never_sent_to_add_finding() -> None:
+    """With no dialog the model has one other tool that writes, ``add_finding``, and a finding is a new gap: every
+    text the model reads where nothing was recorded, and both tools' descriptions, say not to use it for an answer."""
+
+    assert "add_finding" in NO_FINDING and NOT_SHOWN.endswith(NO_FINDING)
+    assert "never record their answer with add_finding" in descriptions.ANSWER_GAP_DESCRIPTION
+    assert "A finding never answers a gap" in descriptions.ADD_FINDING_DESCRIPTION
 
 
 CHANGES = {

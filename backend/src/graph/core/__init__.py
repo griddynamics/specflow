@@ -8,7 +8,7 @@ from __future__ import annotations
 import importlib
 from typing import Any, Final
 
-from graph.core.config import CALL_CLASSES, CallBudget, CallClass, LLMConfig, Neo4jConfig
+from graph.core.config import CALL_CLASSES, CallBudget, CallClass, LLMConfig
 from graph.core.errors import (
     ConfigurationError,
     ConformanceError,
@@ -51,22 +51,19 @@ from graph.core.reader import (
     Provenance,
     Statement,
 )
-from graph.core.schema import ensure_schema
-from graph.core.store import Executor, GraphStore, ScopedTransaction, StoreCapabilities, StoreInfo, check
+from graph.core.store import Executor, GraphStore, ScopedTransaction, StoreInfo, check, ensure_schema
 from graph.core.trace import TraceNode, TraceOwner, TraceResult
 from graph.core.writer import NodeRef, OwnedWriter
 
-# These names load an SDK (the Neo4j access of earlier releases: ``neo4j``; the LLM gateway and judge: ``openai``),
-# so they resolve on first access (PEP 562): importing ``graph.core`` imports neither, and a process that only
-# reads settings or the plan models (the mcp role) does not need them installed.
-_LAZY_SHIMS: Final = {
-    "connect": "graph.core.db",
-    "require_version": "graph.core.db",
-    "server_version": "graph.core.db",
+# These names load an SDK (the LLM gateway and judge: ``openai``), so they resolve on first access (PEP 562):
+# importing ``graph.core`` does not import it, and a process that only reads settings or the plan models (the mcp
+# role) does not need it installed.
+_LAZY_NAMES: Final = {
     "Evidence": "graph.core.llm",
     "Gateway": "graph.core.llm",
     "JudgeFailure": "graph.core.llm",
     "JudgeRunner": "graph.core.llm",
+    "ModelPort": "graph.core.llm",
     "UsageSnapshot": "graph.core.llm",
     "Verdict": "graph.core.llm",
     "meets_floor": "graph.core.llm",
@@ -76,7 +73,7 @@ _LAZY_SHIMS: Final = {
 
 
 def __getattr__(name: str) -> Any:
-    module = _LAZY_SHIMS.get(name)
+    module = _LAZY_NAMES.get(name)
     if module is None:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
     value = getattr(importlib.import_module(module), name)
@@ -113,7 +110,7 @@ __all__ = [
     "LLMConfig",
     "LLMError",
     "LLMFatalError",
-    "Neo4jConfig",
+    "ModelPort",
     "NodeHit",
     "NodePage",
     "NodeRef",
@@ -127,7 +124,6 @@ __all__ = [
     "SpecIdRegistry",
     "SpecIdRow",
     "Statement",
-    "StoreCapabilities",
     "StoreInfo",
     "TraceNode",
     "TraceOwner",
@@ -136,7 +132,6 @@ __all__ = [
     "Verdict",
     "allocate_spec_id",
     "check",
-    "connect",
     "edge_uuid",
     "ensure_schema",
     "identity_key",
@@ -146,8 +141,6 @@ __all__ = [
     "normalise_id",
     "normalise_surface",
     "quotes_valid",
-    "require_version",
-    "server_version",
     "slug",
     "untrusted",
     "validate_project_id",

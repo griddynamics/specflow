@@ -3,6 +3,6 @@
 from __future__ import annotations
 
 from graph.stores.postgres.dialect import POSTGRES_DIALECT, PostgresDialect
-from graph.stores.postgres.store import BACKEND, CAPABILITIES, PostgresStore
+from graph.stores.postgres.store import BACKEND, PostgresStore
 
-__all__ = ["BACKEND", "CAPABILITIES", "POSTGRES_DIALECT", "PostgresDialect", "PostgresStore"]
+__all__ = ["BACKEND", "POSTGRES_DIALECT", "PostgresDialect", "PostgresStore"]

@@ -31,7 +31,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer
 
 from db import repositories as repo
-from db.models import Connection, ConnectionItem, Document
+from db.models import Connection, ConnectionItem, Document, PendingOriginal
 from db.source_files import UPLOAD_OPEN_FOR
 from db.source_repair import LOCK_PROJECT, adopt_unheld
 from db.sources import UPLOAD_STALE_AFTER, DocumentFile
@@ -73,10 +73,11 @@ class AddOutcome:
     """The result of one ``add_batch_file`` (SPECS 4.4).
 
     ``reparse_document_id`` is the document the router starts a parse for after the
-    commit (``added`` and ``read_again``), else ``None``. ``discard_upload`` is true when
-    the object the router just streamed is not referenced by any row (every outcome but
-    ``added``) and must be deleted. ``holder`` is the source that holds the content
-    (only for ``already_in_project``).
+    commit (``added`` and ``read_again``), else ``None``. ``discard`` is the id of the file
+    no document uses, which the router deletes after the commit: ``None`` for ``added`` and
+    ``read_again`` (it moved the upload to the document's id in this transaction); the file
+    just uploaded for ``already_in_project`` and ``duplicate``.
+    ``holder`` is the source that holds the content (only for ``already_in_project``).
     """
 
     outcome: Outcome
@@ -84,10 +85,7 @@ class AddOutcome:
     document: Document | None
     holder: Connection | None
     reparse_document_id: uuid.UUID | None
-
-    @property
-    def discard_upload(self) -> bool:
-        return self.outcome != "added"
+    discard: uuid.UUID | None
 
 
 def sqlstate(exc: DBAPIError) -> str | None:
@@ -465,7 +463,7 @@ async def _read_document(
     lock: bool = False,
 ) -> tuple[Document, bool] | None:
     """The project's document with this content and whether it is stale (older than
-    ``UPLOAD_STALE_AFTER``); the large columns stay deferred."""
+    ``UPLOAD_STALE_AFTER``); the large column stays deferred."""
 
     statement = (
         select(Document, Document.updated_at < func.now() - UPLOAD_STALE_AFTER)
@@ -519,12 +517,12 @@ async def add_batch_file(
             )
         )
         if same is not None:  # the same content twice in one pick: a no-op
-            return await _duplicate(session, project_id, same)
+            return await _duplicate(session, project_id, same, file.document_id)
         for _ in range(_DOCUMENT_LOOPS):
             added = await _insert_new(session, file, user_id, fields, media_type)
             if added is not None:
                 return added
-            settled = await _existing_content(session, fields)
+            settled = await _existing_content(session, fields, file.document_id)
             if settled is not None:
                 return settled
         raise LockConflictError("the content kept changing; retry once")
@@ -532,11 +530,13 @@ async def add_batch_file(
         raise (timeout_from(exc) or conflict_from(exc) or exc) from exc
 
 
-async def _duplicate(session: AsyncSession, project_id: uuid.UUID, item: ConnectionItem | None) -> AddOutcome:
+async def _duplicate(
+    session: AsyncSession, project_id: uuid.UUID, item: ConnectionItem | None, uploaded: uuid.UUID
+) -> AddOutcome:
     document = None
     if item is not None and item.document_id is not None:
         document = await repo.get_document_state(session, project_id, item.document_id)
-    return AddOutcome("duplicate", item, document, None, None)
+    return AddOutcome("duplicate", item, document, None, None, uploaded)
 
 
 async def _insert_new(
@@ -563,12 +563,13 @@ async def _insert_new(
     session.add(item)
     await session.flush()
     await repo.mark_processing(session, fields["project_id"], document.id)
-    return AddOutcome("added", item, document, None, document.id)
+    return AddOutcome("added", item, document, None, document.id, None)
 
 
-async def _existing_content(session: AsyncSession, fields: dict[str, Any]) -> AddOutcome | None:
+async def _existing_content(session: AsyncSession, fields: dict[str, Any], uploaded: uuid.UUID) -> AddOutcome | None:
     """Settle content the project already holds; ``None`` = the row changed under us,
-    the caller tries again (a holder removed meanwhile, a document deleted)."""
+    the caller tries again (a holder removed meanwhile, a document deleted). ``uploaded``
+    is the id the file was just streamed under."""
 
     project_id, batch_id = fields["project_id"], fields["batch_id"]
     read = await _read_adopting(session, project_id, fields["content_hash"])
@@ -583,10 +584,10 @@ async def _existing_content(session: AsyncSession, fields: dict[str, Any]) -> Ad
                 ConnectionItem.document_id == document.id,
             )
         )
-        return await _duplicate(session, project_id, same)
+        return await _duplicate(session, project_id, same, uploaded)
     if holder_id is None:  # e.g. a to-do answer: nobody holds it, nothing to move
-        return await _link_duplicate(session, document, None, fields)
-    return await _from_other_holder(session, document, holder_id, fields, stale=stale)
+        return await _link_duplicate(session, document, None, fields, uploaded)
+    return await _from_other_holder(session, document, holder_id, fields, uploaded, stale=stale)
 
 
 async def _read_adopting(
@@ -606,6 +607,7 @@ async def _from_other_holder(
     document: Document,
     holder_id: uuid.UUID,
     fields: dict[str, Any],
+    uploaded: uuid.UUID,
     *,
     stale: bool,
 ) -> AddOutcome | None:
@@ -636,8 +638,8 @@ async def _from_other_holder(
     if again == "read_again" and wants != "read_again":
         return None  # the holder needs the stronger lock: go round once more
     if again == "already_in_project":
-        return await _link_duplicate(session, document, holder, fields)
-    return await _move_here(session, document, holder, fields)
+        return await _link_duplicate(session, document, holder, fields, uploaded)
+    return await _move_here(session, document, holder, fields, uploaded)
 
 
 async def _link_duplicate(
@@ -645,6 +647,7 @@ async def _link_duplicate(
     document: Document,
     holder: Connection | None,
     fields: dict[str, Any],
+    uploaded: uuid.UUID,
 ) -> AddOutcome:
     item = _new_item(
         document_id=document.id,
@@ -654,7 +657,7 @@ async def _link_duplicate(
     )
     session.add(item)
     await session.flush()
-    return AddOutcome("already_in_project", item, document, holder, None)
+    return AddOutcome("already_in_project", item, document, holder, None, uploaded)
 
 
 async def _move_here(
@@ -662,8 +665,11 @@ async def _move_here(
     document: Document,
     old_holder: Connection,
     fields: dict[str, Any],
+    uploaded: uuid.UUID,
 ) -> AddOutcome:
-    """``read_again``: the Failed file of an older batch moves into this batch."""
+    """``read_again``: the Failed file of an older batch moves into this batch and is read again. The upload just
+    streamed (``uploaded``, the same content) becomes the file of the document's id in this transaction, in place of
+    any file the document still has."""
 
     project_id, batch_id = fields["project_id"], fields["batch_id"]
     # first: a stale document is only taken while its old updated_at still shows
@@ -676,6 +682,17 @@ async def _move_here(
         )
     )
     document.source_id = batch_id
+    # The document row is locked (``_read_document(lock=True)``) until the commit, so the delete of an ended parse
+    # (``ObjectStore.discard``, which takes a share lock of it) runs wholly before or after this. A file the document
+    # still has (that delete did not run yet) is replaced by the upload: the waiting file is always the new one.
+    await session.execute(delete(PendingOriginal).where(PendingOriginal.document_id == document.id))
+    moved = await session.scalar(  # the chunks follow (ON UPDATE CASCADE)
+        update(PendingOriginal)
+        .where(PendingOriginal.document_id == uploaded)
+        .values(document_id=document.id)
+        .returning(PendingOriginal.document_id)
+        .execution_options(synchronize_session=False)
+    )
     item = _new_item(
         document_id=document.id,
         state="pending",
@@ -690,4 +707,4 @@ async def _move_here(
         and not await _is_open(session, old_holder.id)
     ):
         await session.execute(delete(Connection).where(Connection.id == old_holder.id))
-    return AddOutcome("read_again", item, document, None, document.id)
+    return AddOutcome("read_again", item, document, None, document.id, None if moved else uploaded)

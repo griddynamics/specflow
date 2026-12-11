@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from db.models import GitHubConnection, ProjectRepository, User
 from github.client import GitHubUser, Repository
+from github.codes import GitHubCode
 from github.connections import ACTIVE, EXPIRED, StoredConnection, StoreTransaction
 
 PENDING: Final = "pending"
@@ -259,33 +260,28 @@ async def start_clone(session: AsyncSession, project_id: uuid.UUID, repository_i
 
 @dataclass(frozen=True)
 class Snapshot:
-    """What a successful clone check found and stored."""
+    """What a successful clone check found. No archive of the tree is kept."""
 
     default_branch: str | None
     head_sha: str
     file_count: int
     size_bytes: int
-    snapshot_key: str
-    snapshot_bytes: int
 
 
 async def finish_clone(
     session: AsyncSession, project_id: uuid.UUID, repository_id: uuid.UUID, snapshot: Snapshot, *, now: datetime
-) -> str | None:
-    """``cloned`` with the new snapshot; the key of the snapshot it replaced (to delete), ``None`` when there was none
-    or the repository is gone."""
+) -> bool:
+    """``cloned`` with the new snapshot; ``False`` when the repository is gone."""
 
     row = await lock_repository(session, project_id, repository_id)
     if row is None:
-        return None
-    previous = row.snapshot_key
+        return False
     row.clone_state, row.failure_code = CLONED, None
     row.default_branch, row.head_sha = snapshot.default_branch, snapshot.head_sha
     row.file_count, row.size_bytes = snapshot.file_count, snapshot.size_bytes
-    row.snapshot_key, row.snapshot_bytes = snapshot.snapshot_key, snapshot.snapshot_bytes
     row.checked_at = row.cloned_at = now
     await session.flush()
-    return previous if previous != snapshot.snapshot_key else None
+    return True
 
 
 async def fail_clone(
@@ -300,3 +296,16 @@ async def fail_clone(
         .returning(ProjectRepository.id)
     )
     return (await session.execute(statement)).first() is not None
+
+
+async def fail_open_clones(session: AsyncSession, *, now: datetime) -> int:
+    """Every repository still ``pending`` or ``cloning`` ends ``failed`` with ``github_clone_failed``: the process that
+    held its check stopped (a check lives in the api process). Returns how many rows it ended."""
+
+    statement = (
+        update(ProjectRepository)
+        .where(ProjectRepository.clone_state.in_((PENDING, CLONING)))
+        .values(clone_state=FAILED, failure_code=GitHubCode.CLONE_FAILED.value, checked_at=now)
+        .returning(ProjectRepository.id)
+    )
+    return len((await session.execute(statement)).all())

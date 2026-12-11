@@ -106,7 +106,7 @@ def create_mcp_app(
             try:
                 api_client = build_api_client(settings, transport=transport)
                 stack.push_async_callback(api_client.aclose)
-                await stack.enter_async_context(transports.run())  # not `session`: the Cypher semgrep rule
+                await stack.enter_async_context(transports.run())
             except Exception as error:
                 log_event(logger, ERROR, "mcp.startup.failed", error_type=type(error).__name__, exc_info=True)
                 raise

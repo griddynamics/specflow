@@ -21,7 +21,7 @@ logger = get_logger("drive.select")
 
 
 def build_drive_gateway(app_env: str, env: Mapping[str, str] = os.environ, *, role: str = "api") -> DriveGateway:
-    """``role`` (``api`` or ``worker``) only matters to the fake (``fake-import-fails``)."""
+    """``role`` (``api`` or ``import``) only matters to the fake (``fake-import-fails``)."""
 
     if app_env == "local":
         if env.get("KUBERNETES_SERVICE_HOST", "").strip():

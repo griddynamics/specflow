@@ -38,11 +38,9 @@ from pydantic_settings import (
     SettingsConfigDict,
 )
 
-from cloud_profile import CLOUD_PROVIDERS, CONFIG_FILE_VARIABLE, Cloud, load_profile
 from graph.core import LLMConfig
 from graph.core.errors import ConfigurationError as GraphConfigurationError
 from graph.stores.config import BACKENDS, DEFAULT_BACKEND, StoreConfig
-from logger.logger import WARNING, get_logger, log_event
 
 # Every role loads this module, and only the roles that open the database install SQLAlchemy: the helpers below
 # import it (and ``postgres``, which wraps it) on first use, inside a role that has a database binding.
@@ -237,11 +235,10 @@ def _describe(error: ValidationError) -> str:
 
 # --- Role bindings ---------------------------------------------------------
 
-Role = Literal["api", "worker", "migrate", "mcp"]
-DatabaseRole = Literal["api", "worker", "migrate"]  # the roles that load ``RoleSettings`` (all but mcp)
-ROLES: Final[tuple[str, ...]] = ("api", "worker", "migrate", "mcp")
+Role = Literal["api", "parser", "migrate", "mcp"]
+DatabaseRole = Literal["api", "parser", "migrate"]  # the roles that load ``RoleSettings`` (all but mcp)
+ROLES: Final[tuple[str, ...]] = ("api", "parser", "migrate", "mcp")
 APP_ENVIRONMENTS: Final = ("local", "dev", "prod")
-WORKER_QUEUE_NAMES: Final = ("parse", "agents")
 SMOKE_CLIENT_ID: Final = "specflow-smoke"
 
 # Claim profile defaults (FR-MCP-AUTH-07): provider neutral; one source for
@@ -257,9 +254,9 @@ RESERVED_MARKER_CLAIMS: Final = frozenset(
     {"iss", "sub", "aud", "exp", "nbf", "iat", "jti", "azp", "client_id", "email", "email_verified"}
     | {"acr", "amr", "sid", "auth_time", "nonce", "at_hash", "c_hash", "s_hash"}
 )
-# The documented defaults of API_PORT and WORKER_HEALTH_PORT.
+# The documented defaults of API_PORT and PARSER_HEALTH_PORT.
 API_PORT: Final = 8000
-WORKER_HEALTH_PORT: Final = 8001
+PARSER_HEALTH_PORT: Final = 8001
 # The MCP role (FR-MCP-OPS-01): default port, the one endpoint path, the default client.
 MCP_PORT: Final = 8002
 MCP_PATH: Final = "/mcp"
@@ -368,33 +365,14 @@ class _MappedSettings(BaseSettings):
 
 
 class AppSettings(_MappedSettings):
-    """``APP_ENV`` (required, no default), ``API_PORT`` and ``WORKER_HEALTH_PORT``."""
+    """``APP_ENV`` (required, no default), ``API_PORT`` and ``PARSER_HEALTH_PORT``."""
 
-    blank_is_unset: ClassVar[tuple[str, ...]] = ("API_PORT", "WORKER_HEALTH_PORT")
+    blank_is_unset: ClassVar[tuple[str, ...]] = ("API_PORT", "PARSER_HEALTH_PORT")
 
     app_env: Literal["local", "dev", "prod"] = Field(validation_alias="APP_ENV")
     api_port: int = Field(default=API_PORT, ge=1, le=65535, validation_alias="API_PORT")
-    # Liveness-only HTTP port of a worker process (GET /healthz).
-    worker_health_port: int = Field(default=WORKER_HEALTH_PORT, ge=1, le=65535, validation_alias="WORKER_HEALTH_PORT")
-
-
-class AgentDatabaseSettings(_MappedSettings):
-    """The row-level-security role used by agent tool activities.
-
-    The password is absent for ``migrate``, which never receives it.
-    """
-
-    blank_is_unset: ClassVar[tuple[str, ...]] = ("DATABASE_AGENT_USER",)
-
-    user: Text = Field(default="specflow_agent", validation_alias="DATABASE_AGENT_USER")
-    password: OptionalSecret = Field(default=None, validation_alias="DATABASE_AGENT_PASSWORD")
-
-    def as_database_settings(self, db: DatabaseSettings) -> DatabaseSettings:
-        """A copy of ``db`` that connects as the agent role."""
-
-        if self.password is None:
-            raise ConfigurationError(("DATABASE_AGENT_PASSWORD",))
-        return db.model_copy(update={"user": self.user, "password": self.password})
+    # Liveness-only HTTP port of the parser process (GET /healthz).
+    parser_health_port: int = Field(default=PARSER_HEALTH_PORT, ge=1, le=65535, validation_alias="PARSER_HEALTH_PORT")
 
 
 class AuthSettings(_MappedSettings):
@@ -452,104 +430,31 @@ class AuthSettings(_MappedSettings):
         return rule == "claim"
 
 
-class StorageSettings(_MappedSettings):
-    """Object storage (GCS or S3); credentials come from ADC or the AWS chain through the SDK.
-
-    The cloud profile file (``SPECFLOW_CONFIG_FILE``) supplies defaults for these
-    fields; ``_build_storage`` merges it under the environment.
-    """
-
-    blank_is_unset: ClassVar[tuple[str, ...]] = (
-        "STORAGE_BACKEND",
-        "AWS_ENDPOINT_URL_S3",
-        "AWS_REGION",
-        "STORAGE_S3_ADDRESSING",
-    )
-
-    # From the profile file only (no env variable); None = no file.
-    cloud: Cloud | None = Field(default=None, validation_alias="cloud")
-    backend: Literal["gcs", "s3"] = Field(default="gcs", validation_alias="STORAGE_BACKEND")
-    bucket: Text = Field(validation_alias="STORAGE_BUCKET")
-    prefix: Text = Field(validation_alias="STORAGE_PREFIX")
-    # Optional: unset lets the storage client take the project from its credentials.
-    google_cloud_project: OptionalText = Field(default=None, validation_alias="GOOGLE_CLOUD_PROJECT")
-    # S3 only. Unset endpoint = the AWS endpoint; unset region = the boto3 chain.
-    s3_endpoint_url: OptionalText = Field(default=None, validation_alias="AWS_ENDPOINT_URL_S3")
-    s3_region: OptionalText = Field(default=None, validation_alias="AWS_REGION")
-    s3_addressing: Literal["auto", "path"] = Field(default="auto", validation_alias="STORAGE_S3_ADDRESSING")
-
-    @classmethod
-    @override
-    def variables(cls) -> tuple[str, ...]:
-        return tuple(name for name in super().variables() if name != "cloud")
-
-
-class TemporalSettings(_MappedSettings):
-    """Temporal connection and task queues."""
-
-    blank_is_unset: ClassVar[tuple[str, ...]] = (
-        "TEMPORAL_QUEUE_PARSE",
-        "TEMPORAL_QUEUE_AGENTS",
-        "WORKER_QUEUES",
-    )
-
-    address: Text = Field(validation_alias="TEMPORAL_ADDRESS")
-    namespace: Text = Field(validation_alias="TEMPORAL_NAMESPACE")
-    api_key: OptionalSecret = Field(default=None, validation_alias="TEMPORAL_API_KEY")
-    tls_cert: OptionalSecret = Field(default=None, validation_alias="TEMPORAL_TLS_CERT")
-    tls_key: OptionalSecret = Field(default=None, validation_alias="TEMPORAL_TLS_KEY")
-    queue_parse: Text = Field(default="specflow-parse", validation_alias="TEMPORAL_QUEUE_PARSE")
-    queue_agents: Text = Field(default="specflow-agents", validation_alias="TEMPORAL_QUEUE_AGENTS")
-    worker_queues: tuple[Literal["parse", "agents"], ...] = Field(
-        default=("parse", "agents"), validation_alias="WORKER_QUEUES"
-    )
-
-    # WORKER_QUEUES is lenient: empty entries are dropped and duplicates collapse.
-    @field_validator("worker_queues", mode="before")
-    @classmethod
-    def _split_queues(cls, value: Any) -> Any:
-        return _csv(value)
-
-    @field_validator("worker_queues")
-    @classmethod
-    def _queues_not_empty(cls, value: tuple[str, ...]) -> tuple[str, ...]:
-        return _non_empty(value)
-
-
-# GRAPH_STORE_* name -> the NEO4J_* name accepted in its place while GRAPH_STORE is neo4j (one release).
-NEO4J_ALIASES: Final = {
-    "GRAPH_STORE_URI": "NEO4J_URI",
-    "GRAPH_STORE_USER": "NEO4J_USER",
-    "GRAPH_STORE_PASSWORD": "NEO4J_PASSWORD",
-    "GRAPH_STORE_NAME": "NEO4J_DATABASE",
-}
-# The documented default of GRAPH_STORE_NAME per backend; the others leave it to the adapter.
-GRAPH_STORE_DEFAULT_NAMES: Final = {"neo4j": "neo4j", "postgres": "graph"}
-_ALIAS_LOGGER = get_logger("settings")
+# The documented default of GRAPH_STORE_NAME: the schema of the graph.
+GRAPH_STORE_DEFAULT_NAME: Final = "graph"
+# The GRAPH_STORE_* values taken when non-blank, and those taken whenever set.
+_GRAPH_STORE_TEXTS: Final = ("GRAPH_STORE_URI", "GRAPH_STORE_USER", "GRAPH_STORE_NAME")
+_GRAPH_STORE_SET: Final = ("GRAPH_STORE_PASSWORD", "GRAPH_STORE_POOL_SIZE")
 
 
 class GraphStoreSettings(_MappedSettings):
     """The graph store: which backend and how to reach it. The password may be empty locally, never elsewhere.
 
-    Built by ``_build_graph_store`` (aliases, the PostgreSQL ``DATABASE_*`` reuse), never read from the
+    Built by ``_build_graph_store`` (the PostgreSQL ``DATABASE_*`` reuse), never read from the
     environment directly. ``to_store_config`` maps it onto the graph library's ``StoreConfig``.
     """
 
     blank_is_unset: ClassVar[tuple[str, ...]] = (
         "GRAPH_STORE",
         "GRAPH_STORE_NAME",
-        "GRAPH_STORE_ADMIN_URI",
         "GRAPH_STORE_POOL_SIZE",
     )
 
-    backend: Literal["neo4j", "arcadedb", "postgres", "tigergraph"] = Field(
-        default=DEFAULT_BACKEND, validation_alias="GRAPH_STORE"
-    )
+    backend: Literal["postgres"] = Field(default=DEFAULT_BACKEND, validation_alias="GRAPH_STORE")
     uri: Text = Field(validation_alias="GRAPH_STORE_URI")
     user: Text = Field(validation_alias="GRAPH_STORE_USER")
     password: SecretStr = Field(validation_alias="GRAPH_STORE_PASSWORD")
     name: OptionalText = Field(default=None, validation_alias="GRAPH_STORE_NAME")
-    admin_uri: OptionalText = Field(default=None, validation_alias="GRAPH_STORE_ADMIN_URI")
     pool_size: int | None = Field(default=None, gt=0, validation_alias="GRAPH_STORE_POOL_SIZE")
 
     def to_store_config(self) -> StoreConfig:
@@ -561,7 +466,6 @@ class GraphStoreSettings(_MappedSettings):
             user=self.user,
             password=self.password,
             name=self.name,
-            admin_uri=self.admin_uri,
             pool_size=self.pool_size,
         )
 
@@ -767,25 +671,6 @@ class ApiInternalSettings(_MappedSettings):
     url: InternalUrl = Field(validation_alias="API_INTERNAL_URL")
 
 
-class AgentRunSettings(_MappedSettings):
-    """What a summarize run needs; the one reader of ``AGENT_MODEL``."""
-
-    blank_is_unset: ClassVar[tuple[str, ...]] = ("AGENT_TRACE_SENSITIVE_DATA",)
-
-    model: Text = Field(validation_alias="AGENT_MODEL")
-    trace_sensitive_data: bool = Field(default=False, validation_alias="AGENT_TRACE_SENSITIVE_DATA")
-
-
-class AgentSettings(_MappedSettings):
-    """LLM gateway (OpenAI-compatible route). The model id is ``AgentRunSettings.model``.
-
-    The key may be empty locally, never elsewhere.
-    """
-
-    llm_gateway_url: Text = Field(validation_alias="LLM_GATEWAY_URL")
-    llm_gateway_api_key: SecretStr = Field(validation_alias="LLM_GATEWAY_API_KEY")
-
-
 GRAPH_BUILD_SWITCHES: Final = (
     "GRAPH_LLM_MODEL",
     "GRAPH_SMALL_MODEL",
@@ -960,7 +845,7 @@ _GITHUB_SLUG: Final = re.compile(r"[a-z0-9][a-z0-9-]{0,99}")
 
 
 class GitHubSettings(_MappedSettings):
-    """The GitHub App of the GitHub integration (docs/github/oauth.md "Settings"; api and worker-agents roles): the
+    """The GitHub App of the GitHub integration (docs/github/oauth.md "Settings"; api role): the
     client ID turns it on and needs the secret, the app slug, the token key and ``PUBLIC_URL``."""
 
     client_id: Text = Field(validation_alias="GITHUB_APP_CLIENT_ID")
@@ -1155,13 +1040,8 @@ class RoleSettings:
     role: str
     app: AppSettings
     database: DatabaseSettings
-    agent_database: AgentDatabaseSettings | None = None
     auth: AuthSettings | None = None
-    storage: StorageSettings | None = None
-    temporal: TemporalSettings | None = None
     graph_store: GraphStoreSettings | None = None
-    agent_run: AgentRunSettings | None = None
-    agent: AgentSettings | None = None
     langfuse: LangfuseSettings | None = None
     graph_build: GraphBuildSettings | None = None  # api only; None = feature off
     mcp: McpSettings | None = None  # the mcp role; the api role when MCP_RESOURCE_URL is set (agent routes)
@@ -1169,7 +1049,7 @@ class RoleSettings:
     jira: JiraModeSettings | None = None  # api only; None = Jira sync off (none of the ``ATLASSIAN_*`` set)
     slack_notice: SlackNoticeSettings | None = None  # api only, with gap; on when SLACK_WORKFLOW_WEBHOOK_URL is set
     slack_app: SlackAppSettings | None = None  # api only, with gap; on when a SLACK_*_TOKEN is set
-    github: GitHubSettings | None = None  # api and worker-agents; None = GitHub off (``GITHUB_APP_CLIENT_ID`` unset)
+    github: GitHubSettings | None = None  # api; None = GitHub off (``GITHUB_APP_CLIENT_ID`` unset)
     linear: LinearSettings | None = None  # api only; None = Linear off (``LINEAR_OAUTH_CLIENT_ID`` unset)
     box: BoxSettings | None = None  # api only; None = Box off (``BOX_OAUTH_CLIENT_ID`` unset)
     dropbox: DropboxSettings | None = None  # api only; None = Dropbox off (``DROPBOX_OAUTH_CLIENT_ID`` unset)
@@ -1234,19 +1114,6 @@ def _build_slack_app(env: Mapping[str, str], bad: list[str]) -> SlackAppSettings
     return _build(SlackAppSettings, env, bad)
 
 
-def _build_storage(env: Mapping[str, str], bad: list[str]) -> StorageSettings | None:
-    """Build the storage binding: init (none) > env > cloud profile file > defaults."""
-
-    profile, problems = load_profile(env.get(CONFIG_FILE_VARIABLE))
-    for name in problems:
-        _flag(bad, name)
-    if problems:
-        return None
-    if profile is None:
-        return _build(StorageSettings, env, bad)
-    return _build(StorageSettings, env, bad, cloud=profile.cloud, **profile.values)
-
-
 def _build_database(env: Mapping[str, str], bad: list[str]) -> DatabaseSettings | None:
     kwargs: dict[str, Any] = {
         name.removeprefix("DATABASE_").lower(): env[name] for name in DATABASE_ENVIRONMENT if name in env
@@ -1271,13 +1138,8 @@ class _Bindings:
 
     app: AppSettings | None = None
     database: DatabaseSettings | None = None
-    agent_database: AgentDatabaseSettings | None = None
     auth: AuthSettings | None = None
-    storage: StorageSettings | None = None
-    temporal: TemporalSettings | None = None
     graph_store: GraphStoreSettings | None = None
-    agent_run: AgentRunSettings | None = None
-    agent: AgentSettings | None = None
     langfuse: LangfuseSettings | None = None
     graph_build: GraphBuildSettings | None = None
     gap: Any = None  # graph.gap.GapSettings
@@ -1307,10 +1169,10 @@ def _build_jira(role: str, source: Mapping[str, str], bad: list[str]) -> JiraMod
 
 
 def _build_github(role: str, source: Mapping[str, str], bad: list[str]) -> GitHubSettings | None:
-    """The GitHub App of the api role and of a worker that polls the agents queue (the clone check); ``None`` when
-    ``GITHUB_APP_CLIENT_ID`` is unset (the GitHub routes answer 503)."""
+    """The GitHub App of the api role (the routes and the clone check); ``None`` when ``GITHUB_APP_CLIENT_ID`` is unset
+    (the GitHub routes answer 503)."""
 
-    if role != "api" and not (role == "worker" and "agents" in _worker_queues(source)):
+    if role != "api":
         return None
     if not GitHubSettings.configured_in(source):
         return None
@@ -1352,17 +1214,23 @@ def _build_notion(role: str, source: Mapping[str, str], bad: list[str]) -> Notio
     return _build(NotionSettings, source, bad)
 
 
+def parser_variables() -> tuple[str, ...]:
+    """Every variable the ``parser`` role's settings read (``_build_bindings``): ``AppSettings`` and
+    ``DatabaseSettings``. The api gives its parser child these (``api.runtime.parser_environment``)."""
+
+    fields = DatabaseSettings.model_fields.items()
+    database = tuple(str(field.validation_alias or f"DATABASE_{name.upper()}") for name, field in fields)
+    return (*AppSettings.variables(), *database)
+
+
 def _build_bindings(role: str, source: Mapping[str, str], bad: list[str]) -> _Bindings:
     """Build every binding ``role`` needs, flagging each refused variable in ``bad``."""
 
     found = _Bindings(app=_build(AppSettings, source, bad))
     if role != "mcp":  # the mcp role reads no DATABASE_* and no GRAPH_STORE_*: it calls the API
         found.database = _build_database(source, bad)
-        found.agent_database = _build(AgentDatabaseSettings, source, bad)
-    if role not in ("migrate", "mcp"):  # the mcp role builds no Temporal, storage or Langfuse binding
-        found.temporal = _build(TemporalSettings, source, bad)
+    if role == "api":  # Langfuse traces the api's in-process agent runs; no other role traces
         found.langfuse = _build(LangfuseSettings, source, bad)
-        found.storage = _build_storage(source, bad)
     if role in ("api", "mcp"):
         found.auth = _build(AuthSettings, source, bad)
     if role == "mcp":
@@ -1381,37 +1249,9 @@ def _build_bindings(role: str, source: Mapping[str, str], bad: list[str]) -> _Bi
         found.gap = _build_gap(source, bad)
         found.slack_notice = _build_slack_notice(source, bad)
         found.slack_app = _build_slack_app(source, bad)
-    if role == "api" or (role == "worker" and "agents" in _worker_queues(source)):
+    if role == "api":
         found.graph_store = _build_graph_store(source, bad, found.database)
-        found.agent_run = _build(AgentRunSettings, source, bad)
-        if role == "worker":
-            found.agent = _build(AgentSettings, source, bad)
-            if not source.get("DATABASE_AGENT_PASSWORD", "").strip():
-                _flag(bad, "DATABASE_AGENT_PASSWORD")
     return found
-
-
-def _graph_store_value(name: str, env: Mapping[str, str], backend: str) -> tuple[str | None, str]:
-    """The value and the variable it came from: ``name``, else its NEO4J_* alias when the backend is neo4j."""
-
-    if env.get(name, "").strip():
-        return env[name], name
-    alias = NEO4J_ALIASES[name]
-    if backend == "neo4j" and env.get(alias, "").strip():
-        return env[alias], alias
-    # A blank password is a value (the guard refuses it outside local); keep it when the name is set.
-    if name == "GRAPH_STORE_PASSWORD":
-        for candidate in (name, alias if backend == "neo4j" else None):
-            if candidate is not None and candidate in env:
-                return env[candidate], candidate
-    return None, name
-
-
-def _graph_store_variable(name: str, env: Mapping[str, str]) -> str:
-    """The variable to name in a refusal about ``name``: the alias when that is where the value came from."""
-
-    backend = env.get("GRAPH_STORE", "").strip() or DEFAULT_BACKEND
-    return _graph_store_value(name, env, backend)[1]
 
 
 def _build_graph_store(
@@ -1419,34 +1259,31 @@ def _build_graph_store(
 ) -> GraphStoreSettings | None:
     """Build the graph store binding.
 
-    ``GRAPH_STORE`` (default neo4j) picks the backend. For neo4j each ``NEO4J_*`` name stands in for its
-    ``GRAPH_STORE_*`` name when that one is unset (``graph.settings.alias_used`` lists the names, once).
-    For postgres an unset ``GRAPH_STORE_URI`` reuses the ``DATABASE_*`` connection (``GRAPH_STORE_NAME`` is the
-    schema, default ``graph``); user and password then default to the app role's. Either URI takes the TLS
-    settings of ``PGSSLMODE`` and ``PGSSLROOTCERT`` that it does not set itself (``_with_tls``).
+    ``GRAPH_STORE`` (default postgres) names the backend; any other value is refused. An unset ``GRAPH_STORE_URI``
+    reuses the ``DATABASE_*`` connection (``GRAPH_STORE_NAME`` is the schema, default ``graph``); user and password
+    are then the app role's, and a ``GRAPH_STORE_USER`` or ``GRAPH_STORE_PASSWORD`` given without a
+    ``GRAPH_STORE_URI`` is ignored. Either URI takes the TLS settings of ``PGSSLMODE`` and ``PGSSLROOTCERT`` that
+    it does not set itself (``_with_tls``).
     """
 
     backend = env.get("GRAPH_STORE", "").strip() or DEFAULT_BACKEND
     if backend not in BACKENDS:
         _flag(bad, "GRAPH_STORE")
         return None
-    resolved, used = _graph_store_inputs(env, backend)
-    if backend == "postgres" and "GRAPH_STORE_URI" not in resolved:
+    resolved = _graph_store_inputs(env, backend)
+    if "GRAPH_STORE_URI" not in resolved:
         if database is None:  # DATABASE_* are already flagged
             return None
         uri = _sqlalchemy().URL.create("postgresql", host=database.host, port=database.port, database=database.name)
         resolved["GRAPH_STORE_URI"] = uri.render_as_string()
-        resolved.setdefault("GRAPH_STORE_USER", database.user)
-        resolved.setdefault("GRAPH_STORE_PASSWORD", database.password.get_secret_value())
-    if backend == "postgres" and database is not None:
+        resolved["GRAPH_STORE_USER"] = database.user  # a GRAPH_STORE_USER or _PASSWORD without a URI is not used
+        resolved["GRAPH_STORE_PASSWORD"] = database.password.get_secret_value()
+    if database is not None:
         resolved["GRAPH_STORE_URI"] = _with_tls(resolved["GRAPH_STORE_URI"], database)
     problems: list[str] = []
     found = _build(GraphStoreSettings, resolved, problems)
     for name in problems:
-        # A refusal names the variable the operator set (the alias), else the GRAPH_STORE_* name.
-        _flag(bad, _graph_store_value(name, env, backend)[1] if name in NEO4J_ALIASES else name)
-    if used:
-        log_event(_ALIAS_LOGGER, WARNING, "graph.settings.alias_used", aliases=sorted(used))
+        _flag(bad, name)
     return found
 
 
@@ -1469,38 +1306,21 @@ def _with_tls(uri: str, database: DatabaseSettings) -> str:
     return url.update_query_dict(query).render_as_string(hide_password=False) if query else uri
 
 
-def _graph_store_inputs(env: Mapping[str, str], backend: str) -> tuple[dict[str, str], list[str]]:
-    """The ``GRAPH_STORE_*`` values of ``env`` (aliases and per-backend defaults applied) and the aliases used."""
+def _graph_store_inputs(env: Mapping[str, str], backend: str) -> dict[str, str]:
+    """The ``GRAPH_STORE_*`` values of ``env`` (the default schema name applied)."""
 
     resolved: dict[str, str] = {"GRAPH_STORE": backend}
-    used: list[str] = []
-    for name in NEO4J_ALIASES:
-        value, source = _graph_store_value(name, env, backend)
-        if source != name:
-            used.append(source)
-        if value is not None:
-            resolved[name] = value
-    resolved.update({name: env[name] for name in ("GRAPH_STORE_ADMIN_URI", "GRAPH_STORE_POOL_SIZE") if name in env})
-    if "GRAPH_STORE_NAME" not in resolved and backend in GRAPH_STORE_DEFAULT_NAMES:
-        resolved["GRAPH_STORE_NAME"] = GRAPH_STORE_DEFAULT_NAMES[backend]
-    return resolved, used
-
-
-def load_storage_settings(env: Mapping[str, str] | None = None) -> StorageSettings:
-    """Build only the storage binding (cleanup tooling). Raises ``ConfigurationError`` naming each bad variable."""
-
-    source: Mapping[str, str] = os.environ if env is None else env
-    bad: list[str] = []
-    found = _build_storage(source, bad)
-    if bad or found is None:
-        raise ConfigurationError(bad)
-    return found
+    resolved.update({name: env[name] for name in _GRAPH_STORE_TEXTS if env.get(name, "").strip()})
+    # A blank password is a value (the guard refuses it outside local); keep it when the name is set.
+    resolved.update({name: env[name] for name in _GRAPH_STORE_SET if name in env})
+    resolved.setdefault("GRAPH_STORE_NAME", GRAPH_STORE_DEFAULT_NAME)
+    return resolved
 
 
 def load_graph_store_settings(env: Mapping[str, str] | None = None) -> GraphStoreSettings:
     """Build only the graph store binding (examples, tooling). Raises ``ConfigurationError`` naming each bad variable.
 
-    Reads ``DATABASE_*`` too, but only a PostgreSQL store without ``GRAPH_STORE_URI`` needs them.
+    Reads ``DATABASE_*`` too, but only a store without ``GRAPH_STORE_URI`` needs them.
     """
 
     source: Mapping[str, str] = os.environ if env is None else env
@@ -1519,24 +1339,13 @@ def load_settings(role: Literal["mcp"], env: Mapping[str, str] | None = None) ->
 
 
 @overload
-def load_settings(
-    role: DatabaseRole,
-    env: Mapping[str, str] | None = None,
-    *,
-    queues: Sequence[str] | None = None,
-) -> RoleSettings: ...
+def load_settings(role: DatabaseRole, env: Mapping[str, str] | None = None) -> RoleSettings: ...
 
 
-def load_settings(
-    role: Role,
-    env: Mapping[str, str] | None = None,
-    *,
-    queues: Sequence[str] | None = None,
-) -> RoleSettings | McpRoleSettings:
+def load_settings(role: Role, env: Mapping[str, str] | None = None) -> RoleSettings | McpRoleSettings:
     """Build and guard the settings one role needs.
 
-    ``env`` defaults to the process environment. ``queues`` (the worker's
-    ``--queue`` options) replaces ``WORKER_QUEUES``. Raises
+    ``env`` defaults to the process environment. Raises
     ``ConfigurationError`` naming every missing, invalid or refused variable
     at once. The mcp role answers ``McpRoleSettings`` (no database, no graph store).
     """
@@ -1544,33 +1353,22 @@ def load_settings(
     if role not in ROLES:
         raise ValueError(f"Unknown role: {role!r}")
     source: Mapping[str, str] = os.environ if env is None else env
-    if queues is not None:
-        source = {**source, "WORKER_QUEUES": ",".join(queues)}
     bad: list[str] = []
     found = _build_bindings(role, source, bad)
     _apply_guards(role, source, bad, found)
-    app, database, agent_database = found.app, found.database, found.agent_database
+    app, database = found.app, found.database
     if role == "mcp":
         if bad or app is None or found.auth is None or found.mcp is None or found.api_internal is None:
             raise ConfigurationError(bad, AUTH_MODE_REMOVED_HINT if "AUTH_MODE" in bad else "")
         return McpRoleSettings(app=app, auth=found.auth, mcp=found.mcp, api_internal=found.api_internal)
-    if bad or app is None or database is None or agent_database is None:
+    if bad or app is None or database is None:
         raise ConfigurationError(bad, AUTH_MODE_REMOVED_HINT if "AUTH_MODE" in bad else "")
-    if role == "migrate":
-        agent_database = agent_database.model_copy(update={"password": None})
-    elif role == "api":
-        agent_database = None
     return RoleSettings(
         role=role,
         app=app,
         database=database,
-        agent_database=agent_database,
         auth=found.auth,
-        storage=found.storage,
-        temporal=found.temporal,
         graph_store=found.graph_store,
-        agent_run=found.agent_run,
-        agent=found.agent,
         langfuse=found.langfuse,
         graph_build=found.graph_build,
         mcp=found.mcp,
@@ -1584,10 +1382,6 @@ def load_settings(
         dropbox=found.dropbox,
         notion=found.notion,
     )
-
-
-def _worker_queues(env: Mapping[str, str]) -> tuple[str, ...]:
-    return _csv(env.get("WORKER_QUEUES", "")) or WORKER_QUEUE_NAMES
 
 
 def _origin(url: str) -> tuple[str, int] | None:
@@ -1615,15 +1409,8 @@ def _apply_guards(
     reported; the non-local guards then wait for it to be fixed.
     """
 
-    database, agent_database, auth, storage = found.database, found.agent_database, found.auth, found.storage
-    graph_store, agent, langfuse, graph_build = found.graph_store, found.agent, found.langfuse, found.graph_build
-    if (
-        role == "worker"
-        and database is not None
-        and agent_database is not None
-        and agent_database.user.lower() == database.user.lower()
-    ):
-        _flag(bad, "DATABASE_AGENT_USER")
+    auth = found.auth
+    graph_store, langfuse, graph_build = found.graph_store, found.langfuse, found.graph_build
     if langfuse is not None and langfuse.enabled and langfuse.base_url is None:
         _flag(bad, "LANGFUSE_BASE_URL")
     if role in ("api", "mcp"):
@@ -1633,15 +1420,13 @@ def _apply_guards(
         if role == "api":
             _guard_api_audience(bad, auth)
         _guard_mcp_audience(bad, auth, found.mcp)
-    _guard_storage(bad, storage)
     app_env = env.get("APP_ENV", "").strip()
     if app_env not in APP_ENVIRONMENTS or app_env == "local":
         return
     if auth is not None:
         _guard_deployed_auth(bad, auth, smoke_client=role == "api")
     _guard_deployed_mcp(bad, found.mcp)
-    _guard_deployed_storage(bad, storage)
-    _guard_deployed_secrets(bad, graph_store, agent, graph_build, env)
+    _guard_deployed_secrets(bad, graph_store, graph_build)
 
 
 def _guard_oidc_env(bad: list[str], env: Mapping[str, str]) -> None:
@@ -1656,38 +1441,14 @@ def _guard_oidc_env(bad: list[str], env: Mapping[str, str]) -> None:
 def _guard_deployed_secrets(
     bad: list[str],
     graph_store: GraphStoreSettings | None,
-    agent: AgentSettings | None,
     graph_build: GraphBuildSettings | None,
-    env: Mapping[str, str],
 ) -> None:
     """The secrets that must be non-empty when ``APP_ENV`` is not ``local``."""
 
     if graph_store is not None and not graph_store.password.get_secret_value().strip():
-        _flag(bad, _graph_store_variable("GRAPH_STORE_PASSWORD", env))
-    if agent is not None and not agent.llm_gateway_api_key.get_secret_value().strip():
-        _flag(bad, "LLM_GATEWAY_API_KEY")
+        _flag(bad, "GRAPH_STORE_PASSWORD")
     if graph_build is not None and not graph_build.llm_gateway_api_key.get_secret_value().strip():
         _flag(bad, "LLM_GATEWAY_API_KEY")
-
-
-def _guard_deployed_storage(bad: list[str], storage: StorageSettings | None) -> None:
-    """The storage guard that applies when ``APP_ENV`` is not ``local``: a folder prefix, never ``dev/local/``."""
-
-    if storage is not None and (
-        not storage.prefix.endswith("/") or storage.prefix.lstrip("/").casefold().startswith("dev/local/")
-    ):
-        _flag(bad, "STORAGE_PREFIX")
-
-
-def _guard_storage(bad: list[str], storage: StorageSettings | None) -> None:
-    """The storage guards that hold in every environment (a profile file is in use)."""
-
-    if storage is None or storage.cloud is None:
-        return
-    if storage.backend not in CLOUD_PROVIDERS[storage.cloud]:
-        _flag(bad, "STORAGE_BACKEND")
-    if not storage.prefix.endswith("/"):
-        _flag(bad, "STORAGE_PREFIX")
 
 
 def _guard_token_type_marker(bad: list[str], auth: AuthSettings) -> None:

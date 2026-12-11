@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from drive.categories import Category, ProcessingClass, categorize, drive_format
+from drive.importer import DriveImporter
 from file_parsers import convert
 from file_parsers.convert import file_to_markdown
 from file_parsers.diagrams import DiagramDecodeError
@@ -17,7 +18,6 @@ from file_parsers.formats import (
     DRAWIO_SVG_MEDIA_TYPE,
 )
 from file_parsers.limits import DocumentParseFailedError, DocumentTooLargeError
-from temporal.sources.activities import DriveImportActivities
 
 TYPES = [DRAWIO_MEDIA_TYPE, DRAWIO_SVG_MEDIA_TYPE, DRAWIO_PNG_MEDIA_TYPE]
 
@@ -131,5 +131,5 @@ def _row(mime, name):
 
 
 def test_kind_of_a_drawio_png_is_document():
-    assert DriveImportActivities._kind(_row("image/png", "Flow.drawio.png")) == "document"
-    assert DriveImportActivities._kind(_row("image/png", "photo.png")) == "stored"
+    assert DriveImporter._kind(_row("image/png", "Flow.drawio.png")) == "document"
+    assert DriveImporter._kind(_row("image/png", "photo.png")) == "stored"

@@ -1,6 +1,6 @@
 """Tier 1: ``POST``/``GET /api/v1/projects/{pid}/graph_build`` and ``GraphBuildSettings``.
 
-The runner is a fake on ``Runtime.graph_builds``; handlers never touch Neo4j, so
+The runner is a fake on ``Runtime.graph_builds``; handlers never touch the graph store, so
 the harness's ``FakeGraphStore`` must see no query.
 """
 
@@ -295,7 +295,7 @@ def test_the_graph_build_settings_map_to_the_library_config(valid_env):
 def test_graph_build_settings_are_api_only(valid_env):
     env = {**valid_env, **GRAPH_ENV}
 
-    assert load_settings("worker", env).graph_build is None
+    assert load_settings("parser", env).graph_build is None
     assert load_settings("migrate", env).graph_build is None
 
 

@@ -115,9 +115,7 @@ def api_ready(*, graph_ok: bool = True, database_ok: bool = True) -> httpx.MockT
         "status": "ready" if graph_ok and database_ok else "not_ready",
         "checks": {
             "database": check("ok" if database_ok else "unreachable"),
-            "temporal": check("ok"),
-            "storage": check("ok"),
-            "graph": check("ok" if graph_ok else "neo4j_unreachable"),
+            "graph": check("ok" if graph_ok else "store_unreachable"),
         },
     }
     return httpx.MockTransport(lambda _request: httpx.Response(200 if graph_ok and database_ok else 503, json=body))
@@ -146,7 +144,7 @@ async def test_readyz_is_503_when_an_api_check_fails_and_healthz_stays_200(valid
     body = ready.json()
     assert (ready.status_code, body["status"]) == (503, "not_ready")
     assert (body["checks"]["graph"], body["checks"]["database"]["ok"]) == (
-        {"ok": False, "detail": "neo4j_unreachable", "duration_ms": 3},
+        {"ok": False, "detail": "store_unreachable", "duration_ms": 3},
         True,
     )
     assert health.status_code == 200

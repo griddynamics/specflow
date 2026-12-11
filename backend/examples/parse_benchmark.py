@@ -8,8 +8,8 @@ and LaTeX (they are removed) or the plain source Markdown the PDF was rendered f
 
     uv run python examples/parse_benchmark.py <pdf> [ground-truth.md] [--output result.md]
 
-Pin the cores (``taskset -c 0,1``) and set ``MALLOC_ARENA_MAX=2`` to reproduce the worker-parse
-sizing. The same ``evaluate`` function backs the G1 test (tests/test_pdf_quality.py).
+Pin the cores (``taskset -c 0,1``) and set ``MALLOC_ARENA_MAX=2`` to reproduce the parser sizing
+of the api container. The same ``evaluate`` function backs the G1 test (tests/test_pdf_quality.py).
 """
 
 from __future__ import annotations

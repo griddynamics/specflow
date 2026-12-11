@@ -95,7 +95,7 @@ def context(stores: FileStores, *, persisted: bool = False, **overrides: Any) ->
     values: dict[str, Any] = {
         "project_id": PROJECT,
         "ontology": frozen_ontology(),  # mechanics tests: the frozen v1.3 ontology
-        "driver": None,
+        "store": None,
         "gateway": ScriptedGateway(),
         "registry": stores.registry,
         "corpus": stores.corpus,

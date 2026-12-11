@@ -1,4 +1,4 @@
-# Not part of the api, mcp or worker images.
+# Not part of the api or mcp images.
 .venv
 __pycache__
 *.pyc

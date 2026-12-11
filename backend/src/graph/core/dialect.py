@@ -3,8 +3,8 @@
 A ``Query`` is neutral (name, template, semantic arguments). A store's ``Dialect`` turns it into an
 ``ExecutionPlan``: ordered statements (text and bind parameters) plus a reducer that folds the
 statements' results back to the rows the template promises (``written``, ``refs``, ``conflict``, ...).
-The default plan is one statement with the identity reducer; a backend whose language needs several
-statements for one template (per-type statements, merge or move in more than one step) returns more.
+The default plan is one statement with the identity reducer; a plan may hold more (the PostgreSQL dialect
+puts the transaction-local settings of a vector or infer statement in front of it).
 The executor runs a plan inside the caller's transaction.
 
 The dialect also owns the project-id guard: it refuses a scoped statement that does not bind the
@@ -54,7 +54,7 @@ class Dialect(Protocol):
 
     @property
     def name(self) -> str:
-        """The backend language ("cypher")."""
+        """The dialect's name (the PostgreSQL dialect: "postgres")."""
         ...
 
     def require_project_binding(self, query: Any) -> None:

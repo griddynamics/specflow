@@ -36,7 +36,7 @@ jobs:
           DOCKERHUB_OAT: ${{ secrets.DOCKERHUB_OAT }}
         run: |
           if [[ -z "$DOCKERHUB_LOGIN" || -z "$DOCKERHUB_OAT" ]]; then
-            echo "::error::Configure DOCKERHUB_LOGIN and DOCKERHUB_OAT as Actions secrets with write access to the six public Specflow repositories."
+            echo "::error::Configure DOCKERHUB_LOGIN and DOCKERHUB_OAT as Actions secrets with write access to the public Specflow image repositories."
             exit 1
           fi
 
@@ -58,12 +58,6 @@ jobs:
           - image: specflow-mcp
             context: backend
             dockerfile: backend/docker/mcp/Dockerfile
-          - image: specflow-worker-parse
-            context: backend
-            dockerfile: backend/docker/worker-parse/Dockerfile
-          - image: specflow-worker-agents
-            context: backend
-            dockerfile: backend/docker/worker-agents/Dockerfile
           - image: specflow-frontend
             context: .
             dockerfile: frontend/Dockerfile

@@ -47,7 +47,7 @@ AS $$
      WHERE jsonb_typeof(e.value) <> 'null') s
 $$;
 
--- SET += of several patches in order: the last patch naming a key decides;
+-- Merge of several patches in order: the last patch naming a key decides;
 -- a JSON null stays (props_merge removes the key where it is applied).
 CREATE OR REPLACE FUNCTION graph.props_fold(patches jsonb[]) RETURNS jsonb
 LANGUAGE sql IMMUTABLE PARALLEL SAFE
@@ -168,7 +168,7 @@ CREATE TABLE IF NOT EXISTS graph.edge (
 );
 
 -- A relationship is one row per (type, edge_key, ends): the upsert conflicts
--- on it. Like the Cypher store, the database does not forbid the same key on
+-- on it. The database does not forbid the same key on
 -- other ends (the owned writer refuses it); an edge without a key never
 -- conflicts (NULLs are distinct). A relationship is found by its key through
 -- edge_key_idx.

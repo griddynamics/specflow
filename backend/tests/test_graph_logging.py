@@ -19,9 +19,10 @@ import graph.build.queries as build_queries
 import graph.core.queries as core_queries
 import graph.gap.queries as gap_queries
 import graph.plan.queries as plan_queries
+from fake_model import assert_all_scripted
 from graph.core.errors import InfrastructureUnavailableError
 from graph.core.queries import Query
-from graph.stores._bolt.cypher import render_cypher
+from graph.stores.postgres.dialect import POSTGRES_DIALECT
 from graph_probes import requires_live_graph
 from graph_support import (
     SHOP_DIR,
@@ -29,7 +30,6 @@ from graph_support import (
     GraphProject,
     ScriptedGateway,
     ShopBuilds,
-    assert_all_scripted,
     live_embedding_dim,
     llm_config,
     open_graph_project,
@@ -50,7 +50,7 @@ WINDOW_CHARS = 40
 WINDOW_MIN_SPACES = 4
 NGRAM_WORDS = 8
 NAME_MIN_CHARS = 15
-CYPHER_MIN_CHARS = 40
+QUERY_MIN_CHARS = 40
 DEBUG_LOGGERS = ("", "graph")
 _MARKDOWN = re.compile(r"^(?:#+|[-*+]|\d+\.|>)\s+")
 _SPACE = re.compile(r"\s+")
@@ -242,12 +242,15 @@ def model_output() -> tuple[list[str], set[str]]:
     return texts, {name for name in names if len(name) >= NAME_MIN_CHARS}
 
 
-def cypher_texts() -> list[str]:
-    """The Cypher text of every ``Query`` constant of the library's modules."""
+def query_texts() -> list[str]:
+    """The statement text of every ``Query`` constant of the library's modules (the PostgreSQL store's SQL)."""
 
     texts = []
+    params = {"vector": [0.5, 0.25], "k": 10, "query": "a b"}  # what a vector or fulltext text is rendered from
     for module in (core_queries, build_queries, plan_queries, gap_queries):
-        texts.extend(render_cypher(value) for value in vars(module).values() if isinstance(value, Query))
+        texts.extend(
+            POSTGRES_DIALECT.render(value, params) for value in vars(module).values() if isinstance(value, Query)
+        )
     assert len(texts) > 20, "the library's queries were not found"
     return texts
 
@@ -364,24 +367,24 @@ async def run(tmp_path_factory: pytest.TempPathFactory) -> AsyncIterator[Run]:
         if len(password) >= 4:
             secrets.add(password)
         output, names = model_output()
-        cypher = cypher_texts()
+        queries = query_texts()
         forbidden = Forbidden(
             texts={
                 "corpus text": Shingles.of(corpus_texts()),
                 "prompt text": Shingles.of(prompt_texts(gateways, builds.ontology)),
                 "model output": Shingles.of(output),
-                "cypher": Shingles.of(cypher),
+                "query": Shingles.of(queries),
             },
             values={
                 "node name": names,
                 "identity or edge key": keys,
                 "secret": secrets,
                 "search text": set(SEARCHES),
-                "cypher line": {
+                "query line": {
                     line
-                    for text in cypher
+                    for text in queries
                     for line in map(normalised, text.splitlines())
-                    if len(line) > CYPHER_MIN_CHARS
+                    if len(line) > QUERY_MIN_CHARS
                 },
             },
         )
@@ -404,7 +407,7 @@ def test_the_capture_sees_debug_records_of_the_library(run: Run, request: pytest
     assert sum(len(gateway.calls) for gateway in run.gateways) > 50
     assert len(run.keys) > 50
     assert all(len(shingles) > 100 for shingles in run.forbidden.texts.values())
-    assert len(run.forbidden.values["node name"]) > 30 and len(run.forbidden.values["cypher line"]) > 20
+    assert len(run.forbidden.values["node name"]) > 30 and len(run.forbidden.values["query line"]) > 20
 
 
 def _excerpt(texts: Iterable[str], minimum: int = 80) -> str:
@@ -418,7 +421,7 @@ def test_the_checks_find_planted_leaks(run: Run) -> None:
     """The checks are not vacuous: a record planting one value is caught as its kind, excerpts too."""
 
     output, names = model_output()
-    cypher = max(sorted(run.forbidden.values["cypher line"]), key=lambda line: line.count(" "))
+    query = max(sorted(run.forbidden.values["query line"]), key=lambda line: line.count(" "))
     planted = {
         "corpus text": f"... {_excerpt(corpus_texts())} ...",
         "prompt text": f"... {_excerpt(run.builds.ontology.judge_prompts.values())} ...",
@@ -427,8 +430,8 @@ def test_the_checks_find_planted_leaks(run: Run) -> None:
         "identity or edge key": min(run.keys),
         "secret": f"Authorization: Bearer {API_KEY}",
         "search text": SEARCHES[0],
-        "cypher": cypher[5:65],
-        "cypher line": cypher,
+        "query": query[5:65],
+        "query line": query,
     }
     places = ("message", "field", "nested", "exc_text")
     for number, (kind, value) in enumerate(sorted(planted.items())):
@@ -450,7 +453,7 @@ def test_the_checks_find_planted_leaks(run: Run) -> None:
 
 def test_no_record_holds_document_prompt_or_model_text(run: Run) -> None:
     texts = Forbidden(
-        texts={k: v for k, v in run.forbidden.texts.items() if k != "cypher"},
+        texts={k: v for k, v in run.forbidden.texts.items() if k != "query"},
         values={
             "node name": run.forbidden.values["node name"],
         },
@@ -465,5 +468,5 @@ def test_no_record_holds_a_key_or_a_secret(run: Run) -> None:
 
 def test_no_record_holds_query_text(run: Run) -> None:
     kinds = run.forbidden
-    queries = Forbidden({"cypher": kinds.texts["cypher"]}, {k: kinds.values[k] for k in ("search text", "cypher line")})
+    queries = Forbidden({"query": kinds.texts["query"]}, {k: kinds.values[k] for k in ("search text", "query line")})
     assert leaks(run.records, queries) == []

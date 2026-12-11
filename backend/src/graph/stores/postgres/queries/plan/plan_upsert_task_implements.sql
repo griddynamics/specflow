@@ -1,4 +1,4 @@
--- Port of plan/queries/plan_upsert_task_implements.cypher. Persist: MERGE
+-- Persist: MERGE
 -- IMPLEMENTS from a task to a spec node (by uuid). Rows: a JSON list of
 -- source, target and key. written counts the rows whose two nodes exist.
 WITH r AS (

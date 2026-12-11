@@ -12,6 +12,7 @@ from typing import Any, Final
 import pytest
 import pytest_asyncio
 
+from fake_model import assert_all_scripted
 from graph.build import BuildResult
 from graph.build.conform import DEDUP_PROMPT
 from graph.build.consolidate import HUBS_PROMPT
@@ -56,7 +57,6 @@ from graph_support import (
     GraphProject,
     ScriptedGateway,
     ScriptedRequest,
-    assert_all_scripted,
     judge_payload,
     open_graph_project,
     shipped_ontology,

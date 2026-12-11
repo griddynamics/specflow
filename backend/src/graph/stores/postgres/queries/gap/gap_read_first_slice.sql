@@ -1,4 +1,4 @@
--- Port of gap/queries/gap_read_first_slice.cypher. First-slice findings,
+-- First-slice findings,
 -- read only by the migration of first-slice findings: the stored properties
 -- of each Finding, the spec ids and fragment ids its ABOUT relations end at,
 -- and the type and value of each ExternalRef it REFERS_TO.

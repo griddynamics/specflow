@@ -30,9 +30,10 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Final
 
+from graph.core.identity import sha256_hex
 from graph.gap.answers import marker
 from graph.gap.gaps import StoredGap
-from graph.gap.identity import normalise_quote, sha256_hex
+from graph.gap.identity import normalise_quote
 from graph.gap.models import AmendmentRow, Edit, EditTarget, OptionRow
 from graph.gap.steps.snapshot import GraphSnapshot, heading_path_of
 

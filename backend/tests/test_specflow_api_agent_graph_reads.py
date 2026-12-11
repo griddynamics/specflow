@@ -361,7 +361,7 @@ async def test_a_route_without_a_token_or_with_a_web_token_is_refused(spec, name
 
 
 FAILURES = {
-    "graph_down": (InfrastructureUnavailableError("neo4j_unreachable"), 503, "graph_unavailable"),
+    "graph_down": (InfrastructureUnavailableError("store_unreachable"), 503, "graph_unavailable"),
     "bug": (ConfigurationError("unknown_label", label="X"), 500, "internal_error"),
 }
 

@@ -1,4 +1,4 @@
-"""In-process graph builds of the API: one background task per project (no Temporal yet).
+"""In-process graph builds of the API: one background task per project.
 
 Wired like ``examples/graph_build.py``: file stores under ``GRAPH_STATE_DIR`` with the Postgres
 corpus, the runtime's graph store, ``load_ontology()``, one ``Gateway`` per build, an embedding
@@ -309,7 +309,7 @@ class GraphBuildRunner:
             ctx = BuildContext(
                 project_id=project_id,
                 ontology=ontology,
-                driver=self._store,  # BuildContext takes the store in its (historic) driver field
+                store=self._store,
                 gateway=gateway,
                 registry=stores.registry,
                 corpus=self._corpus,

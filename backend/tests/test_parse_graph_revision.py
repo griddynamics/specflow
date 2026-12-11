@@ -14,10 +14,10 @@ import pytest
 
 from api.graph_build.corpus import LEGACY_PARSERS, corpus_revisions, revision_id
 from db.sources import GraphCorpusRow, graph_corpus_statement
+from drive.importer import CONVERT_PARSER
 from file_parsers.engines.docling import engine_id
 from graph.build.changes import change_set
 from graph.build.models import DocumentRec
-from temporal.sources.activities import CONVERT_PARSER
 
 T0 = datetime(2026, 1, 1, tzinfo=UTC)
 HASH = "a" * 64

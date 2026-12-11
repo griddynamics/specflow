@@ -8,13 +8,12 @@ signature, extended by 4 hex digits at a time when that id is taken by a gap wit
 
 from __future__ import annotations
 
-import hashlib
-import json
 import re
 from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
-from typing import Any, Final
+from typing import Final
 
+from graph.core.identity import canonical_json, sha256_hex
 from graph.gap.names import CLR_PREFIX, GAP_PREFIX
 
 DEVELOPMENT_DETECTOR: Final = "development"
@@ -37,18 +36,6 @@ def normalise_question(text: str) -> str:
     """A question normalised like a quote and case-folded."""
 
     return normalise_quote(text).casefold()
-
-
-def canonical_json(value: Any) -> str:
-    """The canonical JSON of ``value``: sorted keys, no spaces, non-ASCII kept."""
-
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-
-
-def sha256_hex(value: Any) -> str:
-    """SHA-256 (hex) of the canonical JSON of ``value``."""
-
-    return hashlib.sha256(canonical_json(value).encode("utf-8")).hexdigest()
 
 
 def witness_entry(

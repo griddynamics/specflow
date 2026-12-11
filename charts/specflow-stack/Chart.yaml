@@ -1,0 +1,40 @@
+apiVersion: v2
+name: specflow-stack
+description: Installs the whole Specflow product (api, frontend, MCP server, landing page) with one release and one Secret
+type: application
+version: 0.3.0
+appVersion: "2.0.0"
+kubeVersion: ">=1.25.0-0"
+home: https://github.com/griddynamics/specflow
+icon: https://raw.githubusercontent.com/griddynamics/specflow/main/frontend/app/icon.svg
+sources:
+  - https://github.com/griddynamics/specflow
+keywords:
+  - specflow
+  - knowledge-graph
+  - mcp
+  - ai
+maintainers:
+  - name: Specflow Team
+    url: https://github.com/griddynamics/specflow
+dependencies:
+  - name: specflow-helm-charts
+    alias: api
+    version: 0.3.0
+    repository: file://../specflow
+  - name: specflow-helm-charts
+    alias: frontend
+    version: 0.3.0
+    repository: file://../specflow
+  - name: specflow-helm-charts
+    alias: mcp
+    version: 0.3.0
+    repository: file://../specflow
+  - name: specflow-helm-charts
+    alias: site
+    version: 0.3.0
+    repository: file://../specflow
+    condition: site.enabled
+annotations:
+  artifacthub.io/license: Apache-2.0
+  artifacthub.io/category: integration-delivery

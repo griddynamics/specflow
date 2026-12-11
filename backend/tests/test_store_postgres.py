@@ -27,9 +27,15 @@ from graph.core.errors import (
     InfrastructureUnavailableError,
 )
 from graph.core.queries import NodeShape, Query
-from graph.core.store import Executor, GraphStore, StoreCapabilities, StoreInfo, as_executor, is_store
+from graph.core.store import (
+    Executor,
+    GraphStore,
+    StoreInfo,
+    as_executor,
+    foreign_labels,
+    is_store,
+)
 from graph.stores import StoreConfig, build_store
-from graph.stores._bolt import cypher
 from graph.stores.postgres import PostgresDialect, PostgresStore
 from graph.stores.postgres import dialect as pg_dialect
 from graph.stores.postgres import executor as pg_executor
@@ -50,7 +56,17 @@ from graph.stores.postgres.executor import (
     map_error,
     sqlstate,
 )
-from graph.stores.postgres.schema import parse_ddl_statement, schema_objects
+from graph.stores.postgres.schema import (
+    MINIMUM_SERVER,
+    MINIMUM_VECTOR,
+    SERVER_TOO_OLD,
+    VECTOR_MISSING,
+    VECTOR_TOO_OLD,
+    _require_environment,
+    parse_ddl_statement,
+    requirement_code,
+    schema_objects,
+)
 from graph.stores.postgres.sqlfiles import (
     BUILD_SQL_DIRECTORY,
     CORE_SQL_DIRECTORY,
@@ -60,6 +76,7 @@ from graph.stores.postgres.sqlfiles import (
     split_statements,
 )
 from graph_support import load_gap_ontology, shipped_ontology
+from logger_harness import LogHarness
 
 CANARY: Final = "canary-password-value"
 CORE_FILES: Final = sorted(path.name for path in CORE_SQL_DIRECTORY.glob("*.sql"))
@@ -72,8 +89,8 @@ FOLDERS: Final = {
     "plan": PLAN_SQL_DIRECTORY,
     "gap": GAP_SQL_DIRECTORY,
 }
-# What the Cypher dialect renders from a literal or DDL text: PostgreSQL has no Cypher.
-CYPHER_ONLY: Final = frozenset({"core.ddl", "core.literal"})
+# The template a ``Query.literal`` names: its text is the statement, no file serves it.
+LITERAL_ONLY: Final = frozenset({core_queries.LITERAL_TEMPLATE})
 
 
 def config(**overrides: Any) -> StoreConfig:
@@ -90,23 +107,6 @@ def config(**overrides: Any) -> StoreConfig:
 # Template coverage
 
 
-def cypher_templates(catalog: str) -> set[str]:
-    found = {name for name in (*cypher._STATIC, *cypher._RENDERERS) if name.startswith(f"{catalog}.")}
-    return found - CYPHER_ONLY
-
-
-def test_every_template_of_the_catalog_has_a_sql_file() -> None:
-    """The coverage test of design D2: no template the catalog declares is missing for PostgreSQL."""
-
-    declared = cypher_templates("core") | cypher_templates("build") | cypher_templates("plan") | cypher_templates("gap")
-    assert declared, "the catalog declares no template?"
-    assert declared - templates() == set()
-    assert templates() - declared == set()
-    for template in declared:
-        catalog, _, stem = template.partition(".")
-        assert (FOLDERS[catalog] / f"{stem}.sql").is_file(), template
-
-
 def test_the_sql_folders_hold_exactly_the_templates_fragments_and_settings() -> None:
     core = {f"core.{name.removesuffix('.sql')}" for name in CORE_FILES if name not in FRAGMENT_FILES}
     build = {f"build.{name.removesuffix('.sql')}" for name in BUILD_FILES if name not in BUILD_FRAGMENT_FILES}
@@ -114,16 +114,6 @@ def test_the_sql_folders_hold_exactly_the_templates_fragments_and_settings() -> 
     gap = {f"gap.{name.removesuffix('.sql')}" for name in GAP_FILES}
     assert core | build | plan | gap == templates()
     assert set(CORE_FILES) >= FRAGMENT_FILES and set(BUILD_FILES) >= BUILD_FRAGMENT_FILES
-
-
-def test_the_catalog_has_core_build_and_plan_templates_of_which_postgres_runs_all_but_the_cypher_only_ones() -> None:
-    all_core = {name for name in (*cypher._STATIC, *cypher._RENDERERS) if name.startswith("core.")}
-    all_build = {name for name in (*cypher._STATIC, *cypher._RENDERERS) if name.startswith("build.")}
-    all_plan = {name for name in (*cypher._STATIC, *cypher._RENDERERS) if name.startswith("plan.")}
-    all_gap = {name for name in (*cypher._STATIC, *cypher._RENDERERS) if name.startswith("gap.")}
-    assert (len(all_core), len(all_build), len(all_plan), len(all_gap)) == (44, 42, 24, 4)
-    assert len(templates()) == 42 + 42 + 24 + 4
-    assert (all_core | all_build | all_plan | all_gap) - templates() == CYPHER_ONLY
 
 
 def catalog_queries() -> list[Query]:
@@ -164,7 +154,26 @@ def catalog_queries() -> list[Query]:
         plan_queries.read_links("IN_AREA"),
         plan_queries.delete_links("WAITS_FOR"),
     ]
-    return [query for query in queries if query.template not in CYPHER_ONLY]
+    return [query for query in queries if query.template not in LITERAL_ONLY]
+
+
+def test_every_template_of_the_catalog_has_a_sql_file() -> None:
+    """The coverage test of design D2: every template a catalog query names is one the dialect plans from its
+    ``.sql`` file, and every template the dialect plans is reached by a catalog query."""
+
+    declared = {query.template for query in catalog_queries()}
+    assert declared - templates() == set()
+    assert templates() - declared == set()
+    for template in declared:
+        catalog, _, stem = template.partition(".")
+        assert (FOLDERS[catalog] / f"{stem}.sql").is_file(), template
+
+
+def test_the_catalog_has_core_build_plan_and_gap_templates() -> None:
+    declared = {query.template for query in catalog_queries()}
+    counts = [len({name for name in declared if name.startswith(f"{catalog}.")}) for catalog in FOLDERS]
+    assert counts == [39, 42, 24, 4]
+    assert len(templates()) == 39 + 42 + 24 + 4
 
 
 def params_for(text: str) -> dict[str, Any]:
@@ -240,8 +249,8 @@ def test_a_missing_parameter_is_named_and_extra_parameters_are_dropped() -> None
     assert plan.statements[0].params == {"project_id": "p", "n_key": "k", "n_label": "L"}
 
 
-@pytest.mark.parametrize("template", ["core.nothing_like_this", "build.nothing_like_this", "core.ddl"])
-def test_an_unknown_or_cypher_only_template_is_refused(template: str) -> None:
+@pytest.mark.parametrize("template", ["core.nothing_like_this", "build.nothing_like_this", "plan.no_such_template"])
+def test_an_unknown_template_is_refused(template: str) -> None:
     with pytest.raises(ConformanceError) as raised:
         PostgresDialect().plan(Query("x", template, project_scoped=False), {})
     assert raised.value.code == "query_template_unknown"
@@ -267,7 +276,7 @@ def test_a_hand_built_query_cannot_smuggle_names_into_the_text() -> None:
     ):
         with pytest.raises(ConformanceError) as raised:
             dialect.plan(query, {"project_id": "p"})
-        assert raised.value.code == "cypher_name_unsafe"
+        assert raised.value.code == "query_name_unsafe"
     with pytest.raises(ConformanceError) as raised:
         dialect.plan(Query("x", "core.delete_relationship", core_queries.LabelKey("A", "b")), {"project_id": "p"})
     assert raised.value.code == "query_arguments_invalid"
@@ -341,6 +350,19 @@ def test_the_fulltext_term_list_is_derived_from_the_lucene_string() -> None:
     assert explicit.statements[0].params["terms"] == ["only"]
 
 
+def test_the_infer_statements_that_join_whole_sets_of_a_project_run_without_nested_loops() -> None:
+    dialect = PostgresDialect()
+    for query in (build_queries.INFER_XDOC_MEMBERS, build_queries.infer_similar_targets("PART_OF", symmetric=False)):
+        text = dialect.render(query, {})
+        params = {**dict.fromkeys(referenced_parameters(text), "x"), "project_id": "p"}
+        plan = dialect.plan(query, params)
+        setup, main = plan.statements
+        assert "set_config('enable_nestloop', 'off', TRUE)" in setup.text, query.name
+        assert setup.params == {"plan_cache_mode": "force_custom_plan"}
+        assert main.text == text
+        assert plan.reduce([[{"enable_nestloop": "off"}], [{"uuid": "u"}]]) == [{"uuid": "u"}]
+
+
 def test_a_vector_search_sets_the_plan_cache_mode_and_the_hnsw_settings_before_it() -> None:
     dialect = PostgresDialect()
     params = {
@@ -401,7 +423,7 @@ def test_the_schema_name_is_rendered_into_the_text_and_validated() -> None:
 
 
 def test_text_ordering_always_uses_the_code_point_collation() -> None:
-    """Neo4j orders strings by code point; every ORDER BY on text says COLLATE "C" (plan rules)."""
+    """Text order is by code point (plan rules): every ORDER BY on text says COLLATE "C"."""
 
     for name in CORE_FILES:
         text = (CORE_SQL_DIRECTORY / name).read_text(encoding="utf-8")
@@ -613,6 +635,23 @@ async def test_a_transient_read_failure_is_retried_with_the_shared_delays() -> N
     assert waits == [0.1, 0.3] and engine.connections == 3
 
 
+async def test_each_retry_is_logged_with_its_attempt_and_sqlstate_and_never_the_server_message(
+    central_log: LogHarness,
+) -> None:
+    central_log.configure(LOGS_LEVEL="DEBUG")
+    message = "server says secret-row-text-42"
+    executor, _, _ = fake_executor(
+        [asyncpg.DeadlockDetectedError(message), asyncpg.SerializationError(message), [{"written": 1}]]
+    )
+    assert await executor.write(core_queries.UPSERT_DOCUMENT, "p", key="d", props={}) == [{"written": 1}]
+    retries = central_log.events("graph.db.retry")
+    assert [(event["attempt"], event["backend_code"]) for event in retries] == [(1, "40P01"), (2, "40001")]
+    assert {event["query"] for event in retries} == {core_queries.UPSERT_DOCUMENT.name}
+    assert {event["error_type"] for event in retries} == {"DBAPIError"}
+    assert message not in str(central_log.records())
+    assert message not in central_log.stdout() and message not in central_log.stderr()
+
+
 async def test_a_write_still_failing_after_the_last_retry_is_a_write_error_with_its_attempts() -> None:
     executor, engine, waits = fake_executor([asyncpg.SerializationError()] * 4)
     with pytest.raises(GraphWriteError) as raised:
@@ -705,7 +744,6 @@ async def test_an_explicit_transaction_commits_and_rolls_back_without_retrying()
         async with executor.tx("p") as tx:
             raise RuntimeError("caller bug")
     assert engine.log[-1] == "rollback"
-    assert executor.capabilities.multi_statement_tx is True
 
 
 # Schema coverage and files
@@ -752,6 +790,14 @@ def test_a_foreign_label_needs_its_key_index(tmp_path: Path) -> None:
     assert schema_objects(shipped_ontology(), without)  # the shipped ontology has no foreign label
 
 
+def test_the_foreign_labels_are_the_declared_labels_of_other_owners_than_build(tmp_path: Path) -> None:
+    assert foreign_labels(shipped_ontology()) == ()
+    gap = load_gap_ontology(tmp_path)
+    labels = foreign_labels(gap)
+    assert labels == tuple(sorted(label for label in gap.labels if gap.owner_of(label) != "build"))
+    assert "Gap" in labels
+
+
 def test_statements_split_at_semicolons_outside_dollar_quotes() -> None:
     text = "CREATE A; CREATE FUNCTION f() AS $$ SELECT 1; SELECT 2 $$;\nCREATE B;\n"
     assert split_statements(text) == ("CREATE A", "CREATE FUNCTION f() AS $$ SELECT 1; SELECT 2 $$", "CREATE B")
@@ -783,7 +829,7 @@ def test_the_connection_url_takes_host_database_login_and_ssl_mode() -> None:
 def test_routing_builds_the_postgres_store_without_connecting() -> None:
     store = build_store(config())
     assert isinstance(store, PostgresStore) and isinstance(store, GraphStore) and is_store(store)
-    assert store.info == StoreInfo("postgres", StoreCapabilities(multi_statement_tx=True), None)
+    assert store.info == StoreInfo("postgres", None)
     assert store.schema == "graph"
     assert isinstance(store.executor(), Executor) and store.executor() is store.executor()
     assert as_executor(store) is store.executor()
@@ -833,3 +879,48 @@ def test_the_sql_files_ship_without_sql_text_in_python() -> None:
         assert not re.search(r"\b(SELECT|INSERT INTO|DELETE FROM|CREATE (TABLE|INDEX|SCHEMA))\b.{20,}", text), (
             module.name
         )
+
+
+# --- the requirements of the server: one rule for the schema set-up and the preflight ----------------------
+
+
+def _dotted(version: tuple[int, ...]) -> str:
+    return ".".join(map(str, version))
+
+
+@pytest.mark.parametrize(
+    ("server", "vector", "code"),
+    [
+        (_dotted(MINIMUM_SERVER), _dotted(MINIMUM_VECTOR), None),
+        ("16.4 (Debian 16.4-1)", "0.8.1", None),
+        ("16.4", "", VECTOR_MISSING),
+        ("14.11", "0.8.0", SERVER_TOO_OLD),
+        ("16.4", "0.7.4", VECTOR_TOO_OLD),
+    ],
+)
+def test_requirement_code_names_the_first_unmet_requirement(server: str, vector: str, code: str | None) -> None:
+    assert requirement_code(server, vector) == code
+
+
+@pytest.mark.parametrize(
+    ("server", "vector", "raised"),
+    [
+        ("16.4", "", "store_extension_missing"),
+        ("14.11", "0.8.0", "store_version_unsupported"),
+        ("16.4", "0.7.4", "store_version_unsupported"),
+    ],
+)
+def test_the_schema_setup_refuses_what_requirement_code_names(server: str, vector: str, raised: str) -> None:
+    with pytest.raises(ConfigurationError) as refused:
+        _require_environment(server, vector)
+
+    assert refused.value.code == raised
+
+
+def test_the_schema_setup_accepts_what_requirement_code_accepts() -> None:
+    _require_environment("16.4", "0.8.1")
+
+
+def test_the_store_protocol_does_not_carry_the_requirement_method() -> None:
+    assert hasattr(PostgresStore, "unmet_requirement")
+    assert "unmet_requirement" not in dir(GraphStore)

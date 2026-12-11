@@ -18,7 +18,6 @@ class GitHubCode(StrEnum):
     REPO_TOO_LARGE = "github_repo_too_large"
     CLONE_FAILED = "github_clone_failed"
     CLONE_TIMEOUT = "github_clone_timeout"
-    STORAGE_FAILED = "storage_failed"
     # GitHub Projects export (docs/github/projects.md): what the app or the account lacks, never GitHub text.
     PERMISSIONS_MISSING = (
         "github_permissions_missing"  # the installation has not approved Issues / Organization projects
@@ -43,7 +42,6 @@ CLONE_FAILURE_CODES: Final = (
     GitHubCode.AUTH_FAILED.value,
     GitHubCode.CLONE_FAILED.value,
     GitHubCode.CLONE_TIMEOUT.value,
-    GitHubCode.STORAGE_FAILED.value,
 )
 
 

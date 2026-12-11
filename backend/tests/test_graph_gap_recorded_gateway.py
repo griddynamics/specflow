@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 from pydantic import BaseModel
 
+from fake_model import UnscriptedRequestError
 from gap_acceptance_support import (
     RECORDINGS_DIR,
     RecordedGapGateway,
@@ -23,7 +24,6 @@ from gap_acceptance_support import (
 )
 from graph.core.errors import LLMError
 from graph.gap.names import GATEWAY_ROLES
-from graph_support import UnscriptedRequestError
 
 
 class Verdict(BaseModel):

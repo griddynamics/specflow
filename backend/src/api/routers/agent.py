@@ -2,7 +2,7 @@
 
 Auth is the MCP policy (``AgentUserDep``); every route checks membership first and answers with an
 ``agent_contracts`` model. Errors keep the order of the former tool handlers: a plan read error by its own code, a
-graph outage, an unreachable database, then a bug (the generic 500). Nothing here writes SQL or Cypher.
+graph outage, an unreachable database, then a bug (the generic 500). Nothing here writes SQL.
 """
 
 from __future__ import annotations

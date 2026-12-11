@@ -1,7 +1,7 @@
 """Tier 1: the API's graph build wiring: the Postgres corpus and the in-process runner.
 
 The corpus is checked on hand-made rows (plus the SQL text of its query); the runner on a stub
-``run_build``, a stub gateway and real file stores under ``tmp_path``. No Neo4j, no model.
+``run_build``, a stub gateway and real file stores under ``tmp_path``. No graph store, no model.
 """
 
 from __future__ import annotations
@@ -21,6 +21,7 @@ from db import sources as sources_repo
 from db.sources import GraphCorpusRow, graph_corpus_statement
 from graph.build import BuildOptions, BuildRecord, BuildResult, SpecChanges, VerificationSummary, open_file_stores
 from graph.core import ConfigurationError
+from graph_support import NO_GRAPH
 from logger_harness import assert_json_plain, fields
 from settings import GraphBuildSettings
 
@@ -282,7 +283,7 @@ def make_runner(tmp_path, build, *, ensured: list | None = None, stores=None) ->
 
     return GraphBuildRunner(
         SETTINGS,
-        store=object(),
+        store=NO_GRAPH,
         session_factory=lambda: None,
         dependencies=RunnerDependencies(
             build=build,

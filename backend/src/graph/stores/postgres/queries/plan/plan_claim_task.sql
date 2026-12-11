@@ -1,4 +1,4 @@
--- Port of plan/queries/plan_claim_task.cypher. Lifecycle: claim one task. The
+-- Lifecycle: claim one task. The
 -- task is locked first (FOR UPDATE); then, in the same statement, a plan
 -- persist in progress, the task's status, its area and story status and every
 -- prerequisite's status are read, and the claim applies only when the task is

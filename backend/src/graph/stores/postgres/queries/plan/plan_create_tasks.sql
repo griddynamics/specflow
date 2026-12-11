@@ -1,4 +1,4 @@
--- Port of plan/queries/plan_create_tasks.cypher. Persist: create new tasks by
+-- Persist: create new tasks by
 -- task id; a task this run created already (a resumed batch) is left as it
 -- is. Rows: a JSON list of id, uuid and properties. The uuid is derived from
 -- the task id, so the foreign node key decides whether the task exists.

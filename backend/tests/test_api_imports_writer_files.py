@@ -18,7 +18,7 @@ import pytest
 from api.imports import ImportJob, ImportWriter, OriginalTooLargeError, SourceGoneError
 from db import imports as imports_db
 from db import sources as sources_db
-from storage.memory import InMemoryObjectStore
+from object_store_fake import InMemoryObjectStore
 
 JOB = ImportJob(uuid.UUID(int=1), uuid.UUID(int=2), uuid.UUID(int=3), "box")
 PDF = b"%PDF-1.7 " + b"x" * 100
@@ -73,7 +73,7 @@ async def chunks(*pieces: bytes):
 class Rig:
     def __init__(self, db: Db) -> None:
         self.db = db
-        self.store = InMemoryObjectStore(app_env="local")
+        self.store = InMemoryObjectStore()
         self.started: list[tuple[uuid.UUID, uuid.UUID]] = []
         self.writer = ImportWriter(JOB, transaction=transaction, store=self.store, start_parse=self.start_parse)
 
@@ -82,7 +82,7 @@ class Rig:
         return True
 
     @property
-    def objects(self) -> list[str]:
+    def objects(self) -> list[uuid.UUID]:
         return sorted(self.store.objects)
 
 
@@ -110,17 +110,27 @@ async def test_a_file_is_streamed_hashed_inserted_processing_without_a_parser_an
     assert file.content_hash == hashlib.sha256(PDF).hexdigest() and file.size_bytes == len(PDF)
     assert (inserted["status"], inserted["parser"], inserted["markdown"]) == ("processing", None, None)
     assert inserted["media_type"] == "application/pdf" and inserted["source_id"] == JOB.source_id
-    assert file.original_key.endswith("/original.pdf") and file.filename == "Docs/a.pdf"
-    assert file.original_key in rig.objects
+    assert file.filename == "Docs/a.pdf"
+    assert rig.objects == [file.document_id] and rig.store.content_types[file.document_id] == "application/pdf"
     assert rig.db.finished == [("processed", {"document_id": file.document_id})]
     assert rig.started == [(JOB.project_id, file.document_id)]
     assert rig.db.declared[0]["external_id"] == "file:1" and rig.db.declared[0]["mime_type"] == "application/pdf"
 
 
-async def test_markdown_text_is_stored_with_the_markdown_extension(rig) -> None:
+async def test_a_text_import_stores_no_file(rig) -> None:
+    assert await rig.writer.add("ext-1", name="Page", original=b"{}", markdown="# Page") == "added"
+
+    (inserted,) = rig.db.inserted
+    assert rig.store.objects == {}
+    assert (inserted["status"], inserted["markdown"], inserted["parser"]) == ("parsed", "# Page", "box-convert")
+    assert inserted["file"].content_hash == hashlib.sha256(b"{}").hexdigest() and inserted["file"].size_bytes == 2
+    assert rig.started == []
+
+
+async def test_markdown_text_is_stored_with_the_markdown_type(rig) -> None:
     await add(rig, data=b"# title", media="text/markdown")
 
-    assert rig.db.inserted[0]["file"].original_key.endswith("/original.md")
+    assert rig.store.content_types[rig.db.inserted[0]["file"].document_id] == "text/markdown"
 
 
 async def test_the_same_bytes_again_are_a_duplicate_the_object_is_dropped_and_no_parse_starts(rig) -> None:
@@ -131,7 +141,7 @@ async def test_the_same_bytes_again_are_a_duplicate_the_object_is_dropped_and_no
 
     assert len(rig.db.inserted) == 1 and len(rig.started) == 1  # the parse started once, for the added file
     assert rig.db.finished[-1] == ("duplicate", {"document_id": first.document_id})
-    assert rig.objects == [first.original_key]  # the second object is gone
+    assert rig.objects == [first.document_id]  # the second file is gone
 
 
 async def test_bytes_past_the_cap_raise_and_nothing_is_stored(rig) -> None:
@@ -165,7 +175,7 @@ async def test_a_source_that_is_gone_drops_the_object_and_raises(rig) -> None:
 async def test_without_a_parse_starter_the_document_is_still_stored(monkeypatch) -> None:
     db = Db()
     db.install(monkeypatch)
-    writer = ImportWriter(JOB, transaction=transaction, store=InMemoryObjectStore(app_env="local"))
+    writer = ImportWriter(JOB, transaction=transaction, store=InMemoryObjectStore())
 
     assert (
         await writer.add_file("file:1", name="a.pdf", chunks=chunks(PDF), media_type="application/pdf", max_bytes=1000)

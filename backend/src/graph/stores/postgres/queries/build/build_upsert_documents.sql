@@ -1,4 +1,4 @@
--- Persist: create or update documents in a batch (SET += : a null removes a
+-- Persist: create or update documents in a batch (merged: a null removes a
 -- property). Parameters: project_id, build_id, rows: a JSON list of
 -- document_id and props. Rows of one document are folded in order. A document
 -- that exists is updated, a missing one inserted. written counts the input

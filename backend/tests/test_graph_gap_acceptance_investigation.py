@@ -49,7 +49,7 @@ from graph_support import ScriptedRequest
 PLACE = "upload:orders-spec#orders-service-specification/place-order#e1486afe"
 REFUNDS = "upload:payments-spec#payments-service-specification/refunds#56c00bc8"
 REFUND_TO_CARD = "REQ::FR::REFUND_TO_ORIGINAL_CARD"
-FORBIDDEN_TOOL_WORDS = ("project", "cypher", "sql", "query", "key", "secret", "token")
+FORBIDDEN_TOOL_WORDS = ("project", "sql", "query", "key", "secret", "token")
 
 
 def cancel_report(**changes: Any) -> GapReport:

@@ -1,11 +1,10 @@
-"""Tracing wiring: the single entry point for the API and the worker.
+"""Tracing wiring of the api process (``api.runtime.build_runtime`` calls ``configure`` once and shuts it down when
+the runtime closes): the in-process graph build, gap and plan runs.
 
-Order matters (SP-A report): ``configure`` runs first, then ``build_plugin``,
-then ``Client.connect``. With Langfuse on, the global tracer provider must be
-a replay-safe one before the plugin is built. With Langfuse off, the plugin's
-own trace provider ignores ``set_tracing_disabled``, so the process env flag
-``OPENAI_AGENTS_DISABLE_TRACING`` is set before the plugin exists. The Langfuse
-SDK client getter is never used: it installs a second span processor.
+With Langfuse on (``LANGFUSE_*``), a global OpenTelemetry tracer provider exports to Langfuse over OTLP and the
+OpenAI Agents SDK's default exporter (to OpenAI) is dropped. With Langfuse off, the agents SDK tracing is switched off,
+the process env flag ``OPENAI_AGENTS_DISABLE_TRACING`` included, and no exporter exists. The Langfuse SDK client
+getter is never used: it installs a second span processor.
 """
 
 from __future__ import annotations
@@ -22,7 +21,7 @@ import opentelemetry.sdk.trace.export as otel_export
 from agents import set_trace_processors, set_tracing_disabled
 from opentelemetry import trace as otel_trace
 from opentelemetry.sdk.resources import Resource
-from temporalio.contrib import opentelemetry as temporal_otel
+from opentelemetry.sdk.trace import TracerProvider
 
 from logger.logger import INFO, get_logger, log_event
 from settings import RoleSettings
@@ -83,9 +82,7 @@ def _enable(settings: RoleSettings) -> TracingHandle:
     )
     set_tracing_disabled(False)
     set_trace_processors([])  # drop the default OpenAI exporter
-    provider = temporal_otel.create_tracer_provider(
-        resource=Resource.create({"service.name": f"specflow-{settings.role}"})
-    )
+    provider = TracerProvider(resource=Resource.create({"service.name": f"specflow-{settings.role}"}))
     provider.add_span_processor(otel_export.BatchSpanProcessor(exporter))
     otel_trace.set_tracer_provider(provider)
 

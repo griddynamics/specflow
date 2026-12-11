@@ -1,8 +1,7 @@
 # INDEX.md: table of contents of the graph.plan specification
 
 `graph.plan` turns the spec graph built by `graph.build` (ontology v2.0) into an implementation plan for
-coding agents: work areas, stories and an acyclic graph of tasks, stored in the project's graph store (Neo4j,
-ArcadeDB or PostgreSQL) next to the spec nodes they implement, kept current from the build change reports, with task progress recorded by git commit.
+coding agents: work areas, stories and an acyclic graph of tasks, stored in the project's graph store (PostgreSQL) next to the spec nodes they implement, kept current from the build change reports, with task progress recorded by git commit.
 Agents use it over MCP tools the host exposes. It reuses `graph.core`; the library-wide rules of
 [../INDEX.md](../INDEX.md) apply.
 

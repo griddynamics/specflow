@@ -1,0 +1,9 @@
+Specflow was installed as release {{ .Release.Name | quote }}: api, frontend, mcp{{ if .Values.site.enabled }} and site{{ end }}.
+
+All secret values are read from the Secret "specflow" in namespace {{ .Release.Namespace }}; a Pod that stays in
+CreateContainerConfigError is missing a required key of it (README.md lists them).
+
+Check the installation (database, graph, identity provider, model endpoint):
+  helm test {{ .Release.Name }} --namespace {{ .Release.Namespace }} --logs
+
+Nothing is published yet: set <component>.routing in your values to expose the frontend, the mcp server{{ if .Values.site.enabled }} or the site{{ end }}.

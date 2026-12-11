@@ -140,16 +140,16 @@ the graph build changes: an importer writes `parsed` documents the build already
 - `api.imports.ImportRunner` (`Runtime.imports`) holds the imports of the process: one asyncio task per source, at most
   two at once (`MAX_CONCURRENT_IMPORTS`). `add_source` creates the source (`listing`); `start(job, importer)` runs it:
   `importing`, the importer, then `done`, or `failed` with a closed `connections.failure_reason` (`ImportFailedError`
-  names one, any other error is `unknown_error`). No Temporal workflow is used (AC5).
+  names one, any other error is `unknown_error`). The import runs in the api process (AC5).
 - An importer is `async def (job: ImportJob, writer: ImportWriter)`. `ImportWriter.declare(external_id, name, media_type=,
   size_bytes=, modified_time=)` lists an item (`connection_items`, `pending`; the size and modified time are what the provider
-  listed, kept for the re-add skip, both optional); `add(external_id, name=, original=, markdown=)` stores the original under
-  `projects/{pid}/documents/{did}/original.json` (or the extension of another media type), inserts the `documents` row
+  listed, kept for the re-add skip, both optional); `add(external_id, name=, original=, markdown=)` stores no file (the
+  original gives the content hash and the size), inserts the `documents` row
   (`origin=connection`, `status=parsed`, `parser=<kind>-convert`, held by the source) and finishes the item
   `processed` (a duplicate of content the project holds is `duplicate`, linking the first document); `fail(...)` ends
   one item `error`. `add_file(external_id, name=, chunks=, media_type=, max_bytes=)` (Box B12, Dropbox) is the binary path: it streams the
-  original to object storage while hashing it (SHA-256), inserts the document `processing` with no parser and no Markdown, finishes
-  the item `processed` (a duplicate is `duplicate`, the object dropped) and starts the parse (`worker-parse` gets bytes only, through
+  original into PostgreSQL while hashing it (SHA-256), inserts the document `processing` with no parser and no Markdown, finishes
+  the item `processed` (a duplicate is `duplicate`, the object dropped) and starts the parse (the parser gets bytes only, through
   `ImportRunner.use_parse_starter`, set by the app's lifespan); bytes over `max_bytes` raise `OriginalTooLargeError` and store nothing.
   `link_stored(external_id, name, size_bytes=, modified_time=)` (Dropbox DB12) is the re-add skip: when an item of a Dropbox
   source of this project with the same id, size and modified time still links a document, the item ends `duplicate` linking it and
@@ -311,7 +311,9 @@ Order of checks: project member, link, fetch, decode. Every message is a fixed s
 ## Google Drive source
 
 What the Drive dialog (test, then add) calls. Any member; the import reads the folder with the Drive account of the
-deployment and is the source `kind` `gdrive`.
+deployment and is the source `kind` `gdrive`. The import runs in the API process (`api.drive_import.DriveImportRunner`,
+the steps in `drive.importer`): PDF and Office files wait in the database until their parse; Google Docs, Slides and
+Sheets are converted to Markdown in the API and keep no file; a file the app does not read is listed only.
 
 | Method, path | Body | Success | Errors |
 |---|---|---|---|
@@ -330,9 +332,11 @@ deployment and is the source `kind` `gdrive`.
 The add takes an optional `exclude`: Drive file ids from `files[].id`, default `[]`, at most 1000, each matching
 `^[A-Za-z0-9_-]{1,128}$` (else 422 `validation_failed`). The test body is unchanged and refuses `exclude`. An id that is
 not in the folder is ignored. Excluded files are neither declared (no `connection_items` row), downloaded nor counted
-in the progress totals. The ids travel as input of the `DriveImportWorkflow` (Temporal keeps the history), which lists
-the folder again in the worker and drops them before storing the listing; so continue-as-new and activity retries keep
-them, and nothing in the database holds them. The log carries the count only. A file added to the folder after the
+in the progress totals. The ids travel to the import's task in the API process (`api.drive_import.DriveImportRunner`,
+`Runtime.drive_imports`), which lists the folder again and drops them before storing the listing; nothing in the
+database holds them, so a restart that finds the source still `listing` fails it (`unknown_error`) and the member adds it
+again. A source a restart finds `importing` is resumed: its claimed files go back to `pending` and the task starts at
+the next batch. The log carries the count only. A file added to the folder after the
 check is imported (it was not unchecked). Files beyond the 1000 of a capped check cannot be unchecked and are imported.
 
 ## Plan destinations

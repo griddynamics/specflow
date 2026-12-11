@@ -13,9 +13,10 @@ from graph.core import OwnedWriter, load_ontology
 from graph.core.errors import ConformanceError, OwnershipError
 from graph.core.ontology import FingerprintPart
 from graph.core.queries import Query
-from graph.core.schema import foreign_labels, schema_objects
+from graph.core.store import foreign_labels
 from graph.core.writer import NodeRef
 from graph.gap.names import gap_vocabularies
+from graph.stores.postgres.schema import schema_objects
 from graph_support import shipped_ontology
 
 CARD = "uuid-card"
@@ -217,16 +218,8 @@ def test_fr_gont_01_no_build_or_plan_type_relation_or_vocabulary_differs_with_th
     assert gap_only == {"Gap", "Clarification"}
 
 
-def test_fr_gont_05_default_schema_objects_hold_every_graph_gap_object() -> None:
-    names = {item.name for item in schema_objects(load_ontology())}
+def test_fr_gont_05_the_store_schema_covers_the_merged_gap_ontology() -> None:
+    names = {item.name for item in schema_objects(load_ontology())}  # refuses a schema that misses an object
 
-    assert {
-        "graph_gap_id",
-        "graph_clarification_id",
-        "graph_gap_status",
-        "graph_gap_signature",
-        "graph_foreign_uuid_gap",
-        "graph_foreign_uuid_clarification",
-        *(f"graph_edge_key_{name.lower()}" for name in GAP_RELATIONS),
-    } <= names
+    assert {"node_foreign_uq", "edge_key_uq"} <= names  # gap nodes are foreign nodes, gap relations edges
     assert {"Gap", "Clarification"} <= set(foreign_labels(load_ontology()))

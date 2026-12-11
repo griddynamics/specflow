@@ -110,7 +110,7 @@ async def test_a_project_without_a_plan_releases_nothing_and_is_not_a_failure(ha
 
 @pytest.mark.parametrize("route", [remove, leave])
 async def test_a_listing_failure_is_reported_and_the_removal_stands(harness, route, caplog):
-    s = await setup(harness, ScriptedPlan(list_error=GraphError("neo4j_unreachable")))
+    s = await setup(harness, ScriptedPlan(list_error=GraphError("store_unreachable")))
     with caplog.at_level(logging.INFO):
         answer = await route(harness, s)
     assert (answer.status_code, answer.json()) == (200, {"claims_released": 0, "claims_release_failed": True})

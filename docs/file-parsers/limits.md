@@ -35,9 +35,9 @@ How they are counted:
 
 ## Why these values
 
-- Pages and slides (decision D3): the longest allowed PDF must finish well inside one activity attempt
+- Pages and slides (decision D3): the longest allowed PDF must finish well inside one parse attempt
   ([runtime.md](runtime.md#time-limits)).
-- The ZIP, cell and Markdown limits (decision N2) protect a single-slot worker with 3 GiB of memory from ZIP
+- The ZIP, cell and Markdown limits (decision N2) protect a single-slot parser that shares 4 GiB of memory with the api from ZIP
   bombs and huge sheets; the Markdown cap equals the one of `drive-convert`.
 - The upload caps match the text the frontend shows.
 

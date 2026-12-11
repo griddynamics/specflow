@@ -193,7 +193,7 @@ def test_the_migration_never_imports_the_source_tree() -> None:
     text = MIGRATION.read_text(encoding="utf-8")
 
     imports = re.findall(r"^\s*(?:from|import)\s+([\w.]+)", text, flags=re.MULTILINE)
-    assert not [m for m in imports if m.split(".")[0] in {"db", "api", "src", "temporal"}]
+    assert not [m for m in imports if m.split(".")[0] in {"db", "api", "src", "parser"}]
 
 
 # The repair statements: one text, with or without a project scope ---------------------------
@@ -370,7 +370,6 @@ async def test_insert_connection_document_writes_the_holder() -> None:
             content_hash="0" * 64,
             filename="a",
             size_bytes=1,
-            original_key="k",
         ),
         project_id=ID,
         media_type="x",

@@ -21,7 +21,7 @@ TEST_SUPPORT_DOC = "/README.md#package-data"
 #: The module names test support takes; production code takes none of them.
 _TEST_SUPPORT_NAME = re.compile(r"(?:test_.*|conftest|fixtures|fixture_.*)\Z")
 
-_PACKAGED_EXTS = (".cypher", ".sql")
+_PACKAGED_EXTS = (".sql",)
 _PACKAGE_DIR = "src"
 
 

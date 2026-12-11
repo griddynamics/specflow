@@ -217,16 +217,45 @@ async def _server_versions(connection: AsyncConnection, dialect: PostgresDialect
     return str(rows[0]["versions"][0]).split()[0], str(rows[0]["vector_version"])
 
 
+SERVER_TOO_OLD: Final = "server_too_old"
+VECTOR_MISSING: Final = "vector_missing"
+VECTOR_TOO_OLD: Final = "vector_too_old"
+
+
+def requirement_code(server: str, vector: str) -> str | None:
+    """The fixed code of the first requirement of this adapter that the server does not meet, or ``None``: the
+    ``vector`` extension is installed (``vector`` is empty when it is not), the server is at least
+    ``MINIMUM_SERVER`` and the extension at least ``MINIMUM_VECTOR``. The one place the rule exists."""
+
+    if not vector:
+        return VECTOR_MISSING
+    if _version(server) < MINIMUM_SERVER:
+        return SERVER_TOO_OLD
+    if _version(vector) < MINIMUM_VECTOR:
+        return VECTOR_TOO_OLD
+    return None
+
+
 def _require_environment(server: str, vector: str) -> None:
     """Raise when the vector extension is missing (an administrator creates it once per database) or when the
     server or the extension is older than this adapter supports; nothing is created then."""
 
-    if not vector:
+    code = requirement_code(server, vector)
+    if code == VECTOR_MISSING:
         raise ConfigurationError(EXTENSION_MISSING, store=BACKEND, extension=EXTENSION)
-    if _version(server) < MINIMUM_SERVER:
+    if code == SERVER_TOO_OLD:
         raise ConfigurationError(STORE_VERSION_UNSUPPORTED, store=BACKEND, found=server)
-    if _version(vector) < MINIMUM_VECTOR:
+    if code == VECTOR_TOO_OLD:
         raise ConfigurationError(STORE_VERSION_UNSUPPORTED, store=BACKEND, extension=EXTENSION, found=vector)
+
+
+async def unmet_requirement(engine: AsyncEngine, dialect: PostgresDialect) -> str | None:
+    """Ask the server whether it meets the requirements of ``ensure_postgres_schema`` (``requirement_code``);
+    creates nothing."""
+
+    async with engine.connect() as connection:
+        server, vector = await _server_versions(connection, dialect)
+    return requirement_code(server, vector)
 
 
 def _require_dimension(recorded: int | None, embedding_dim: int) -> None:

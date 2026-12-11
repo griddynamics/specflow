@@ -15,28 +15,34 @@ Fixtures live under ``fixtures/graph/gap/`` (map: its ``README.md``):
 
 from __future__ import annotations
 
-import hashlib
-import json
 import re
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
-from typing import Any, Final, get_args
+from typing import Any, ClassVar, Final
 
 import pytest
 import yaml
 
+from fake_model import (
+    Recording,
+    ReplayGateway,
+    UnrecordedCall,
+    UnrecordedCallError,
+    assert_all_recorded,
+    input_hash,
+    read_recordings,
+)
 from graph.build import BuildOptions
 from graph.build.models import DedupRefusal
 from graph.build.ports import CorpusRevision
 from graph.core import LLMConfig
-from graph.core.errors import LLMError, LLMErrorReason
 from graph.core.reader import GraphFragment, GraphNode
 from graph.gap.names import GATEWAY_ROLES, GatewayRole, ReconcileOutcome
 from graph.gap.prompts import REFUTE_PROMPT
 from graph_plan_support import ShopGraphReader, fixture_graph, plan_ontology, write_spec_graph
-from graph_support import NO_ANSWER, GraphProject, ScriptedGateway, ScriptedRequest
+from graph_support import GraphProject
 
 __all__ = [
     "CORPUS_DIR",
@@ -255,37 +261,7 @@ async def write_gap_corpus_graph(project: GraphProject, project_id: str) -> GapC
     return graph
 
 
-# Recorded gateway fakes
-
-
-class UnrecordedCallError(AssertionError):
-    """A gap gateway call whose input hash has no recording."""
-
-
-@dataclass(frozen=True)
-class Recording:
-    """One recorded call of a gap gateway role: the answer (an output-model payload) or the failure to raise."""
-
-    role: GatewayRole
-    input_hash: str
-    note: str
-    answer: Mapping[str, Any] | None = None
-    error: LLMErrorReason | None = None
-
-
-@dataclass(frozen=True)
-class UnrecordedCall:
-    """A call nobody recorded: what to add to ``recordings/<role>.json`` (``preview``: the start of the user text)."""
-
-    role: GatewayRole
-    prompt: str
-    input_hash: str
-    output_type: str
-    preview: str
-
-
-_HASH: Final = re.compile(r"[0-9a-f]{64}")
-_ERRORS: Final[frozenset[str]] = frozenset(get_args(LLMErrorReason))
+# Recorded gateway fakes (the replay itself lives in fake_model)
 
 
 def gateway_role(prompt: str) -> GatewayRole | None:
@@ -299,50 +275,10 @@ def gateway_role(prompt: str) -> GatewayRole | None:
     return None
 
 
-def input_hash(role: str, messages: Sequence[Mapping[str, Any]]) -> str:
-    """SHA-256 of the role and the messages (canonical JSON): the key a recording is looked up by."""
+def load_recordings(directory: Path = RECORDINGS_DIR) -> dict[str, dict[str, Recording]]:
+    """Every gap role's recordings by input hash, from ``<directory>/<role>.json`` (a missing file is no recording)."""
 
-    payload = {"role": role, "messages": [dict(message) for message in messages]}
-    text = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"), default=str)
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
-
-
-def _recording(role: GatewayRole, item: Any, where: str) -> Recording:
-    if not isinstance(item, dict) or set(item) - {"input_hash", "note", "answer", "error"}:
-        raise ValueError(f"{where}: a call has the keys input_hash, note and one of answer or error")
-    digest, note = item.get("input_hash"), item.get("note")
-    if not isinstance(digest, str) or not _HASH.fullmatch(digest):
-        raise ValueError(f"{where}: input_hash must be 64 lowercase hex digits")
-    if not isinstance(note, str) or not note.strip():
-        raise ValueError(f"{where}: {digest} needs a note saying which call it records")
-    answer, error = item.get("answer"), item.get("error")
-    if (answer is None) == (error is None):
-        raise ValueError(f"{where}: {digest} needs exactly one of answer or error")
-    if answer is not None and not isinstance(answer, dict):
-        raise ValueError(f"{where}: {digest} answer must be an object")
-    if error is not None and error not in _ERRORS:
-        raise ValueError(f"{where}: {digest} error must be one of {sorted(_ERRORS)}")
-    return Recording(role=role, input_hash=digest, note=note, answer=answer, error=error)
-
-
-def load_recordings(directory: Path = RECORDINGS_DIR) -> dict[GatewayRole, dict[str, Recording]]:
-    """Every role's recordings by input hash, from ``<directory>/<role>.json`` (a missing file is no recording)."""
-
-    loaded: dict[GatewayRole, dict[str, Recording]] = {}
-    for role in GATEWAY_ROLES:
-        path = directory / f"{role}.json"
-        table: dict[str, Recording] = {}
-        if path.exists():
-            data = json.loads(path.read_text(encoding="utf-8"))
-            if not isinstance(data, dict) or data.get("role") != role or not isinstance(data.get("calls"), list):
-                raise ValueError(f"{path.name}: expected {{'role': {role!r}, 'calls': [...]}}")
-            for item in data["calls"]:
-                recording = _recording(role, item, path.name)
-                if recording.input_hash in table:
-                    raise ValueError(f"{path.name}: {recording.input_hash} is recorded twice")
-                table[recording.input_hash] = recording
-        loaded[role] = table
-    return loaded
+    return read_recordings(directory, GATEWAY_ROLES)
 
 
 UNREFUTED: Final[Mapping[str, Any]] = {
@@ -355,14 +291,14 @@ UNREFUTED: Final[Mapping[str, Any]] = {
 """What an unrecorded answered-elsewhere check answers: not answered, so it never changes a recorded run."""
 
 
-class RecordedGapGateway(ScriptedGateway):
-    """A ``ScriptedGateway`` that replays the gap gateway roles from recordings by input hash.
+class RecordedGapGateway(ReplayGateway):
+    """A ``ReplayGateway`` of the gap gateway roles (``gateway_role``) over ``recordings/<role>.json``.
 
-    A structured call whose prompt maps to a gap role (``gateway_role``) is answered by its recording (or raises the
-    recorded ``LLMError``); with no recording it is listed in ``unrecorded`` and raises ``UnrecordedCallError``.
-    ``fail_roles`` makes every call of those roles raise ``LLMError("exhausted")`` (a gateway that fails every
-    call). Handlers and answers scripted on the base class take precedence; embeddings stay deterministic.
+    An unrecorded answered-elsewhere check answers ``UNREFUTED`` unless ``strict``; every other unrecorded gap call
+    fails the test. ``fail_roles`` makes every call of those roles raise ``LLMError("exhausted")``.
     """
+
+    what: ClassVar[str] = "gap gateway"
 
     def __init__(
         self,
@@ -370,76 +306,17 @@ class RecordedGapGateway(ScriptedGateway):
         *,
         config: LLMConfig | None = None,
         fail_roles: Collection[GatewayRole] = (),
+        strict: bool = False,
     ) -> None:
-        super().__init__(config, fallback=self._replay)
-        source = load_recordings() if recordings is None else recordings
-        self.recordings: dict[GatewayRole, dict[str, Recording]] = {
-            role: dict(source.get(role, {})) for role in GATEWAY_ROLES
-        }
-        self.fail_roles = frozenset(fail_roles)
-        self.unrecorded: list[UnrecordedCall] = []
-        self.replayed: list[Recording] = []
-
-    def record(
-        self,
-        role: GatewayRole,
-        digest: str,
-        answer: Mapping[str, Any] | None = None,
-        *,
-        error: LLMErrorReason | None = None,
-        note: str = "recorded in the test",
-    ) -> RecordedGapGateway:
-        """Add a recording in memory (same checks as a recordings file)."""
-
-        item = {"input_hash": digest, "note": note, "answer": answer, "error": error}
-        recording = _recording(role, {key: value for key, value in item.items() if value is not None}, "record")
-        self.recordings[role][digest] = recording
-        return self
-
-    def calls_of(self, role: GatewayRole) -> list[Any]:
-        """The structured calls the library made under ``role``, in order."""
-
-        return [call for call in self.calls if gateway_role(call.prompt) == role]
-
-    def _replay(self, request: ScriptedRequest) -> Any:
-        role = gateway_role(request.prompt)
-        if role is None:
-            return NO_ANSWER
-        if role in self.fail_roles:
-            raise LLMError("exhausted", prompt=request.prompt)
-        digest = input_hash(role, request.messages)
-        recording = self.recordings[role].get(digest)
-        if recording is None and request.prompt == REFUTE_PROMPT:
-            return dict(UNREFUTED)  # an unrecorded answered-elsewhere check keeps the gap
-        if recording is None:
-            self.unrecorded.append(
-                UnrecordedCall(
-                    role=role,
-                    prompt=request.prompt,
-                    input_hash=digest,
-                    output_type=request.output_type.__name__,
-                    preview=request.user[:160],
-                )
-            )
-            raise UnrecordedCallError(
-                f"no recording of {role} (prompt {request.prompt!r}, {request.output_type.__name__}) for input hash "
-                f"{digest}; add it to {RECORDINGS_DIR.name}/{role}.json"
-            )
-        self.replayed.append(recording)
-        if recording.error is not None:
-            raise LLMError(recording.error, prompt=request.prompt)
-        return dict(recording.answer or {})
-
-
-def assert_all_recorded(*gateways: RecordedGapGateway) -> None:
-    """Fail the test when any gateway got a gap call nobody recorded (also when the library swallowed the error)."""
-
-    missing = [call for gateway in gateways for call in gateway.unrecorded]
-    if missing:
-        pytest.fail(
-            "unrecorded gap gateway calls:\n"
-            + "\n".join(f"- {call.role} {call.input_hash} ({call.output_type}): {call.preview!r}" for call in missing),
-            pytrace=False,
+        super().__init__(
+            recordings,
+            roles=GATEWAY_ROLES,
+            role_of=gateway_role,
+            directory=RECORDINGS_DIR,
+            config=config,
+            fail_roles=fail_roles,
+            defaults={REFUTE_PROMPT: UNREFUTED},
+            strict=strict,
         )
 
 

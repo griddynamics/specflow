@@ -98,7 +98,7 @@ sequenceDiagram
 | Any other refresh failure keeps the connection `active`: `429`, `5xx`, a timeout or a transport error is `dropbox_unreachable`; any other refusal (a wrong app secret) is `dropbox_auth_failed` | an outage or a bad deployment setting must not log every user out |
 | Every `access_token` reads the row first. No row is `dropbox_not_connected`; a row not `active` is `dropbox_reconnect_required`; a row of another grant (account id or `connected_at`) makes the process drop its cached token | another process or replica never sees this process's disconnect |
 | **Disconnect** deletes the row, drops the cached token and calls `auth/token/revoke` with a good access token (best effort): Dropbox then ends that token, its refresh token and every other access token of it | the user's grant is removed at Dropbox too |
-| Only the api calls Dropbox. Worker processes never get a Dropbox token | `worker-parse` gets bytes only |
+| Only the api calls Dropbox. The parser never gets a Dropbox token | the parser gets bytes only |
 
 ## Allowlist (read-only by construction, DB3)
 

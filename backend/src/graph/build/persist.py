@@ -1,4 +1,4 @@
-"""Persist step: apply a diff to Neo4j in batches."""
+"""Persist step: apply a diff to the graph store in batches."""
 
 from __future__ import annotations
 
@@ -41,10 +41,10 @@ from graph.build.queries import (
     update_edges,
     upsert_edges,
 )
-from graph.core.db import Executor, ScopedTransaction
 from graph.core.errors import ConformanceError
 from graph.core.ontology import BUILT_IN_RELATIONS, Ontology
 from graph.core.queries import Query
+from graph.core.store import Executor, ScopedTransaction
 from logger.logger import INFO, get_logger, log_event
 from logger.progress import ProgressSampler
 

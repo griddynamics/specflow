@@ -44,9 +44,10 @@ from typing import Any, Final, Literal, get_args
 from pydantic import BaseModel, ConfigDict, Field
 
 from graph.core.errors import GraphError
+from graph.core.identity import sha256_hex
 from graph.core.llm.gateway import untrusted
 from graph.gap.corpus import apply_amendments, effective_revision_id
-from graph.gap.identity import normalise_quote, sha256_hex
+from graph.gap.identity import normalise_quote
 from graph.gap.models import (
     AmendmentAnchor,
     AmendmentResult,

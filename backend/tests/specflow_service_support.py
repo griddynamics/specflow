@@ -13,7 +13,7 @@ from pathlib import Path
 BACKEND_SRC = Path(__file__).resolve().parents[1] / "src"
 LIBRARY_PACKAGES = frozenset({"llm", "logger", "file_parsers"})
 TOP_LEVEL_MODULES = ("cli.py", "health.py", "settings.py")
-ANCHORS = ("temporal/agents/activities.py", "db/agent_scope.py", "cli.py")
+ANCHORS = ("github/clone_check.py", "db/repositories.py", "cli.py")
 
 
 def service_python_files() -> list[Path]:

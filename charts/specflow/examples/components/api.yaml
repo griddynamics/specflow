@@ -3,6 +3,8 @@ replicaCount: 1
 
 # Create a Secret named specflow-api before installation. Remove optional env
 # entries that are not used by your deployment.
+# The api starts the parser (`specflow parser`: Docling and the models baked into the image) as its child process
+# and restarts it when it dies; on SIGTERM it stops the parser first (SIGKILL after 20 s), hence the grace period below.
 
 image:
   registry: docker.io
@@ -28,6 +30,12 @@ env:
     value: "8000"
   - name: GRAPH_STATE_DIR
     value: /var/lib/specflow/graph
+  # The GitHub clone checks and the parse write their temporary files here (the volume below).
+  - name: TMPDIR
+    value: /var/tmp/specflow
+  # The parser child's liveness port: inside the Pod only (no containerPort, no Service, no probe).
+  - name: PARSER_HEALTH_PORT
+    value: "8001"
   - name: AUTH_TOKEN_TYPE
     value: keycloak
   - name: DRIVE_IDENTITY_EMAIL
@@ -145,51 +153,9 @@ env:
       secretKeyRef:
         name: specflow-api
         key: AUTH_ALLOWED_EMAIL_DOMAINS
-  - name: STORAGE_BUCKET
-    valueFrom:
-      secretKeyRef:
-        name: specflow-api
-        key: STORAGE_BUCKET
-  - name: STORAGE_PREFIX
-    valueFrom:
-      secretKeyRef:
-        name: specflow-api
-        key: STORAGE_PREFIX
-  - name: GOOGLE_CLOUD_PROJECT
-    valueFrom:
-      secretKeyRef:
-        name: specflow-api
-        key: GOOGLE_CLOUD_PROJECT
-  - name: TEMPORAL_ADDRESS
-    valueFrom:
-      secretKeyRef:
-        name: specflow-api
-        key: TEMPORAL_ADDRESS
-  - name: TEMPORAL_NAMESPACE
-    valueFrom:
-      secretKeyRef:
-        name: specflow-api
-        key: TEMPORAL_NAMESPACE
-  - name: GRAPH_STORE_URI
-    valueFrom:
-      secretKeyRef:
-        name: specflow-api
-        key: GRAPH_STORE_URI
-  - name: GRAPH_STORE_USER
-    valueFrom:
-      secretKeyRef:
-        name: specflow-api
-        key: GRAPH_STORE_USER
-  - name: AGENT_MODEL
-    valueFrom:
-      secretKeyRef:
-        name: specflow-api
-        key: AGENT_MODEL
-  - name: AGENT_TRACE_SENSITIVE_DATA
-    valueFrom:
-      secretKeyRef:
-        name: specflow-api
-        key: AGENT_TRACE_SENSITIVE_DATA
+  # The graph is kept in the PostgreSQL of DATABASE_*: the store takes its whole login from there.
+  - name: GRAPH_STORE
+    value: postgres
   - name: LANGFUSE_BASE_URL
     valueFrom:
       secretKeyRef:
@@ -270,11 +236,6 @@ env:
       secretKeyRef:
         name: specflow-api
         key: DATABASE_PASSWORD
-  - name: GRAPH_STORE_PASSWORD
-    valueFrom:
-      secretKeyRef:
-        name: specflow-api
-        key: GRAPH_STORE_PASSWORD
   - name: LLM_GATEWAY_API_KEY
     valueFrom:
       secretKeyRef:
@@ -293,13 +254,15 @@ env:
         optional: true
 envFrom: []
 
+# The api process and its parser child: the parse's page ranges keep its peak under 3 GiB (gate G5,
+# docs/file-parsers/acceptance-gates.md); the Drive import's downloads and Google conversions run in the api too.
 resources:
   requests:
-    cpu: 500m
-    memory: 256Mi
+    cpu: "2"
+    memory: 4Gi
   limits:
-    cpu: "1"
-    memory: 512Mi
+    cpu: "4"
+    memory: 4Gi
 
 terminationGracePeriodSeconds: 30
 strategy:
@@ -351,10 +314,17 @@ persistence:
 
 volumes:
   - name: tmp
-    emptyDir: {}
+    emptyDir:
+      sizeLimit: 1Gi
+  # TMPDIR of the GitHub clone checks: a clone (1 GiB cap) at once, plus one retry.
+  - name: clones
+    emptyDir:
+      sizeLimit: 4Gi
 volumeMounts:
   - name: tmp
     mountPath: /tmp
+  - name: clones
+    mountPath: /var/tmp/specflow
 
 routing:
   type: none

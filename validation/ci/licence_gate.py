@@ -181,7 +181,7 @@ def notice_findings(notice: str, tree: set[str], packages: list[str], text: list
     """Names the config requires in NOTICE (and in the tree) that are missing."""
     findings = [f"NOTICE does not name {name} (a dependency of the parse set)" for name in packages if not in_notice(notice, name)]
     findings += [f"NOTICE does not mention {word!r}" for word in text if not in_notice(notice, word)]
-    findings += [f"notice package {name} is not in the worker-parse tree: drop it from the config" for name in packages if normalise(name) not in tree]
+    findings += [f"notice package {name} is not in the parse tree: drop it from the config" for name in packages if normalise(name) not in tree]
     return findings
 
 

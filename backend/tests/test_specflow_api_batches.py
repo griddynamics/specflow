@@ -15,15 +15,14 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from temporalio.common import WorkflowIDConflictPolicy, WorkflowIDReusePolicy
 
-from api import errors, schemas
+from api import batch_files, errors, schemas
 from db import repositories as repo
 from db.batches import LockTimeoutError
+from db.pending_originals import CHUNK_SIZE
 from logger_harness import events, fields
 from specflow_api_support import PDF, bearer
 from specflow_sources_support import new_project
-from storage.base import CHUNK_SIZE
 
 CONTRACT = json.loads((Path(__file__).parents[1] / "src/api/fixtures/sources-contract.json").read_text())
 PDF_HEADERS = {"Content-Type": "application/pdf"}
@@ -68,7 +67,7 @@ async def files(harness, pid, sid, query="", email=ALICE):
 
 
 def parse_calls(harness):
-    return [c for c in harness.temporal.calls if c["workflow"] == "ParseDocumentWorkflow"]
+    return list(harness.parses.calls)
 
 
 # ---- the contract ---------------------------------------------------------------
@@ -185,9 +184,8 @@ async def test_add_streams_a_pdf_into_the_batch_and_starts_the_parse(harness, ca
     )
     [doc] = harness.repo.documents.values()
     assert str(doc.source_id) == sid and doc.status == "processing"
-    assert harness.store.objects[doc.original_key] == pdf(1)
-    [call] = parse_calls(harness)
-    assert call["id"] == f"doc-parse-{doc.id}"
+    assert harness.store.objects[doc.id] == pdf(1)
+    assert parse_calls(harness) == [doc.id]
     [uploaded] = events(caplog, "api.document.uploaded")
     logged = fields(uploaded)
     assert (logged["source_id"], logged["outcome"]) == (sid, "added")
@@ -231,7 +229,7 @@ async def test_content_held_by_another_source_is_already_in_project_with_its_hol
     assert body["file"]["state"] == "already_in_project"
     assert body["file"]["reason"] == "already_in_project"
     assert body["file"]["holder"] == body["holder"]
-    assert list(harness.store.objects) == [doc.original_key]  # the new object is deleted
+    assert list(harness.store.objects) == [doc.id]  # the new file is deleted
     assert len(parse_calls(harness)) == 1
 
 
@@ -241,8 +239,9 @@ async def test_a_failed_file_of_an_older_batch_is_read_again_here(harness):
     await add(harness, pid, first)
     [doc] = harness.repo.documents.values()
     doc.status, doc.error = "failed", "pdf_parse_failed"
+    del harness.store.objects[doc.id]  # the failed parse deleted its bytes
     await end(harness, pid, first)
-    harness.temporal.calls.clear()
+    harness.parses.calls.clear()
     second = (await start(harness, pid)).json()["source"]["id"]
     response = await add(harness, pid, second, name="again.pdf")
     assert response.status_code == 200
@@ -250,37 +249,55 @@ async def test_a_failed_file_of_an_older_batch_is_read_again_here(harness):
     assert body["outcome"] == "read_again" and body["holder"] is None
     assert body["file"]["state"] == "processing"
     assert (str(doc.source_id), doc.status) == (second, "processing")
-    assert [c["id"] for c in parse_calls(harness)] == [f"doc-parse-{doc.id}"]
-    assert list(harness.store.objects) == [doc.original_key]  # never the document's own object
+    assert parse_calls(harness) == [doc.id]
+    assert list(harness.store.objects) == [doc.id]  # the parse reads the new upload, moved to the document's id
+    assert harness.store.objects[doc.id] == pdf(1)
     assert uuid.UUID(first) not in harness.batches.sources  # the emptied old batch is gone
+
+
+async def test_a_document_read_again_while_its_own_file_still_waits_keeps_that_file(harness):
+    pid = await project(harness)
+    first = (await start(harness, pid, 1)).json()["source"]["id"]
+    await add(harness, pid, first)
+    [doc] = harness.repo.documents.values()
+    doc.status, doc.error = "failed", "pdf_parse_failed"  # its bytes are still kept (a delete that failed)
+    await end(harness, pid, first)
+    second = (await start(harness, pid)).json()["source"]["id"]
+    response = await add(harness, pid, second, name="again.pdf")
+    assert response.json()["outcome"] == "read_again"
+    assert list(harness.store.objects) == [doc.id]  # the same content: the upload is discarded
 
 
 async def test_a_parse_start_that_fails_marks_the_file_failed_and_stays_201(harness):
     pid = await project(harness)
     sid = (await start(harness, pid)).json()["source"]["id"]
-    harness.temporal.fail = RuntimeError("temporal down")
+    harness.parses.fail = RuntimeError("database down")
     response = await add(harness, pid, sid)
     assert response.status_code == 201
     assert response.json()["file"]["state"] == "failed"
     assert response.json()["file"]["reason"] == "unknown"
     [doc] = harness.repo.documents.values()
     assert (doc.status, doc.error) == ("failed", "workflow_start_failed")
-    assert doc.original_key in harness.store.objects
+    assert doc.id in harness.store.objects
 
 
-async def test_the_parse_starts_on_the_parse_queue_with_the_reuse_and_timeout_options(harness):
-    """K5: the parse workflow options (moved here from the removed explicit parse route)."""
+async def test_the_parse_is_queued_once_and_a_queued_parse_counts_as_started(harness, caplog):
+    """K5: the upload queues the document's parse; an enqueue that finds its job (``False``) is not a failure."""
 
     pid = await project(harness)
     sid = (await start(harness, pid)).json()["source"]["id"]
-    await add(harness, pid, sid)
+    with caplog.at_level("INFO"):
+        await add(harness, pid, sid)
     [doc] = harness.repo.documents.values()
-    [call] = parse_calls(harness)
-    assert call["task_queue"] == "specflow-parse"
-    assert call["id_conflict_policy"] == WorkflowIDConflictPolicy.USE_EXISTING
-    assert call["id_reuse_policy"] == WorkflowIDReusePolicy.ALLOW_DUPLICATE
-    assert call["execution_timeout"] == timedelta(minutes=250)
-    assert (str(call["arg"].project_id), call["arg"].document_id) == (pid, doc.id)
+    assert parse_calls(harness) == [doc.id] and harness.parses.attempts == 1
+    [queued] = events(caplog, "api.document.parse_queued")
+    assert (fields(queued)["document_id"], fields(queued)["queued"]) == (str(doc.id), True)
+    assert "workflow_id" not in fields(queued)
+
+    started = await batch_files.start_parse_or_mark_failed(harness.runtime, None, uuid.UUID(pid), doc.id)
+
+    assert started is True and harness.parses.attempts == 2 and parse_calls(harness) == [doc.id]
+    assert doc.status == "processing"
 
 
 async def test_a_failing_mark_failed_is_logged_and_the_add_stays_201(harness, monkeypatch, caplog):
@@ -289,7 +306,7 @@ async def test_a_failing_mark_failed_is_logged_and_the_add_stays_201(harness, mo
 
     pid = await project(harness)
     sid = (await start(harness, pid)).json()["source"]["id"]
-    harness.temporal.fail = RuntimeError("temporal down")
+    harness.parses.fail = RuntimeError("database down")
     monkeypatch.setattr(repo, "mark_failed", boom)
     with caplog.at_level("DEBUG"):
         response = await add(harness, pid, sid)
@@ -433,7 +450,7 @@ async def test_a_failing_object_delete_after_the_commit_does_not_change_the_answ
     await add(harness, pid, sid)
 
     async def boom(key):
-        raise OSError("gcs down")
+        raise OSError("store down")
 
     monkeypatch.setattr(harness.store, "delete", boom)
     again = await add(harness, pid, sid, name="again.pdf")
@@ -627,14 +644,9 @@ async def test_a_chunked_file_is_stored_whole_with_its_hash_and_content_type(har
 
     assert response.status_code == 201
     [doc] = harness.repo.documents.values()
-    key = f"projects/{pid}/documents/{doc.id}/original.pdf"
-    assert harness.store.objects[key] == data
-    assert harness.store.content_types[key] == "application/pdf"
-    assert (doc.size_bytes, doc.content_hash, doc.original_key) == (
-        len(data),
-        hashlib.sha256(data).hexdigest(),
-        key,
-    )
+    assert harness.store.objects[doc.id] == data
+    assert harness.store.content_types[doc.id] == "application/pdf"
+    assert (doc.size_bytes, doc.content_hash) == (len(data), hashlib.sha256(data).hexdigest())
 
 
 async def test_the_writer_receives_chunks_of_at_most_a_small_multiple_of_4_mib(harness, monkeypatch):

@@ -492,7 +492,7 @@ async def test_a_route_without_a_token_or_with_a_web_token_is_refused(spec, name
 @pytest.mark.parametrize(
     ("error", "status", "code"),
     [
-        (InfrastructureUnavailableError("neo4j_unreachable"), 503, "graph_unavailable"),
+        (InfrastructureUnavailableError("store_unreachable"), 503, "graph_unavailable"),
         (ConfigurationError("unknown_label", label="X"), 500, "internal_error"),
     ],
 )

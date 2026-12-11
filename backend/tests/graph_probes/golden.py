@@ -1,7 +1,8 @@
-"""Golden data of the graph stores: files recorded from Neo4j, and the helpers that compare a run with them.
+"""Golden data of the graph stores: files recorded from the reference store, and the helpers that compare a run
+with them.
 
 ``tests/fixtures/graph/golden_live/`` holds what the scripted live scenarios (``graph_probes.scenarios``)
-produce on Neo4j:
+produce on the reference store (``REFERENCE_BACKEND``):
 
 - ``snapshots/<scenario>.json``: the canonical snapshot (``GraphProbe.canonical_snapshot``) after each
   scenario, with a ``meta`` of what the library reported;
@@ -10,8 +11,12 @@ produce on Neo4j:
 
 Any store's live run is compared with them by ``snapshot_differences`` (equal graphs: no differences)
 and ``compare_rankings`` (design D8: the same top-5 set per query; rank differences are listed, not
-failures), so a milestone needs no running Neo4j. The files are written, byte-stable (sorted keys), only
-by ``write_snapshot`` / ``write_rankings``, which refuse any store but Neo4j.
+failures). The files are written, byte-stable (sorted keys), only by ``write_snapshot`` /
+``write_rankings``, which refuse any store but the reference one.
+
+The files in the repository were recorded before PostgreSQL became the reference store. The live suite on
+PostgreSQL matches them by the rules above, so a rewrite from PostgreSQL can change the order inside a top-5
+of ``search_rankings.json`` and nothing else.
 """
 
 from __future__ import annotations
@@ -25,7 +30,7 @@ from typing import Any, Final, NamedTuple
 GOLDEN_DIR: Final = Path(__file__).resolve().parents[1] / "fixtures" / "graph" / "golden_live"
 SNAPSHOT_DIR: Final = GOLDEN_DIR / "snapshots"
 RANKINGS_FILE: Final = GOLDEN_DIR / "search_rankings.json"
-REFERENCE_BACKEND: Final = "neo4j"
+REFERENCE_BACKEND: Final = "postgres"
 TOP: Final = 5
 
 

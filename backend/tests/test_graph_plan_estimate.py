@@ -32,7 +32,7 @@ def _context(store: PlanStore, gateway: ScriptedGateway, *, options: PlanOptions
         "project_id": "shop",
         "ontology": ontology,
         "rules": plan_rules(ontology),
-        "driver": None,
+        "graph_store": None,
         "gateway": gateway,
         "store": store,
         "build_id": "build-2",

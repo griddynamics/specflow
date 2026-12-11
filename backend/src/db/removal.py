@@ -1,9 +1,9 @@
 """Remove a source: all or nothing, with hand-over (FR-SRC-0016/0017, NFR-REL-0003).
 
 ``remove_source`` is the database half of SPECS section 5. It runs in the caller's
-transaction, flushes and never commits, and logs nothing; the router starts the cleanup
-workflow before the commit and deletes the objects, terminates the Drive import and
-starts the re-reads after it, using the ``Removal`` it returns.
+transaction, flushes and never commits, and logs nothing; after the commit the router
+cancels the Drive import, starts the re-reads and deletes the waiting files, using the
+``Removal`` it returns.
 
 Lock order, the same as ``db.batches.add_batch_file`` (R11):
 ``projects`` row ``FOR NO KEY UPDATE`` (R06) -> connection rows in id order (the source
@@ -13,7 +13,7 @@ gives ``LockTimeoutError``; a delete blocked by ``previous_revision_id`` gives
 ``RevisionChainError`` and is never retried (R14).
 
 No cascades (C11): a document that still has a lister is never deleted. It goes to the
-oldest lister (the hand-over), and is read again only when it is not Done (SD7).
+oldest lister (the hand-over), and is read again only while it is ``uploaded`` (SD7).
 """
 
 from __future__ import annotations
@@ -35,19 +35,19 @@ from sqlalchemy.sql.operators import ColumnOperators
 
 from db import repositories as repo
 from db.batches import LockConflictError, LockTimeoutError, SourceNotFoundError, conflict_from, sqlstate
-from db.models import Connection, ConnectionItem, Document, Project
+from db.models import Connection, ConnectionItem, Document, PendingOriginal, Project
 from db.source_repair import LOCK_PROJECT, adopt_unheld
+from drive.importer import drive_document_id
 from file_parsers.formats import format_for_media_type
-from storage import keys
-from temporal.ids import drive_document_id
 
 LOCK_TIMEOUT: Final = "20s"
 _LOCK_NOT_AVAILABLE: Final = "55P03"
 _FOREIGN_KEY_VIOLATION: Final = "23503"
 _LOCK_ROUNDS: Final = 5
-DONE_STATUSES: Final = frozenset({"parsed", "ingested", "partially_ingested"})
-# Items whose uuid5 document id may own objects (Drive sources only).
-_OBJECT_STATES: Final = ("stored", "processing")
+# Items whose uuid5 document id may have a waiting file (Drive sources only): a ``processing`` item is being
+# streamed to the store or waits there for its parse. A ``stored`` item (a file the app does not read)
+# writes no file.
+_OBJECT_STATES: Final = ("processing",)
 
 
 class RevisionChainError(Exception):
@@ -62,8 +62,7 @@ class Removal:
     file_count: int
     handed_over: list[uuid.UUID]
     reparse: list[uuid.UUID]
-    sweep_document_ids: list[uuid.UUID]
-    object_prefixes: list[str]
+    waiting_files: list[uuid.UUID]
     drive_import_open: bool
 
 
@@ -81,9 +80,10 @@ def _hand_over_target(listers: Iterable[tuple[uuid.UUID, datetime]]) -> uuid.UUI
 
 
 def _needs_reread(status: str, media_type: str) -> bool:
-    """SD7: a handed-over document of a processed format is read again only when it is not Done."""
+    """SD7: a handed-over document of a processed format is read again only while it waits for its first parse
+    (``uploaded``): a parse deletes the bytes, so a ``failed`` one has nothing to read and stays ``failed``."""
 
-    return status not in DONE_STATUSES and format_for_media_type(media_type) is not None
+    return status == "uploaded" and format_for_media_type(media_type) is not None
 
 
 def _item_document_ids(
@@ -99,51 +99,29 @@ def _item_document_ids(
     return list(seen)
 
 
-def _object_prefixes_for(
-    project_id: uuid.UUID,
+def _waiting_files_for(
     source_id: uuid.UUID,
     *,
     kind: str,
     items: Sequence[tuple[str, str]],
     deleted_ids: Iterable[uuid.UUID],
     protected: Collection[uuid.UUID],
-) -> list[str]:
-    """The object prefixes to delete after the commit (SPECS 5, key guard R01).
-
-    One ``projects/{pid}/documents/{did}/`` prefix per document, so no ``original.<ext>``,
-    ``original.json`` or ``original.bin`` is orphaned, whatever the format:
+) -> list[uuid.UUID]:
+    """The document ids whose waiting file is deleted after the commit (SPECS 5, R01):
 
     - every deleted document;
-    - the uuid5 document of a ``stored`` or ``processing`` item (Drive only): its child
-      parse may have written any variant.
+    - the uuid5 document of a ``processing`` item (Drive only): its file may be in the
+      store (streamed there, waiting for its parse).
 
     A uuid5 id in ``protected`` (handed over, or still with a ``documents`` row after the
-    deletes) contributes no prefix: a processing item's document may have just been handed
-    over, and its original must survive. Sorted, without duplicates.
+    deletes) is left out: a processing item's document may have just been handed
+    over, and its file must survive. Sorted, without duplicates.
     """
 
-    pid = str(project_id)
     ids: set[uuid.UUID] = set(deleted_ids)
     if kind == "gdrive":
         ids.update(d for d in _item_document_ids(source_id, items, _OBJECT_STATES) if d not in protected)
-    return sorted(keys.document_prefix(pid, str(doc_id)) for doc_id in ids)
-
-
-def _sweep_ids_for(
-    source_id: uuid.UUID,
-    *,
-    kind: str,
-    items: Sequence[tuple[str, str]],
-    deleted_ids: Iterable[uuid.UUID],
-) -> list[uuid.UUID]:
-    """Deleted document ids plus the uuid5 ids of ``stored`` and ``processing`` items
-    (the sweep re-checks "no document row", so a handed-over id is always kept)."""
-
-    found: dict[uuid.UUID, None] = dict.fromkeys(deleted_ids)
-    if kind == "gdrive":
-        for doc_id in _item_document_ids(source_id, items, _OBJECT_STATES):
-            found[doc_id] = None
-    return list(found)
+    return sorted(ids)
 
 
 # Queries -----------------------------------------------------------------------------
@@ -281,7 +259,7 @@ async def _remove(session: AsyncSession, project_id: uuid.UUID, source_id: uuid.
         await session.execute(
             update(Document).where(Document.project_id == project_id, _any(Document.id, ids)).values(source_id=target)
         )
-    for document_id in reparse:  # uploaded/failed -> processing; processing stays (SD7)
+    for document_id in reparse:  # uploaded -> processing (SD7)
         await repo.mark_processing(session, project_id, document_id, include_stale=True)
 
     # items -> documents -> connection (no cascades, C11)
@@ -301,19 +279,26 @@ async def _remove(session: AsyncSession, project_id: uuid.UUID, source_id: uuid.
     present = (
         set(await session.scalars(select(Document.id).where(_any(Document.id, candidates)))) if candidates else set()
     )
+    may_wait = _waiting_files_for(
+        source_id, kind=kind, items=items, deleted_ids=deleted_ids, protected=set(handed_over) | present
+    )
+    # only the ones that have a file: most deleted documents were parsed and have none (an index lookup, no lock)
+    waiting = (
+        list(
+            await session.scalars(
+                select(PendingOriginal.document_id)
+                .where(_any(PendingOriginal.document_id, may_wait))
+                .order_by(PendingOriginal.document_id)
+            )
+        )
+        if may_wait
+        else []
+    )
     return Removal(
         kind=kind,
         file_count=len(items),
         handed_over=handed_over,
         reparse=reparse,
-        sweep_document_ids=_sweep_ids_for(source_id, kind=kind, items=items, deleted_ids=deleted_ids),
-        object_prefixes=_object_prefixes_for(
-            project_id,
-            source_id,
-            kind=kind,
-            items=items,
-            deleted_ids=deleted_ids,
-            protected=set(handed_over) | present,
-        ),
+        waiting_files=waiting,
         drive_import_open=import_open,
     )

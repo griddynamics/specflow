@@ -14,12 +14,12 @@ bytes stored as DOCX through the XLSX backend, without their limits. With one al
 that differs makes Docling skip the input (``ConversionStatus.SKIPPED``, "File format not allowed") and, with
 ``raises_on_error``, raise ``ConversionError``; the facade maps it to ``document_parse_failed`` (Office/web) or
 ``pdf_parse_failed`` (PDF). A legitimate text file is never affected by Docling's MD/HTML/CSV guess: the parse
-activity names the file ``original<extension>`` (``temporal.documents.conversion.local_name``), and Docling takes
+job names the file ``original<extension>`` (``parser.conversion.local_name``), and Docling takes
 the extension's format for text without magic bytes, before any content sniffing.
 
-This module imports Docling at the top (eager). Only worker-parse code imports it, through
-``file_parsers.convert`` from ``temporal.documents.activities``; the api and worker-agents processes never
-do (lazy queue registration), and their images do not carry the ``parse`` extra.
+This module imports Docling at the top (eager). Only the parser process imports it, through
+``file_parsers.convert`` from ``parser.conversion``; the api process never
+does, and its image does not carry the ``parse`` extra.
 """
 
 from __future__ import annotations
@@ -153,7 +153,7 @@ class DoclingEngine:
     """Converts with one long-lived Docling converter per format (and, for PDF, per ``images`` setting).
 
     Models: ``artifacts_path`` when given; else Docling's own ``DOCLING_ARTIFACTS_PATH`` setting (the
-    worker-parse image and the CI prefetch set it); else the Hugging Face cache.
+    api image and the CI prefetch set it); else the Hugging Face cache.
     """
 
     formats = frozenset(spec.media_type for spec in FORMATS if spec.format in INPUT_FORMATS)

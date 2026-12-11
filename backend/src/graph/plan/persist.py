@@ -1,4 +1,4 @@
-"""The Persist step: the diff written to Neo4j in batches, each its own idempotent transaction.
+"""The Persist step: the diff written to the graph store in batches, each its own idempotent transaction.
 
 The first batch sets ``Plan.applying`` (claims wait while it is set); then areas, stories, new tasks,
 task updates, relationship deletes and creates; the last batch writes the ``Plan`` node and clears

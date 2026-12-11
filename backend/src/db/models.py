@@ -2,8 +2,7 @@
 
 Columns follow the data-model schema and the hello-stack
 deviations: ``documents`` drops ``connection_id``/``source_item_id`` (DEV-13),
-adds ``markdown`` (C7) and the ``summarization*`` columns (C8), and starts in
-status ``uploaded`` (DEV-4). Primary keys are uuid4 values generated in Python;
+adds ``markdown`` (C7) and starts in status ``uploaded`` (DEV-4). Primary keys are uuid4 values generated in Python;
 enums are ``text`` plus a CHECK constraint.
 
 The gap tables (docs/graph/gap/data-model.md "Relational store") hold the relational rows of
@@ -49,7 +48,6 @@ DOCUMENT_STATUSES: Final = (
     "partially_ingested",
 )
 DOCUMENT_ORIGINS: Final = ("upload", "connection", "todo_answer")
-SUMMARIZATION_STATUSES: Final = ("none", "running", "succeeded", "failed")
 
 # Sources (migration 0001_initial; INT-GDUI-0002, DATA-GDUI-0001, DATA-SRC-0001).
 # The Drive-related values mirror
@@ -221,10 +219,6 @@ class Document(Base):
     __table_args__ = (
         UniqueConstraint("project_id", "content_hash", name="uq_documents_project_id_content_hash"),
         CheckConstraint(_one_of("status", DOCUMENT_STATUSES), name="status"),
-        CheckConstraint(
-            _one_of("summarization_status", SUMMARIZATION_STATUSES),
-            name="summarization_status",
-        ),
         CheckConstraint(_one_of("origin", DOCUMENT_ORIGINS), name="origin"),
         CheckConstraint("content_hash ~ '^[0-9a-f]{64}$'", name="content_hash_sha256"),
         CheckConstraint(
@@ -249,8 +243,6 @@ class Document(Base):
     media_type: Mapped[str] = mapped_column(Text, nullable=False)
     size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
     origin: Mapped[str] = mapped_column(Text, nullable=False)
-    original_key: Mapped[str] = mapped_column(Text, nullable=False)
-    markdown_key: Mapped[str | None] = mapped_column(Text, nullable=True)
     parser: Mapped[str | None] = mapped_column(Text, nullable=True)
     version: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("1"))
     previous_revision_id: Mapped[uuid.UUID | None] = mapped_column(
@@ -263,11 +255,6 @@ class Document(Base):
     # The one source that holds this content (DATA-SRC-0002); NULL until adopted.
     source_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("connections.id"), nullable=True)
     markdown: Mapped[str | None] = mapped_column(Text, nullable=True)
-    summarization: Mapped[str | None] = mapped_column(Text, nullable=True)
-    summarization_status: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'none'"))
-    summarization_model: Mapped[str | None] = mapped_column(Text, nullable=True)
-    summarization_error: Mapped[str | None] = mapped_column(Text, nullable=True)
-    summarized_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = _created_at()
     updated_at: Mapped[datetime] = _updated_at()
 
@@ -421,7 +408,6 @@ REPOSITORY_FAILURE_CODES: Final = (
     "github_auth_failed",
     "github_clone_failed",
     "github_clone_timeout",
-    "storage_failed",
 )
 
 
@@ -829,8 +815,8 @@ class DropboxConnection(Base):
 
 class ProjectRepository(Base):
     """A GitHub repository of a project and its last clone check (migration ``0007_github``). ``added_by`` is the
-    owner whose GitHub connection every clone uses; null once that user is no longer a member. The snapshot fields keep
-    the last good clone after a later failure."""
+    owner whose GitHub connection every clone uses; null once that user is no longer a member. The facts of the last
+    good clone (branch, head, file count, size) stay after a later failure."""
 
     __tablename__ = "project_repositories"
     __table_args__ = (
@@ -855,8 +841,6 @@ class ProjectRepository(Base):
     head_sha: Mapped[str | None] = mapped_column(Text, nullable=True)
     file_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
     size_bytes: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
-    snapshot_key: Mapped[str | None] = mapped_column(Text, nullable=True)
-    snapshot_bytes: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     cloned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = _created_at()
@@ -1171,3 +1155,61 @@ class LinearGapIssue(Base):
     number: Mapped[int] = mapped_column(Integer, nullable=False)
     posted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     answered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class PendingOriginal(Base):
+    """An uploaded file that waits for its parse (migrations ``0016_pending_originals`` and
+    ``0019_pending_by_document``): the header of ``db.pending_originals.PostgresObjectStore``, inserted last, so a file
+    with a header is complete. Keyed by the id of its document (at most one waiting file per document); no
+    foreign key to ``documents``, as the file is stored before its document row. The bytes are the rows of
+    ``pending_original_chunks``; the parse deletes both when the Markdown is stored. The app role only (no row-level
+    security, no grant to the agent role)."""
+
+    __tablename__ = "pending_originals"
+
+    document_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    content_type: Mapped[str] = mapped_column(Text, nullable=False)
+    size: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    created_at: Mapped[datetime] = _created_at()
+
+
+class PendingOriginalChunk(Base):
+    """One piece (``db.pending_originals.CHUNK_SIZE`` bytes, the last one shorter) of a pending original, in ``seq``
+    order. The header is inserted after its chunks, in the same transaction: the foreign key is checked at the commit. A
+    new id of the header (an upload that reads a failed document again) moves the chunks with it."""
+
+    __tablename__ = "pending_original_chunks"
+    __table_args__ = (PrimaryKeyConstraint("document_id", "seq"),)
+
+    document_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey(
+            "pending_originals.document_id",
+            ondelete="CASCADE",
+            onupdate="CASCADE",
+            deferrable=True,
+            initially="DEFERRED",
+        ),
+        nullable=False,
+    )
+    seq: Mapped[int] = mapped_column(Integer, nullable=False)
+    data: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+
+
+class ParseJobRow(Base):
+    """A document whose parse is open (migration ``0017_parse_jobs``): ``db.parse_jobs`` queues it, the parser claims
+    it with a lease (``leased_until``; NULL while it waits), extends the lease with the pages done and total while it
+    parses and deletes the row when the parse ends. Deleted with its document. The app role only."""
+
+    __tablename__ = "parse_jobs"
+    __table_args__ = (Index("ix_parse_jobs_leased_until_created_at", "leased_until", "created_at"),)
+
+    document_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("documents.id", ondelete="CASCADE"), primary_key=True
+    )
+    project_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    leased_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    pages_done: Mapped[int | None] = mapped_column(Integer)
+    pages_total: Mapped[int | None] = mapped_column(Integer)
+    created_at: Mapped[datetime] = _created_at()

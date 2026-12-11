@@ -12,7 +12,6 @@ import { defined } from "../support/defined";
 
 type ParseOutcome = "parsed" | "failed";
 type DocStatus = "processing" | ParseOutcome;
-type SummaryStatus = "none" | "running" | "succeeded";
 type HookResult = undefined | Response;
 
 export interface Sent {
@@ -29,7 +28,6 @@ export interface Sent {
 /** The stub's knobs; the graph ones belong to the knowledge build (a graphMs of Infinity keeps a build running). */
 export interface StubKnobs {
   parseMs: number;
-  summarizeMs: number;
   parseOutcome: ParseOutcome;
   graphMs: number;
   graphOutcome: string; // "succeeded" | "partially_succeeded" | "failed"
@@ -40,7 +38,7 @@ export const GRAPH_DEFAULTS = { graphMs: 1500, graphOutcome: "succeeded", graphS
 
 interface StubDoc {
   pid: string;
-  row: Record<string, unknown> & { id: string; status: DocStatus; summarization_status: SummaryStatus };
+  row: Record<string, unknown> & { id: string; status: DocStatus };
 }
 export interface Stub {
   url: string;
@@ -79,7 +77,7 @@ export async function startEnv(fePort: number, apiPort: number): Promise<Env> {
   const email = "p16.user@example.test";
   // One stub issuer per environment, on the port 20 above the stub API's (3250-3259 -> 3270-3279, 3265 -> 3285); keep
   // every stub API port off the 3270-3279 issuer range.
-  const stack = await startOidcStack({ issuerPort: apiPort + 20, apiPort, api: { parseMs: 1500, summarizeMs: 1500 } });
+  const stack = await startOidcStack({ issuerPort: apiPort + 20, apiPort, api: { parseMs: 1500 } });
   const api: Stub = defined(stack.api, "the stub API");
   const fe = await startFrontend({ port: fePort, env: frontendEnv(fePort, { APP_ENV: "local", ...stack.env }) });
   const jar = await oidcLogin(fe.base, email);
@@ -167,7 +165,7 @@ export async function waitFor(what: string, pred: () => boolean, timeoutMs = 15_
 }
 
 /** Stub API requests (what the BFF forwarded) for a project, by action. */
-export function stubCalls(api: Stub, pid: string, action: "parse" | "summarize" | "upload" | "get-doc" | "list-docs") {
+export function stubCalls(api: Stub, pid: string, action: "parse" | "upload" | "get-doc" | "list-docs") {
   return api.log.filter((e) => {
     const p = e.path.split("?")[0];
     const docs = `/api/v1/projects/${pid}/documents`;

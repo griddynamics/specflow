@@ -2,16 +2,13 @@
 
 from __future__ import annotations
 
-import asyncio
 import copy
 import hashlib
-import inspect
 import json
 import os
 import re
 import shutil
 import tempfile
-import time
 import uuid
 from collections.abc import AsyncIterator, Callable, Collection, Hashable, Iterable, Iterator, Mapping, Sequence
 from contextlib import asynccontextmanager, contextmanager
@@ -19,15 +16,15 @@ from dataclasses import dataclass, field, replace
 from functools import cache, lru_cache
 from importlib.resources import files
 from pathlib import Path
-from typing import Any, Final, TypeVar
+from typing import Any, Final
 
 import httpx
-import numpy as np
 import pytest
 import pytest_asyncio
 import yaml
-from pydantic import BaseModel, SecretStr, ValidationError
+from pydantic import BaseModel
 
+from fake_model import NO_ANSWER, Handler, ScriptedGateway, ScriptedRequest, ScriptError, llm_config
 from graph.build import (
     BuildContext,
     BuildOptions,
@@ -59,7 +56,6 @@ from graph.build.prompts import (
     window_fragments,
 )
 from graph.core import (
-    ConfigurationError,
     Executor,
     FileSpecIdRegistry,
     Gateway,
@@ -67,14 +63,11 @@ from graph.core import (
     LLMConfig,
     Ontology,
     OwnedWriter,
-    UsageSnapshot,
     ensure_schema,
     load_ontology,
 )
-from graph.core.config import CallClass
 from graph.core.errors import LLMError
-from graph.core.llm import strict_json_schema, untrusted
-from graph.core.llm.usage import UsageRecorder
+from graph.core.llm import strict_json_schema
 from graph.core.store import GraphStore
 from graph_probes import open_probe
 from graph_probes.base import (
@@ -87,512 +80,10 @@ from graph_probes.base import (
     ProbeNode,
 )
 
-# ScriptedGateway
+# Scripted answers (the ScriptedGateway lives in fake_model)
 
-STRUCTURED_CLASSES: Final = ("extraction", "small", "judge")
-EMBED_PROMPT: Final = "embed"
-T = TypeVar("T", bound=BaseModel)
-
-
-class UnscriptedRequestError(AssertionError):
-    """The test did not script an answer for this request."""
-
-
-class ScriptError(AssertionError):
-    """A scripted answer is unusable (does not validate as the requested output type)."""
-
-
-class NoAnswer:
-    """Returned by a handler to pass the request on to the answer table and the fallback."""
-
-    def __repr__(self) -> str:
-        return "NO_ANSWER"
-
-
-NO_ANSWER: Final = NoAnswer()
 DEFAULT_CONFIDENCE: Final = "high"
 """The judge's confidence a scripted consolidation group or dedup verdict gives unless it names one."""
-
-
-@dataclass(frozen=True)
-class ScriptedRequest:
-    """What a key function or handler sees of one ``structured`` call."""
-
-    call_class: str
-    model: str
-    prompt: str
-    messages: tuple[Mapping[str, Any], ...]
-    output_type: type[BaseModel]
-
-    def contents(self, role: str | None = None) -> list[str]:
-        """The string contents of the messages (of one role), in order."""
-
-        return [
-            message["content"]
-            for message in self.messages
-            if isinstance(message.get("content"), str) and (role is None or message.get("role") == role)
-        ]
-
-    @property
-    def text(self) -> str:
-        """Every message content joined with blank lines."""
-
-        return "\n\n".join(self.contents())
-
-    @property
-    def system(self) -> str:
-        return "\n\n".join(self.contents("system"))
-
-    @property
-    def user(self) -> str:
-        """The user messages joined with blank lines ("" when there is none): a node or edge call's
-        unit message and the message after it read as one."""
-
-        return "\n\n".join(self.contents("user"))
-
-    def user_json(self) -> Any:
-        """The user message parsed as JSON (for prompts whose payload is JSON)."""
-
-        return json.loads(self.user)
-
-
-@dataclass(frozen=True)
-class RecordedCall:
-    """One call the library made: ``texts`` for embeddings, ``messages``/``key`` for structured calls."""
-
-    call_class: str
-    prompt: str
-    model: str
-    messages: tuple[Mapping[str, Any], ...] = ()
-    output_type: type[BaseModel] | None = None
-    key: Hashable = None
-    texts: tuple[str, ...] = ()
-
-
-KeyFunction = Callable[[ScriptedRequest], Hashable]
-Handler = Callable[[ScriptedRequest], Any]
-
-
-def _default_key(_: ScriptedRequest) -> Hashable:
-    return None
-
-
-class ScriptedGateway:
-    """Drop-in for ``graph.core.Gateway`` answering from hand-written data."""
-
-    untrusted = staticmethod(untrusted)
-
-    def __init__(
-        self,
-        config: LLMConfig | None = None,
-        *,
-        answers: Mapping[str, Mapping[Hashable, Any]] | None = None,
-        keys: Mapping[str, KeyFunction] | None = None,
-        handlers: Mapping[str, Handler] | None = None,
-        fallback: Handler | None = None,
-        synonyms: Iterable[Iterable[str]] = (),
-        rename: Mapping[str, str] | None = None,
-    ) -> None:
-        self._config = config or llm_config()
-        self._answers: dict[str, dict[Hashable, Any]] = {
-            prompt: dict(table) for prompt, table in (answers or {}).items()
-        }
-        self._keys: dict[str, KeyFunction] = dict(keys or {})
-        self._handlers: dict[str, Handler] = dict(handlers or {})
-        self._fallback = fallback
-        self._synonym_of: dict[str, str] = {}
-        for group in synonyms:
-            self.synonyms(*group)
-        self._related: list[tuple[Callable[[str], bool], str, float]] = []
-        self.rename: dict[str, str] = dict(rename or {})
-        self.calls: list[RecordedCall] = []
-        self.warm_ups: list[RecordedCall] = []
-        self.unscripted: list[str] = []
-        self.in_flight = 0
-        self.max_in_flight = 0
-        self.max_in_flight_by_class: dict[str, int] = {}
-        self._in_flight_by_class: dict[str, int] = {}
-        self._usage = UsageRecorder()
-        self.closed = False
-
-    # Scripting
-
-    def answer(self, prompt: str, key: Hashable, value: Any) -> ScriptedGateway:
-        """Answer requests of ``prompt`` whose key is ``key`` with ``value``."""
-
-        self._answers.setdefault(prompt, {})[key] = value
-        return self
-
-    def key_by(self, prompt: str, key_function: KeyFunction) -> ScriptedGateway:
-        """Key requests of ``prompt`` with ``key_function`` (semantic key, never the raw prompt text)."""
-
-        self._keys[prompt] = key_function
-        return self
-
-    def handle(self, prompt: str, handler: Handler) -> ScriptedGateway:
-        self._handlers[prompt] = handler
-        return self
-
-    def fallback(self, handler: Handler | None) -> ScriptedGateway:
-        self._fallback = handler
-        return self
-
-    def synonyms(self, *texts: str) -> ScriptedGateway:
-        """Give ``texts`` one shared embedding vector (that of the first text)."""
-
-        if texts:
-            canonical = self._synonym_of.get(texts[0], texts[0])
-            for text in texts:
-                self._synonym_of[text] = canonical
-        return self
-
-    def relate(
-        self,
-        anchor: str,
-        cosine: float,
-        *,
-        texts: Iterable[str] = (),
-        matching: Callable[[str], bool] | None = None,
-    ) -> ScriptedGateway:
-        """Give each of ``texts`` (and every embedded text ``matching`` accepts) a vector whose cosine to ``anchor``'s
-        vector is ``cosine``.
-        """
-
-        if not -1.0 < cosine < 1.0:
-            raise ScriptError(f"related cosine {cosine} must be inside (-1, 1)")
-        exact = frozenset(texts)
-        if exact:
-            self._related.append((exact.__contains__, anchor, float(cosine)))
-        if matching is not None:
-            self._related.append((matching, anchor, float(cosine)))
-        return self
-
-    # Gateway surface
-
-    @property
-    def config(self) -> LLMConfig:
-        return self._config
-
-    def usage(self) -> UsageSnapshot:
-        return self._usage.snapshot()
-
-    async def aclose(self) -> None:
-        self.closed = True
-
-    async def structured(
-        self,
-        call_class: CallClass,
-        model: str | None,
-        messages: Sequence[Mapping[str, Any]],
-        output_type: type[T],
-        *,
-        prompt: str,
-    ) -> T:
-        if call_class not in STRUCTURED_CLASSES:
-            raise ConfigurationError("llm_call_class_invalid", call_class=str(call_class))
-        request = ScriptedRequest(
-            call_class=call_class,
-            model=model or self._config.model_for(call_class),
-            prompt=prompt,
-            messages=tuple(copy.deepcopy(dict(message)) for message in messages),
-            output_type=output_type,
-        )
-        key = self._keys.get(prompt, _default_key)(request)
-        self.calls.append(
-            RecordedCall(
-                call_class=call_class,
-                prompt=prompt,
-                model=request.model,
-                messages=request.messages,
-                output_type=output_type,
-                key=key,
-            )
-        )
-        async with self._track(call_class, prompt) as outcome:
-            answer = await self._resolve(request, key)
-            result = self._coerce(answer, output_type, prompt, key)
-            self._usage.tokens(
-                call_class,
-                prompt,
-                _token_estimate(request.text),
-                _token_estimate(result.model_dump_json()),
-            )
-            outcome["failed"] = False
-            return result
-
-    async def warm_up(
-        self,
-        call_class: CallClass,
-        model: str | None,
-        messages: Sequence[Mapping[str, Any]],
-        output_type: type[BaseModel],
-        *,
-        prompt: str,
-    ) -> None:
-        """A prompt-cache warm-up: never scripted, recorded in ``warm_ups`` (not ``calls``) and in the
-        usage under ``prompt`` (input tokens estimated, no output)."""
-
-        if call_class not in STRUCTURED_CLASSES:
-            raise ConfigurationError("llm_call_class_invalid", call_class=str(call_class))
-        request = ScriptedRequest(
-            call_class=call_class,
-            model=model or self._config.model_for(call_class),
-            prompt=prompt,
-            messages=tuple(copy.deepcopy(dict(message)) for message in messages),
-            output_type=output_type,
-        )
-        self.warm_ups.append(
-            RecordedCall(
-                call_class=call_class,
-                prompt=prompt,
-                model=request.model,
-                messages=request.messages,
-                output_type=output_type,
-            )
-        )
-        async with self._track(call_class, prompt) as outcome:
-            self._usage.tokens(call_class, prompt, _token_estimate(request.text), 0)
-            outcome["failed"] = False
-
-    async def embed(self, texts: Sequence[str]) -> list[list[float]]:
-        items = tuple(texts)
-        self.calls.append(
-            RecordedCall(
-                call_class="embedding",
-                prompt=EMBED_PROMPT,
-                model=self._config.embedding_model,
-                texts=items,
-            )
-        )
-        async with self._track("embedding", EMBED_PROMPT) as outcome:
-            vectors = [self.vector(text) for text in items]
-            self._usage.tokens("embedding", EMBED_PROMPT, sum(_token_estimate(t) for t in items), 0)
-            outcome["failed"] = False
-            return vectors
-
-    # Assertion helpers
-
-    def vector(self, text: str) -> list[float]:
-        """The deterministic unit vector of ``text`` (shared by its synonyms; at the declared cosines to
-        the anchors it is related to, ``relate``)."""
-
-        dimension = self._config.embedding_dim
-        text = self._unrenamed(text)
-        own = _unit_vector(self._synonym_of.get(text, text), dimension)
-        anchors = tuple(
-            (self._synonym_of.get(anchor, anchor), cosine)
-            for accepts, anchor, cosine in self._related
-            if anchor != text and accepts(text)
-        )
-        if not anchors:
-            return list(own)
-        return list(_related_vector(own, anchors, dimension))
-
-    def calls_for(self, prompt: str | None = None, call_class: str | None = None) -> list[RecordedCall]:
-        return [
-            call
-            for call in self.calls
-            if (prompt is None or call.prompt == prompt) and (call_class is None or call.call_class == call_class)
-        ]
-
-    def keys_for(self, prompt: str) -> list[Hashable]:
-        return [call.key for call in self.calls_for(prompt)]
-
-    # Plumbing
-
-    def _unrenamed(self, text: str) -> str:
-        """``text`` with a leading renamed name (before ``": "``) put back to its original name."""
-
-        if not self.rename:
-            return text
-        head, separator, rest = text.partition(": ")
-        if not separator:
-            return text
-        original = {new: old for old, new in self.rename.items()}.get(head)
-        return text if original is None else f"{original}{separator}{rest}"
-
-    async def _resolve(self, request: ScriptedRequest, key: Hashable) -> Any:
-        handler = self._handlers.get(request.prompt)
-        if handler is not None:
-            answer = await _call(handler, request)
-            if answer is not NO_ANSWER:
-                return answer
-        table = self._answers.get(request.prompt, {})
-        try:
-            if key in table:
-                return table[key]
-        except TypeError as error:
-            raise ScriptError(f"key of prompt {request.prompt!r} is not hashable: {key!r}") from error
-        if self._fallback is not None:
-            answer = await _call(self._fallback, request)
-            if answer is not NO_ANSWER:
-                return answer
-        known = sorted(map(repr, table))
-        message = (
-            f"no scripted answer for prompt {request.prompt!r} ({request.call_class}) key {key!r}; "
-            f"scripted keys: {known or 'none'}"
-        )
-        self.unscripted.append(message)
-        raise UnscriptedRequestError(message)
-
-    def _coerce(self, answer: Any, output_type: type[BaseModel], prompt: str, key: Hashable) -> BaseModel:
-        if isinstance(answer, BaseException):
-            raise answer
-        if isinstance(answer, type) and issubclass(answer, BaseException):
-            raise answer()
-        if isinstance(answer, output_type) and not self.rename:
-            return answer
-        data = answer.model_dump(mode="json") if isinstance(answer, BaseModel) else answer
-        data = _renamed(copy.deepcopy(data), self.rename)
-        try:
-            return output_type.model_validate(data)
-        except ValidationError as error:
-            raise ScriptError(
-                f"scripted answer for prompt {prompt!r} key {key!r} is not a valid {output_type.__name__}: {error}"
-            ) from None
-
-    def _track(self, call_class: str, prompt: str) -> _CallTracker:
-        return _CallTracker(self, call_class, prompt)
-
-
-class _CallTracker:
-    """In-flight counting and usage around one call."""
-
-    def __init__(self, gateway: ScriptedGateway, call_class: str, prompt: str) -> None:
-        self._gateway = gateway
-        self._call_class = call_class
-        self._prompt = prompt
-        self._started = 0.0
-        self._outcome: dict[str, bool] = {"failed": True}
-
-    async def __aenter__(self) -> dict[str, bool]:
-        gateway = self._gateway
-        gateway.in_flight += 1
-        gateway.max_in_flight = max(gateway.max_in_flight, gateway.in_flight)
-        count = gateway._in_flight_by_class.get(self._call_class, 0) + 1
-        gateway._in_flight_by_class[self._call_class] = count
-        gateway.max_in_flight_by_class[self._call_class] = max(
-            gateway.max_in_flight_by_class.get(self._call_class, 0), count
-        )
-        gateway._usage.request(self._call_class, self._prompt)
-        self._started = time.monotonic()
-        # Always yield to the loop once, so concurrent callers really overlap.
-        await asyncio.sleep(0)
-        return self._outcome
-
-    async def __aexit__(self, *exc_info: Any) -> None:
-        gateway = self._gateway
-        gateway.in_flight -= 1
-        gateway._in_flight_by_class[self._call_class] -= 1
-        gateway._usage.call(
-            self._call_class,
-            self._prompt,
-            duration_s=time.monotonic() - self._started,
-            failed=self._outcome["failed"],
-        )
-
-
-async def _call(handler: Handler, request: ScriptedRequest) -> Any:
-    answer = handler(request)
-    if inspect.isawaitable(answer):
-        answer = await answer
-    return answer
-
-
-def _renamed(value: Any, rename: Mapping[str, str]) -> Any:
-    """``value`` with every string and mapping key exactly equal to a ``rename`` key replaced."""
-
-    if not rename:
-        return value
-    if isinstance(value, str):
-        return rename.get(value, value)
-    if isinstance(value, Mapping):
-        return {_renamed(k, rename): _renamed(v, rename) for k, v in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_renamed(item, rename) for item in value]
-    return value
-
-
-def _token_estimate(text: str) -> int:
-    return (len(text) + 3) // 4
-
-
-@lru_cache(maxsize=4096)
-def _unit_vector(text: str, dimension: int) -> tuple[float, ...]:
-    seed = int.from_bytes(hashlib.sha256(text.encode("utf-8")).digest()[:8], "big")
-    vector = np.random.default_rng(seed).standard_normal(dimension)
-    return tuple(float(x) for x in vector / np.linalg.norm(vector))
-
-
-@lru_cache(maxsize=4096)
-def _related_vector(
-    own: tuple[float, ...], anchors: tuple[tuple[str, float], ...], dimension: int
-) -> tuple[float, ...]:
-    """``own`` turned towards ``anchors``: ``sum(c_i e_i) + sqrt(1 - sum(c_i^2)) w``, with ``e_i`` the
-    anchors' vectors orthonormalised in order and ``w`` the part of ``own`` orthogonal to all of them."""
-
-    weight = sum(cosine * cosine for _, cosine in anchors)
-    if weight >= 1.0:
-        raise ScriptError(f"related cosines {[cosine for _, cosine in anchors]} square-sum to {weight:.3f} >= 1")
-    basis: list[np.ndarray] = []
-    for anchor, _ in anchors:
-        vector = np.asarray(_unit_vector(anchor, dimension))
-        for done in basis:
-            vector = vector - float(vector @ done) * done
-        basis.append(vector / np.linalg.norm(vector))
-    rest = np.asarray(own)
-    for done in basis:
-        rest = rest - float(rest @ done) * done
-    rest = rest / np.linalg.norm(rest)
-    result = sum(cosine * done for (_, cosine), done in zip(anchors, basis, strict=True)) + np.sqrt(1.0 - weight) * rest
-    return tuple(float(x) for x in result / np.linalg.norm(result))
-
-
-def assert_all_scripted(*gateways: ScriptedGateway) -> None:
-    """Fail the test when any gateway got a request nobody scripted (``unscripted`` not empty)."""
-
-    problems = [message for gateway in gateways for message in gateway.unscripted]
-    if problems:
-        pytest.fail(
-            "unscripted LLM requests (the library may have swallowed the error):\n"
-            + "\n".join(f"- {message}" for message in problems),
-            pytrace=False,
-        )
-
-
-@pytest.fixture
-def scripted_gateway() -> Iterator[Callable[..., ScriptedGateway]]:
-    """Factory ``scripted_gateway(config=None, **options) -> ScriptedGateway``."""
-
-    made: list[ScriptedGateway] = []
-
-    def factory(config: LLMConfig | None = None, **options: Any) -> ScriptedGateway:
-        gateway = ScriptedGateway(config, **options)
-        made.append(gateway)
-        return gateway
-
-    yield factory
-    assert_all_scripted(*made)
-
-
-# Configs
-
-OFFLINE_EMBEDDING_DIM: Final = 16
-
-
-def llm_config(**overrides: Any) -> LLMConfig:
-    """An ``LLMConfig`` for offline tests; nothing is ever sent to its endpoint."""
-
-    values: dict[str, Any] = {
-        "endpoint": "http://llm.invalid/v1",
-        "api_key": SecretStr("test-key-not-secret"),
-        "main_model": "test-main",
-        "small_model": "test-small",
-        "embedding_model": "test-embedding",
-        "embedding_dim": OFFLINE_EMBEDDING_DIM,
-    }
-    values.update(overrides)
-    return LLMConfig(**values)
 
 
 # Real ``Gateway`` on an ``httpx.MockTransport`` (offline gateway and judge tests)
@@ -879,6 +370,29 @@ def gap_ontology(tmp_path_factory: pytest.TempPathFactory) -> Ontology:
 # Offline executor
 
 
+class NoGraph:
+    """A ``GraphStore`` for code under test that must not reach the graph: every use of its executor fails the
+    test. A context that takes a store and makes no query gets this one."""
+
+    def executor(self) -> NoGraph:
+        return self
+
+    async def ensure_schema(self, *_args: Any, **_kwargs: Any) -> tuple[str, ...]:
+        raise AssertionError("offline test set up the graph schema")
+
+    async def read(self, query: Any, _project_id: str, /, **_params: Any) -> list[dict[str, Any]]:
+        raise AssertionError(f"offline test read the graph with {query.name}")
+
+    async def write(self, query: Any, _project_id: str, /, **_params: Any) -> list[dict[str, Any]]:
+        raise AssertionError(f"offline test wrote the graph with {query.name}")
+
+    def tx(self, _project_id: str) -> Any:
+        raise AssertionError("offline test opened a graph transaction")
+
+
+NO_GRAPH: Final = NoGraph()
+
+
 class OfflineExecutor:
     """Stands in for ``graph.core.Executor`` where a test must not reach the graph store: ``read`` answers from
     ``rows`` by query name (no rows by default) and records ``(query name, project id)``; every write
@@ -1049,7 +563,6 @@ async def ensure_session_schema(probe: GraphProbe) -> None:
     marker = (probe.backend, probe.config.uri, probe.database)
     if marker in _SCHEMA_READY:
         return
-    await probe.before_session_schema()
     await ensure_schema(probe.store, shipped_ontology(), live_llm_config())
     _SCHEMA_READY.add(marker)
 
@@ -1757,7 +1270,7 @@ class ShopBuilds:
         return BuildContext(
             project_id=self.project_id,
             ontology=self.ontology,
-            driver=self.project.store,
+            store=self.project.store,
             gateway=gateway,
             registry=self.stores.registry,
             corpus=shop_corpus(snapshot, self.root),

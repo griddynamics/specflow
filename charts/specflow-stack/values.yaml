@@ -1,0 +1,838 @@
+# One release for the whole product: the four components of the specflow chart, installed as aliased subcharts.
+# Create one Secret named `specflow` before installing (README.md lists its keys by component); every secret value
+# below is read from it. Override anything per component under its alias (api, frontend, mcp, site). Routing is off:
+# set <alias>.routing in your own values to publish a component.
+
+api:
+  component: api
+  fullnameOverride: specflow-api
+  replicaCount: 1
+
+  # The Secret `specflow` (see the header). Tracing is off: to turn it on add LANGFUSE_BASE_URL, LANGFUSE_PUBLIC_KEY
+  # and LANGFUSE_SECRET_KEY entries to api.env.
+  # The api starts the parser (`specflow parser`: Docling and the models baked into the image) as its child process
+  # and restarts it when it dies; on SIGTERM it stops the parser first (SIGKILL after 20 s), hence the grace period below.
+
+  image:
+    registry: docker.io
+    repository: griddynamics/specflow-api
+    tag: ""
+    digest: ""
+    pullPolicy: IfNotPresent
+
+  command: []
+  args: []
+  containerPorts:
+    - name: http
+      containerPort: 8000
+      protocol: TCP
+
+  env:
+    - name: APP_ENV
+      valueFrom:
+        secretKeyRef:
+          name: specflow
+          key: APP_ENV
+    - name: API_PORT
+      value: "8000"
+    # The graph is kept in the client's PostgreSQL: the store takes its whole login from DATABASE_*.
+    - name: GRAPH_STORE
+      value: postgres
+    - name: GRAPH_STATE_DIR
+      value: /var/lib/specflow/graph
+    # The GitHub clone checks and the parse write their temporary files here (the volume below).
+    - name: TMPDIR
+      value: /var/tmp/specflow
+    # The parser child's liveness port: inside the Pod only (no containerPort, no Service, no probe).
+    - name: PARSER_HEALTH_PORT
+      value: "8001"
+    - name: AUTH_TOKEN_TYPE
+      value: keycloak
+    # Google Drive import (optional): the identity the Drive files are read as.
+    - name: DRIVE_IDENTITY_EMAIL
+      valueFrom:
+        secretKeyRef:
+          name: specflow
+          key: DRIVE_IDENTITY_EMAIL
+          optional: true
+    - name: ATLASSIAN_SITE_URL
+      valueFrom:
+        secretKeyRef:
+          name: specflow
+          key: ATLASSIAN_SITE_URL
+          optional: true
+    - name: ATLASSIAN_EMAIL
+      valueFrom:
+        secretKeyRef:
+          name: specflow
+          key: ATLASSIAN_EMAIL
+          optional: true
+    - name: ATLASSIAN_API_TOKEN
+      valueFrom:
+        secretKeyRef:
+          name: specflow
+          key: ATLASSIAN_API_TOKEN
+          optional: true
+    # Jira sync per-user OAuth: the client ID turns it on (it wins over the account above) and needs the secret, a
+    # Fernet key and PUBLIC_URL, the web app's address that the Atlassian callback is built from.
+    - name: ATLASSIAN_OAUTH_CLIENT_ID
+      valueFrom:
+        secretKeyRef:
+          name: specflow
+          key: ATLASSIAN_OAUTH_CLIENT_ID
+          optional: true
+    - name: ATLASSIAN_OAUTH_CLIENT_SECRET
+      valueFrom:
+        secretKeyRef:
+          name: specflow
+          key: ATLASSIAN_OAUTH_CLIENT_SECRET
+          optional: true
+    - name: ATLASSIAN_TOKEN_KEY
+      valueFrom:
+        secretKeyRef:
+          name: specflow
+          key: ATLASSIAN_TOKEN_KEY
+          optional: true
+    - name: PUBLIC_URL
+      valueFrom:
+        secretKeyRef:
+          name: specflow
+          key: PUBLIC_URL
+          optional: true
+    # GitHub integration: the client ID turns it on and needs the secret, the app slug, a Fernet key and PUBLIC_URL.
+    - name: GITHUB_APP_CLIENT_ID
+      valueFrom:
+        secretKeyRef:
+          name: specflow
+          key: GITHUB_APP_CLIENT_ID
+          optional: true
+    - name: GITHUB_APP_CLIENT_SECRET
+      valueFrom:
+        secretKeyRef:
+          name: specflow
+          key: GITHUB_APP_CLIENT_SECRET
+          optional: true
+    - name: GITHUB_APP_SLUG
+      valueFrom:
+        secretKeyRef:
+          name: specflow
+          key: GITHUB_APP_SLUG
+          optional: true
+    - name: GITHUB_TOKEN_KEY
+      valueFrom:
+        secretKeyRef:
+          name: specflow
+          key: GITHUB_TOKEN_KEY
+          optional: true
+    # Linear integration (optional, off by default): the client ID turns it on and needs the secret, a Fernet key and
+    # PUBLIC_URL; the webhook secret is optional.
+    - name: LINEAR_OAUTH_CLIENT_ID
+      valueFrom:
+        secretKeyRef:
+          name: specflow
+          key: LINEAR_OAUTH_CLIENT_ID
+          optional: true
+    - name: LINEAR_OAUTH_CLIENT_SECRET
+      valueFrom:
+        secretKeyRef:
+          name: specflow
+          key: LINEAR_OAUTH_CLIENT_SECRET
+          optional: true
+    - name: LINEAR_TOKEN_KEY
+      valueFrom:
+        secretKeyRef:
+          name: specflow
+          key: LINEAR_TOKEN_KEY
+          optional: true
+    - name: LINEAR_WEBHOOK_SECRET
+      valueFrom:
+        secretKeyRef:
+          name: specflow
+          key: LINEAR_WEBHOOK_SECRET
+          optional: true
+    # Slack (optional): the app in Socket Mode needs both tokens; the gap notice needs the webhook and the projects.
+    - name: SLACK_BOT_TOKEN
+      valueFrom:
+        secretKeyRef:
+          name: specflow
+          key: SLACK_BOT_TOKEN
+          optional: true
+    - name: SLACK_APP_TOKEN
+      valueFrom:
+        secretKeyRef:
+          name: specflow
+          key: SLACK_APP_TOKEN
+          optional: true
+    - name: SLACK_WORKFLOW_WEBHOOK_URL
+      valueFrom:
+        secretKeyRef:
+          name: specflow
+          key: SLACK_WORKFLOW_WEBHOOK_URL
+          optional: true
+    - name: SLACK_WORKFLOW_PROJECTS
+      valueFrom:
+        secretKeyRef:
+          name: specflow
+          key: SLACK_WORKFLOW_PROJECTS
+          optional: true
+    - name: AUTH_JWKS_URL
+      valueFrom:
+        secretKeyRef:
+          name: specflow
+          key: AUTH_JWKS_URL
+          optional: true
+    - name: AUTH_API_AUDIENCE
+      valueFrom:
+        secretKeyRef:
+          name: specflow
+          key: AUTH_API_AUDIENCE
+    - name: AUTH_API_CLIENT_IDS
+      valueFrom:
+        secretKeyRef:
+          name: specflow
+          key: AUTH_API_CLIENT_IDS
+    - name: AUTH_ALLOWED_EMAIL_DOMAINS
+      valueFrom:
+        secretKeyRef:
+          name: specflow
+          key: AUTH_ALLOWED_EMAIL_DOMAINS
+    - name: DATABASE_HOST
+      valueFrom:
+        secretKeyRef:
+          name: specflow
+          key: DATABASE_HOST
+    - name: DATABASE_NAME
+      valueFrom:
+        secretKeyRef:
+          name: specflow
+          key: DATABASE_NAME
+    - name: DATABASE_USER
+      valueFrom:
+        secretKeyRef:
+          name: specflow
+          key: DATABASE_USER
+    - name: OIDC_ISSUER
+      valueFrom:
+        secretKeyRef:
+          name: specflow
+          key: OIDC_ISSUER
+    # The agent routes the MCP server reads through: the same three values as the mcp component. Without
+    # MCP_RESOURCE_URL they answer 503 agent_unavailable.
+    - name: MCP_RESOURCE_URL
+      valueFrom:
+        secretKeyRef:
+          name: specflow
+          key: MCP_RESOURCE_URL
+          optional: true
+    - name: MCP_AUDIENCE
+      valueFrom:
+        secretKeyRef:
+          name: specflow
+          key: MCP_AUDIENCE
+          optional: true
+    - name: MCP_CLIENT_IDS
+      valueFrom:
+        secretKeyRef:
+          name: specflow
+          key: MCP_CLIENT_IDS
+          optional: true
+    - name: LLM_GATEWAY_URL
+      valueFrom:
+        secretKeyRef:
+          name: specflow
+          key: LLM_GATEWAY_URL
+    - name: GRAPH_LLM_MODEL
+      valueFrom:
+        secretKeyRef:
+          name: specflow
+          key: GRAPH_LLM_MODEL
+    - name: GRAPH_SMALL_MODEL
+      valueFrom:
+        secretKeyRef:
+          name: specflow
+          key: GRAPH_SMALL_MODEL
+    - name: GRAPH_EMBEDDING_MODEL
+      valueFrom:
+        secretKeyRef:
+          name: specflow
+          key: GRAPH_EMBEDDING_MODEL
+    - name: GRAPH_EMBEDDING_DIM
+      valueFrom:
+        secretKeyRef:
+          name: specflow
+          key: GRAPH_EMBEDDING_DIM
+    - name: DATABASE_PASSWORD
+      valueFrom:
+        secretKeyRef:
+          name: specflow
+          key: DATABASE_PASSWORD
+    - name: LLM_GATEWAY_API_KEY
+      valueFrom:
+        secretKeyRef:
+          name: specflow
+          key: LLM_GATEWAY_API_KEY
+    - name: PGSSLROOTCERT
+      valueFrom:
+        secretKeyRef:
+          name: specflow
+          key: PGSSLROOTCERT
+          optional: true
+  envFrom: []
+
+  # The api process and its parser child: the parse's page ranges keep its peak under 3 GiB (gate G5,
+  # docs/file-parsers/acceptance-gates.md); the Drive import's downloads and Google conversions run in the api too.
+  resources:
+    requests:
+      cpu: "2"
+      memory: 4Gi
+    limits:
+      cpu: "4"
+      memory: 4Gi
+
+  terminationGracePeriodSeconds: 30
+  strategy:
+    type: Recreate
+
+  livenessProbe:
+    httpGet:
+      path: /healthz
+      port: http
+    periodSeconds: 30
+    timeoutSeconds: 5
+    failureThreshold: 3
+  readinessProbe:
+    httpGet:
+      path: /readyz
+      port: http
+    periodSeconds: 10
+    timeoutSeconds: 5
+    failureThreshold: 6
+  startupProbe:
+    httpGet:
+      path: /healthz
+      port: http
+    periodSeconds: 5
+    timeoutSeconds: 5
+    failureThreshold: 30
+
+  service:
+    enabled: true
+    type: ClusterIP
+    annotations: {}
+    ports:
+      - name: http
+        port: 8000
+        targetPort: http
+        protocol: TCP
+
+  persistence:
+    enabled: true
+    existingClaim: ""
+    name: graph-state
+    mountPath: /var/lib/specflow/graph
+    size: 5Gi
+    accessModes:
+      - ReadWriteOnce
+    storageClass: ""
+    retain: true
+    annotations: {}
+
+  volumes:
+    - name: tmp
+      emptyDir:
+        sizeLimit: 1Gi
+    # TMPDIR of the GitHub clone checks: a clone (1 GiB cap) at once, plus one retry.
+    - name: clones
+      emptyDir:
+        sizeLimit: 4Gi
+  volumeMounts:
+    - name: tmp
+      mountPath: /tmp
+    - name: clones
+      mountPath: /var/tmp/specflow
+
+  routing:
+    type: none
+    hostnames: []
+    paths:
+      - path: /
+        pathType: Prefix
+    ingress:
+      className: ""
+      annotations: {}
+      tls: []
+    httpRoute:
+      parentRefs: []
+      annotations: {}
+
+  autoscaling:
+    enabled: false
+    minReplicas: 1
+    maxReplicas: 1
+    targetCPUUtilizationPercentage: 70
+    targetMemoryUtilizationPercentage: null
+    behavior: {}
+  podDisruptionBudget:
+    enabled: false
+    minAvailable: null
+    maxUnavailable: 1
+
+frontend:
+  component: frontend
+  fullnameOverride: specflow-frontend
+  replicaCount: 1
+
+  # The Secret `specflow` (see the header).
+
+  image:
+    registry: docker.io
+    repository: griddynamics/specflow-frontend
+    tag: ""
+    digest: ""
+    pullPolicy: IfNotPresent
+
+  command: []
+  args: []
+  containerPorts:
+    - name: http
+      containerPort: 3000
+      protocol: TCP
+
+  env:
+    - name: APP_ENV
+      valueFrom:
+        secretKeyRef:
+          name: specflow
+          key: APP_ENV
+    - name: API_INTERNAL_URL
+      value: http://specflow-api:8000
+    - name: PUBLIC_URL
+      valueFrom:
+        secretKeyRef:
+          name: specflow
+          key: PUBLIC_URL
+    - name: OIDC_ISSUER
+      valueFrom:
+        secretKeyRef:
+          name: specflow
+          key: OIDC_ISSUER
+    - name: OIDC_CLIENT_ID
+      valueFrom:
+        secretKeyRef:
+          name: specflow
+          key: OIDC_CLIENT_ID
+    - name: MCP_PUBLIC_URL
+      valueFrom:
+        secretKeyRef:
+          name: specflow
+          key: MCP_PUBLIC_URL
+    - name: MCP_CLIENT_ID
+      valueFrom:
+        secretKeyRef:
+          name: specflow
+          key: MCP_CLIENT_ID
+    - name: OIDC_CLIENT_SECRET
+      valueFrom:
+        secretKeyRef:
+          name: specflow
+          key: OIDC_CLIENT_SECRET
+    - name: SESSION_SECRET
+      valueFrom:
+        secretKeyRef:
+          name: specflow
+          key: SESSION_SECRET
+  envFrom: []
+
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 1000
+    runAsGroup: 1000
+    fsGroup: 1000
+    seccompProfile:
+      type: RuntimeDefault
+
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 200m
+      memory: 512Mi
+
+  terminationGracePeriodSeconds: 30
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+
+  livenessProbe:
+    httpGet:
+      path: /api/health
+      port: http
+    periodSeconds: 30
+    timeoutSeconds: 5
+    failureThreshold: 3
+  readinessProbe:
+    httpGet:
+      path: /api/health
+      port: http
+    periodSeconds: 10
+    timeoutSeconds: 5
+    failureThreshold: 6
+  startupProbe:
+    httpGet:
+      path: /api/health
+      port: http
+    periodSeconds: 5
+    timeoutSeconds: 5
+    failureThreshold: 30
+
+  service:
+    enabled: true
+    type: ClusterIP
+    annotations: {}
+    ports:
+      - name: http
+        port: 3000
+        targetPort: http
+        protocol: TCP
+
+  persistence:
+    enabled: false
+    existingClaim: ""
+    name: data
+    mountPath: ""
+    size: 5Gi
+    accessModes:
+      - ReadWriteOnce
+    storageClass: ""
+    retain: true
+    annotations: {}
+
+  volumes:
+    - name: tmp
+      emptyDir: {}
+  volumeMounts:
+    - name: tmp
+      mountPath: /tmp
+
+  routing:
+    type: none
+    hostnames: []
+    paths:
+      - path: /
+        pathType: Prefix
+    ingress:
+      className: ""
+      annotations: {}
+      tls: []
+    httpRoute:
+      parentRefs: []
+      annotations: {}
+
+  autoscaling:
+    enabled: false
+    minReplicas: 1
+    maxReplicas: 3
+    targetCPUUtilizationPercentage: 70
+    targetMemoryUtilizationPercentage: null
+    behavior: {}
+  podDisruptionBudget:
+    enabled: false
+    minAvailable: null
+    maxUnavailable: 1
+
+mcp:
+  component: mcp
+  fullnameOverride: specflow-mcp
+  replicaCount: 1
+
+  # The Secret `specflow` (see the header).
+
+  image:
+    registry: docker.io
+    repository: griddynamics/specflow-mcp
+    tag: ""
+    digest: ""
+    pullPolicy: IfNotPresent
+
+  # The specflow-mcp image starts `specflow mcp` itself.
+  command: []
+  args: []
+  containerPorts:
+    - name: http
+      containerPort: 8002
+      protocol: TCP
+
+  env:
+    - name: APP_ENV
+      valueFrom:
+        secretKeyRef:
+          name: specflow
+          key: APP_ENV
+    - name: MCP_PORT
+      value: "8002"
+    - name: API_INTERNAL_URL
+      value: http://specflow-api:8000
+    - name: AUTH_TOKEN_TYPE
+      value: keycloak
+    - name: MCP_RESOURCE_URL
+      valueFrom:
+        secretKeyRef:
+          name: specflow
+          key: MCP_RESOURCE_URL
+    - name: MCP_AUDIENCE
+      valueFrom:
+        secretKeyRef:
+          name: specflow
+          key: MCP_AUDIENCE
+    - name: MCP_CLIENT_IDS
+      valueFrom:
+        secretKeyRef:
+          name: specflow
+          key: MCP_CLIENT_IDS
+    - name: OIDC_ISSUER
+      valueFrom:
+        secretKeyRef:
+          name: specflow
+          key: OIDC_ISSUER
+    - name: AUTH_JWKS_URL
+      valueFrom:
+        secretKeyRef:
+          name: specflow
+          key: AUTH_JWKS_URL
+          optional: true
+    - name: AUTH_API_AUDIENCE
+      valueFrom:
+        secretKeyRef:
+          name: specflow
+          key: AUTH_API_AUDIENCE
+    - name: AUTH_API_CLIENT_IDS
+      valueFrom:
+        secretKeyRef:
+          name: specflow
+          key: AUTH_API_CLIENT_IDS
+    - name: AUTH_ALLOWED_EMAIL_DOMAINS
+      valueFrom:
+        secretKeyRef:
+          name: specflow
+          key: AUTH_ALLOWED_EMAIL_DOMAINS
+  envFrom: []
+
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+  terminationGracePeriodSeconds: 30
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+
+  livenessProbe:
+    httpGet:
+      path: /healthz
+      port: http
+    periodSeconds: 30
+    timeoutSeconds: 5
+    failureThreshold: 3
+  readinessProbe:
+    httpGet:
+      path: /readyz
+      port: http
+    periodSeconds: 10
+    timeoutSeconds: 5
+    failureThreshold: 6
+  startupProbe:
+    httpGet:
+      path: /healthz
+      port: http
+    periodSeconds: 5
+    timeoutSeconds: 5
+    failureThreshold: 30
+
+  service:
+    enabled: true
+    type: ClusterIP
+    annotations: {}
+    ports:
+      - name: http
+        port: 8002
+        targetPort: http
+        protocol: TCP
+
+  persistence:
+    enabled: false
+    existingClaim: ""
+    name: data
+    mountPath: ""
+    size: 5Gi
+    accessModes:
+      - ReadWriteOnce
+    storageClass: ""
+    retain: true
+    annotations: {}
+
+  volumes:
+    - name: tmp
+      emptyDir: {}
+  volumeMounts:
+    - name: tmp
+      mountPath: /tmp
+
+  routing:
+    type: none
+    hostnames: []
+    paths:
+      - path: /mcp
+        pathType: Prefix
+      - path: /.well-known/oauth-protected-resource
+        pathType: Prefix
+    ingress:
+      className: ""
+      annotations: {}
+      tls: []
+    httpRoute:
+      parentRefs: []
+      annotations: {}
+
+  autoscaling:
+    enabled: false
+    minReplicas: 1
+    maxReplicas: 3
+    targetCPUUtilizationPercentage: 70
+    targetMemoryUtilizationPercentage: null
+    behavior: {}
+  podDisruptionBudget:
+    enabled: false
+    minAvailable: null
+    maxUnavailable: 1
+
+site:
+  enabled: true  # false leaves the landing page out
+  component: site
+  fullnameOverride: specflow-site
+  replicaCount: 1
+
+  # The public landing page: a static export served by an unprivileged static server. No Secret, no database, no API.
+  # The root filesystem is read-only (the chart default); the server writes nothing, so no /tmp volume is needed.
+
+  image:
+    registry: docker.io
+    repository: griddynamics/specflow-site
+    tag: ""
+    digest: ""
+    pullPolicy: IfNotPresent
+
+  command: []
+  args: []
+  containerPorts:
+    - name: http
+      containerPort: 8080
+      protocol: TCP
+
+  env: []
+  envFrom: []
+
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 10001
+    runAsGroup: 10001
+    seccompProfile:
+      type: RuntimeDefault
+
+  resources:
+    requests:
+      cpu: 10m
+      memory: 16Mi
+    limits:
+      cpu: 100m
+      memory: 64Mi
+
+  terminationGracePeriodSeconds: 30
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+
+  livenessProbe:
+    httpGet:
+      path: /
+      port: http
+    periodSeconds: 30
+    timeoutSeconds: 5
+    failureThreshold: 3
+  readinessProbe:
+    httpGet:
+      path: /
+      port: http
+    periodSeconds: 10
+    timeoutSeconds: 5
+    failureThreshold: 6
+  startupProbe:
+    httpGet:
+      path: /
+      port: http
+    periodSeconds: 5
+    timeoutSeconds: 5
+    failureThreshold: 30
+
+  service:
+    enabled: true
+    type: ClusterIP
+    annotations: {}
+    ports:
+      - name: http
+        port: 8080
+        targetPort: http
+        protocol: TCP
+
+  persistence:
+    enabled: false
+    existingClaim: ""
+    name: data
+    mountPath: ""
+    size: 5Gi
+    accessModes:
+      - ReadWriteOnce
+    storageClass: ""
+    retain: true
+    annotations: {}
+
+  volumes: []
+  volumeMounts: []
+
+  # Public: set routing.type (ingress or httpRoute) and hostnames in the deployment's own values.
+  routing:
+    type: none
+    hostnames: []
+    paths:
+      - path: /
+        pathType: Prefix
+    ingress:
+      className: ""
+      annotations: {}
+      tls: []
+    httpRoute:
+      parentRefs: []
+      annotations: {}
+
+  autoscaling:
+    enabled: false
+    minReplicas: 1
+    maxReplicas: 3
+    targetCPUUtilizationPercentage: 70
+    targetMemoryUtilizationPercentage: null
+    behavior: {}
+  podDisruptionBudget:
+    enabled: false
+    minAvailable: null
+    maxUnavailable: 1
+

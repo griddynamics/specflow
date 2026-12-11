@@ -52,18 +52,7 @@ complete_lists = []
 query_suffixes = [".sql"]
 migration_dirs = ["migrations"]
 orphan_roots = ["src", "migrations"]
-# The graph library holds Cypher text, judged by the cypher track (its DDL reads like SQL); its
-# PostgreSQL adapter (src/graph/stores/postgres) holds only .sql files and is judged here.
-exclude = [
-    "src/graph/core/*",
-    "src/graph/build/*",
-    "src/graph/gap/*",
-    "src/graph/plan/*",
-    "src/graph/stores/_bolt/*",
-    "src/graph/stores/neo4j/*",
-    "src/graph/stores/arcadedb/*",
-    "src/graph/stores/tigergraph/*",
-]
+# All of src/graph is judged (its statements are the .sql files of the PostgreSQL store).
 
 [inline_queries.loaders]
 # Loader function name = directory (relative to this file) its path argument is relative to.

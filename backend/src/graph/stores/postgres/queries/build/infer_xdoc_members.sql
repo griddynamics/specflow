@@ -11,6 +11,7 @@
 -- Parameters: subject_labels, member_labels, via, bases, statuses (text[]),
 -- mentions (boolean), quote (text). Rows: uuid, spec_id, name, keys and
 -- members (a JSON list by uuid); ordered by spec_id, uuid.
+-- The adapter runs it with the settings of infer_plan_settings.sql.
 WITH hubs AS (
     SELECT
         n.id,

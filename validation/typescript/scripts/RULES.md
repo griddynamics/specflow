@@ -546,7 +546,7 @@ kit's `jscpd.json`:
 | `minLines`  | `10`                                                                                                                             |
 | `minTokens` | `100`                                                                                                                            |
 | `mode`      | `weak`                                                                                                                           |
-| `formats`   | `typescript`, `tsx`, `javascript`, `css`; add `python`, `sql`, `bash` or `cypher` to compare those                               |
+| `formats`   | `typescript`, `tsx`, `javascript`, `css`; add `python`, `sql` or `bash` to compare those                                         |
 | `ignore`    | `**/fixtures/**`, `**/node_modules/**`, `**/dist/**`, `**/build/**`, `**/coverage/**`, `**/*.generated.*`, `**/src/generated/**` |
 
 What is blanked before comparing (line numbers are kept):

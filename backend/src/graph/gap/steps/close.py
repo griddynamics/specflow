@@ -49,6 +49,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Final
 
+from graph.core.identity import sha256_hex
 from graph.core.ontology import Ontology
 from graph.core.ontology.compiled import BUILD_OWNER
 from graph.core.writer import DOCUMENT, FRAGMENT, NodeRef, OwnedWriter
@@ -56,7 +57,7 @@ from graph.gap.answers import marker
 from graph.gap.assignment import follow_assignments
 from graph.gap.corpus import APPLY_MARK, clarifications_lineage
 from graph.gap.gaps import StoredGap, answer_key, cite_key, clarification_uuid, gap_uuid, link_key, quote_hash
-from graph.gap.identity import gap_id, normalise_quote, sha256_hex
+from graph.gap.identity import gap_id, normalise_quote
 from graph.gap.models import BuildFacts, EventRow
 from graph.gap.names import (
     ABOUT,
@@ -126,7 +127,6 @@ class CloseRun:
     now: Callable[[], datetime]
     build_id: str | None = None
     build: BuildFacts = field(default_factory=BuildFacts)
-    database: str | None = None
 
 
 @dataclass
@@ -276,7 +276,7 @@ class Closer:
         return still_fires(gap, self.seeds(), self.snapshot, self.run.rules, facts=facts)
 
     def _writer(self) -> OwnedWriter:
-        return OwnedWriter(self.run.source, self.run.ontology, OWNER, self.run.project_id, database=self.run.database)
+        return OwnedWriter(self.run.source, self.run.ontology, OWNER, self.run.project_id)
 
     def _event(self, gap: str, event: str, *, clr: str | None = None, **detail: Any) -> None:
         self.events.append(

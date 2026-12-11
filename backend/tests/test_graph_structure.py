@@ -20,11 +20,11 @@ from graph.build import queries as build_queries
 from graph.core import queries as core_queries
 from graph.core.errors import ConformanceError
 from graph.core.ontology import BUILT_IN_NAMES, load_ontology
-from graph.core.queries import CORE_DDL, DdlStatement, NodeShape, Query
+from graph.core.queries import NodeShape, Query
 from graph.gap import queries as gap_queries
 from graph.plan import queries as plan_queries
 from graph.plan.names import PLAN_LABELS, PLAN_RELATIONS, PlanRelation, plan_vocabularies
-from graph.stores._bolt.cypher import render_cypher
+from graph.stores.postgres.dialect import POSTGRES_DIALECT, binds_project_id
 from graph_support import shipped_ontology
 
 GRAPH_ROOT: Final = Path(__file__).resolve().parents[1] / "src" / "graph"
@@ -38,61 +38,27 @@ THIRD_PARTY_ALLOWED: Final = frozenset(
         "yaml",
         "numpy",
         "openai",
-        "neo4j",
         "sqlalchemy",
         "asyncpg",
         "postgres",
-        "httpx",
-        "pyTigerGraph",
     }
 )
 HOST_PACKAGES: Final = frozenset(
-    {"api", "temporal", "settings", "health", "db", "storage", "drive", "llm", "agent_runtime", "file_parsers", "cli"}
+    {"api", "parser", "settings", "health", "db", "storage", "drive", "llm", "agent_runtime", "file_parsers", "cli"}
 )
 # A package listed here may be imported only by these modules (paths relative to src/graph); an entry
-# that ends with "/" stands for every module of that adapter folder (design D3). One folder per SDK
-# user: the Bolt layer and the Neo4j and ArcadeDB adapters speak Bolt, PostgreSQL has the SQL SDKs,
-# ArcadeDB the HTTP client for its admin API, TigerGraph its own SDK.
+# that ends with "/" stands for every module of that adapter folder (design D3): the SQL SDKs belong to
+# the PostgreSQL store.
 ONLY_IN: Final = {
     "openai": frozenset({"core/llm/gateway.py"}),
-    "neo4j": frozenset({"stores/_bolt/", "stores/neo4j/", "stores/arcadedb/"}),
     "sqlalchemy": frozenset({"stores/postgres/"}),
     "asyncpg": frozenset({"stores/postgres/"}),
     # the shared PostgreSQL access (src/postgres): engines and connection transactions, shared with the host's db
     "postgres": frozenset({"stores/postgres/"}),
-    "httpx": frozenset({"stores/arcadedb/"}),
-    "pyTigerGraph": frozenset({"stores/tigergraph/"}),
 }
 QUERY_MODULES: Final = frozenset({"core/queries.py", "build/queries.py", "plan/queries.py", "gap/queries.py"})
-# The Cypher dialect renders the canonical files and builds the run-time parts of a statement; the ArcadeDB
-# dialect also reads statements for the clauses it refuses a dynamic name in (its statements are files).
-CYPHER_MODULES: Final = QUERY_MODULES | frozenset({"stores/_bolt/cypher.py", "stores/arcadedb/dialect.py"})
 FILE_MODULES: Final = frozenset({"core/files.py", "build/files.py", "plan/files.py"})
 
-# A string looks like Cypher when a clause keyword (any case) stands in a Cypher shape: followed by a
-# pattern, a property access, a procedure, a schema noun or another clause. A keyword alone in prose
-# ("match the name", "set of labels", "return the node") does not count.
-CYPHER_SHAPE: Final = re.compile(
-    r"\b(?:optional\s+)?match\s*\("
-    r"|\b(?:merge|create)\s*\("
-    r"|\b(?:create|drop)\s+(?:or\s+replace\s+)?(?:(?:vector|fulltext|range|text|point|lookup)\s+)?(?:index|constraint)\b"
-    r"|\bshow\s+(?:constraints|indexes|indices|databases|procedures)\b"
-    r"|\bdetach\s+delete\b"
-    r"|\bdelete\s+[a-z_]\w*\s*(?:,|$|return\b)"
-    r"|\bunwind\s+[$\[]"
-    r"|\bcall\s+(?:db|dbms|apoc|gds|genai|tx)\.\w"
-    r"|\bcall\s*(?:\([^)]*\)\s*)?\{"
-    r"|\bset\s+[a-z_]\w*\s*(?:\.\w+\s*=|:\w|\+=)"
-    r"|\bwhere\s+(?:not\s+)?[a-z_]\w*\.\w+\s*(?:=|<>|<|>|in\b|is\b|starts\b|ends\b|contains\b)"
-    r"|\breturn\s+(?:distinct\s+)?(?:count|collect|labels|properties|type)\s*\("
-    r"|\breturn\s+[a-z_]\w*(?:\.\w+)?\s+as\s+\w"
-    r"|\byield\s+\w+(?:\s*,\s*\w+)*\s+(?:return|where)\b"
-    r"|\bforeach\s*\("
-    r"|\bon\s+(?:create|match)\s+set\b"
-    r"|\[\s*\w*\s*:\s*\w+\s*(?:\{[^}]*\}\s*)?\]\s*->",
-    re.IGNORECASE,
-)
-PROJECT_ID_REFERENCE: Final = re.compile(r"\$project_id\b")
 ENV_NAMES: Final = frozenset({"environ", "environb", "getenv", "getenvb", "putenv", "unsetenv"})
 WRITE_CALLS: Final = frozenset(
     {
@@ -167,7 +133,7 @@ def call_name(node: ast.Call) -> str | None:
 
 def test_graph_package_has_modules() -> None:
     rels = {module.rel for module in modules()}
-    assert {"core/queries.py", "core/db.py", "core/writer.py", "core/reader.py"} <= rels
+    assert {"core/queries.py", "core/store.py", "core/writer.py", "core/reader.py"} <= rels
 
 
 # I1,: imports
@@ -213,16 +179,15 @@ def test_i2_vendor_sdks_confined() -> None:
 @pytest.mark.parametrize(
     ("rel", "allowed"),
     [
-        ("stores/_bolt/executor.py", True),
-        ("stores/neo4j/store.py", True),
-        ("stores/arcadedb/store.py", True),
-        ("stores/neo4j_helpers.py", False),  # a folder entry never matches a sibling that shares its prefix
+        ("stores/postgres/executor.py", True),
+        ("stores/postgres/schema.py", True),
+        ("stores/postgres_helpers.py", False),  # a folder entry never matches a sibling that shares its prefix
         ("stores/__init__.py", False),
-        ("core/db.py", False),
+        ("core/store.py", False),
     ],
 )
 def test_a_folder_entry_allows_only_its_own_modules(rel: str, *, allowed: bool) -> None:
-    assert allowed_in(rel, ONLY_IN["neo4j"]) is allowed
+    assert allowed_in(rel, ONLY_IN["sqlalchemy"]) is allowed
 
 
 def test_every_sdk_the_graph_may_import_is_confined() -> None:
@@ -232,86 +197,7 @@ def test_every_sdk_the_graph_may_import_is_confined() -> None:
     assert THIRD_PARTY_ALLOWED - base == set(ONLY_IN)
 
 
-# I3,: Cypher only in the query modules; scoped queries bind $project_id
-
-
-def test_i3_cypher_only_in_query_modules() -> None:
-    violations = [
-        f"{module.where(node)} {node.value[:60]!r}"
-        for module in modules()
-        if module.rel not in CYPHER_MODULES
-        for node in string_constants(module)
-        if CYPHER_SHAPE.search(node.value)
-    ]
-    assert violations == []
-
-
-def test_the_query_modules_are_recognised_as_cypher() -> None:
-    """The detector is not blind: most query files of the query modules look like Cypher."""
-
-    for module in modules():
-        if module.rel in QUERY_MODULES:
-            files = sorted((module.path.parent / "queries").glob("*.cypher"))
-            hits = [path.name for path in files if CYPHER_SHAPE.search(path.read_text(encoding="utf-8"))]
-            assert hits, module.rel
-            if module.rel.endswith("core/queries.py"):
-                assert len(hits) > 20, module.rel
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
-        "MATCH (n:SpecNode) RETURN n",
-        "match (n) return n",
-        "Optional Match (a)-[r]->(b)",
-        "merge (n {k: $k})",
-        "CREATE (a)-[:X]->(b)",
-        "create index foo if not exists for (n:Bar) on (n.x)",
-        "Create Vector Index v for (n:X) on (n.e)",
-        "drop constraint graph_x",
-        "show indexes yield name return name",
-        "detach delete n",
-        "with r delete r return count(*)",
-        "unwind $rows as row",
-        "call db.awaitIndexes(300)",
-        "CALL { with x return x }",
-        "set n.name = $name",
-        "set n += $props",
-        "SET n:Label",
-        "with n where n.group_id = $p",
-        "RETURN count(n) AS c",
-        "return labels(n)",
-        "return n.spec_id as id",
-        "foreach (_ in [1] | create (a))",
-        "on create set n.x = 1",
-        "()-[r:PART_OF]->()",
-        "-[x:FLAGS {group_id: $p}]->",
-    ],
-)
-def test_cypher_shapes_are_detected_in_any_case(text: str) -> None:
-    assert CYPHER_SHAPE.search(text), text
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
-        "Match the requirement to its module by name.",
-        "a set of labels",
-        "return the node unchanged",
-        "Create or update the node",
-        "the call class and the prompt name",
-        "show the user where the problem is",
-        "delete the node and its relationships",
-        "node_label_mismatch",
-        "graph.writer.relationships_moved",
-        "{label} must match {pattern}",
-        "where: the file and the key path",
-        "Yield control to the loop",
-        "drop the index first",
-    ],
-)
-def test_prose_with_clause_words_is_not_cypher(text: str) -> None:
-    assert CYPHER_SHAPE.search(text) is None, text
+# I3: query objects only in the query modules; scoped queries bind the project id
 
 
 def query_aliases(module: Module) -> set[str]:
@@ -351,7 +237,7 @@ def test_i3_query_objects_built_only_in_query_modules() -> None:
     [
         ("from graph.core.queries import Query\nQuery('a', 'b')", 1),
         ("from graph.core.queries import Query as Q\nQ('a', 'b')", 1),
-        ("from graph.core import Query as CypherText\nCypherText('a', 'b')", 1),
+        ("from graph.core import Query as QueryText\nQueryText('a', 'b')", 1),
         ("from graph.core.queries import Query\nQ = Query\nQ('a', 'b')", 1),
         ("import graph.core.queries as queries\nqueries.Query('a', 'b')", 1),
         ("from graph.core.queries import PING\nPING.binds_project_id()", 0),
@@ -371,7 +257,6 @@ SAMPLES: Final[dict[Any, tuple[Any, ...]]] = {
     int: (1,),
     tuple[str, ...]: (("group_id", "edge_key"), ("text",)),
     NodeShape: (NodeShape("SpecNode", "uuid", check_label=True), NodeShape("Document", "document_id")),
-    DdlStatement: (DdlStatement("graph_spec_node_spec_id", CORE_DDL[0]),),
     Literal[PlanRelation]: PLAN_RELATIONS,
 }
 
@@ -416,15 +301,37 @@ def factory_outputs(module: Any) -> Iterator[tuple[str, Query]]:
             yield f"{name}{arguments}", call_factory(value, parameters, arguments)
 
 
+# What a vector or fulltext statement is rendered from (its text does not depend on the values).
+RENDER_PARAMS: Final = {"vector": [0.5, 0.25], "k": 10, "query": "a b"}
+
+
+# The factory outputs the store refuses to plan: the synthetic sample shape (``Sample``, ``Sample``) is no node
+# shape the PostgreSQL dialect has a statement for. A new refusal fails the test below.
+REFUSED_SAMPLES: Final = {
+    ("delete_keyed_node('Sample', 'Sample')", "query_arguments_invalid"),
+    ("keyed_node_relationship_types('Sample', 'Sample')", "query_arguments_invalid"),
+}
+
+
 def test_nfr_sec_02_scoped_queries_bind_project_id() -> None:
+    """Every query the store can plan binds the project id; the outputs it refuses (``REFUSED_SAMPLES``) never
+    reach it."""
+
     checked = 0
     violations = []
+    refused: set[tuple[str, str]] = set()
     for module in query_modules():
         for name, query in factory_outputs(module):
+            try:
+                text = POSTGRES_DIALECT.render(query, RENDER_PARAMS)
+            except ConformanceError as error:
+                refused.add((name, error.code))
+                continue
             checked += 1
-            if query.project_scoped and not PROJECT_ID_REFERENCE.search(render_cypher(query)):
+            if query.project_scoped and not binds_project_id(text):
                 violations.append(f"{module.__name__}.{name} ({query.name})")
     assert violations == []
+    assert refused == REFUSED_SAMPLES, sorted(refused)
     assert checked > 20
 
 
@@ -440,22 +347,8 @@ def factories(module: Any) -> Iterator[tuple[str, Any, list[inspect.Parameter], 
                 yield name, value, list(inspect.signature(function).parameters.values()), hints
 
 
-@pytest.mark.parametrize(
-    ("name", "text"),
-    [
-        *[(unsafe, CORE_DDL[0]) for unsafe in UNSAFE_NAMES],
-        ("graph_spec_node_uuid", CORE_DDL[0]),  # the statement creates another object
-        ("graph_x", "MATCH (n) DETACH DELETE n"),
-        ("graph_x", "CREATE INDEX graph_x FOR (n:SpecNode) ON (n.group_id, n.x)"),  # not idempotent
-    ],
-)
-def test_nfr_sec_02_a_ddl_statement_must_create_the_safe_name_it_carries(name: str, text: str) -> None:
-    with pytest.raises(ConformanceError):
-        DdlStatement(name, text)
-
-
 def test_nfr_sec_02_factories_refuse_unsafe_names() -> None:
-    """A name rendered into Cypher text must pass the safe-name pattern, whatever the caller checked."""
+    """A name a factory puts into a query must pass the safe-name pattern, whatever the caller checked."""
 
     checked = 0
     for module in query_modules():

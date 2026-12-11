@@ -18,7 +18,7 @@ Code: `backend/src/linear/oauth.py` (the token endpoint client), `backend/src/li
 ## Settings
 
 Read by the api only. The table and the registration steps: [../configuration.md](../configuration.md#linear-integration).
-No worker role gets `LINEAR_*` (plan export, gap channel, importer and webhook all run in the api; AC6).
+The parser role gets no `LINEAR_*` (plan export, gap channel, importer and webhook all run in the api; AC6).
 
 | Variable | Rule |
 |---|---|
