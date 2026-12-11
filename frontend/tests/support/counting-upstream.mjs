@@ -1,5 +1,5 @@
 // Counting stub upstream for AC-12.4: counts bytes and SHA-256 of whatever is POSTed,
-// optionally reading slowly (throttle, MiB/s) to model an API/GCS slower than the browser.
+// optionally reading slowly (throttle, MiB/s) to model an API slower than the browser.
 import http from "node:http";
 import crypto from "node:crypto";
 import { listen, close } from "./servers.mjs";

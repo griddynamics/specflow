@@ -33,13 +33,13 @@ from graph.build.infer_xdoc import CrossDocumentVerdict
 from graph.build.models import BacklogQueue, RuleReport
 from graph.build.spine import SpineEdge, SpineGraph, SpineNode
 from graph.build.validator import InMemoryGraphView, ProposalChecker, ViewEdge, ViewNode
-from graph.core.db import Executor
 from graph.core.errors import ConformanceError, LLMError, OntologyError
 from graph.core.llm import JudgeRunner, Verdict
 from graph.core.llm.judge import EVIDENCE_RULE
 from graph.core.ontology import InferenceRule, InferenceSpec, SpinePath, load_ontology
 from graph.core.ontology.model import CROSS_DOCUMENT, TEMPLATE_PARAMETERS
-from graph.stores._bolt.cypher import render_cypher
+from graph.core.store import Executor
+from graph.stores.postgres.dialect import POSTGRES_DIALECT
 from graph_support import (
     FROZEN_ONTOLOGY_FILE,
     ScriptedGateway,
@@ -1049,18 +1049,22 @@ async def test_endpoints_skip_subjects_owned_by_an_excluded_label() -> None:
 
 def test_realization_reads_one_query_per_container_path() -> None:
     assert len(CAP2.container_paths) == 4
-    texts = [render_cypher(query) for query in inference._realization_queries(V2, CAP2)]
-    patterns = (
-        "(m)-[:PART_OF*1..3]->(c:SpecNode)",
-        "(m)-[:RELATES_TO*1..1]-(c:SpecNode)",  # symmetric: either direction
-        "(m)-[:PART_OF]->(:SpecNode)-[:PROVIDED_BY]->(c:SpecNode)",
-        "(m)-[:PART_OF]->(:SpecNode)-[:CONSUMED_BY]->(c:SpecNode)",
-    )
-    assert [[pattern in text for pattern in patterns] for text in texts] == [
-        [index == position for index in range(4)] for position in range(4)
+    queries = inference._realization_queries(V2, CAP2)
+    paths = [(q.args.relations, q.args.symmetric, q.args.sequence, q.args.min_hops, q.args.max_hops) for q in queries]
+    assert paths == [
+        (("PART_OF",), (False,), False, 1, 3),
+        (("RELATES_TO",), (True,), False, 1, 1),  # symmetric: either direction
+        (("PART_OF", "PROVIDED_BY"), (False, False), True, 2, 2),
+        (("PART_OF", "CONSUMED_BY"), (False, False), True, 2, 2),
     ]
+    assert all(POSTGRES_DIALECT.render(query, {}) for query in queries)
     (frozen,) = inference._realization_queries(ONTOLOGY, CAP)
-    assert "(m)-[:PART_OF*1..3]->(c:SpecNode)" in render_cypher(frozen)
+    assert (frozen.args.relations, frozen.args.sequence, frozen.args.min_hops, frozen.args.max_hops) == (
+        ("PART_OF",),
+        False,
+        1,
+        3,
+    )
 
 
 def realization_graph() -> FakeGraph:
@@ -2280,7 +2284,7 @@ def test_a_hub_no_longer_a_subject_loses_its_edges_beside_a_deferred_hub_sharing
     assert xdoc_swap((h2,), set(), current) == {"a|RELATES_TO|z"}
 
 
-def test_xdoc_pair_cosines_are_on_the_neo4j_scale_per_hub() -> None:
+def test_xdoc_pair_cosines_are_on_the_store_scale_per_hub() -> None:
     """(1 + cos) / 2 of each pair; an end without an embedding or with a zero one gives no score."""
 
     embeddings = {

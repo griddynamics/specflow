@@ -46,7 +46,7 @@ def test_the_defaults_of_the_mcp_settings(valid_env):
 
 
 def test_the_mcp_role_builds_only_auth_mcp_and_the_api_address(valid_env):
-    """FR-MCP-OPS-01: no database, graph store, Temporal, storage, Langfuse or LLM binding."""
+    """FR-MCP-OPS-01: no database, graph store, Langfuse or LLM binding."""
 
     settings = load_settings("mcp", mcp_env(valid_env))
 

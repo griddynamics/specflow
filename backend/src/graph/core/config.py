@@ -25,15 +25,6 @@ class FrozenModel(BaseModel):
             raise ConfigurationError("invalid_settings", model=type(self).__name__, fields=",".join(fields)) from None
 
 
-class Neo4jConfig(FrozenModel):
-    """Neo4j connection; ``database`` None means the server's home database."""
-
-    uri: str = Field(min_length=1)
-    user: str = Field(min_length=1)
-    password: SecretStr
-    database: str | None = None
-
-
 class CallBudget(FrozenModel):
     """Timeout per HTTP attempt and attempts per call for one call class."""
 

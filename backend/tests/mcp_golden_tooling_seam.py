@@ -87,7 +87,7 @@ SCENARIOS = (
     "linear_off",
 )
 FAILURES: dict[str, Exception] = {
-    "graph_down": InfrastructureUnavailableError("neo4j_unreachable"),
+    "graph_down": InfrastructureUnavailableError("store_unreachable"),
     "bug": ConfigurationError("unknown_label", label="X"),
 }
 

@@ -35,6 +35,7 @@ from graph_support import (
     EDGE_WINDOW_PROMPT,
     HUBS_PROMPT,
     NO_ANSWER,
+    NO_GRAPH,
     OfflineExecutor,
     ScriptedGateway,
     ScriptedRequest,
@@ -309,7 +310,7 @@ SHOP_FRAGMENTS = {1: 43, 2: 43, 3: 36}
 
 
 async def shop_plan(root: Any, snapshot: int = 1) -> PlanArtifact:
-    """The real Plan step over a shop snapshot with its answers' options (no Neo4j: nothing persisted,
+    """The real Plan step over a shop snapshot with its answers' options (no graph store: nothing persisted,
     so a ``first`` plan whose windows cover every fragment)."""
 
     answers = shop_answers(snapshot)
@@ -317,7 +318,7 @@ async def shop_plan(root: Any, snapshot: int = 1) -> PlanArtifact:
     ctx = BuildContext(
         project_id="pytest-graph-answers",
         ontology=shipped_ontology(),
-        driver=None,
+        store=NO_GRAPH,
         gateway=ScriptedGateway(),
         registry=stores.registry,
         corpus=shop_corpus(snapshot, root),

@@ -10,7 +10,7 @@ Sequence of one accepted upload (the stream never holds more than one buffer):
     router -> uploads.accepted_format: ("", "notes.md") -> Markdown spec     (else 415 before any byte)
     router -> stream_upload: Content-Length > cap? -> 413 before the first byte
     stream_upload -> _Stream.feed: count bytes (> cap -> 413, writer aborted), check head, open writer
-    stream_upload -> store: key projects/{pid}/documents/{did}/original.md, content type text/markdown
+    stream_upload -> store: the file of the new document id, content type text/markdown
     router -> db: media_type stored, item category by format
 """
 
@@ -22,10 +22,10 @@ import pytest
 
 from api import uploads
 from db import batches
+from db.pending_originals import CHUNK_SIZE, MiB
 from file_parsers import limits
 from file_parsers.formats import FORMATS, DocumentFormat
 from specflow_api_support import PDF, bearer
-from storage.base import CHUNK_SIZE, MiB
 
 ALICE = "alice@example.com"
 ZIP = b"PK\x03\x04" + b"\x00" * 30 + b"synthetic ooxml body"
@@ -108,17 +108,16 @@ def test_the_byte_caps_equal_the_parsers_own_file_caps():
 
 
 @pytest.mark.parametrize("spec", CANONICAL)
-async def test_the_batch_upload_of_each_format_stores_the_type_key_category_and_hash(harness, spec):
+async def test_the_batch_upload_of_each_format_stores_the_type_file_category_and_hash(harness, spec):
     pid, body = await project(harness), BODIES[spec.format]
     response = await batch(harness, pid, body, f"file{spec.extension}", spec.media_type)
     assert response.status_code == 201
     assert response.json()["file"]["category"] == CATEGORY[spec.format]
     (document,) = harness.repo.documents.values()
     assert document.media_type == spec.media_type
-    assert document.original_key == f"projects/{pid}/documents/{document.id}/original{spec.extension}"
     assert (document.size_bytes, document.content_hash) == (len(body), hashlib.sha256(body).hexdigest())
-    assert list(harness.store.objects) == [document.original_key]
-    assert harness.store.content_types[document.original_key] == spec.media_type
+    assert list(harness.store.objects) == [document.id]
+    assert harness.store.content_types[document.id] == spec.media_type
 
 
 # ---- browser quirks and the extension -------------------------------------------------------
@@ -167,7 +166,7 @@ async def test_browser_quirks_are_accepted_and_stored_with_the_canonical_type(
     assert response.status_code == 201
     (document,) = harness.repo.documents.values()
     assert document.media_type == media_type
-    assert document.original_key.endswith(f"/original{next(s.extension for s in FORMATS if s.format == format_)}")
+    assert harness.store.content_types[document.id] == media_type
 
 
 async def test_a_known_extension_decides_over_a_trusted_but_different_header(harness):
@@ -184,16 +183,16 @@ async def test_an_unknown_extension_needs_a_trusted_header_type(harness):
     accepted = await batch(harness, pid, BODIES[DocumentFormat.MARKDOWN], "notes.txt", "text/markdown")
     assert accepted.status_code == 201
     (document,) = harness.repo.documents.values()
-    assert document.media_type == "text/markdown" and document.original_key.endswith("/original.md")
+    assert document.media_type == "text/markdown" and harness.store.content_types[document.id] == "text/markdown"
 
 
-async def test_a_filename_cannot_choose_the_key(harness):
+async def test_a_filename_cannot_choose_where_the_file_is_kept(harness):
     pid = await project(harness)
     response = await batch(harness, pid, PDF, "..%2F..%2Fx.pdf", "application/pdf")
     assert response.status_code == 201
     (document,) = harness.repo.documents.values()
     (key,) = harness.store.objects
-    assert key == f"projects/{pid}/documents/{document.id}/original.pdf"
+    assert key == document.id
 
 
 # ---- 415 ------------------------------------------------------------------------------------

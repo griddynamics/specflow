@@ -9,7 +9,7 @@ first, then handled in one of three lanes (docs/dropbox/source.md "Lanes"):
 
 - a parser format (PDF, DOCX, PPTX, XLSX, HTML, MD, CSV) or ``.txt`` (the shared lane table ``api.imports.files``):
   downloaded by ``id`` and streamed to the originals through ``ImportWriter.add_file`` (at most ``DOWNLOAD_SLOTS`` at
-  a time), then parsed by ``worker-parse``; an entry the project already holds unchanged (DB12) is linked as a
+  a time), then parsed by the parser; an entry the project already holds unchanged (DB12) is linked as a
   ``duplicate`` without a download;
 - a Paper doc (``.paper``, ``export_options`` with ``markdown``): ``files/export`` through ``ImportWriter.add`` (parser
   ``dropbox-convert``, DB10; ``skipped`` until a live export is recorded, task L0, or without a Markdown export);

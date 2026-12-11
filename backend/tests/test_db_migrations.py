@@ -65,7 +65,12 @@ HEAD_0011 = "0011_linear"
 HEAD_0012 = "0012_box"
 HEAD_0013 = "0013_dropbox"
 HEAD_0014 = "0014_notion"
-HEAD = "0015_drawio_source"
+HEAD_0015 = "0015_drawio_source"
+HEAD_0016 = "0016_pending_originals"
+HEAD_0017 = "0017_parse_jobs"
+HEAD_0018 = "0018_drop_unused_columns"
+HEAD_0019 = "0019_pending_by_document"
+HEAD = "0020_drop_agent_access"
 # SHA-256 of versions/0001_initial.py as 2.0.0 shipped it; a mismatch means a frozen revision was edited.
 FROZEN_0001_SHA256 = "ebc6d2e0f6ca8eef9bcbc5acde990ed151fe17fbc1945c75e5d6289a455948dc"
 INITIAL_TABLES = (
@@ -117,6 +122,10 @@ DROPBOX_CONNECTIONS = "dropbox_connections"
 # 0014.
 NOTION_CONNECTIONS = "notion_connections"
 NOTION_PLAN_TABLES = ("notion_plan_targets", "notion_plan_items")
+# The uploaded files that wait for their parse (the app role only: no row-level security, no grant), added by 0016.
+PENDING_TABLES = ("pending_originals", "pending_original_chunks")
+# The parse queue (the app role only), added by 0017.
+PARSE_JOBS = "parse_jobs"
 APP_TABLES = (
     *INITIAL_TABLES,
     "project_invites",
@@ -135,6 +144,8 @@ APP_TABLES = (
     DROPBOX_CONNECTIONS,
     NOTION_CONNECTIONS,
     *NOTION_PLAN_TABLES,
+    *PENDING_TABLES,
+    PARSE_JOBS,
 )
 SCOPED_TABLES = (
     ("projects", "id"),
@@ -184,6 +195,11 @@ def test_the_migration_history_is_the_initial_the_collaborators_the_gap_and_the_
     assert script.get_bases() == [FIRST]
     assert [revision.revision for revision in script.walk_revisions()] == [
         HEAD,
+        HEAD_0019,
+        HEAD_0018,
+        HEAD_0017,
+        HEAD_0016,
+        HEAD_0015,
         HEAD_0014,
         HEAD_0013,
         HEAD_0012,
@@ -213,7 +229,12 @@ def test_the_migration_history_is_the_initial_the_collaborators_the_gap_and_the_
     assert script.get_revision(HEAD_0012).down_revision == HEAD_0011
     assert script.get_revision(HEAD_0013).down_revision == HEAD_0012
     assert script.get_revision(HEAD_0014).down_revision == HEAD_0013
-    assert script.get_revision(HEAD).down_revision == HEAD_0014
+    assert script.get_revision(HEAD_0015).down_revision == HEAD_0014
+    assert script.get_revision(HEAD_0016).down_revision == HEAD_0015
+    assert script.get_revision(HEAD_0017).down_revision == HEAD_0016
+    assert script.get_revision(HEAD_0018).down_revision == HEAD_0017
+    assert script.get_revision(HEAD_0019).down_revision == HEAD_0018
+    assert script.get_revision(HEAD).down_revision == HEAD_0019
 
 
 # T9 ------------------------------------------------------------------------
@@ -392,6 +413,21 @@ def test_offline_upgrade_takes_the_role_from_the_environment(
     assert AGENT_CRED not in sql
 
 
+@pytest.mark.parametrize("agent", ["dummy", "DUMMY", " Dummy "])
+def test_an_agent_role_named_like_the_database_user_is_refused_before_any_revision(
+    agent: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review I2: revision 0020 revokes the agent role's rights; with the application's own name it would lock the
+    application out. The name is refused, case-insensitively, before any revision runs."""
+
+    monkeypatch.setenv("DATABASE_AGENT_USER", agent)
+    cfg, buffer = offline_config()  # the database user of DUMMY_URL is "dummy"
+
+    with pytest.raises(RuntimeError, match="DATABASE_AGENT_USER must differ from DATABASE_USER"):
+        command.upgrade(cfg, "head", sql=True)
+    assert "CREATE TABLE" not in buffer.getvalue()
+
+
 def test_offline_upgrade_prefers_the_config_attribute_and_quotes_it(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -415,7 +451,7 @@ def test_offline_downgrade_to_base_drops_every_table_newest_first() -> None:
     sql = buffer.getvalue()
     assert re.findall(r"DROP TABLE (?:IF EXISTS )?(\w+)", sql) == list(reversed(APP_TABLES))
     assert "DELETE FROM alembic_version" in sql
-    assert SKIP_COMMENT not in sql  # the downgrade needs no agent role
+    assert sql.count(SKIP_COMMENT) == 1  # only the downgrade of 0020, which grants to the agent role again, needs it
 
 
 # The collaborator schema, added by revision 0002 on top of the frozen 0001_initial ---------------
@@ -1211,7 +1247,7 @@ def test_the_downgrade_of_0014_drops_the_tables_removes_notion_rows_and_says_wha
 def test_0015_widens_the_source_kinds_with_drawio_and_creates_no_table() -> None:
     cfg, buffer = offline_config()
 
-    command.upgrade(cfg, f"{HEAD_0014}:{HEAD}", sql=True)
+    command.upgrade(cfg, f"{HEAD_0014}:{HEAD_0015}", sql=True)
 
     sql = buffer.getvalue()
     assert "CREATE TABLE" not in sql
@@ -1227,7 +1263,7 @@ def test_0015_widens_the_source_kinds_with_drawio_and_creates_no_table() -> None
 def test_the_downgrade_of_0015_deletes_the_drawio_sources_and_says_what_is_lost() -> None:
     cfg, buffer = offline_config()
 
-    command.downgrade(cfg, f"{HEAD}:{HEAD_0014}", sql=True)
+    command.downgrade(cfg, f"{HEAD_0015}:{HEAD_0014}", sql=True)
 
     sql = buffer.getvalue()
     assert re.findall(r"DELETE FROM (\w+)", sql) == ["connection_items", "documents", "connections"]
@@ -1238,3 +1274,205 @@ def test_the_downgrade_of_0015_deletes_the_drawio_sources_and_says_what_is_lost(
     assert "UPDATE alembic_version SET version_num='0014_notion'" in sql
     doc = (ALEMBIC_INI.parent / "migrations" / "versions" / "0015_drawio_source.py").read_text("utf-8")
     assert "DELETES every ``drawio`` row" in doc
+
+
+# The pending originals, added by revision 0016 on top of 0015 -------------------------------------------------------
+
+
+def test_0016_creates_the_pending_originals_and_fails_the_documents_not_parsed_yet() -> None:
+    cfg, buffer = offline_config()
+
+    command.upgrade(cfg, f"{HEAD_0015}:{HEAD_0016}", sql=True)
+
+    sql = buffer.getvalue()
+    assert re.findall(r"CREATE TABLE (\w+)", sql) == list(PENDING_TABLES)
+    assert (
+        "CONSTRAINT fk_pending_original_chunks_key_pending_originals FOREIGN KEY(key) "
+        "REFERENCES pending_originals (key) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED"
+    ) in sql
+    assert (
+        "UPDATE documents SET status='failed', error='original_not_found', updated_at=now() "
+        "WHERE documents.status IN ('uploaded', 'processing')"
+    ) in sql
+    assert "ROW LEVEL SECURITY" not in sql and "GRANT" not in sql
+    assert sql.index("-- lock_timeout skipped (offline)") < sql.index("CREATE TABLE")
+    assert "UPDATE alembic_version SET version_num='0016_pending_originals'" in sql
+
+
+def test_the_downgrade_of_0016_drops_the_tables_and_leaves_the_documents_failed() -> None:
+    cfg, buffer = offline_config()
+
+    command.downgrade(cfg, f"{HEAD_0016}:{HEAD_0015}", sql=True)
+
+    sql = buffer.getvalue()
+    assert re.findall(r"DROP TABLE (\w+)", sql) == ["pending_original_chunks", "pending_originals"]
+    assert "UPDATE documents" not in sql
+    assert "UPDATE alembic_version SET version_num='0015_drawio_source'" in sql
+
+
+# The parse queue, added by revision 0017 on top of 0016 ---------------------------------------------------------------
+
+
+def test_0017_creates_the_parse_jobs_and_queues_nothing() -> None:
+    cfg, buffer = offline_config()
+
+    command.upgrade(cfg, f"{HEAD_0016}:{HEAD_0017}", sql=True)
+
+    sql = buffer.getvalue()
+    assert re.findall(r"CREATE TABLE (\w+)", sql) == [PARSE_JOBS]
+    assert (
+        "CONSTRAINT fk_parse_jobs_document_id_documents FOREIGN KEY(document_id) "
+        "REFERENCES documents (id) ON DELETE CASCADE"
+    ) in sql
+    assert "CREATE INDEX ix_parse_jobs_leased_until_created_at ON parse_jobs (leased_until, created_at)" in sql
+    assert "INSERT INTO parse_jobs" not in sql and "UPDATE documents" not in sql
+    assert "ROW LEVEL SECURITY" not in sql and "GRANT" not in sql
+    assert sql.index("-- lock_timeout skipped (offline)") < sql.index("CREATE TABLE")
+    assert "UPDATE alembic_version SET version_num='0017_parse_jobs'" in sql
+
+
+def test_the_downgrade_of_0017_drops_the_queue() -> None:
+    cfg, buffer = offline_config()
+
+    command.downgrade(cfg, f"{HEAD_0017}:{HEAD_0016}", sql=True)
+
+    sql = buffer.getvalue()
+    assert re.findall(r"DROP TABLE (\w+)", sql) == [PARSE_JOBS]
+    assert "UPDATE alembic_version SET version_num='0016_pending_originals'" in sql
+
+
+# The columns of removed features, dropped by revision 0018 on top of 0017 --------------------------------------------
+
+
+def test_0018_drops_the_unused_columns_and_moves_storage_failed_to_the_clone_failure() -> None:
+    cfg, buffer = offline_config()
+
+    command.upgrade(cfg, f"{HEAD_0017}:{HEAD_0018}", sql=True)
+
+    sql = buffer.getvalue()
+    assert re.findall(r"ALTER TABLE (\w+) DROP COLUMN (\w+)", sql) == [
+        ("documents", "markdown_key"),
+        ("documents", "summarization"),
+        ("documents", "summarization_status"),
+        ("documents", "summarization_model"),
+        ("documents", "summarization_error"),
+        ("documents", "summarized_at"),
+        ("project_repositories", "snapshot_key"),
+        ("project_repositories", "snapshot_bytes"),
+    ]
+    assert "ALTER TABLE documents DROP CONSTRAINT ck_documents_summarization_status" in sql
+    moved = (
+        "UPDATE project_repositories SET failure_code='github_clone_failed' "
+        "WHERE project_repositories.failure_code = 'storage_failed'"
+    )
+    narrowed = "ALTER TABLE project_repositories ADD CONSTRAINT ck_project_repositories_failure_code CHECK"
+    assert moved in sql and sql.index(moved) < sql.index(narrowed)
+    assert "storage_failed" not in sql[sql.index(narrowed) :]
+    assert "CREATE TABLE" not in sql and "GRANT" not in sql and "POLICY" not in sql
+    assert sql.index("-- lock_timeout skipped (offline)") < sql.index("ALTER TABLE")
+    assert "UPDATE alembic_version SET version_num='0018_drop_unused_columns'" in sql
+
+
+def test_the_downgrade_of_0018_brings_the_columns_back_empty_and_allows_storage_failed_again() -> None:
+    cfg, buffer = offline_config()
+
+    command.downgrade(cfg, f"{HEAD_0018}:{HEAD_0017}", sql=True)
+
+    sql = buffer.getvalue()
+    assert re.findall(r"ALTER TABLE (\w+) ADD COLUMN (\w+)", sql) == [
+        ("project_repositories", "snapshot_key"),
+        ("project_repositories", "snapshot_bytes"),
+        ("documents", "markdown_key"),
+        ("documents", "summarization"),
+        ("documents", "summarization_status"),
+        ("documents", "summarization_model"),
+        ("documents", "summarization_error"),
+        ("documents", "summarized_at"),
+    ]
+    assert "summarization_status TEXT DEFAULT 'none' NOT NULL" in sql
+    assert "'github_clone_timeout', 'storage_failed')" in sql
+    assert "summarization_status IN ('none', 'running', 'succeeded', 'failed')" in sql
+    assert "UPDATE project_repositories" not in sql
+    assert "UPDATE alembic_version SET version_num='0017_parse_jobs'" in sql
+    doc = (ALEMBIC_INI.parent / "migrations" / "versions" / "0018_drop_unused_columns.py").read_text("utf-8")
+    assert "the columns come back EMPTY" in doc
+
+
+# The waiting files keyed by their document, revision 0019 on top of 0018 --------------------------------------------
+
+
+def test_0019_keys_the_waiting_files_by_document_and_drops_the_original_key() -> None:
+    cfg, buffer = offline_config()
+
+    command.upgrade(cfg, f"{HEAD_0018}:{HEAD_0019}", sql=True)
+
+    sql = buffer.getvalue()
+    carried = (
+        "UPDATE pending_originals SET document_id=documents.id FROM documents "
+        "WHERE documents.original_key = pending_originals.key"
+    )
+    orphans = "DELETE FROM pending_originals WHERE pending_originals.document_id IS NULL"
+    assert carried in sql and orphans in sql and sql.index(carried) < sql.index(orphans)
+    assert "ALTER TABLE pending_original_chunks DROP COLUMN key" in sql
+    assert "ALTER TABLE pending_originals ADD CONSTRAINT pk_pending_originals PRIMARY KEY (document_id)" in sql
+    assert (
+        "ALTER TABLE pending_original_chunks ADD CONSTRAINT pk_pending_original_chunks PRIMARY KEY (document_id, seq)"
+    ) in sql
+    assert (
+        "ALTER TABLE pending_original_chunks ADD CONSTRAINT fk_pending_original_chunks_document_id_pending_originals "
+        "FOREIGN KEY(document_id) REFERENCES pending_originals (document_id) ON DELETE CASCADE ON UPDATE CASCADE "
+        "DEFERRABLE INITIALLY DEFERRED"
+    ) in sql
+    assert "ALTER TABLE documents DROP COLUMN original_key" in sql
+    assert "REFERENCES documents" not in sql and "GRANT" not in sql and "POLICY" not in sql
+    assert sql.index("-- lock_timeout skipped (offline)") < sql.index("ALTER TABLE")
+    assert "UPDATE alembic_version SET version_num='0019_pending_by_document'" in sql
+
+
+def test_the_downgrade_of_0019_rebuilds_the_keys_from_the_documents() -> None:
+    cfg, buffer = offline_config()
+
+    command.downgrade(cfg, f"{HEAD_0019}:{HEAD_0018}", sql=True)
+
+    sql = buffer.getvalue()
+    assert "ALTER TABLE documents ADD COLUMN original_key TEXT" in sql
+    assert "'/original', CASE documents.media_type WHEN 'application/pdf' THEN '.pdf'" in sql
+    assert "WHEN 'application/json' THEN '.json' ELSE '' END" in sql
+    assert "ALTER TABLE documents ALTER COLUMN original_key SET NOT NULL" in sql
+    assert "DELETE FROM pending_originals WHERE pending_originals.key IS NULL" in sql
+    assert (
+        "FOREIGN KEY(key) REFERENCES pending_originals (key) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED"
+    ) in sql
+    assert "UPDATE alembic_version SET version_num='0018_drop_unused_columns'" in sql
+
+
+# The agent role loses its policies and its grant, revision 0020 on top of 0019 ----------------------------------------
+
+
+def test_0020_drops_every_policy_and_revokes_the_grant_and_keeps_row_level_security() -> None:
+    cfg, buffer = offline_config()
+
+    command.upgrade(cfg, f"{HEAD_0019}:{HEAD}", sql=True)
+
+    sql = buffer.getvalue()
+    dropped = re.findall(r"DROP POLICY IF EXISTS agent_project_scope ON (\w+);", sql)
+    assert sorted(dropped) == sorted([table for table, _ in SCOPED_TABLES] + [INVITES[0]])
+    assert 'REVOKE ALL ON documents FROM "specflow_agent";' in sql
+    assert "-- agent role owner check skipped (offline)" in sql
+    assert "ROW LEVEL SECURITY" not in sql and "DROP ROLE" not in sql and "GRANT" not in sql
+    assert sql.index("-- lock_timeout skipped (offline)") < sql.index("DROP POLICY")
+    assert "UPDATE alembic_version SET version_num='0020_drop_agent_access'" in sql
+
+
+def test_the_downgrade_of_0020_brings_back_the_policies_and_the_grant() -> None:
+    cfg, buffer = offline_config()
+
+    command.downgrade(cfg, f"{HEAD}:{HEAD_0019}", sql=True)
+
+    sql = buffer.getvalue()
+    created = re.findall(r"CREATE POLICY agent_project_scope ON (\w+) TO \"specflow_agent\" USING", sql)
+    assert sorted(created) == sorted([table for table, _ in SCOPED_TABLES] + [INVITES[0]])
+    assert 'CREATE POLICY agent_project_scope ON projects TO "specflow_agent" USING (id = ' in sql
+    assert AGENT_GRANT.format(role='"specflow_agent"') + ";" in sql
+    assert sql.index(SKIP_COMMENT) < sql.index("CREATE POLICY")
+    assert "UPDATE alembic_version SET version_num='0019_pending_by_document'" in sql

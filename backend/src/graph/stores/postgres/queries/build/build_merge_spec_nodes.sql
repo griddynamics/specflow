@@ -10,7 +10,7 @@
 -- earlier in the moved set (the sub-statements share one snapshot, so
 -- duplicates inside the set are folded here), and when it joins the merged
 -- node and the survivor or two nodes merged into one survivor. A self-loop of
--- a merged node becomes a self-loop of the survivor (canonical Cypher). Both
+-- a merged node becomes a self-loop of the survivor. Both
 -- ends of an edge go through the old -> survivor mapping in one pass, so an
 -- edge between nodes merged into different survivors ends as survivor ->
 -- survivor. Moved edges that share (type, ends) and an edge_key are one (the

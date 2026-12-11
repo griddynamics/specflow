@@ -12,4 +12,4 @@ def test_the_runtime_defaults_file_is_generated_from_the_code() -> None:
 
 
 def test_the_runtime_defaults_cover_the_process_settings_and_build_options() -> None:
-    assert {"API_PORT", "WORKER_HEALTH_PORT", "KNOWN_TERMS_LIMIT", "CATALOG_LIMIT"} <= RUNTIME_DEFAULTS.keys()
+    assert {"API_PORT", "PARSER_HEALTH_PORT", "KNOWN_TERMS_LIMIT", "CATALOG_LIMIT"} <= RUNTIME_DEFAULTS.keys()

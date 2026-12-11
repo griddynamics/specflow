@@ -19,9 +19,8 @@ Sign in at `http://localhost:3001` (not `127.0.0.1`: the sign-in returns to `loc
 `make env-local` and `LOCAL_TEST_USER_PASSWORD` from `.env.local`. Use Chromium or Firefox: Safari rejects the `Secure`
 cookies of the local Keycloak on `http://localhost`. See `QUICKSTART.md`.
 
-`make up` starts no Temporal and no Langfuse: it uses your own (`TEMPORAL_ADDRESS`, default
-`host.docker.internal:7233`). `make up WITH=temporal,langfuse` adds the bundled ones
-(see `docs/configuration.md`).
+`make up` keeps the graph in PostgreSQL and starts no Langfuse: it uses your own. `make up WITH=langfuse` adds the
+bundled one (see `docs/configuration.md`).
 
 For live reload, stop the frontend container and run `next dev` on the host (both use `FRONTEND_PORT`):
 
@@ -151,7 +150,6 @@ without updating `tests/ui`, `e2e` and `e2e-production`. The V2 screens lean on 
 ## Known limits
 
 - Project and document lists read the first 100 entries only (no "load more").
-- Real parse and summarize results have no screen: the summary is visible through the API only.
 
 ## Style checks
 

@@ -4,8 +4,8 @@
 -- left to right, a null removes a key), as MERGE does row by row. A node that
 -- exists is updated, a missing one inserted (the unique key stays the safety
 -- net: a row inserted by a concurrent writer after the snapshot is updated by
--- ON CONFLICT DO UPDATE, as MERGE waits and applies SET +=). The embedding goes to the vector column; written is the number of
--- input rows.
+-- ON CONFLICT DO UPDATE). The embedding goes to the vector column; written is
+-- the number of input rows.
 WITH r AS (
     SELECT
         e.ord,

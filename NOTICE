@@ -129,18 +129,6 @@ https://github.com/MagicStack/asyncpg
 ----------------------------------------------------------------------------
 
 ----------------------------------------------------------------------------
-boto3, botocore, s3transfer (optional extra "aws")
-Copyright Amazon.com, Inc. or its affiliates
-Licensed under Apache License 2.0
-https://github.com/boto/boto3
-https://github.com/boto/botocore
-https://github.com/boto/s3transfer
-botocore includes vendorized parts of requests (Apache License 2.0, Copyright Kenneth
-Reitz), urllib3 (MIT License, Copyright Andrey Petrov and contributors) and the Mozilla
-CA bundle (Mozilla Public License 2.0), as its NOTICE file states.
-----------------------------------------------------------------------------
-
-----------------------------------------------------------------------------
 Requests (requests)
 Copyright Kenneth Reitz
 Licensed under Apache License 2.0
@@ -169,12 +157,10 @@ https://github.com/fastapi/fastapi
 ----------------------------------------------------------------------------
 
 ----------------------------------------------------------------------------
-Google API Client (google-api-python-client), Google Auth (google-auth),
-Google Cloud Storage (google-cloud-storage, optional extra "gcp")
+Google API Client (google-api-python-client), Google Auth (google-auth)
 Copyright Google LLC
 Licensed under Apache License 2.0
 https://github.com/googleapis/google-api-python-client
-https://github.com/googleapis/google-cloud-python
 ----------------------------------------------------------------------------
 
 ----------------------------------------------------------------------------
@@ -189,7 +175,7 @@ HTTPX (httpx)
 Copyright Encode OSS Ltd.
 Licensed under BSD 3-Clause License
 https://github.com/encode/httpx
-Used by the ArcadeDB graph store adapter (HTTP admin client). It is also a
+Used by the integration clients and the Slack gap notice. It is also a
 dependency of the OpenAI SDK.
 ----------------------------------------------------------------------------
 
@@ -198,13 +184,6 @@ Langfuse (langfuse)
 Copyright Finto Technologies
 Licensed under MIT License
 https://github.com/langfuse/langfuse-python
-----------------------------------------------------------------------------
-
-----------------------------------------------------------------------------
-Neo4j Python Driver (neo4j)
-Copyright Neo4j Sweden AB
-Licensed under Apache License 2.0 (with parts under the Python-2.0 License)
-https://github.com/neo4j/neo4j-python-driver
 ----------------------------------------------------------------------------
 
 ----------------------------------------------------------------------------
@@ -226,13 +205,6 @@ OpenAI Agents SDK (openai-agents)
 Copyright OpenAI
 Licensed under MIT License
 https://github.com/openai/openai-agents-python
-----------------------------------------------------------------------------
-
-----------------------------------------------------------------------------
-OpenInference Instrumentation (openinference-instrumentation)
-Copyright OpenInference Authors
-Licensed under Apache License 2.0
-https://github.com/Arize-ai/openinference
 ----------------------------------------------------------------------------
 
 ----------------------------------------------------------------------------
@@ -271,17 +243,6 @@ https://github.com/theskumar/python-dotenv
 ----------------------------------------------------------------------------
 
 ----------------------------------------------------------------------------
-pyTigerGraph (optional extra "tigergraph"), with its dependencies aiohttp
-(Apache License 2.0 and MIT License), requests (Apache License 2.0) and
-validators (MIT License)
-Copyright TigerGraph Inc.
-Licensed under Apache License 2.0
-https://github.com/tigergraph/pyTigerGraph
-Reserved for the planned TigerGraph graph store; no shipped graph store imports
-it, and the images do not install the extra.
-----------------------------------------------------------------------------
-
-----------------------------------------------------------------------------
 PyYAML (pyyaml)
 Copyright Ingy dot Net and Kirill Simonov
 Licensed under MIT License
@@ -294,15 +255,6 @@ Copyright Encode OSS Ltd.
 Licensed under BSD 3-Clause License
 https://github.com/Kludex/starlette
 https://github.com/Kludex/uvicorn
-----------------------------------------------------------------------------
-
-----------------------------------------------------------------------------
-Temporal Python SDK (temporalio), Temporal OpenAI Agents integration
-(temporalio-openai-agents)
-Copyright Temporal Technologies Inc.
-Licensed under MIT License
-https://github.com/temporalio/sdk-python
-https://github.com/temporalio/ai-integrations
 ----------------------------------------------------------------------------
 
 ----------------------------------------------------------------------------
@@ -325,7 +277,7 @@ https://github.com/huggingface/huggingface_hub
 
 ----------------------------------------------------------------------------
 Docling model weights (downloaded from Hugging Face at pinned revisions and baked into
-the worker-parse image): docling-project/docling-layout-heron,
+the api image): docling-project/docling-layout-heron,
 docling-project/docling-models (TableFormer)
 docling-layout-heron: Licensed under Apache License 2.0
 docling-models: Licensed under Apache License 2.0 and CDLA Permissive 2.0
@@ -501,23 +453,8 @@ works under their own licences; check the image for its full notices before
 you redistribute it or run it in production.
 
 ----------------------------------------------------------------------------
-Neo4j Community Edition (neo4j:5.26.30-community), default graph store
-Licensed under GNU General Public License 3.0
-https://github.com/neo4j/neo4j
-----------------------------------------------------------------------------
-
-----------------------------------------------------------------------------
-ArcadeDB (arcadedata/arcadedb:26.10.2), optional graph store (profile
-"arcadedb")
-Copyright ArcadeData Ltd.
-Licensed under Apache License 2.0
-The image bundles third-party libraries that are under their own licences.
-https://github.com/ArcadeData/arcadedb
-----------------------------------------------------------------------------
-
-----------------------------------------------------------------------------
-pgvector (pgvector/pgvector:0.8.7-pg17), the local PostgreSQL, also the store
-of the PostgreSQL graph store
+pgvector (pgvector/pgvector:0.8.7-pg17), the local PostgreSQL, which also holds
+the graph
 pgvector: Copyright Andrew Kane, licensed under the PostgreSQL License.
 The image also holds PostgreSQL (PostgreSQL License) and the packages of its
 base distribution, each under its own licence.

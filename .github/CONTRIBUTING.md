@@ -43,7 +43,7 @@ Run these from the repo root. CI runs the same checks.
 | Command | What it checks |
 |---|---|
 | `make check` | Backend lint and the offline backend tests |
-| `make validate` | All static validation tracks (Python, TypeScript, SQL, Cypher) |
+| `make validate` | All static validation tracks (Python, TypeScript, SQL) |
 | `make frontend-lint frontend-build` | Frontend lint and build |
 | `make e2e-production` | Offline browser tests against the built frontend (run `make frontend-build` first) |
 

@@ -9,5 +9,6 @@ This component has no Service. Its health port is Pod-internal.
 Routing mode: {{ .Values.routing.type }}
 
 This chart deploys one component per release. Install the API first with --wait,
-then install frontend, MCP, worker-agent, and worker-parse as separate releases.
-External databases, Temporal, storage, OIDC, ESO, and CSI drivers are not installed.
+then install frontend and MCP as separate releases (the API runs the parser itself).
+To install every component with one release and one Secret, use the specflow-stack chart.
+External databases, OIDC, ESO, and CSI drivers are not installed.

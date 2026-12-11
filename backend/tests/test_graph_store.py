@@ -16,7 +16,6 @@ from graph.core.store import (
     RETRY_DELAYS_SECONDS,
     Executor,
     GraphStore,
-    StoreCapabilities,
     StoreInfo,
     as_executor,
     bind_project,
@@ -65,7 +64,7 @@ async def run(failures: list[bool], *, delays: tuple[float, ...] = (0.1, 0.3)) -
     return result, waits, retried
 
 
-def test_the_default_delays_are_those_of_the_neo4j_executor() -> None:
+def test_the_default_delays_are_the_retry_policy() -> None:
     assert RETRY_DELAYS_SECONDS == (0.1, 0.3, 1.0)
 
 
@@ -128,9 +127,8 @@ def test_bind_project_validates_the_project_id() -> None:
         bind_project(SCOPED, "bad id!", {})
 
 
-def test_store_info_defaults_to_a_transactional_store_without_version() -> None:
-    info = StoreInfo("neo4j")
-    assert info.capabilities == StoreCapabilities(multi_statement_tx=True)
+def test_store_info_defaults_to_a_store_without_version() -> None:
+    info = StoreInfo("postgres")
     assert info.server_version is None
 
 
@@ -147,7 +145,7 @@ class FakeExecutor:
 
 class FakeStore:
     def __init__(self) -> None:
-        self.info = StoreInfo("fake", StoreCapabilities(multi_statement_tx=False))
+        self.info = StoreInfo("fake")
         self._executor = FakeExecutor()
 
     def executor(self) -> FakeExecutor:

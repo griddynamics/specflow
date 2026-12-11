@@ -26,7 +26,7 @@ export default defineConfig({
   fullyParallel: false,
   workers: 1,
   retries: 0, // the agent spec must never retry: every run spends LLM gateway budget
-  timeout: 5 * 60_000, // the hello spec raises its own limit (parse 10 min + summarize 15 min)
+  timeout: 5 * 60_000, // a spec that waits longer (the sign-out hint) raises its own limit
   use: {
     baseURL: process.env.E2E_BASE_URL ?? "http://localhost:3001",
     headless: true,

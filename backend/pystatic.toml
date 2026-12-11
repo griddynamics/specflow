@@ -4,9 +4,6 @@
 
 # ---------------------------------------------------------------- blocking-in-async
 [blocking-in-async]
-# Sync GCS entry points beyond the default set. Neo4j `execute_query` is not listed: the
-# backend uses the async driver, whose execute_query is awaited.
-extra-calls = ["get_bucket", "list_blobs"]
 
 # ---------------------------------------------------------------- no-dict-schemas
 [no-dict-schemas]
@@ -46,7 +43,7 @@ max-bytes = 1048576
 [package-data]
 # pyproject.toml packages `src` as the wheel root (hatch `only-include = ["src"]`).
 package-dir = "src"
-data-suffixes = [".json", ".md", ".yaml", ".yml", ".sql", ".cypher"]
+data-suffixes = [".json", ".md", ".yaml", ".yml", ".sql"]
 
 # ---------------------------------------------------------------- config-literals
 [config-literals]
@@ -63,10 +60,10 @@ config-classes = ["DatabaseSettings", "CallBudget"]
 # the URL default ports come from http.client and the signing-key floor from hashlib.
 scan = ["src/settings.py"]
 # Lower-case configuration keys an UPPER_SNAKE constant of the scanned code may be named after:
-# the documented defaults of API_PORT, WORKER_HEALTH_PORT, MCP_PORT, DATABASE_PORT, GRAPH_EMBEDDING_DIM, GRAPH_LLM_CONCURRENCY
+# the documented defaults of API_PORT, PARSER_HEALTH_PORT, MCP_PORT, DATABASE_PORT, GRAPH_EMBEDDING_DIM, GRAPH_LLM_CONCURRENCY
 # and NOTION_REQUESTS_PER_MINUTE.
 keys = [
-    "api_port", "worker_health_port", "mcp_port", "database_port", "graph_embedding_dim", "graph_llm_concurrency",
+    "api_port", "parser_health_port", "mcp_port", "database_port", "graph_embedding_dim", "graph_llm_concurrency",
     "notion_requests_per_minute",
 ]
 
@@ -80,8 +77,8 @@ suffixes = [".py"]
 
 # ---------------------------------------------------------------- json-schemas
 # Every committed data document with a fixed shape, against its schema in contracts/schemas/.
-# spec-ontology and temporal-history are exported from code (tests/contract_schemas_support.py;
-# tests/test_contract_schemas.py fails when they drift); openapi-3.1 is the official OAS 3.1
+# spec-ontology is exported from code (tests/contract_schemas_support.py;
+# tests/test_contract_schemas.py fails when it drifts); openapi-3.1 is the official OAS 3.1
 # schema (spec.openapis.org/oas/3.1/schema/2022-10-07); the others are written by hand.
 [[json-schemas]]
 schema = "contracts/schemas/openapi-3.1.schema.json"
@@ -120,10 +117,6 @@ schema = "contracts/schemas/google-slides-presentation.schema.json"
 files = ["src/drive/convert/samples/presentation.json", "tests/drive/convert/fixtures/slides_*.json"]
 
 [[json-schemas]]
-schema = "contracts/schemas/temporal-history.schema.json"
-files = ["tests/fixtures/temporal/*.json"]
-
-[[json-schemas]]
 schema = "contracts/schemas/prefragmented-document.schema.json"
 files = ["tests/fixtures/specgraph/prefragmented/*.json"]
 
@@ -138,15 +131,10 @@ files = ["tests/fixtures/graph/shop/answers/*.yaml"]
 schema = "contracts/schemas/specflow-workspace-config.schema.json"
 files = ["tests/fixtures/mcp/specflow-workspace-config.json"]
 
-# The kit inputs, in the formats validation/sql (sqlcheck.schema) and validation/cypher
-# (cypher_checks.schema) document.
+# The kit input, in the format validation/sql (sqlcheck.schema) documents.
 [[json-schemas]]
 schema = "contracts/schemas/sql-schema.schema.json"
 files = ["sql-schema.json"]
-
-[[json-schemas]]
-schema = "contracts/schemas/graph-schema.schema.json"
-files = ["graph-schema.yaml"]
 
 # The [runtime-defaults] input (SETTING_NAME: number).
 [[json-schemas]]
@@ -190,10 +178,8 @@ reporters = ["json", "sarif"]
 #   registry-files    no enum owns a one-file-per-member directory. The eight StrEnums of src/
 #                     (drive.reasons, drive.categories, llm.result, llm.retry_policy,
 #                     llm.validated_agent_dag) are vocabularies without files. The file-per-entry
-#                     directories are keyed by literal strings, not enum members: the .cypher and
-#                     .sql query files (one per Query/read_query constant; their missing and orphan
-#                     files are checked by validation/cypher no-inline-queries and validation/sql
-#                     from the literal loader arguments), the versioned PDF and transcript prompts
+#                     directories are keyed by literal strings, not enum members: the .sql query
+#                     files (one per Query/read_query constant), the versioned PDF and transcript prompts
 #                     (PROMPT_ID constants) and the ontology judge prompts (YAML `prompt` refs,
 #                     checked by graph.core.ontology.loader).
 #   source-ownership  not applicable with --root backend/: the check lists only the sources under

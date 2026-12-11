@@ -26,7 +26,7 @@ body:
     id: env
     attributes:
       label: Environment
-      description: OS, Docker version, how you started the stack (for example `make up WITH=temporal`), and the commit or release.
+      description: OS, Docker version, how you started the stack (for example `make up WITH=langfuse`), and the commit or release.
   - type: textarea
     id: logs
     attributes:

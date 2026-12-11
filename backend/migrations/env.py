@@ -5,7 +5,7 @@ import os
 from typing import Any
 
 from alembic import context
-from sqlalchemy import URL, pool
+from sqlalchemy import URL, make_url, pool
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import create_async_engine
 
@@ -58,11 +58,10 @@ def connect_args() -> dict[str, Any]:
 
 
 def agent_user() -> str:
-    """Return the agent role name that revision 0001_initial grants to.
+    """Return the agent role name that revisions 0001 to 0014 grant to and 0020 revokes from.
 
-    ``config.attributes["agent_user"]`` (tests, ``specflow migrate``) wins,
-    then ``DATABASE_AGENT_USER``, then ``specflow_agent``. Only the name is
-    read; the agent password never reaches the migrations.
+    ``config.attributes["agent_user"]`` (tests) wins, then ``DATABASE_AGENT_USER``,
+    then ``specflow_agent``. Only the name is read: nothing connects as the role.
     """
 
     name = config.attributes.get("agent_user")
@@ -72,6 +71,18 @@ def agent_user() -> str:
 
 
 config.attributes["agent_user"] = agent_user()
+
+
+def refuse_the_database_user_as_agent(url: str | URL) -> None:
+    """Refuse an agent role named like the database user (case-insensitively), before any revision runs: revision
+    0020 revokes the agent role's rights on ``documents``, which would lock the application out."""
+
+    user = make_url(url).username or ""
+    if str(config.attributes["agent_user"]).strip().lower() == user.strip().lower():
+        raise RuntimeError(
+            "DATABASE_AGENT_USER must differ from DATABASE_USER: the migrations grant to the agent role and revision "
+            "0020 revokes its rights again, which would remove the application's own access."
+        )
 
 
 def run_migrations_offline() -> None:
@@ -86,8 +97,10 @@ def run_migrations_offline() -> None:
     script output.
 
     """
+    url = database_url()
+    refuse_the_database_user_as_agent(url)
     context.configure(
-        url=database_url(),
+        url=url,
         target_metadata=target_metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
@@ -110,7 +123,9 @@ async def run_async_migrations() -> None:
 
     """
 
-    connectable = create_async_engine(database_url(), poolclass=pool.NullPool, connect_args=connect_args())
+    url = database_url()
+    refuse_the_database_user_as_agent(url)
+    connectable = create_async_engine(url, poolclass=pool.NullPool, connect_args=connect_args())
 
     async with connectable.connect() as connection:
         await connection.run_sync(do_run_migrations)

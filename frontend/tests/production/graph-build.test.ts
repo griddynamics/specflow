@@ -16,7 +16,7 @@ import { GRAPH_DEFAULTS, EXISTING_ENDPOINTS, jsonResponse, pdfFile, startEnv, wa
 let env: Env;
 before(async () => {
   env = await startEnv(3264, 3265);
-  env.api.setTiming({ parseMs: 50, summarizeMs: 50, parseOutcome: "parsed" });
+  env.api.setTiming({ parseMs: 50, parseOutcome: "parsed" });
 });
 after(async () => {
   await env.stop();

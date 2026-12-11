@@ -144,15 +144,15 @@ async def make_batch(
 
 _INSERT_DOCUMENT = (
     "INSERT INTO documents (id, project_id, content_hash, original_filename, media_type, "
-    "size_bytes, origin, original_key, status, error, uploaded_by, created_at, updated_at) "
-    "VALUES (:i, :p, :h, :n, :m, 123, :o, :k, :s, :e, :u, "
+    "size_bytes, origin, status, error, uploaded_by, created_at, updated_at) "
+    "VALUES (:i, :p, :h, :n, :m, 123, :o, :s, :e, :u, "
     "COALESCE(CAST(:cat AS timestamptz), now() - make_interval(secs => :ca)), "
     "now() - make_interval(secs => :ua))"
 )
 _INSERT_HELD_DOCUMENT = (
     "INSERT INTO documents (id, project_id, content_hash, original_filename, media_type, "
-    "size_bytes, origin, original_key, status, error, uploaded_by, created_at, updated_at, "
-    "source_id) VALUES (:i, :p, :h, :n, :m, 123, :o, :k, :s, :e, :u, "
+    "size_bytes, origin, status, error, uploaded_by, created_at, updated_at, "
+    "source_id) VALUES (:i, :p, :h, :n, :m, 123, :o, :s, :e, :u, "
     "COALESCE(CAST(:cat AS timestamptz), now() - make_interval(secs => :ca)), "
     "now() - make_interval(secs => :ua), :src)"
 )
@@ -187,7 +187,6 @@ async def add_doc(
         "n": f"{label}.pdf",
         "m": options.get("media_type", PDF),
         "o": options.get("origin", "upload"),
-        "k": f"projects/{project_id}/documents/{document_id}/original.pdf",
         "s": options.get("status", "uploaded"),
         "e": options.get("error"),
         "u": options.get("uploaded_by"),

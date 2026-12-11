@@ -77,7 +77,7 @@ class PlanModel(BaseModel):
 
 
 def _json_text(value: object) -> object:
-    """A JSON property as Neo4j stores it (text) decoded; other values unchanged."""
+    """A JSON property as the graph store holds it (text) decoded; other values unchanged."""
 
     return json.loads(value) if isinstance(value, str) else value
 
@@ -183,7 +183,7 @@ class PlanInfo(PlanModel):
     @field_validator("applying", mode="before")
     @classmethod
     def _applying(cls, value: object) -> object:
-        """Neo4j stores the applying run id, or nothing."""
+        """The graph store holds the applying run id, or nothing."""
 
         return bool(value) if value is None or isinstance(value, str) else value
 

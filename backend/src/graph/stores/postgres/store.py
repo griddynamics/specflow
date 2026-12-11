@@ -17,10 +17,10 @@ from graph.core.ontology import Ontology
 from graph.core.store import RETRY_DELAYS_SECONDS, StoreInfo
 from graph.stores.config import StoreConfig
 from graph.stores.postgres.dialect import BACKEND, DEFAULT_SCHEMA, SCHEMA_NAME, PostgresDialect
-from graph.stores.postgres.executor import CAPABILITIES, PostgresExecutor, build_engine, check_connection
-from graph.stores.postgres.schema import ensure_postgres_schema
+from graph.stores.postgres.executor import PostgresExecutor, build_engine, check_connection
+from graph.stores.postgres.schema import ensure_postgres_schema, unmet_requirement
 
-__all__ = ["BACKEND", "CAPABILITIES", "PostgresStore"]
+__all__ = ["BACKEND", "PostgresStore"]
 
 STORE_NAME_INVALID: Final = "store_name_invalid"
 
@@ -68,7 +68,7 @@ class PostgresStore:
 
     @property
     def info(self) -> StoreInfo:
-        return StoreInfo(BACKEND, CAPABILITIES, self._version)
+        return StoreInfo(BACKEND, self._version)
 
     def executor(self) -> PostgresExecutor:
         if self._executor is None:
@@ -77,13 +77,18 @@ class PostgresStore:
                 self._dialect,
                 retry_delays=self._retry_delays,
                 sleep=self._sleep,
-                capabilities=CAPABILITIES,
                 backend=BACKEND,
             )
         return self._executor
 
     async def check(self) -> None:
         await check_connection(self._engine, self._dialect, BACKEND)
+
+    async def unmet_requirement(self) -> str | None:
+        """The fixed code of the first requirement the server does not meet (``server_too_old``,
+        ``vector_missing``, ``vector_too_old``), or ``None``; creates nothing."""
+
+        return await unmet_requirement(self._engine, self._dialect)
 
     async def ensure_schema(
         self, ontology: Ontology, embedding_dim: int, *, ddl: Sequence[str] | None = None

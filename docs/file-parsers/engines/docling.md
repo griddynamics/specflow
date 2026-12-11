@@ -14,7 +14,7 @@ accepted format, in `file_parsers/engines/docling.py` (PDF) and `docling_office.
 
 - `docling-slim[convert-core,format-pdf,models-local,format-docx,format-pptx,format-xlsx,format-html,format-markdown]==2.145.0`,
   plus `opencv-python-headless<5`, `pypdfium2`, `defusedxml` and `huggingface-hub`, in the `parse` extra of
-  `backend/pyproject.toml`; only the worker-parse image installs it ([runtime.md](../runtime.md#images)).
+  `backend/pyproject.toml`; only the api image installs it ([runtime.md](../runtime.md#images)).
 - `opencv-python-headless` is explicit because TableFormer v1 imports `cv2` without declaring it. With it, the
   minimal install gives the same output as the full `docling` package
   ([benchmarks/docling-vs-pymupdf4llm.md](../benchmarks/docling-vs-pymupdf4llm.md#findings)).
@@ -44,7 +44,7 @@ accepted format, in `file_parsers/engines/docling.py` (PDF) and `docling_office.
 ## Models
 
 - The layout model (`docling-project/docling-layout-heron`) and the TableFormer FAST model
-  (`docling-project/docling-models`) are baked into the worker-parse image at pinned revisions, read from
+  (`docling-project/docling-models`) are baked into the api image at pinned revisions, read from
   `artifacts_path` (`DOCLING_ARTIFACTS_PATH`), with `HF_HUB_OFFLINE=1`.
 - `backend/scripts/fetch_docling_models.py` is the one place that names the repositories, revisions and files.
   The Dockerfile's revision arguments are pinned equal to it by a test; CI caches the models by the script's

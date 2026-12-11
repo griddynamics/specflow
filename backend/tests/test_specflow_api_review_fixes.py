@@ -22,7 +22,7 @@ from db.removal import Removal
 from logger_harness import events, fields
 from specflow_api_support import PDF
 from test_specflow_api_batches import add, code, end, project, start
-from test_specflow_api_remove import batch_of, delete, trace
+from test_specflow_api_remove import batch_of, delete
 
 DEADLOCK, TIMEOUT, FOREIGN_KEY = "40P01", "55P03", "23503"
 
@@ -69,34 +69,6 @@ def test_translate_answers_every_exception_with_an_api_error():
     assert batch_files.translate(BatchEndedError()).status == 409
     other = batch_files.translate(ValueError("x"))
     assert (other.status, other.code) == (500, "internal_error")
-
-
-# ---- m1: the cleanup start under the project lock is bounded ----------------------------
-
-
-async def test_a_hanging_cleanup_start_times_out_rolls_back_and_is_503(harness, monkeypatch, caplog):
-    pid = await project(harness)
-    source = await batch_of(harness, pid, 2)
-    order = trace(harness, monkeypatch)
-    real_start = harness.temporal.start_workflow
-
-    async def hanging(workflow, arg, **options):
-        if workflow == "SourceCleanupWorkflow":
-            await asyncio.Event().wait()
-        return await real_start(workflow, arg, **options)
-
-    monkeypatch.setattr(harness.temporal, "start_workflow", hanging)
-    monkeypatch.setattr(source_removal, "CLEANUP_START_TIMEOUT", 0.1)
-    with caplog.at_level("INFO"):
-        response = await asyncio.wait_for(delete(harness, pid, source.id), 5)
-    assert response.status_code == 503 and code(response) == "removal_unavailable"
-    assert order[-1] == "rollback" and "commit" not in order
-    assert fields(events(caplog, "api.source.remove_failed")[0])["outcome"] == "cleanup_start_failed"
-    assert harness.store.objects  # nothing was deleted
-
-
-def test_the_cleanup_start_bound_is_ten_seconds():
-    assert source_removal.CLEANUP_START_TIMEOUT == 10.0
 
 
 # ---- m2: errors raised at COMMIT are typed like the ones inside the transaction ----------
@@ -191,7 +163,7 @@ def reparse_removal(monkeypatch, count, keys=()):
     ids = [uuid.uuid4() for _ in range(count)]
 
     async def remove(session, project_id, source_id):
-        return Removal("gdrive", count, [], ids, [], list(keys), drive_import_open=False)
+        return Removal("gdrive", count, [], ids, list(keys), drive_import_open=False)
 
     monkeypatch.setattr(removal, "remove_source", remove)
     return ids
@@ -201,66 +173,56 @@ async def test_the_reparse_starts_run_concurrently_at_most_sixteen_at_once(harne
     pid = await project(harness)
     ids = reparse_removal(monkeypatch, 40)
     running = peak = 0
-    real = harness.temporal.start_workflow
+    real = harness.parses.enqueue
 
-    async def slow(workflow, arg, **options):
+    async def slow(session, project_id, document_id):
         nonlocal running, peak
-        if workflow == "ParseDocumentWorkflow":
-            running += 1
-            peak = max(peak, running)
-            await asyncio.sleep(0)
-            running -= 1
-        return await real(workflow, arg, **options)
+        running += 1
+        peak = max(peak, running)
+        await asyncio.sleep(0)
+        running -= 1
+        return await real(session, project_id, document_id)
 
-    monkeypatch.setattr(harness.temporal, "start_workflow", slow)
+    monkeypatch.setattr(harness.parses, "enqueue", slow)
     assert (await delete(harness, pid, uuid.uuid4())).status_code == 204
-    started = [c["id"] for c in harness.temporal.calls if c["workflow"] == "ParseDocumentWorkflow"]
-    assert sorted(started) == sorted(f"doc-parse-{i}" for i in ids)
+    assert sorted(harness.parses.calls) == sorted(ids)
     assert 1 < peak <= source_removal.REPARSE_CONCURRENCY == 16
 
 
 async def test_hanging_reparse_starts_stop_at_the_budget_are_logged_and_the_answer_is_204(harness, monkeypatch, caplog):
     pid = await project(harness)
-    key = "projects/p/documents/d/original.pdf"
+    key = uuid.uuid4()
     harness.store.objects[key] = PDF
-    ids = reparse_removal(monkeypatch, 5, keys=["projects/p/documents/d/"])
-    monkeypatch.setattr(source_removal, "DELETE_BUDGET_SECONDS", 0.2)
+    ids = reparse_removal(monkeypatch, 5, keys=[key])
+    monkeypatch.setattr(source_removal, "REPARSE_BUDGET_SECONDS", 0.2)
 
-    async def hanging(workflow, arg, **options):
+    async def hanging(session, project_id, document_id):
         await asyncio.Event().wait()
 
-    async def stuck_delete(prefix):
-        await asyncio.Event().wait()
-
-    monkeypatch.setattr(harness.temporal, "start_workflow", hanging)
-    monkeypatch.setattr(harness.store, "delete_by_prefix", stuck_delete)
+    monkeypatch.setattr(harness.parses, "enqueue", hanging)
     with caplog.at_level("INFO"):
         response = await asyncio.wait_for(delete(harness, pid, uuid.uuid4()), 5)
     assert response.status_code == 204
     [left] = events(caplog, "api.source.reparse_left")
     assert fields(left)["failed_count"] == 5
     assert set(fields(left)["document_ids"]) == {str(i) for i in ids}
-    # the budget is shared: the deletes got what was left (nothing), the sweeps take the rest
-    [objects] = events(caplog, "api.source.objects_left")
-    assert fields(objects)["failed_count"] == 1
+    assert key not in harness.store.objects  # the waiting file is deleted after the re-reads
     assert len(events(caplog, "api.source.removed")) == 1
 
 
 async def test_a_failing_reparse_start_does_not_stop_the_others(harness, monkeypatch):
     pid = await project(harness)
     ids = reparse_removal(monkeypatch, 3)
-    real = harness.temporal.start_workflow
-    bad = f"doc-parse-{ids[0]}"
+    real = harness.parses.enqueue
 
-    async def flaky(workflow, arg, **options):
-        if options.get("id") == bad:
-            raise RuntimeError("temporal down")
-        return await real(workflow, arg, **options)
+    async def flaky(session, project_id, document_id):
+        if document_id == ids[0]:
+            raise RuntimeError("database down")
+        return await real(session, project_id, document_id)
 
-    monkeypatch.setattr(harness.temporal, "start_workflow", flaky)
+    monkeypatch.setattr(harness.parses, "enqueue", flaky)
     assert (await delete(harness, pid, uuid.uuid4())).status_code == 204
-    started = [c["id"] for c in harness.temporal.calls if c["workflow"] == "ParseDocumentWorkflow"]
-    assert sorted(started) == sorted(f"doc-parse-{i}" for i in ids[1:])
+    assert sorted(harness.parses.calls) == sorted(ids[1:])
 
 
 async def test_run_bounded_returns_the_items_that_did_not_complete():

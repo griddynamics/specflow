@@ -4,9 +4,8 @@ Routes by media type (``file_parsers.formats``) to an engine behind the ``Docume
 ``PDFParser``, DOCX/PPTX/XLSX/HTML/Markdown/CSV through ``office.guard`` (limits), the engine and
 ``OfficeStructure``. The three draw.io types skip the engine: ``file_parsers.diagrams`` (stdlib only) decodes them
 (parser id ``drawio-convert``). Any other type raises ``UnsupportedFormatError``. The default engine is Docling
-(``file_parsers.engines.default``); the import is eager. Only worker-parse code
-(``temporal.documents.activities``) imports this module: the api and worker-agents processes never do
-(lazy queue registration).
+(``file_parsers.engines.default``); the import is eager. Only the parser process
+(``parser.conversion``) imports this module: the api process never does.
 """
 
 from __future__ import annotations
@@ -30,6 +29,9 @@ class PdfParseError(Exception):
 
 
 DRAWIO_PARSER_ID = "drawio-convert"
+#: The name of a parse's temporary directory starts with this (here and in ``parser.parse``); the parser removes what a
+#: killed parser left when it starts (``parser.run``).
+PARSE_TEMP_PREFIX = "specflow-parse-"
 _DRAWIO_FORMATS = frozenset({DocumentFormat.DRAWIO, DocumentFormat.DRAWIO_SVG, DocumentFormat.DRAWIO_PNG})
 
 
@@ -109,7 +111,7 @@ def _office_to_markdown(
 def _pdf_to_markdown(path: Path, engine: DocumentEngine, on_progress: ProgressCallback | None) -> ParsedMarkdown:
     # No figure images are written: the stored Markdown keeps placeholders only. The temporary
     # directory is the parser's output folder and is always removed.
-    with tempfile.TemporaryDirectory(prefix="specflow-parse-") as tmp:
+    with tempfile.TemporaryDirectory(prefix=PARSE_TEMP_PREFIX) as tmp:
         parser = PDFParser(path, Path(tmp), engine, images=False)
         try:
             parser.parse(on_progress)

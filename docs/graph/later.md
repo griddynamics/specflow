@@ -23,7 +23,7 @@ tags: [graph]
 | Inference reads beyond realization | `reads` on other templates (decided in `realization` only), such as `INF-INT-01` reading the `INF-CONT` owner edges of the same build, so an integration requirement attached in that build gets its modules |
 | Host build status | The host exposes `settlement` and `project_status` and holds readers back while a project builds (graph side: [build.md](build.md) Building status); gap and plan read `change_report` |
 | Judge concurrency | A gateway limit for judge calls apart from extraction, which sets the wall time of an inference drain |
-| Durable build runs | The API's `/graph_build` runs the build as an in-process task (one API process, file stores); a Temporal workflow and worker take it over with the same HTTP contract, plus Postgres-backed stores and multi-instance coordination |
+| Durable build runs | The API's `/graph_build` runs the build as an in-process task (one API process, file stores); a durable job takes it over with the same HTTP contract, plus Postgres-backed stores and multi-instance coordination (not built: the run files live on the api's volume, so the api stays one replica) |
 
 ## Build speed
 

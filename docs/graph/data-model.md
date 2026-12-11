@@ -1,20 +1,18 @@
 ---
 type: DataModel
 title: "Graph data model"
-description: "Neo4j graph model, identity, provenance, constraints and invariants"
+description: "Graph model, identity, provenance, storage in PostgreSQL, constraints and invariants"
 status: stable
 tags: [graph]
 ---
-# data-model.md: Neo4j graph model, identity, provenance, constraints and invariants
+# data-model.md: graph model, identity, provenance, storage in PostgreSQL, constraints and invariants
 
-This chapter describes the Neo4j model. It is canonical: every store keeps the same nodes, relationships,
-properties, identities and invariants, and each store's mapping to its own structures is in
-[Per-store mapping](#per-store-mapping). Statements here that name labels, Cypher or `CREATE ... IF NOT EXISTS`
-objects are the Neo4j form.
+This chapter describes the model: nodes with labels, typed relationships, their properties, identities and
+invariants. The PostgreSQL store, the one adapter, holds it in tables ([Storage in PostgreSQL](#storage-in-postgresql)).
 
 ## Partition
 
-All projects share one database (one schema on PostgreSQL). Every node and relationship carries
+All projects share one schema. Every node and relationship carries
 `group_id = project_id`, and every query filters on it. `project_id` matches `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`.
 
 ## Spec node
@@ -83,13 +81,13 @@ and keeps its `uuid`.
 
 Edges that Conform or inference cannot keep (an illegal pair, a failed condition, a lost owner
 conflict, a broken cycle, an invalid proposal) are quarantined: listed with a reason in the build
-result, stored only in the `BuildStore`, never in Neo4j ([build.md](build.md) Quarantine).
+result, stored only in the `BuildStore`, never in the graph ([build.md](build.md) Quarantine).
 
 Build results, change reports, inference reports and verification problems and repairs name an edge as
 `<source spec_id>|<RELATION>|<target spec_id>` in its stored direction, never by its edge key, whose
 identity keys may hold document text (NFR-SEC-01); change reports, settlements and inference queues name
 nodes by `spec_id`. Inference queues, settlements, change reports and build chains live in the
-`BuildStore`, never in Neo4j ([build.md](build.md)).
+`BuildStore`, never in the graph ([build.md](build.md)).
 
 **Structural relationships** (owned by build):
 
@@ -129,65 +127,49 @@ Every spec node has a `REFERENCED_BY` relationship to each fragment holding its 
 
 ## Constraints and indexes
 
-Names start with `graph_`. Setup is idempotent and runs before the first build. The objects are
-defined in static DDL files, `src/graph/core/ddl/*.cypher` (one `CREATE ... IF NOT EXISTS` statement per
-object, the vector dimension as the parameter `$dimension`); setup runs the statements of the objects
-the database lacks. The DDL must cover the ontology setup runs with (the objects below, an edge-key
-index per relation and a constraint per foreign label), else setup stops with `schema_ddl_incomplete`
-before anything is created. The shipped DDL holds one edge-key index per relation of the shipped
-ontology (11: `PART_OF`, `GROUPED_BY`, `REALIZED_BY`, `INTEGRATES_WITH`, `DEPLOYED_TO`,
-`PROVIDED_BY`, `CONSUMED_BY`, `STORED_IN`, `CARRIES`, `DEPENDS_ON`, `RELATES_TO`). New labels need
-no DDL: node constraints and indexes are on `SpecNode`.
+Setup is idempotent and runs before the first build. The objects are defined in static DDL,
+`backend/src/graph/stores/postgres/ddl/schema.sql` (one statement per object); setup creates the objects the
+schema lacks, in one transaction under an advisory lock. The DDL must cover what the library writes with (the unique keys
+below, the edge key and traversal indexes, the vector column and the full-text columns, and the foreign-node key when the
+ontology declares a foreign label), else setup stops with `schema_ddl_incomplete` before anything is created.
+New labels need no DDL: the keys are on the generic tables.
 
 | Object | On |
 |---|---|
-| Unique | `SpecNode (group_id, spec_id)`, `SpecNode (group_id, uuid)`, `Document (group_id, document_id)`, `Fragment (group_id, fragment_id)`; per foreign label `(group_id, uuid)`, named `graph_foreign_uuid_<label in lower case>` |
-| Range index | `SpecNode (group_id, identity_key)`; per domain relation `(group_id, edge_key)` |
-| Vector index | `SpecNode.embedding` and `SpecNode.name_embedding`, cosine, dimension from `LLMConfig` |
-| Fulltext index | `SpecNode` `name`, `statement_text`; `Fragment` `text` |
+| Unique | Spec nodes `(group_id, uuid)` and `(group_id, spec_id)`; fragments `(group_id, fragment_id)`; documents `(group_id, document_id)`; foreign nodes `(group_id, labels[1], uuid)`; relationships `(group_id, rel_type, edge_key, source_id, target_id)` |
+| Other indexes | Nodes `(group_id, kind)` and spec `identity_key`; relationships `(group_id, rel_type, edge_key)`, `(group_id, rel_type)`, `(source_id, rel_type)` and `(target_id, rel_type)` |
+| Vectors | `embedding` column; a partial HNSW `halfvec` index per embedding model, cosine, built at setup when a project holds more than 2000 vectors of that model |
+| Full text | Generated `tsvector` columns for `name`, `statement_text` and `text` |
 
 A foreign label is a label a submodule ontology file of another owner than build declares (for
 example a `gap` finding). A foreign node carries that label only (never `SpecNode`) and is keyed by
-`uuid`; owned writes MERGE it on `(group_id, uuid)`, the key its constraint holds, as they MERGE a
-`Document` on `document_id` and a `Fragment` on `fragment_id`. Setup creates the constraints of the
-foreign labels of the ontology it runs with, so it must run with the submodule files loaded and with
-DDL that holds their statements (`ensure_schema(..., ddl=...)`; the shipped ontology has no foreign
-label).
+`uuid`; owned writes upsert it on `(group_id, labels[1], uuid)`, as they upsert a
+`Document` on `document_id` and a `Fragment` on `fragment_id`. The submodules ship no DDL of their own: the gap and plan nodes and
+relationships live in the same tables and are covered by these keys.
 
-Creating a uniqueness constraint fails when nodes that would break it already exist. A database whose
-foreign nodes were written before their constraint existed may hold duplicates of one `(group_id,
-uuid)`: setup then stops with `schema_setup_failed` naming the constraint's create query, as for any
-create the server refuses (the objects created before it stay). Merge or delete the duplicates, then
-run setup again.
+A unique index cannot be created when rows that would break it already exist: setup then stops with
+`schema_setup_failed` naming the object. Merge or delete the duplicates, then run setup again.
 
-On Neo4j and ArcadeDB, vector and fulltext searches span the whole database, so search filters index hits
-by `group_id`, fetches more while too few remain, and cuts to the requested limit; a project with at most
-2000 candidate vectors is scored by exact cosine instead ([api.md](api.md)). PostgreSQL scores per project in SQL.
+Search is scored per project in SQL; a project with at most 2000 candidate vectors is scored by exact cosine
+([api.md](api.md)).
 
-## Per-store mapping
+## Storage in PostgreSQL
 
-The stores differ only in how they hold the model above. Property names, `uuid`, `spec_id`, `edge_key` and
-the invariants are the same; the canonical snapshots of the test suites are equal on every store.
+The graph lives in one schema (`GRAPH_STORE_NAME`, default `graph`).
 
-| Model | Neo4j | ArcadeDB 26.10 | PostgreSQL 15 + pgvector 0.8 |
-|---|---|---|---|
-| Database | One database (`GRAPH_STORE_NAME`) | One database (`GRAPH_STORE_NAME`, default `specflow`) | One schema (`GRAPH_STORE_NAME`, default `graph`) |
-| Node | Node with labels; `SpecNode` plus one domain label | Vertex of a composite type named by its sorted labels (`Module~SpecNode`); setting a label moves the record | Row of `graph.node`: `kind` (`spec`, `fragment`, `document`, `foreign`), `labels` (without `SpecNode`), `props` (JSONB), `group_id` |
-| Relationship | Typed relationship | Edge of a type per relation | Row of `graph.edge`: `rel_type`, `source_id`, `target_id`, `props` (JSONB), `group_id` |
-| Keys | Unique constraints on `(group_id, ...)` | Unique indexes; `(group_id, spec_id)` through a derived property `spec_key` (`<project id>:<spec id>`, set on spec nodes only, hidden from reads) | Partial unique indexes; `uuid`, `spec_id`, `fragment_id`, `document_id`, `edge_key` are generated columns of `props` |
-| Vectors | Vector index, cosine | Vector index (LSM), cosine; created through the HTTP API | `vector` column, exact scan up to 2000 vectors per project, a partial HNSW `halfvec` index above that; the dimension is fixed per schema |
-| Fulltext | Lucene fulltext index | Fulltext index (BM25-like scores) | BM25 computed in SQL over `tsvector` columns (k1 1.2, b 0.75) |
-| Setup state | Constraints and indexes named `graph_*` | Types, indexes named `graph_*`, the `spec_key` property | Tables `node`, `edge`, `meta` (schema version, vector dimension), indexes, an advisory lock during setup |
+| Model | PostgreSQL 15 + pgvector 0.8 |
+|---|---|
+| Database | One schema (`GRAPH_STORE_NAME`, default `graph`) |
+| Node | Row of `graph.node`: `kind` (`spec`, `fragment`, `document`, `foreign`), `labels` (without `SpecNode`), `props` (JSONB), `group_id` |
+| Relationship | Row of `graph.edge`: `rel_type`, `source_id`, `target_id`, `props` (JSONB), `group_id` |
+| Keys | Partial unique indexes; `uuid`, `spec_id`, `fragment_id`, `document_id`, `edge_key` are generated columns of `props` |
+| Vectors | `vector` column, exact scan up to 2000 vectors per project, a partial HNSW `halfvec` index above that; the dimension is fixed per schema |
+| Full text | BM25 computed in SQL over `tsvector` columns (k1 1.2, b 0.75) |
+| Setup state | Tables `node`, `edge`, `meta` (schema version, vector dimension), indexes, an advisory lock during setup |
 
-Differences a reader of the stored data must know:
-
-- ArcadeDB and Neo4j element ids are not stable across writes (a label change moves the ArcadeDB record). Key on
-  `uuid`, `spec_id` and `edge_key`.
-- PostgreSQL node and edge ids are internal `bigint` values of the tables; they are not part of the model either.
-- Text search scores differ between stores (Lucene, BM25-like, SQL BM25); the order of hits that match only the
-  text can differ. Vector scores use one scale, `(1 + cosine) / 2`.
-- ArcadeDB and PostgreSQL ranking differences against Neo4j are small and listed in
-  [configuration.md](../configuration.md#graph-store).
+Node and edge ids are internal `bigint` values of the tables; they are not part of the model. Key on
+`uuid`, `spec_id` and `edge_key`. Vector scores use the scale `(1 + cosine) / 2`.
+Ranking limits of the text search are listed in [configuration.md](../configuration.md#graph-store).
 
 ## Invariants
 

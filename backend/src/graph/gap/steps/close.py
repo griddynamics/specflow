@@ -126,7 +126,6 @@ class CloseRun:
     now: Callable[[], datetime]
     build_id: str | None = None
     build: BuildFacts = field(default_factory=BuildFacts)
-    database: str | None = None
 
 
 @dataclass
@@ -276,7 +275,7 @@ class Closer:
         return still_fires(gap, self.seeds(), self.snapshot, self.run.rules, facts=facts)
 
     def _writer(self) -> OwnedWriter:
-        return OwnedWriter(self.run.source, self.run.ontology, OWNER, self.run.project_id, database=self.run.database)
+        return OwnedWriter(self.run.source, self.run.ontology, OWNER, self.run.project_id)
 
     def _event(self, gap: str, event: str, *, clr: str | None = None, **detail: Any) -> None:
         self.events.append(

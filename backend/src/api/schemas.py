@@ -114,52 +114,6 @@ class ProjectOut(BaseModel):
     created_at: datetime
 
 
-class DocumentOut(BaseModel):
-    id: uuid.UUID
-    original_filename: str
-    size_bytes: int
-    status: str
-    error: str | None
-    summarization_status: str
-    created_at: datetime
-
-
-class DocumentDetailOut(DocumentOut):
-    markdown: str | None
-    markdown_truncated: bool
-    summarization: str | None
-    summarization_model: str | None
-    summarization_error: str | None
-    summarized_at: datetime | None
-
-
-class UploadOut(BaseModel):
-    outcome: str | None = None
-    document: DocumentOut
-
-
-MODEL_MAX = 200
-
-
-class SummarizeRequest(BaseModel):
-    """``model`` is optional and only accepted when it equals the server's ``AGENT_MODEL``."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    # No control characters (Cc) at all, cheap to reject before any comparison.
-    model: str | None = Field(default=None, max_length=MODEL_MAX, pattern=r"^[^\x00-\x1f\x7f-\x9f]*$")
-
-
-class ParseStarted(BaseModel):
-    workflow_id: str
-    status: str
-
-
-class SummarizeStarted(BaseModel):
-    workflow_id: str
-    summarization_status: str
-
-
 class GraphBuildRequest(BaseModel):
     """Optional body of ``POST /graph_build``; the level is only validated and logged."""
 
@@ -353,9 +307,7 @@ NOTION_LINKS_MAX = (
     100  # the picked Notion pages of one source: the page cap of an import (api.imports.notion.MAX_PAGES)
 )
 ISSUE_KEY_MAX = 64
-DRIVE_FILES_LIST_MAX = (
-    1000  # = temporal.sources.models.DRIVE_EXCLUDE_MAX (asserted in the tests); the import has no cap
-)
+DRIVE_FILES_LIST_MAX = 1000  # = drive.import_models.DRIVE_EXCLUDE_MAX (asserted in the tests); the import has no cap
 EPIC_EXCLUDE_MAX = 200  # = api.imports.jira_epic.MAX_EPIC_ISSUES (asserted in the tests)
 
 
@@ -1058,7 +1010,6 @@ class ProjectRepositoryOut(BaseModel):
     head_sha: str | None
     file_count: int | None
     size_bytes: int | None
-    snapshot_bytes: int | None
     checked_at: datetime | None
     cloned_at: datetime | None
     created_at: datetime

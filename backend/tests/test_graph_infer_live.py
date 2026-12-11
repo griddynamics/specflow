@@ -1531,7 +1531,7 @@ class ShopProject:
         ctx = BuildContext(
             project_id=self.project.project_id,
             ontology=ontology or self.project.ontology,
-            driver=self.project.store,
+            store=self.project.store,
             gateway=gateway,
             registry=self.stores.registry,
             corpus=shop_corpus(snapshot, self.root),
@@ -1691,7 +1691,7 @@ async def set_props(project: GraphProject, project_id: str, uuid: str, **props: 
 
 
 def reference_cosine(a: Sequence[float], b: Sequence[float]) -> float:
-    """Cosine similarity scaled to (1 + cos) / 2, as Neo4j's ``vector.similarity.cosine`` reports it."""
+    """Cosine similarity scaled to (1 + cos) / 2, the scale of the stores' vector scores."""
 
     dot = sum(x * y for x, y in zip(a, b, strict=True))
     norm = math.sqrt(sum(x * x for x in a)) * math.sqrt(sum(y * y for y in b))
@@ -2017,7 +2017,7 @@ async def test_v2_inf_xdoc_01_drops_an_owner_edge_of_a_deferred_hub_once_its_mem
 
 async def test_v2_inf_xdoc_01_pair_cosines_equal_the_reference_cosine(graph_project: GraphProject) -> None:
     """The cosines computed from the members' embeddings (read once) equal a reference cosine of the
-    stored vectors (Neo4j's ``vector.similarity.cosine``: scale (1 + cos) / 2 included) on the same
+    stored vectors (scale (1 + cos) / 2 included) on the same
     pairs: the seeded unit vectors plus spread vectors that are not unit length; a node without an
     embedding has none."""
 

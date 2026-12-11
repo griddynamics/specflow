@@ -1,6 +1,6 @@
-"""Fakes of the Drive import activity tests (no tests here): sessions, a repository stand-in, a flaky Drive.
+"""Fakes of the Drive importer tests (no tests here): sessions, a repository stand-in, a flaky Drive.
 
-Shared by ``test_drive_import_offline.py`` and ``test_drive_import_formats.py``.
+Shared by ``test_drive_importer.py``, ``test_drive_import_formats.py`` and ``test_drive_import_hostile.py``.
 """
 
 from __future__ import annotations
@@ -12,14 +12,12 @@ import uuid
 from pathlib import Path
 from types import SimpleNamespace
 
-from temporalio.testing import ActivityEnvironment
-
 from db import repositories
 from db import sources as sources_repo
+from drive import importer as imp
 from drive.categories import categorize
 from drive.fake import FakeDriveGateway
-from temporal.sources import activities as acts
-from temporal.sources.models import ImportItemInput
+from drive.import_models import ImportItemInput
 
 PID, CID, OTHER = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
 
@@ -58,7 +56,7 @@ def make_item(
 
 
 class Repo:
-    """Stands in for the database functions the activities call."""
+    """Stands in for the database functions the importer calls."""
 
     def __init__(self, monkeypatch, item, *, state="importing", existing_doc=None):
         self.item = item
@@ -139,8 +137,8 @@ class Flaky(FakeDriveGateway):
 
 
 def build(store, pool, drive=None, **kw):
-    drive = drive or Flaky(app_env="local", file_delay_s=0, role="worker")
-    return acts.DriveImportActivities(Sessions(), store, drive, pool, **kw), drive
+    drive = drive or Flaky(app_env="local", file_delay_s=0, role="import")
+    return imp.DriveImporter(Sessions(), store, drive, pool, **kw), drive
 
 
 def data(item, kind):
@@ -149,12 +147,6 @@ def data(item, kind):
 
 def fake_item_of(drive, category_mime):
     return next(i for i in drive.list_all("fake-synthetic-30").items if i.mime_type == category_mime)
-
-
-async def run_activity(activities, function, arg, *, attempt=1):
-    env = ActivityEnvironment()
-    env.info = dataclasses.replace(env.info, attempt=attempt)
-    return await env.run(function, arg)
 
 
 class Served(Flaky):
@@ -182,7 +174,7 @@ def mixed_drive(tmp_path: Path, mimes: list[str], cls: type[Flaky] = Flaky) -> F
         ],
     }
     (folder / "mixed.json").write_text(json.dumps(listing), encoding="utf-8")
-    return cls(app_env="local", file_delay_s=0, role="worker", fixtures=tmp_path)
+    return cls(app_env="local", file_delay_s=0, role="import", fixtures=tmp_path)
 
 
 def row_of(index: int, mime: str, name: str | None = None):
@@ -197,4 +189,4 @@ def row_of(index: int, mime: str, name: str | None = None):
 
 
 def kind_of(row) -> str | None:
-    return acts.DriveImportActivities._kind(row)
+    return imp.DriveImporter._kind(row)

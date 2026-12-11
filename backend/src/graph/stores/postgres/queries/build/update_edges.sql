@@ -1,4 +1,4 @@
--- Persist: SET += row.props on the edge row.uuid stored under one of row.keys
+-- Persist: merge row.props into the edge row.uuid stored under one of row.keys
 -- (an edge without a uuid is matched on its key alone). Parameters: rel_type,
 -- rows: a JSON list of uuid, keys and props. Every matching row is applied to
 -- an edge in order (the last one decides a key). written counts the edges that

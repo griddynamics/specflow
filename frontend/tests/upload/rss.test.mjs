@@ -1,7 +1,7 @@
 // AC-12.4: a 200 MiB synthetic PDF goes BFF -> counting stub upstream with no 4xx/5xx,
 // and the frontend's peak RSS minus its warm baseline stays under a FIXED 128 MiB gate.
 // Measured on the built standalone server (never `next dev`), loopback-speed and slow
-// upstream cases, fresh process per run. The real API + GCS leg runs in S11/S13.
+// upstream cases, fresh process per run. The real API leg runs in S11/S13.
 // Ports 3230-3239 (3232: the stub issuer the app signs in against). The 200 MiB file is generated here and deleted afterwards.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";

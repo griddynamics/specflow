@@ -184,7 +184,7 @@ async def test_a_call_without_a_token_or_with_a_web_token_is_401_and_a_postgres_
 @pytest.mark.parametrize(
     ("error", "status", "code"),
     [
-        (InfrastructureUnavailableError("neo4j_unreachable"), 503, "graph_unavailable"),
+        (InfrastructureUnavailableError("store_unreachable"), 503, "graph_unavailable"),
         (ConfigurationError("unknown_label", label="X"), 500, "internal_error"),
     ],
 )
@@ -197,7 +197,7 @@ async def test_a_graph_outage_or_a_bug_below_the_route_is_a_coded_error_with_no_
         monkeypatch.setattr(people.runner, "gaps", Raising(error))  # the gap service below add_finding
         response = await request_of(people, name)
     assert response.status_code == status and response.json()["error"]["code"] == code
-    assert "neo4j_unreachable" not in response.text and "unknown_label" not in response.text
+    assert "store_unreachable" not in response.text and "unknown_label" not in response.text
 
 
 async def test_the_caller_is_the_tokens_user_whatever_the_request_says(monkeypatch, env):

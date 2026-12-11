@@ -1,4 +1,4 @@
--- Port of core/queries/read_node_vectors.cypher: the stored search vectors of
+-- The stored search vectors of
 -- the spec nodes of :uuids made by :model (similar, expand: no embedding
 -- call); a node without one is left out. Parameters: uuids (text[]), model.
 WITH found AS (

@@ -260,12 +260,6 @@
         "origin": {
           "type": "text"
         },
-        "original_key": {
-          "type": "text"
-        },
-        "markdown_key": {
-          "type": "text"
-        },
         "parser": {
           "type": "text"
         },
@@ -295,21 +289,6 @@
         },
         "markdown": {
           "type": "text"
-        },
-        "summarization": {
-          "type": "text"
-        },
-        "summarization_status": {
-          "type": "text"
-        },
-        "summarization_model": {
-          "type": "text"
-        },
-        "summarization_error": {
-          "type": "text"
-        },
-        "summarized_at": {
-          "type": "timestamp"
         },
         "created_at": {
           "type": "timestamp"
@@ -1350,6 +1329,62 @@
         }
       }
     },
+    "parse_jobs": {
+      "columns": {
+        "document_id": {
+          "type": "uuid",
+          "fk": "documents.id"
+        },
+        "project_id": {
+          "type": "uuid"
+        },
+        "attempts": {
+          "type": "int"
+        },
+        "leased_until": {
+          "type": "timestamp"
+        },
+        "pages_done": {
+          "type": "int"
+        },
+        "pages_total": {
+          "type": "int"
+        },
+        "created_at": {
+          "type": "timestamp"
+        }
+      }
+    },
+    "pending_original_chunks": {
+      "columns": {
+        "document_id": {
+          "type": "uuid",
+          "fk": "pending_originals.document_id"
+        },
+        "seq": {
+          "type": "int"
+        },
+        "data": {
+          "type": "bytes"
+        }
+      }
+    },
+    "pending_originals": {
+      "columns": {
+        "document_id": {
+          "type": "uuid"
+        },
+        "content_type": {
+          "type": "text"
+        },
+        "size": {
+          "type": "int"
+        },
+        "created_at": {
+          "type": "timestamp"
+        }
+      }
+    },
     "pg_class": {
       "columns": {
         "oid": {
@@ -1556,12 +1591,6 @@
         "size_bytes": {
           "type": "int"
         },
-        "snapshot_key": {
-          "type": "text"
-        },
-        "snapshot_bytes": {
-          "type": "int"
-        },
         "checked_at": {
           "type": "timestamp"
         },
@@ -1644,7 +1673,10 @@
     "gap_noise_rule",
     "gap_option",
     "gap_suppression",
-    "node"
+    "node",
+    "parse_jobs",
+    "pending_original_chunks",
+    "pending_originals"
   ],
   "append_only_tables": [
     "gap_event",

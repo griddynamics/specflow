@@ -1,12 +1,10 @@
 from __future__ import annotations
 
-import asyncio
 import importlib.util
 import os
-import sys
 from pathlib import Path
 
-# The Docling models come from the local Hugging Face cache or DOCLING_ARTIFACTS_PATH (the worker-parse
+# The Docling models come from the local Hugging Face cache or DOCLING_ARTIFACTS_PATH (the api
 # image, the CI prefetch); a test never downloads them.
 os.environ.setdefault("HF_HUB_OFFLINE", "1")
 
@@ -28,20 +26,16 @@ os.environ.update(
 from collections.abc import Iterator
 from typing import Any
 
-import httpx
 import pytest
 
 import logger._stderr as stderr_module
 import logger.correlation as correlation_module
-from graph.core.errors import GraphError
-from graph_probes.arcadedb import drop_session_databases
 
-# Registers the `central_log` harness fixture and the tier-2 `temporal_live` fixture
+# Registers the `central_log` harness fixture and the shared fixtures
 # for every test module (plain imports of a fixture into a test module are unused-import
 # and redefinition findings).
 pytest_plugins = [
     "logger_harness",
-    "specflow_live",
     "specflow_auth_support",  # before specflow_api_support, which imports it
     "specflow_api_support",
     "specflow_api_live_support",
@@ -64,14 +58,6 @@ def pytest_configure() -> None:
     models = Path(__file__).resolve().parent.parent / ".docling-models"
     if models.is_dir():
         os.environ.setdefault("DOCLING_ARTIFACTS_PATH", str(models))
-
-
-@pytest.fixture(autouse=True)
-def _worker_diagnostics_state(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """TEMPORARY (worker-parse freeze investigation): the worker runner's
-    diagnostics state file goes to the test's tmp dir, never to /tmp."""
-
-    monkeypatch.setenv("WORKER_DIAG_STATE", str(tmp_path / "worker-diag-state.json"))
 
 
 @pytest.fixture(autouse=True)
@@ -108,23 +94,15 @@ _SPECFLOW_ENV_PREFIXES = (
     "AUTH_",
     "OIDC_",
     "DRIVE_",
-    "STORAGE_",
     "GOOGLE_",
-    "TEMPORAL_",
-    "WORKER_",
-    "NEO4J_",
+    "PARSER_",
     "GRAPH_STORE",
-    "AGENT_",
     "LLM_GATEWAY_",
     "LANGFUSE_",
     "KUBERNETES_",
-    "AWS_",
     "MCP_",
     "PGSSL",
 )
-# Exact names outside those prefixes. The cloud profile file: the root Makefile points host
-# targets at config/cloud.local.yaml, and a profile in the environment changes every storage check.
-_SPECFLOW_ENV_NAMES = frozenset({"SPECFLOW_CONFIG_FILE"})
 
 
 @pytest.fixture
@@ -132,7 +110,7 @@ def clean_specflow_env(monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
     """Remove every specflow setting from the process environment."""
 
     for name in list(os.environ):
-        if name.startswith(_SPECFLOW_ENV_PREFIXES) or name in _SPECFLOW_ENV_NAMES:
+        if name.startswith(_SPECFLOW_ENV_PREFIXES):
             monkeypatch.delenv(name)
     return monkeypatch
 
@@ -149,31 +127,9 @@ def valid_env(run_idp: Any) -> dict[str, str]:
         "DATABASE_NAME": "specgraph",
         "DATABASE_USER": "app_user",
         "DATABASE_PASSWORD": "db-pass-9f1c",
-        "DATABASE_AGENT_USER": "agent_user",
-        "DATABASE_AGENT_PASSWORD": "agent-pass-7b2d",
         "OIDC_ISSUER": run_idp.issuer,
         "AUTH_JWKS_URL": run_idp.jwks_url,
         "AUTH_ALLOWED_EMAIL_DOMAINS": "example.com",
-        "STORAGE_BACKEND": "gcs",
-        "STORAGE_BUCKET": "test-bucket",
-        "STORAGE_PREFIX": "dev/local/",
-        "GOOGLE_CLOUD_PROJECT": "test-project",
-        "TEMPORAL_ADDRESS": "localhost:7233",
-        "TEMPORAL_NAMESPACE": "specflow-local",
-        "GRAPH_STORE_URI": "bolt://localhost:7687",
-        "GRAPH_STORE_USER": "neo4j",
-        "GRAPH_STORE_PASSWORD": "neo-pass-4e8a",
-        "AGENT_MODEL": "test/model",
         "LLM_GATEWAY_URL": "https://gateway.example.test/openai",
         "LLM_GATEWAY_API_KEY": "gateway-key-3c6e",
     }
-
-
-def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
-    """Drop the ArcadeDB databases the live graph tests created (none unless that store ran)."""
-
-    del session, exitstatus
-    try:
-        asyncio.run(drop_session_databases())
-    except (GraphError, httpx.HTTPError, OSError) as error:  # a failed cleanup must not fail a finished run
-        sys.stderr.write(f"graph test cleanup: could not drop a test database ({type(error).__name__})\n")

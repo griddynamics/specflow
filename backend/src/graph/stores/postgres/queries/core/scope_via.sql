@@ -1,10 +1,9 @@
--- Port of core/queries/scope_via.cypher: nodes reaching the root by MIN_HOPS
+-- Nodes reaching the root by MIN_HOPS
 -- to MAX_HOPS edges of any of the relation types. Parameters: project_id,
 -- spec_id, types (text[]), labels (text[]), symmetric (text[]), roots
 -- (text[]), max_hops (int). The slots MIN_HOPS and MAX_HOPS hold the hop
 -- counts (defaults 1 and 3; the literal upper bound is the walk's hard cap,
--- :max_hops its effective bound, policy.capped_traversals in
--- graph-schema.yaml). Returns each uuid once.
+-- :max_hops its effective bound). Returns each uuid once.
 -- The walk starts at the root and steps backwards: hop i leaves nodes[i], so
 -- a directed edge is followed from its source to its target unless its type
 -- is symmetric (then either way). It uses edges of the project only, no edge

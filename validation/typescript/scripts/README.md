@@ -43,7 +43,7 @@ as code, in `schema-specific/`.
 - Node 24 or newer (`engines` in `package.json`).
 - Packages, pinned in `package.json`: `typescript` 5.9.3, `purgecss` 7.0.2,
   `postcss-selector-parser` 7.1.4, `@jscpd/core` 4.0.4, `@jscpd/tokenizer`
-  4.0.4, `prismjs` 1.30.0, `reprism` 0.0.11, `size-limit` 13.1.1 and
+  4.0.4, `size-limit` 13.1.1 and
   `@size-limit/file` 13.1.1 (dependencies); `prettier` 3.9.6 (development).
   Install them with `npm ci --workspaces=false --no-audit --no-fund` in this folder (the shipped `package-lock.json` pins the transitive packages).
 - Semgrep 1.177.0, only for the `semgrep` check. It is a Python tool pinned in

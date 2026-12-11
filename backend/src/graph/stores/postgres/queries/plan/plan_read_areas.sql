@@ -1,4 +1,4 @@
--- Port of plan/queries/plan_read_areas.cypher: the persisted work areas of
+-- The persisted work areas of
 -- one project, ordered by area id.
 WITH picked AS (
     SELECT

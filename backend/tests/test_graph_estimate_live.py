@@ -1,4 +1,4 @@
-"""Live Neo4j half of the cost estimate tests."""
+"""Live graph-store half of the cost estimate tests."""
 
 from __future__ import annotations
 
@@ -118,7 +118,7 @@ class Shop:
         ctx = BuildContext(
             project_id=self.project_id,
             ontology=self.project.ontology,
-            driver=self.project.store,
+            store=self.project.store,
             gateway=gateway,
             registry=self.stores.registry,
             corpus=shop_corpus(snapshot, self.root),

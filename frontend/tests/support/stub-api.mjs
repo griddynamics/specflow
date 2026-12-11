@@ -87,26 +87,25 @@ const SAMPLE = {
 const PARSED = new Set(["parsed", "ingested", "partially_ingested"]);
 
 /**
- * @param {{port:number, verify?:{issuer:string, audience:string, jwks:{keys:object[]}, clientIds?:string[]}, parseMs?:number, summarizeMs?:number}} opts
+ * @param {{port:number, verify?:{issuer:string, audience:string, jwks:{keys:object[]}, clientIds?:string[]}, parseMs?:number}} opts
  * `verify` makes the API check every bearer against the issuer's JWKS, as backend/src/auth/claims.py `validate` does: RS256 signature,
  * `iss` equal to `issuer`, `aud` equal to `audience`, `exp` not past, `iat` not in the future (both with 60 s leeway), `azp` one of
  * `clientIds` (default: the web client "specflow-web"), and `email_verified` true. Anything else is a 401. `typ` is not checked.
  * Without `verify` any bearer is accepted (the open mode of the contract tests).
- * parseMs/summarizeMs = Infinity keeps the work "in progress" forever (stuck tests).
+ * parseMs = Infinity keeps the work "in progress" forever (stuck tests).
  * Knowledge build knobs on `state` (see `graphRoute`): graphMs (a build resolves when it has run that long; Infinity = never),
  * graphOutcome ("succeeded" | "partially_succeeded" | "failed") and graphStartFail (null | an API code: the POST answers 503 with it).
  * `sourcesFail` (an API code) makes the sources status read answer 503 with it.
  * Gap knob: gapMs (the gap run a finished build queues completes after that long; Infinity = never).
  * Plan knob: planMs (a plan run takes that long, its ten steps evenly spread; see `planRoute`).
  */
-export async function startStubApi({ port, verify, parseMs = 1500, summarizeMs = 1500, parseOutcome = "parsed" }) {
+export async function startStubApi({ port, verify, parseMs = 1500, parseOutcome = "parsed" }) {
   const keys = verify ? createLocalJWKSet(verify.jwks) : undefined;
   const projects = new Map();
   const docs = new Map(); // id -> doc
   const log = []; // {method, path, headers, authOk, contentType, bytes}
   const state = {
     parseMs,
-    summarizeMs,
     parseOutcome,
     graphMs: 1500,
     gapMs: 1000,
@@ -1230,12 +1229,12 @@ export async function startStubApi({ port, verify, parseMs = 1500, summarizeMs =
     return json(res, 201, { source });
   }
 
-  const LIST_FIELDS = ["id", "original_filename", "size_bytes", "status", "error", "summarization_status", "created_at"];
+  const LIST_FIELDS = ["id", "original_filename", "size_bytes", "status", "error", "created_at"];
   const publicDoc = (d) => Object.fromEntries(LIST_FIELDS.map((k) => [k, d.row[k]]));
   const later = (ms, fn) => {
     if (Number.isFinite(ms)) setTimeout(fn, ms);
   };
-  // K5: the parse the server starts after an upload (or a retried upload, or POST .../parse).
+  // K5: the parse the server starts after an upload (or a retried upload).
   const startParse = (d) => {
     d.row.status = "processing";
     d.row.error = null;
@@ -1271,14 +1270,9 @@ export async function startStubApi({ port, verify, parseMs = 1500, summarizeMs =
         size_bytes: body.bytes,
         status: "processing", // K5 (GDRIVE plan 04): the server starts the parse itself
         error: null,
-        summarization_status: "none",
         created_at: new Date().toISOString(),
         markdown: null,
         markdown_truncated: false,
-        summarization: null,
-        summarization_model: null,
-        summarization_error: null,
-        summarized_at: null,
       },
     };
     docs.set(d.row.id, d);
@@ -1693,25 +1687,6 @@ export async function startStubApi({ port, verify, parseMs = 1500, summarizeMs =
     }
     for await (const c of req) void c;
     if (!action) return json(res, 200, d.row);
-    if (action === "parse") {
-      if (d.row.status === "parsed") return err(res, 409, "already_parsed");
-      entry.parseCalls = true;
-      if (d.row.status !== "processing") startParse(d);
-      return json(res, 202, { workflow_id: `doc-parse-${did}`, status: "processing" });
-    }
-    if (action === "summarize") {
-      if (d.row.status !== "parsed") return err(res, 409, "document_not_parsed");
-      if (d.row.summarization_status !== "running") {
-        d.row.summarization_status = "running";
-        later(state.summarizeMs, () => {
-          d.row.summarization_status = "succeeded";
-          d.row.summarization = "A synthetic summary from the stub API.";
-          d.row.summarization_model = "stub-model";
-          d.row.summarized_at = new Date().toISOString();
-        });
-      }
-      return json(res, 202, { workflow_id: `doc-summary-${did}`, summarization_status: "running" });
-    }
     return err(res, 404, "not_found");
   }
 

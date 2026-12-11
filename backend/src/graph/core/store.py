@@ -1,6 +1,6 @@
 """The graph store port: what the library needs from a graph database (design D1, D10, D11).
 
-A ``GraphStore`` is one connection to one graph backend (Neo4j today). It hands out an ``Executor``
+A ``GraphStore`` is one connection to one graph backend. It hands out an ``Executor``
 (project-scoped named queries, reads, writes and one explicit write transaction), checks that the
 backend is reachable and usable, and owns the schema (``ensure_schema``). Graph build steps, the
 reader and the owned writer talk to the ``Executor`` protocol only; each backend lives in its own
@@ -12,7 +12,7 @@ This module is neutral: it imports no database SDK. It holds
 - the backend-neutral error codes of design D11,
 - the shared retry helper every executor uses for transient failures (``retry_transient``),
 - the project-id binding every scoped query goes through (``bind_project``),
-- ``as_executor``, which accepts a store, an executor or (deprecated) a Neo4j driver.
+- ``as_executor``, which accepts a store or an executor.
 """
 
 from __future__ import annotations
@@ -40,8 +40,6 @@ STORE_VERSION_UNSUPPORTED: Final = "store_version_unsupported"
 STORE_WRITE_FAILED: Final = "store_write_failed"
 STORE_QUERY_REJECTED: Final = "store_query_rejected"
 STORE_READ_FAILED: Final = "store_read_failed"
-STORE_NOT_AVAILABLE: Final = "store_not_available"
-STORE_TRANSACTIONS_UNSUPPORTED: Final = "store_transactions_unsupported"
 # Raised by an adapter when the backend refuses a search text as too complex (design D6).
 QUERY_TOO_COMPLEX: Final = "query_too_complex"
 
@@ -55,23 +53,11 @@ RETRY_DELAYS_SECONDS: Final = (0.1, 0.3, 1.0)
 
 
 @dataclass(frozen=True, slots=True)
-class StoreCapabilities:
-    """What a backend can do beyond the common contract.
-
-    ``multi_statement_tx`` false: ``Executor.tx`` commits each statement on its own, so callers
-    that need an all-or-nothing group must refuse the store (``OwnedWriter.transaction()`` does).
-    """
-
-    multi_statement_tx: bool = True
-
-
-@dataclass(frozen=True, slots=True)
 class StoreInfo:
     """Which backend a store is. ``server_version`` is ``None`` until the store has read it (``check``
-    or ``ensure_schema``); its form is the backend's own (Neo4j: ``5.26.30``)."""
+    or ``ensure_schema``); its form is the backend's own."""
 
     backend: str
-    capabilities: StoreCapabilities = StoreCapabilities()
     server_version: str | None = None
 
 
@@ -200,60 +186,40 @@ def is_executor(source: Any) -> bool:
     return all(callable(getattr(source, name, None)) for name in ("read", "write", "tx"))
 
 
-def _wrap_driver(driver: Any, database: str | None) -> GraphStore:
-    """The Neo4j store of a driver the caller owns (the deprecated way to hand the library a database)."""
-
-    from graph.stores.neo4j import Neo4jStore  # imported late: core never needs a backend otherwise
-
-    return cast(GraphStore, Neo4jStore(driver, database))
-
-
-def as_store(source: Any, database: str | None = None) -> GraphStore:
-    """``source`` when it is a store; otherwise, deprecated, a Neo4j driver wrapped in the Neo4j store."""
+def as_store(source: Any) -> GraphStore:
+    """``source`` as a ``GraphStore``; anything else is a caller bug and raises ``TypeError``."""
 
     if is_store(source):
         return cast(GraphStore, source)
-    return _wrap_driver(source, database)
+    raise TypeError(f"not a GraphStore: {type(source).__name__}")
 
 
-def multi_statement_tx(source: Any, executor: Any) -> bool:
-    """Whether ``Executor.tx`` of ``source`` is one all-or-nothing transaction: the store's
-    ``info.capabilities``, else the executor's ``capabilities`` attribute, else true."""
-
-    if is_store(source):
-        return bool(source.info.capabilities.multi_statement_tx)
-    capabilities = getattr(executor, "capabilities", None)
-    return True if capabilities is None else bool(capabilities.multi_statement_tx)
-
-
-def as_executor(source: Any, database: str | None = None) -> Executor:
-    """The executor of ``source``: a store's own, an executor itself, or, deprecated, the executor of
-    a Neo4j driver wrapped in the Neo4j adapter (``database`` names its database; ignored otherwise)."""
+def as_executor(source: Any) -> Executor:
+    """The executor of ``source``: a store's own or an executor itself."""
 
     if is_executor(source) and not is_store(source):
         return cast(Executor, source)
-    executor: Executor = as_store(source, database).executor()
+    executor: Executor = as_store(source).executor()
     return executor
 
 
-async def check(source: Any, database: str | None = None) -> None:
-    """``GraphStore.check`` of a store, or, deprecated, of a Neo4j driver (``database`` as in ``Neo4jStore``)."""
+async def check(source: Any) -> None:
+    """``GraphStore.check`` of a store."""
 
-    await as_store(source, database).check()
+    await as_store(source).check()
 
 
 async def ensure_schema(
     source: Any,
     ontology: Ontology,
     llm_config: Any,
-    database: str | None = None,
     *,
     ddl: Sequence[str] | None = None,
 ) -> tuple[str, ...]:
     """Create the missing ``graph_*`` constraints and indexes; return the names created.
 
-    ``source`` is a ``GraphStore`` or, deprecated, a Neo4j driver (with ``database``). ``llm_config``
-    gives the vector size (``embedding_dim``). Errors are those of the store's ``ensure_schema``.
+    ``source`` is a ``GraphStore``. ``llm_config`` gives the vector size (``embedding_dim``). Errors are those
+    of the store's ``ensure_schema``.
     """
 
-    return await as_store(source, database).ensure_schema(ontology, llm_config.embedding_dim, ddl=ddl)
+    return await as_store(source).ensure_schema(ontology, llm_config.embedding_dim, ddl=ddl)

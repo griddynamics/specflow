@@ -10,7 +10,7 @@ tags: [file-parsers]
 ## Purpose
 
 SpecFlow builds its knowledge graph from Markdown. The file parsers turn each uploaded or imported file into
-that Markdown, once, in the `parse_document` activity of the `worker-parse` service, and store it with the
+that Markdown, once, in the parser (a child process of the api), and store it with the
 id of the engine that made it (`documents.parser`). Docling is the engine; the decision and its evidence are
 in [decisions/docling-replaces-pymupdf.md](decisions/docling-replaces-pymupdf.md).
 
@@ -52,5 +52,5 @@ in [decisions/docling-replaces-pymupdf.md](decisions/docling-replaces-pymupdf.md
    comes out.
 3. [pdf.md](pdf.md) or [office-web.md](office-web.md) for one pipeline; [engines/docling.md](engines/docling.md)
    for the engine settings.
-4. [runtime.md](runtime.md) before you size or deploy `worker-parse`.
+4. [runtime.md](runtime.md) before you size or deploy the api, which runs the parser.
 5. [acceptance-gates.md](acceptance-gates.md) before you change the parser.

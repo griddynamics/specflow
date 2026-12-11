@@ -50,7 +50,6 @@ from graph.build.spine import SpineEdge, SpineGraph, SpineNode, load_spine_graph
 from graph.build.terms import heading_section
 from graph.build.validator import InMemoryGraphView, ProposalChecker, ViewEdge, ViewNode
 from graph.build.vectors import get_many, put_many
-from graph.core.db import Executor
 from graph.core.errors import ConformanceError, LLMError, LLMFatalError
 from graph.core.identity import edge_uuid
 from graph.core.llm import Evidence, JudgeFailure, JudgeRunner, Verdict, meets_floor, quote_in, quotes_valid
@@ -59,6 +58,7 @@ from graph.core.llm.judge import FRAGMENTS_KEY, judge_messages
 from graph.core.ontology import QUOTE_ATTRIBUTE, InferenceRule, NodeView, Ontology
 from graph.core.ontology.model import CROSS_DOCUMENT
 from graph.core.queries import Query
+from graph.core.store import Executor
 from logger.logger import INFO, WARNING, get_logger, log_event
 
 logger = get_logger("graph.build.infer")

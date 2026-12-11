@@ -47,7 +47,7 @@ extension and size:
 
 | Lane | Files | How | Document |
 |---|---|---|---|
-| **Original** | PDF, DOCX, PPTX, XLSX, HTML, MD, CSV, TXT | downloaded as bytes and streamed to object storage while hashed (SHA-256); `ImportWriter.add_file` | status `processing`, then parsed by `worker-parse` like an upload (Docling). `.txt` is stored as `text/markdown`, as an upload of it is. Worker-parse gets bytes, never a Box token |
+| **Original** | PDF, DOCX, PPTX, XLSX, HTML, MD, CSV, TXT | downloaded as bytes and streamed into PostgreSQL while hashed (SHA-256), until its parse ends; `ImportWriter.add_file` | status `processing`, then parsed by the parser like an upload (Docling). `.txt` is stored as `text/markdown`, as an upload of it is. The parser gets bytes, never a Box token |
 | **Box Note** | `.boxnote` | Box has no export call: the `[extracted_text]` representation (plain text), read from the `url_template` host Box names, `https://dl.boxcloud.com/api/2.0/internal_files/...`, with the token (the only host besides `api.box.com` that gets it; a polling wait is charged to the wait budget); the original is the JSON `{file, text}`; `ImportWriter.add` | status `parsed`, parser `box-convert`; text capped at 5 MiB |
 | **Skipped** | everything else: legacy `.doc`, `.ppt`, `.xls`, Google files stored in Box, images, video, archives, web links, files in the trash | declared, never downloaded | the item ends `skipped`; the check counts it |
 

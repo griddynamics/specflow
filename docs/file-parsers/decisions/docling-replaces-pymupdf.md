@@ -7,6 +7,8 @@ tags: [file-parsers]
 ---
 # docling-replaces-pymupdf.md: Docling replaces pymupdf4llm and parses Office and web formats
 
+> Superseded in part: the worker-parse and worker-agents containers, the Temporal activities and their paths (`backend/src/temporal/...`) and object storage named below no longer exist; the parser is a child process of the api and uploads wait in PostgreSQL. See [../../upgrade-fewer-services.md](../../upgrade-fewer-services.md).
+
 ## Status
 
 Approved by the owner on 2026-11-01, with the answers to N1–N4 below and the table mode changed to FAST (D4). Implemented; gate status in [acceptance-gates.md](../acceptance-gates.md#status).

@@ -879,6 +879,29 @@ def gap_ontology(tmp_path_factory: pytest.TempPathFactory) -> Ontology:
 # Offline executor
 
 
+class NoGraph:
+    """A ``GraphStore`` for code under test that must not reach the graph: every use of its executor fails the
+    test. A context that takes a store and makes no query gets this one."""
+
+    def executor(self) -> NoGraph:
+        return self
+
+    async def ensure_schema(self, *_args: Any, **_kwargs: Any) -> tuple[str, ...]:
+        raise AssertionError("offline test set up the graph schema")
+
+    async def read(self, query: Any, _project_id: str, /, **_params: Any) -> list[dict[str, Any]]:
+        raise AssertionError(f"offline test read the graph with {query.name}")
+
+    async def write(self, query: Any, _project_id: str, /, **_params: Any) -> list[dict[str, Any]]:
+        raise AssertionError(f"offline test wrote the graph with {query.name}")
+
+    def tx(self, _project_id: str) -> Any:
+        raise AssertionError("offline test opened a graph transaction")
+
+
+NO_GRAPH: Final = NoGraph()
+
+
 class OfflineExecutor:
     """Stands in for ``graph.core.Executor`` where a test must not reach the graph store: ``read`` answers from
     ``rows`` by query name (no rows by default) and records ``(query name, project id)``; every write
@@ -1049,7 +1072,6 @@ async def ensure_session_schema(probe: GraphProbe) -> None:
     marker = (probe.backend, probe.config.uri, probe.database)
     if marker in _SCHEMA_READY:
         return
-    await probe.before_session_schema()
     await ensure_schema(probe.store, shipped_ontology(), live_llm_config())
     _SCHEMA_READY.add(marker)
 
@@ -1757,7 +1779,7 @@ class ShopBuilds:
         return BuildContext(
             project_id=self.project_id,
             ontology=self.ontology,
-            driver=self.project.store,
+            store=self.project.store,
             gateway=gateway,
             registry=self.stores.registry,
             corpus=shop_corpus(snapshot, self.root),

@@ -1,6 +1,6 @@
 """The per-user GitHub connections (docs/github/oauth.md "Connect flow", "Tokens").
 
-One ``GitHubConnections`` per process: the api holds one on ``Runtime.github``, the agents worker one of its own. It
+One ``GitHubConnections`` per process: the api holds one on ``Runtime.github``. It
 signs and checks ``state`` (purpose ``authorize`` for the sign-in, ``install`` for the app installation), connects a
 user (code exchange, ``GET /user``), keeps each user's access token in memory until 60 s before it expires, and
 refreshes under a per-user lock and the row's ``FOR UPDATE`` lock: the rotated refresh token is committed before the
@@ -133,7 +133,7 @@ class GitHubConnections:
         self._now = now
         self._tokens = UserTokens(monotonic=monotonic)
         # The grant each cached access token came from: (GitHub user id, connected_at) of the row. Another process
-        # (an api replica, the agents worker) can disconnect or reconnect the user; ``access_token`` compares the
+        # (an api replica) can disconnect or reconnect the user; ``access_token`` compares the
         # row with this before it hands out a cached token.
         self._grants: dict[uuid.UUID, tuple[int, datetime]] = {}
 

@@ -3,7 +3,7 @@
 Requirements: INT-SRC-0003, FR-SRC-0016/0017/0019, NFR-REL-0003, NFR-PERF-0003,
 NFR-SEC-0002, NFR-MAIN-0002. The removal rows are ``FakeBatches`` (the real hand-over
 and key rules are covered by ``test_db_removal_*``); what is tested here is the router:
-the order of the steps, the retry, the budget and the answers.
+the order of the steps, the retry, the deletes and the answers.
 """
 
 from __future__ import annotations
@@ -14,14 +14,13 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
+import httpx
 import pytest
-from temporalio.common import WorkflowIDReusePolicy
 
-from api import workflows
 from api.routers import source_removal
 from db import removal
 from db.batches import LockTimeoutError
-from db.removal import Removal, RevisionChainError
+from db.removal import RevisionChainError
 from logger_harness import events, fields
 from specflow_api_support import PDF, bearer
 from test_specflow_api_batches import code, end, project, start, url
@@ -33,37 +32,26 @@ async def delete(harness, pid, sid, email=ALICE):
     return await harness.client.delete(url(pid, f"/{sid}"), headers=bearer(email))
 
 
-def prefix_of(pid, document):
-    return f"projects/{pid}/documents/{document.id}/"
-
-
 def put_doc(harness, pid, source, name, *, status="parsed", content=None):
     """A document held by ``source`` with its object in the store and an item for it."""
 
     did = uuid.uuid4()
-    key = f"projects/{pid}/documents/{did}/original.pdf"
     doc = harness.repo.documents[did] = SimpleNamespace(
         id=did,
         project_id=uuid.UUID(pid),
         content_hash=content or str(did),
         original_filename=name,
         size_bytes=5,
-        original_key=key,
         uploaded_by=None,
         status=status,
         error=None,
         markdown=None,
-        summarization=None,
-        summarization_status="none",
-        summarization_model=None,
-        summarization_error=None,
-        summarized_at=None,
         created_at=None,
         media_type="application/pdf",
         source_id=source.id,
         updated_at=datetime.now(UTC),
     )
-    harness.store.objects[key] = PDF
+    harness.store.objects[did] = PDF
     harness.batches.add_item(source, name, document=doc)
     return doc
 
@@ -84,7 +72,7 @@ def trace(harness, monkeypatch):
 
     order: list[str] = []
     armed = {"on": False}  # the membership check's own transaction is not part of the order
-    runtime, temporal, store = harness.runtime, harness.temporal, harness.store
+    runtime, parses, store = harness.runtime, harness.parses, harness.store
     real_tx = runtime.transaction
 
     @asynccontextmanager
@@ -99,30 +87,24 @@ def trace(harness, monkeypatch):
         if armed["on"]:
             order.append("commit")
 
-    start_workflow, handle, delete_object = (
-        temporal.start_workflow,
-        temporal.get_workflow_handle,
-        store.delete_by_prefix,
+    imports = runtime.drive_imports
+    enqueue, cancel, delete_object = (
+        parses.enqueue,
+        imports.cancel,
+        store.delete_many,
     )
 
-    async def started(workflow, arg, **options):
-        order.append(f"start:{workflow}")
-        return await start_workflow(workflow, arg, **options)
+    async def started(session, project_id, document_id):
+        order.append("queue_parse")
+        return await enqueue(session, project_id, document_id)
 
-    def handled(workflow_id, **kw):
-        found = handle(workflow_id, **kw)
-        real = found.terminate
+    async def cancelled(connection_id):
+        order.append("terminate")
+        return await cancel(connection_id)
 
-        async def terminate(*a, **k):
-            order.append("terminate")
-            return await real(*a, **k)
-
-        found.terminate = terminate
-        return found
-
-    async def deleted(prefix):
+    async def deleted(document_ids):
         order.append("delete")
-        return await delete_object(prefix)
+        return await delete_object(document_ids)
 
     remove_source = harness.batches.remove_source
 
@@ -132,9 +114,9 @@ def trace(harness, monkeypatch):
         return await remove_source(*a, **k)
 
     monkeypatch.setattr(runtime, "transaction", tx)
-    monkeypatch.setattr(temporal, "start_workflow", started)
-    monkeypatch.setattr(temporal, "get_workflow_handle", handled)
-    monkeypatch.setattr(store, "delete_by_prefix", deleted)
+    monkeypatch.setattr(parses, "enqueue", started)
+    monkeypatch.setattr(imports, "cancel", cancelled)
+    monkeypatch.setattr(store, "delete_many", deleted)
 
     monkeypatch.setattr(removal, "remove_source", removing)
     return order
@@ -146,7 +128,7 @@ def trace(harness, monkeypatch):
 async def test_removing_a_batch_is_204_and_leaves_no_row_or_object(harness, caplog):
     pid = await project(harness)
     source = await batch_of(harness, pid, 3)
-    keys = {d.original_key for d in harness.repo.documents.values()}
+    keys = {d.id for d in harness.repo.documents.values()}
     assert keys <= set(harness.store.objects)
     with caplog.at_level("INFO"):
         response = await delete(harness, pid, source.id)
@@ -165,21 +147,39 @@ async def test_removing_a_batch_is_204_and_leaves_no_row_or_object(harness, capl
     assert logged["source_id"] == str(source.id) and logged["project_id"] == pid
 
 
-async def test_the_cleanup_workflow_starts_with_ids_only_before_the_commit(harness, monkeypatch):
+async def test_a_removal_queues_no_parse(harness):
     pid = await project(harness)
     source = await batch_of(harness, pid, 2)
-    doc_ids = {d.id for d in harness.repo.documents.values()}
-    order = trace(harness, monkeypatch)
-    assert (await delete(harness, pid, source.id)).status_code == 204
-    [call] = [c for c in harness.temporal.calls if c["workflow"] == "SourceCleanupWorkflow"]
-    assert call["id"].startswith("source-cleanup-") and call["id"].endswith("-0")
-    assert call["id_reuse_policy"] == WorkflowIDReusePolicy.REJECT_DUPLICATE
-    assert call["task_queue"].endswith("parse") or "parse" in call["task_queue"]
-    arg = call["arg"]
-    assert (arg.project_id, arg.source_id) == (uuid.UUID(pid), source.id)
-    assert set(arg.document_ids) == doc_ids
-    assert order.index("start:SourceCleanupWorkflow") < order.index("commit")
-    assert order[0] == "db"
+    harness.parses.calls.clear()
+    harness.parses.fail = RuntimeError("database down")  # a removal of uploaded files must not touch it
+    response = await delete(harness, pid, source.id)
+    assert response.status_code == 204
+    assert harness.parses.calls == []
+    assert not harness.repo.documents and not harness.store.objects
+
+
+async def test_the_drive_import_is_cancelled_before_the_objects_are_deleted(harness, monkeypatch):
+    pid = await project(harness)
+    drive = harness.batches.add_source(uuid.UUID(pid), kind="gdrive")
+    for n in range(3):
+        put_doc(harness, pid, drive, f"f{n}.pdf")
+    harness.runtime.drive_imports.running.add(drive.id)
+    seen: list[str] = []
+    cancel, delete_object = harness.runtime.drive_imports.cancel, harness.store.delete_many
+
+    async def cancelled(connection_id):
+        seen.append("drive.cancel")
+        return await cancel(connection_id)
+
+    async def deleted(document_ids):
+        seen.append(f"store.delete_many:{len(document_ids)}")
+        return await delete_object(document_ids)
+
+    monkeypatch.setattr(harness.runtime.drive_imports, "cancel", cancelled)
+    monkeypatch.setattr(harness.store, "delete_many", deleted)
+    assert (await delete(harness, pid, drive.id)).status_code == 204
+    assert seen == ["drive.cancel", "store.delete_many:3"]  # one batch
+    assert not harness.store.objects
 
 
 async def test_the_after_commit_steps_run_in_the_spec_order(harness, monkeypatch):
@@ -191,47 +191,50 @@ async def test_the_after_commit_steps_run_in_the_spec_order(harness, monkeypatch
     gone = put_doc(harness, pid, drive, "gone.pdf")
     shared = put_doc(harness, pid, drive, "shared.pdf", status="uploaded")
     harness.batches.add_item(other, "shared.pdf", document=shared)  # the second lister
-    harness.temporal.calls.append({"workflow": "DriveImportWorkflow", "id": f"drive-import-{drive.id}"})
+    harness.runtime.drive_imports.running.add(drive.id)  # its import still runs
     order = trace(harness, monkeypatch)
     response = await delete(harness, pid, drive.id)
     assert response.status_code == 204
     assert order == [
         "db",
-        "start:SourceCleanupWorkflow",
         "commit",
         "terminate",
-        "start:ParseDocumentWorkflow",
+        "queue_parse",
+        "commit",  # the parse is queued in a transaction of its own
         "delete",
     ]
-    assert harness.temporal.terminated == [f"drive-import-{drive.id}"]
-    assert gone.original_key not in harness.store.objects
-    assert shared.original_key in harness.store.objects  # handed over: its object survives
+    assert harness.runtime.drive_imports.cancelled == [drive.id]
+    assert gone.id not in harness.store.objects
+    assert shared.id in harness.store.objects  # handed over: its file survives
     assert (shared.source_id, shared.status) == (other.id, "processing")
-    assert [c["id"] for c in harness.temporal.calls if c["workflow"] == "ParseDocumentWorkflow"] == [
-        f"doc-parse-{shared.id}"
-    ]
+    assert harness.parses.calls == [shared.id]
 
 
 async def test_an_upload_batch_terminates_nothing(harness):
     pid = await project(harness)
     source = await batch_of(harness, pid, 1)
     assert (await delete(harness, pid, source.id)).status_code == 204
-    assert harness.temporal.terminated == []
+    assert harness.runtime.drive_imports.cancelled == []
 
 
-@pytest.mark.parametrize("failure", ["terminate", "not_running"])
-async def test_a_failed_or_missing_terminate_never_changes_the_answer(harness, caplog, failure):
+@pytest.mark.parametrize(
+    ("failure", "outcome"), [("terminate", "failed"), ("not_running", "not_running"), ("none", "cancelled")]
+)
+async def test_a_failed_or_missing_terminate_never_changes_the_answer(harness, caplog, failure, outcome):
     pid = await project(harness)
     drive = harness.batches.add_source(uuid.UUID(pid), kind="gdrive")
     put_doc(harness, pid, drive, "a.pdf")
+    if failure != "not_running":
+        harness.runtime.drive_imports.running.add(drive.id)
     if failure == "terminate":
-        harness.temporal.calls.append({"workflow": "DriveImportWorkflow", "id": f"drive-import-{drive.id}"})
-        harness.temporal.terminate_error = RuntimeError("temporal down")
+        harness.runtime.drive_imports.cancel_error = RuntimeError("cancel failed secret-text")
     with caplog.at_level("INFO"):
         response = await delete(harness, pid, drive.id)
     assert response.status_code == 204 and not harness.repo.documents
     [record] = events(caplog, "api.source.drive_terminate")
-    assert fields(record)["outcome"] == ("failed" if failure == "terminate" else "not_running")
+    assert fields(record)["outcome"] == outcome
+    assert fields(record)["error_type"] == ("RuntimeError" if failure == "terminate" else None)
+    assert "secret-text" not in caplog.text
     assert not harness.store.objects  # the objects were still deleted
 
 
@@ -239,81 +242,83 @@ async def test_a_reparse_start_that_fails_marks_the_document_failed_and_still_20
     pid = await project(harness)
     drive = harness.batches.add_source(uuid.UUID(pid), kind="gdrive")
     other = harness.batches.add_source(uuid.UUID(pid), kind="gdrive")
-    shared = put_doc(harness, pid, drive, "shared.pdf", status="failed")
+    shared = put_doc(harness, pid, drive, "shared.pdf", status="uploaded")
     harness.batches.add_item(other, "shared.pdf", document=shared)
-    # the cleanup workflow has no ids here (the document is handed over), so the start
-    # failure only hits the parse
-    harness.temporal.fail = RuntimeError("temporal down")
+    harness.parses.fail = RuntimeError("database down")
     response = await delete(harness, pid, drive.id)
     assert response.status_code == 204
     assert (shared.status, shared.error) == ("failed", "workflow_start_failed")
 
 
-# ---- the 20 second budget -------------------------------------------------------------
+# ---- the deletes of the waiting files ----------------------------------------------------
 
 
-def test_the_budget_and_the_concurrency_are_the_specified_numbers():
-    assert source_removal.DELETE_BUDGET_SECONDS == 20.0 and source_removal.DELETE_CONCURRENCY == 16
-
-
-async def test_slow_deletes_stop_at_the_budget_log_the_rest_and_answer_204(harness, monkeypatch, caplog):
-    pid = await project(harness)
-    source = await batch_of(harness, pid, 6)
-    monkeypatch.setattr(source_removal, "DELETE_BUDGET_SECONDS", 0.2)
-    real = harness.store.delete_by_prefix
-    docs = sorted(harness.repo.documents.values(), key=lambda d: prefix_of(pid, d))[:2]
-    stuck = [prefix_of(pid, d) for d in docs]
-    slow = [d.original_key for d in docs]
-
-    async def delete_object(prefix):
-        if prefix in stuck:
-            await asyncio.Event().wait()  # never ends inside the budget
-        return await real(prefix)
-
-    monkeypatch.setattr(harness.store, "delete_by_prefix", delete_object)
-    with caplog.at_level("INFO"):
-        response = await asyncio.wait_for(delete(harness, pid, source.id), 5)
-    assert response.status_code == 204
-    assert set(harness.store.objects) == set(slow)
-    [left] = events(caplog, "api.source.objects_left")
-    assert (fields(left)["failed_count"], fields(left)["source_id"]) == (2, str(source.id))
-    assert source.id not in harness.batches.sources  # the rows are gone: the sweeps take the rest
-    assert len(events(caplog, "api.source.removed")) == 1
-
-
-async def test_a_failing_object_delete_is_counted_not_raised(harness, monkeypatch, caplog):
+async def test_the_waiting_files_are_deleted_before_the_answer(harness, monkeypatch):
     pid = await project(harness)
     source = await batch_of(harness, pid, 3)
-    real = harness.store.delete_by_prefix
-    first = min(prefix_of(pid, d) for d in harness.repo.documents.values())
+    order: list[str] = []
+    real = harness.store.delete_many
 
-    async def delete_object(prefix):
-        if prefix == first:
-            raise OSError("gcs 503")
-        return await real(prefix)
+    async def delete_object(document_ids):
+        await real(document_ids)
+        order.append(f"deleted:{len(document_ids)}")
 
-    monkeypatch.setattr(harness.store, "delete_by_prefix", delete_object)
+    async def watched(scope, receive, send):
+        async def sending(message):
+            if message["type"] == "http.response.start":
+                order.append(f"answer:{message['status']}")
+            await send(message)
+
+        await harness.app(scope, receive, sending)
+
+    monkeypatch.setattr(harness.store, "delete_many", delete_object)
+    monkeypatch.setattr(source_removal, "DELETE_BATCH", 2)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=watched), base_url="http://test") as client:
+        response = await client.delete(url(pid, f"/{source.id}"), headers=bearer(ALICE))
+    assert response.status_code == 204
+    assert order == ["deleted:2", "deleted:1", "answer:204"]  # batches of the files, then the answer
+    assert not harness.store.objects
+
+
+async def test_only_the_documents_that_have_a_waiting_file_are_deleted(harness, monkeypatch):
+    """Review M1: most removed documents were parsed and have no file; no delete is spent on them."""
+
+    pid = await project(harness)
+    source = await batch_of(harness, pid, 3)
+    ids = sorted(harness.repo.documents)
+    parsed, waiting = ids[:2], ids[2:]
+    for document_id in parsed:
+        del harness.store.objects[document_id]  # their parse deleted the bytes
+    calls: list[list] = []
+    real = harness.store.delete_many
+
+    async def delete_many(document_ids):
+        calls.append(list(document_ids))
+        await real(document_ids)
+
+    monkeypatch.setattr(harness.store, "delete_many", delete_many)
+    assert (await delete(harness, pid, source.id)).status_code == 204
+    assert calls == [waiting]
+    assert not harness.store.objects
+
+
+async def test_a_delete_that_fails_is_logged_with_counts_only_and_the_answer_stays_204(harness, monkeypatch, caplog):
+    pid = await project(harness)
+    source = await batch_of(harness, pid, 3)
+    first = min(d.id for d in harness.repo.documents.values())
+
+    async def delete_object(document_ids):
+        raise OSError("store 503")
+
+    monkeypatch.setattr(harness.store, "delete_many", delete_object)
     with caplog.at_level("INFO"):
         assert (await delete(harness, pid, source.id)).status_code == 204
-    [left] = events(caplog, "api.source.objects_left")
-    assert fields(left)["failed_count"] == 1 and "gcs 503" not in caplog.text
-
-
-async def test_deletes_run_sixteen_at_a_time(harness):
-    running = peak = 0
-
-    class Store:
-        async def delete_by_prefix(self, _prefix):
-            nonlocal running, peak
-            running += 1
-            peak = max(peak, running)
-            await asyncio.sleep(0)
-            running -= 1
-            return 0
-
-    left = await source_removal.delete_objects(Store(), [f"k{n}" for n in range(60)], budget=5, concurrency=16)
-    assert (left, peak) == (0, 16)
-    assert await source_removal.delete_objects(Store(), [], budget=1, concurrency=16) == 0
+    [failed] = events(caplog, "api.source.delete_failed")
+    assert (fields(failed)["failed_count"], fields(failed)["error_type"]) == (3, "OSError")  # the batch
+    assert fields(failed)["source_id"] == str(source.id) and fields(failed)["project_id"] == pid
+    assert "store 503" not in caplog.text and str(first) not in caplog.text
+    assert len(harness.store.objects) == 3  # the sweep takes them
+    assert len(events(caplog, "api.source.removed")) == 1
 
 
 # ---- errors ----------------------------------------------------------------------------
@@ -378,63 +383,6 @@ async def test_a_second_lock_conflict_is_503_removal_unavailable(harness, caplog
     assert fields(events(caplog, "api.source.remove_failed")[0])["outcome"] == "error"
 
 
-async def test_a_cleanup_start_failure_rolls_back_and_does_nothing_after(harness, monkeypatch, caplog):
-    pid = await project(harness)
-    drive = harness.batches.add_source(uuid.UUID(pid), kind="gdrive")
-    put_doc(harness, pid, drive, "a.pdf")
-    harness.temporal.fail = RuntimeError("temporal down")
-    order = trace(harness, monkeypatch)
-    with caplog.at_level("INFO"):
-        response = await delete(harness, pid, drive.id)
-    assert response.status_code == 503 and code(response) == "removal_unavailable"
-    # no terminate, no re-read, no object delete after the rollback
-    assert order == ["db", "start:SourceCleanupWorkflow", "rollback"]
-    assert fields(events(caplog, "api.source.remove_failed")[0])["outcome"] == "cleanup_start_failed"
-    assert "temporal down" not in caplog.text and harness.temporal.terminated == []
-
-
-async def test_a_large_source_starts_one_cleanup_workflow_per_chunk_of_5000_ids(harness, monkeypatch):
-
-    pid = await project(harness)
-    ids = [uuid.uuid4() for _ in range(12_000)]
-
-    async def big(session, project_id, source_id):
-        return Removal("gdrive", 12_000, [], [], ids, [], drive_import_open=False)
-
-    monkeypatch.setattr(removal, "remove_source", big)
-    assert (await delete(harness, pid, uuid.uuid4())).status_code == 204
-    calls = [c for c in harness.temporal.calls if c["workflow"] == "SourceCleanupWorkflow"]
-    assert [len(c["arg"].document_ids) for c in calls] == [5000, 5000, 2000]
-    assert [c["id"].rsplit("-", 1)[1] for c in calls] == ["0", "1", "2"]
-    assert len({c["id"].rsplit("-", 1)[0] for c in calls}) == 1  # one removal id
-    assert [i for c in calls for i in c["arg"].document_ids] == ids
-
-
-async def test_a_failing_second_chunk_rolls_back_the_removal(harness, monkeypatch):
-
-    pid = await project(harness)
-    ids = [uuid.uuid4() for _ in range(6000)]
-
-    async def big(session, project_id, source_id):
-        return Removal("upload", 6000, [], [], ids, [], drive_import_open=False)
-
-    monkeypatch.setattr(harness.batches, "remove_source", big)
-    order = trace(harness, monkeypatch)
-    real = harness.temporal.start_workflow
-    seen = []
-
-    async def flaky(workflow, arg, **options):
-        seen.append(workflow)
-        if len(seen) == 2:
-            raise RuntimeError("second chunk")
-        return await real(workflow, arg, **options)
-
-    monkeypatch.setattr(harness.temporal, "start_workflow", flaky)
-    response = await delete(harness, pid, uuid.uuid4())
-    assert response.status_code == 503 and code(response) == "removal_unavailable"
-    assert "rollback" in order and "commit" not in order
-
-
 async def test_an_unexpected_error_is_500_and_an_unreachable_database_503(harness, caplog):
     pid = await project(harness)
     source = await batch_of(harness, pid, 1)
@@ -460,37 +408,15 @@ async def test_a_non_member_and_another_projects_id_cannot_remove(harness):
     assert stranger.status_code == 404 and code(stranger) == "project_not_found"
     assert source.id in harness.batches.sources and len(harness.repo.documents) == 2
     assert len(harness.store.objects) == 2 and not harness.batches.removed
-    assert not [c for c in harness.temporal.calls if c["workflow"] == "SourceCleanupWorkflow"]
 
 
 async def test_the_removal_logs_carry_no_name_or_email(harness, caplog):
     pid = await project(harness, "carol.secret@example.com")
     source = harness.batches.add_source(uuid.UUID(pid), kind="gdrive", name="Confidential Folder")
     put_doc(harness, pid, source, "Secret Plan.pdf")
-    harness.temporal.calls.append({"workflow": "DriveImportWorkflow", "id": f"drive-import-{source.id}"})
+    harness.runtime.drive_imports.running.add(source.id)
     with caplog.at_level("DEBUG"):
         response = await delete(harness, pid, source.id, "carol.secret@example.com")
     assert response.status_code == 204
     assert "Confidential" not in caplog.text and "Secret Plan" not in caplog.text
     assert "carol.secret" not in caplog.text
-    cleanup = [c for c in harness.temporal.calls if c["workflow"] == "SourceCleanupWorkflow"]
-    assert "Secret" not in repr(cleanup[0]["arg"])  # the workflow input holds ids only
-
-
-# ---- API helpers -------------------------------------------------------------------------
-
-
-async def test_start_cleanup_refuses_more_than_one_chunk(harness):
-    with pytest.raises(ValueError, match="at most one chunk"):
-        await workflows.start_cleanup(
-            harness.runtime,
-            uuid.uuid4(),
-            uuid.uuid4(),
-            [uuid.uuid4() for _ in range(5001)],
-            removal_id=uuid.uuid4(),
-        )
-
-
-async def test_start_cleanups_without_ids_starts_nothing(harness):
-    assert await workflows.start_cleanups(harness.runtime, uuid.uuid4(), uuid.uuid4(), [], uuid.uuid4()) == []
-    assert harness.temporal.calls == []

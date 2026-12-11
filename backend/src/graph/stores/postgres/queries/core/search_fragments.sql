@@ -1,9 +1,8 @@
--- BM25 replacement of core/queries/search_fragments.cypher over
--- Fragment(text). Parameters: project_id, terms (text[]), active (status
--- value), document_id (nullable text), skip, page. The slots BM25_K and BM25_B
--- hold the constants as in search_nodes_fulltext. One row: fetched and hits
--- (jsonb list of fragment_id and score). The statistics cover all fragments
--- of the project (any status), as the Lucene index covers every fragment.
+-- BM25 search over Fragment(text). Parameters: project_id, terms (text[]),
+-- active (status value), document_id (nullable text), skip, page. The slots
+-- BM25_K and BM25_B hold the constants as in search_nodes_fulltext. One row:
+-- fetched and hits (jsonb list of fragment_id and score). The statistics
+-- cover all fragments of the project (any status).
 WITH q AS (
     SELECT DISTINCT u.lexeme
     FROM unnest(

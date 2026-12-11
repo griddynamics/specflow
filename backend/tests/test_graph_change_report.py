@@ -25,7 +25,7 @@ from graph.build.models import (
     VerificationReport,
 )
 from graph.core.identity import SpecIdRow
-from graph_support import OfflineExecutor, ScriptedGateway, frozen_ontology, shipped_ontology
+from graph_support import NO_GRAPH, OfflineExecutor, ScriptedGateway, frozen_ontology, shipped_ontology
 from test_graph_diff import (
     A1,
     A2,
@@ -422,7 +422,7 @@ def run_context(stores: FileStores) -> BuildContext:
     return BuildContext(
         project_id="pytest-change-report",
         ontology=frozen_ontology(),
-        driver=None,
+        store=NO_GRAPH,
         gateway=ScriptedGateway(),
         registry=stores.registry,
         corpus=stores.corpus,

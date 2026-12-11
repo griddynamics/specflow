@@ -1,4 +1,4 @@
--- Port of plan/queries/plan_upsert_in_story.cypher. Persist: MERGE IN_STORY
+-- Persist: MERGE IN_STORY
 -- from a task to its home story. Rows: a JSON list of source, target and key.
 -- written counts the rows whose two nodes exist.
 WITH r AS (

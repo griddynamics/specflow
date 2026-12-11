@@ -1,4 +1,4 @@
--- Port of plan/queries/plan_set_stories.cypher. Story calls: set properties of
+-- Story calls: set properties of
 -- stories by story id; a null property in the patch removes it. Rows: a JSON
 -- list of id and properties; ids are unique within a call. Runs after
 -- plan_lock_stories in the same transaction.

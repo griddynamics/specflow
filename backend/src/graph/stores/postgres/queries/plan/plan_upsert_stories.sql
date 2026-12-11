@@ -1,4 +1,4 @@
--- Port of plan/queries/plan_upsert_stories.cypher. Persist: create or update
+-- Persist: create or update
 -- stories by story id; a null property in row.properties removes it. Rows: a
 -- JSON list of id, uuid and properties; ids are unique within a batch.
 WITH r AS (

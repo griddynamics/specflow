@@ -64,12 +64,12 @@ from graph.plan.run import StepFunctions, run_with
 from graph.plan.snapshot import snapshot
 from graph.plan.tasks import plan_tasks
 from graph.plan.view import PlanView
+from graph.stores.postgres.schema import schema_objects
 from graph_probes.base import SPEC_NODE, EdgeSpec, Match, select
-from graph_support import NO_ANSWER, GraphProject, ScriptedGateway, ScriptedRequest
-from test_graph_schema import SchemaDriver
+from graph_support import NO_ANSWER, NO_GRAPH, GraphProject, ScriptedGateway, ScriptedRequest
 
 __all__ = [
-    "SchemaDriver",
+    "SchemaStore",
     "SnapshotQueries",
     "applied_plan",
     "change_reports",
@@ -92,6 +92,30 @@ __all__ = [
     "shop_view",
     "write_spec_graph",
 ]
+
+
+class SchemaStore:
+    """A ``GraphStore`` stand-in for schema setup: ``ensure_schema`` creates the objects of the PostgreSQL store's DDL
+    (``schema_objects``, which refuses DDL that does not cover the ontology; ``ddl`` None: the shipped file) that it has
+    not created before, and records the vector dimension it was asked for."""
+
+    def __init__(self, ddl: Sequence[str] | None = None) -> None:
+        self._ddl = None if ddl is None else tuple(ddl)
+        self.existing: set[str] = set()
+        self.dimensions: list[int] = []
+
+    def executor(self) -> Any:
+        raise AssertionError("schema setup runs no project query")
+
+    async def ensure_schema(
+        self, ontology: Ontology, embedding_dim: int, *, ddl: Sequence[str] | None = None
+    ) -> tuple[str, ...]:
+        self.dimensions.append(embedding_dim)
+        wanted = [item.name for item in schema_objects(ontology, self._ddl if ddl is None else ddl)]
+        created = tuple(name for name in wanted if name not in self.existing)
+        self.existing.update(created)
+        return created
+
 
 PLANNER_KINDS: tuple[PromptName, ...] = ("describe", "project", "tasks", "review")
 
@@ -403,7 +427,7 @@ async def shop_snapshot(
         project_id="shop",
         ontology=ontology,
         rules=plan_rules(ontology),
-        driver=None,
+        graph_store=NO_GRAPH,
         gateway=None,
         store=_MemoryPlanStore(
             revisions=revisions,
@@ -445,13 +469,13 @@ def planning_context(
     options: PlanOptions | None = None,
     replan: bool = False,
 ) -> PlanContext:
-    """A context bound to a run for the planning steps (no driver: they make no query)."""
+    """A context bound to a run for the planning steps (no graph store: they make no query)."""
 
     return PlanContext(
         project_id="shop",
         ontology=plan_ontology(),
         rules=view.rules,
-        driver=None,
+        graph_store=NO_GRAPH,
         gateway=gateway,
         store=store,
         build_id=view.snapshot.build_id,
@@ -575,7 +599,7 @@ def live_context(project: GraphProject, project_id: str, store: PlanStore, gatew
         "project_id": project_id,
         "ontology": ontology,
         "rules": plan_rules(ontology),
-        "driver": project.store,
+        "graph_store": project.store,
         "gateway": gateway,
         "store": store,
         "build_id": "build-1",
@@ -831,7 +855,7 @@ async def fixture_view(reader: ShopGraphReader, ontology: Ontology, rules: PlanR
         project_id="shop",
         ontology=ontology,
         rules=rules,
-        driver=None,
+        graph_store=NO_GRAPH,
         gateway=None,
         store=_MemoryPlanStore(),
         build_id="build-2",

@@ -1,4 +1,4 @@
--- Port of plan/queries/plan_lock_tasks.cypher. Story calls: lock every Task row
+-- Story calls: lock every Task row
 -- of the given stories (FOR UPDATE, in one fixed order for every caller, after
 -- the stories), then answer their ids and statuses as they are after any
 -- concurrent change commits.

@@ -1,4 +1,4 @@
--- Port of plan/queries/plan_read_links.cypher. One persisted plan relationship
+-- One persisted plan relationship
 -- type (:rel_type), with stored keys, endpoint ids (a spec node by spec id, a
 -- plan node by its own id) and the other properties as [name, value] pairs.
 WITH links AS (

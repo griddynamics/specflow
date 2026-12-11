@@ -401,7 +401,7 @@ table, the check runs on these defaults.
 project in `projects`, as `source-without-validation-owner`.
 
 - `extensions` sets which files count as sources. The default covers Python, TypeScript,
-  JavaScript, CSS, SQL, Cypher and shell.
+  JavaScript, CSS, SQL and shell.
 - A project can claim files outside its directory in its own `pyproject.toml`:
 
   ```toml
@@ -488,7 +488,7 @@ environment. A data file matches a wheel member either by its path from the repo
 
 | Rule | Reported when |
 | --- | --- |
-| `package-data-missing-from-wheel` | A file under `package-dir` (default `src`) with one of the `data-suffixes` (default `.sql`, `.cypher`) is not in the wheel |
+| `package-data-missing-from-wheel` | A file under `package-dir` (default `src`) with one of the `data-suffixes` (default `.sql`) is not in the wheel |
 | `package-data-test-support` | A module or package under `package-dir` is test support, named `test_*`, `conftest`, `fixtures` or `fixture_*` |
 | `package-data-build-failed` | The build fails |
 

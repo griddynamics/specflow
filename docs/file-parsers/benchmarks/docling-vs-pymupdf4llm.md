@@ -14,7 +14,7 @@ shipped parser are in [acceptance-gates.md](../acceptance-gates.md#status).
 ## Method
 
 - Machine: cloud VM, Intel Xeon at 2.10 GHz (exact model not exposed), 4 vCPU, 15 GB. Every run is pinned to
-  2 cores (`taskset`), the worker-parse sizing, unless the row says otherwise.
+  2 cores (`taskset`), the sizing of the parser at the time (2 vCPU), unless the row says otherwise.
 - Versions: Docling 2.145.0 (docling-core 2.105.0, docling-ibm-models 4.0.4, docling-parse 7.24.2), torch
   2.15.0+cpu; pymupdf 2.0 and pymupdf4llm 2.0 (the then locked production versions, in a separate environment
   without any OCR engine, as in production); unstructured 0.27.36 with unstructured-inference 1.6.17 and

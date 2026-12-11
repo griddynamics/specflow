@@ -14,8 +14,7 @@ graph/plan/
   ontology.yaml        plan ontology file (owner: plan), found by load_ontology
   plan-rules.yaml      plan rules: plannable types, default phases, phase order
   prompts/             planner prompts <name>.md (their revisions in prompts.py)
-  ddl/                 plan_schema.cypher: the graph_plan_* constraints and indexes
-  queries/             one canonical .cypher file per plan query
+  queries.py           the dialect-neutral query catalog (templates plan.<name>); the SQL is in stores/postgres/queries/plan/
   ...                  modules: snapshot, partition, planners, stitch, review, diff, persist,
                        lifecycle, reader, checks, run
 ```
@@ -52,7 +51,7 @@ The library rules I1-I5 ([../architecture.md](../architecture.md)) apply to `gra
 |---|---|
 | I1 | No new dependency: work areas, cycle checks and topological order are written with the standard library. In particular no agent runtime (`llm`), no `networkx`. |
 | I2 | Model calls only through the core `Gateway`; `graph.plan` never imports `openai` or `graphiti_core`. |
-| I3 | Query text only in the plan query module: canonical `.cypher` files under `graph/plan/queries/`, named by the dialect-neutral templates `plan.<name>`. The Cypher stores render them (ArcadeDB runs them unchanged); the PostgreSQL adapter holds one SQL port of each under `stores/postgres/queries/plan/`. Every query runs through the store's executor and binds the project id. |
+| I3 | Query text only in the PostgreSQL adapter: the plan names its queries with the dialect-neutral templates `plan.<name>` (`graph/plan/queries.py`), and the adapter holds one SQL file of each under `stores/postgres/queries/plan/`. Every query runs through the store's executor and binds the project id. |
 | I4 | No spec-side label, relation, attribute or vocabulary value as a literal: they come from the merged ontology through the plan rules. The plan's own names (its labels, relations and vocabulary values) are fixed by this spec and may be literals in `graph.plan` only ([ontology.md](ontology.md) "Names") |
 | I5 | No environment reads, no printing, no disk writes outside file port implementations. |
 

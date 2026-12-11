@@ -4,7 +4,7 @@ version = "2.0.0"
 description = "Add your description here"
 readme = "README.md"
 requires-python = ">=3.12"
-# What every role imports at startup (settings, cloud profile, logger). Everything else is an extra of the role that
+# What every role imports at startup (settings, logger). Everything else is an extra of the role that
 # imports it: the images install the base and their role's extras only (docs/mcp-server/architecture.md, Package layout).
 dependencies = [
     "pydantic>=2.14.1",
@@ -13,8 +13,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# The api role (also runs `migrate`): web framework, database, graph drivers, Temporal client, Drive, and the LLM SDKs and
-# tracing of the in-process graph build and plan runs. httpx is the ArcadeDB admin client of the graph stores.
+# The api role (also runs `migrate`): web framework, database, graph drivers, Drive, and the LLM SDKs and tracing of the
+# in-process graph build, gap and plan runs. httpx is the HTTP client of the integrations (the GitHub client among
+# them); cryptography is the GitHub token refresh (the clone check runs in the api).
 api = [
     "aiohttp>=3.13.0",  # the transport of slack-bolt's async Socket Mode handler (api.slack)
     "alembic>=1.20.1",
@@ -25,9 +26,7 @@ api = [
     "google-auth>=2.62.0",
     "httplib2>=0.22",
     "httpx>=0.28.1",
-    "neo4j>=6.4.1",
     "numpy>=2.5.4",
-    "openinference-instrumentation>=0.1.72",
     "openai>=3.37.0,<4",
     "openai-agents>=0.22.3,<0.23",
     "opentelemetry-exporter-otlp-proto-http>=1.45.1",
@@ -35,30 +34,9 @@ api = [
     "slack-bolt>=1.30.0",
     "starlette>=1.10.0",
     "sqlalchemy[asyncio]>=2.1.6",
-    "temporalio>=1.34,<2",
-    "temporalio-openai-agents[openinference]>=1.1,<2",
     "uvicorn>=0.54.0",
 ]
-# The worker role (agents and parse queues): Temporal worker, agent SDK, database, graph drivers, Drive, tracing.
-# cryptography and httpx: the GitHub token refresh of the clone check (agents queue).
-# anthropic, claude-agent-sdk, langfuse and dotenv serve `llm`, which only the parse queue's file_parsers use: see `parse`.
-worker = [
-    "asyncpg>=0.32.0",
-    "cryptography>=50.0.1",
-    "google-api-python-client>=2.201.0",
-    "google-auth>=2.62.0",
-    "httplib2>=0.22",
-    "httpx>=0.28.1",
-    "neo4j>=6.4.1",
-    "openinference-instrumentation>=0.1.72",
-    "openai>=3.37.0,<4",
-    "openai-agents>=0.22.3,<0.23",
-    "opentelemetry-exporter-otlp-proto-http>=1.45.1",
-    "sqlalchemy[asyncio]>=2.1.6",
-    "temporalio>=1.34,<2",
-    "temporalio-openai-agents[openinference]>=1.1,<2",
-]
-# The mcp role is an HTTP router over the API: no database, graph, storage or Temporal library.
+# The mcp role is an HTTP router over the API: no database, graph or storage library.
 mcp = [
     "httpx>=0.28.1",
     "mcp>=2.3,<3",
@@ -66,12 +44,8 @@ mcp = [
     "starlette>=1.10.0",
     "uvicorn>=0.54.0",
 ]
-# One object-storage SDK per cloud, imported lazily by storage/factory.py. The images install both.
-gcp = ["google-cloud-storage>=3.17.1"]
-aws = ["boto3>=1.43,<2"]
-# The TigerGraph graph store (GRAPH_STORE=tigergraph), imported lazily by graph/stores/tigergraph only.
-tigergraph = ["pyTigerGraph==2.0.5"]
-# The document parser (worker-parse image and dev/CI only; never the api or worker-agents image).
+# The document parser (the api image, whose parser child process `specflow parser` imports it, and dev/CI; the api
+# process itself never imports it).
 # Docling pin and set of format packages: docs/file-parsers/engines/docling.md, 'Packages'.
 # opencv-python-headless: imported by docling_ibm_models (TableFormer v1) without being declared by docling-slim.
 # docling-core, pypdfium2, defusedxml: imported directly by file_parsers (docling-core is also a dependency of docling-slim;
@@ -82,9 +56,9 @@ parse = [
     "defusedxml>=0.7.1,<1",
     "opencv-python-headless<5",
     "pypdfium2",
-    # scripts/fetch_docling_models.py and docker/worker-parse/Dockerfile download the models with it (docling-slim already needs it).
+    # scripts/fetch_docling_models.py and docker/api/Dockerfile download the models with it (docling-slim already needs it).
     "huggingface-hub",
-    # The `llm` package behind file_parsers (Anthropic client, Claude Agent SDK, Langfuse tracing, .env loading); the agents queue never imports it.
+    # The `llm` package behind file_parsers (Anthropic client, Claude Agent SDK, Langfuse tracing, .env loading).
     "anthropic>=1.1.0",
     "claude-agent-sdk==0.2.174",
     "dotenv>=0.9.9",
@@ -141,8 +115,8 @@ dev = [
 [tool.deptry]
 known_first_party = [
     "agent_contracts", "agent_runtime", "api", "auth", "box", "db", "dropbox", "drive", "file_parsers", "github", "graph", "integrations", "jira", "linear", "llm",
-    "logger", "mcp_server", "notion", "postgres", "storage",
-    "temporal", "cli", "cloud_profile", "health", "settings",
+    "logger", "mcp_server", "notion", "postgres",
+    "parser", "cli", "health", "settings",
     "example_lib", "gap_detect_bench", "graph_build", "mcp_qa_lib",  # examples/
     "graph_probes",  # tests/graph_probes: the store probes examples/graph_bench.py reads the graph through
     "gap_port_fakes",  # tests/gap_port_fakes: the relational fakes examples/gap_detect_bench.py runs detection on
@@ -153,26 +127,18 @@ extend_exclude = ["(^|.*/)(test_[^/]+|conftest)\\.py$"]
 docling-slim = ["docling"]
 google-api-python-client = ["googleapiclient"]
 google-auth = ["google"]
-google-cloud-storage = ["google"]
 openai-agents = ["agents"]
-openinference-instrumentation = ["openinference"]
 
 # asyncpg is the SQLAlchemy driver selected by the "postgresql+asyncpg" URL in src/settings.py
 # and is never imported by name, so deptry cannot see its use.
 [tool.deptry.per_rule_ignores]
-# temporalio-openai-agents ships the temporalio.openai_agents module inside the temporalio namespace,
-# which deptry attributes to the temporalio package.
-# botocore ships inside the `aws` extra's boto3 (same release train); storage/s3.py imports its Config and ClientError.
 # The MCP SDK client takes an `httpx2.AsyncClient` (httpx2 is a dependency of mcp 2.x); used by examples/mcp_qa_lib.py.
-DEP001 = ["botocore", "httpx2"]
-# The tigergraph extra is used by the graph store adapter when it ships. opencv-python-headless is imported by
-# docling_ibm_models (TableFormer v1), not by our code; torch and torchvision are docling's runtime and pinned here
-# only to select the CPU wheels.
+DEP001 = ["httpx2"]
+# opencv-python-headless is imported by docling_ibm_models (TableFormer v1), not by our code; torch and torchvision
+# are docling's runtime and pinned here only to select the CPU wheels.
 DEP002 = [
     "aiohttp",  # slack-bolt's async Socket Mode transport, never imported by name
     "asyncpg",
-    "pyTigerGraph",
-    "temporalio-openai-agents",
     "opencv-python-headless",
     "torch",
     "torchvision",
@@ -181,5 +147,5 @@ DEP002 = [
 # (anyio is a dependency of mcp).
 DEP003 = ["anyio"]
 # examples/mcp_qa_lib.py validates the workspace binding file with jsonschema, a dev dependency here (it is
-# installed at runtime through the agent SDKs). httpx is a runtime dependency (the ArcadeDB admin API).
+# installed at runtime through the agent SDKs).
 DEP004 = ["jsonschema"]

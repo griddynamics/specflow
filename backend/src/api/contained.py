@@ -1,9 +1,8 @@
 """``Contained``: the boundary of a best-effort step that must never fail its caller.
 
-Some steps of the API are isolated on purpose: priming the storage client at startup,
-starting a parse after the upload committed, deleting an unreferenced object, the
-compensation of a failed import start. Whatever they raise, the request (or the start)
-keeps its answer, and only the event and the exception CLASS are logged: the text of an
+Some steps of the API are isolated on purpose: starting a parse after the upload committed,
+deleting an unreferenced file, the compensation of a failed import start. Whatever they raise,
+the request (or the start) keeps its answer, and only the event and the exception CLASS are logged: the text of an
 error can hold document, driver or Google text and never reaches a log.
 
 ``with Contained() as step:`` stops an ``Exception`` raised in its body and keeps it in
