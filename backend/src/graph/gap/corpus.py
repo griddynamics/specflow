@@ -26,11 +26,11 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Final
 
-from graph.core.identity import NAMESPACE
+from graph.core.identity import NAMESPACE, canonical_json
 from graph.core.ontology import Ontology
 from graph.core.store import Executor
 from graph.gap.gaps import read_gaps
-from graph.gap.identity import canonical_json, normalise_quote
+from graph.gap.identity import normalise_quote
 from graph.gap.models import AmendmentRow
 
 ACTIVE: Final = "active"

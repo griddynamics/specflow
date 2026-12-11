@@ -58,12 +58,12 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Final, Literal, cast, get_args
 
 from graph.core.errors import ConfigurationError, ConformanceError
+from graph.core.identity import sha256_hex
 from graph.core.llm.gateway import estimate_tokens
 from graph.core.store import as_executor
 from graph.gap.context import GapContext
 from graph.gap.gaps import StoredGap, gap_from_payload, gap_payload, read_gaps
 from graph.gap.holds import aliases_of, hold_blockers, release
-from graph.gap.identity import sha256_hex
 from graph.gap.models import (
     GapEstimate,
     GapReport,
