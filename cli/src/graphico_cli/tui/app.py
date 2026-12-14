@@ -11,6 +11,7 @@ from textual.app import App
 from textual.command import DiscoveryHit, Hit, Hits, Provider
 from textual.screen import Screen
 
+from graphico_cli import proc
 from graphico_cli.tui import wizard
 from graphico_cli.tui.base import Answer, ConfirmScreen
 from graphico_cli.tui.graph_screen import GraphScreen
@@ -57,6 +58,10 @@ class GraphicoApp(App[None]):
         super().__init__()
         self.services = services or Services()
         self.splash = splash
+
+    async def action_quit(self) -> None:
+        proc.terminate_all()
+        self.exit()
 
     # Startup
     def on_mount(self) -> None:

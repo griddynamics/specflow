@@ -32,6 +32,7 @@ class SetupResult:
     missing: list[str] = field(default_factory=list)
     key_created: bool = False
     email: str = ""
+    email_source: str = ""
 
 
 def git_email() -> str:
@@ -42,11 +43,17 @@ def git_email() -> str:
     return done.stdout.strip().lower() if done.returncode == 0 else ""
 
 
-def pick_email(existing: str, given: str, git: str) -> str:
-    for candidate in (existing, given, git):
+def pick_email_with_source(existing: str, given: str, git: str) -> tuple[str, str]:
+    """The sign-in email and where it came from."""
+
+    for candidate, source in ((existing, "kept from .env.local"), (given, "given"), (git, "git config user.email")):
         if candidate and _EMAIL.match(candidate.lower()):
-            return candidate.lower()
-    return DEFAULT_EMAIL
+            return candidate.lower(), source
+    return DEFAULT_EMAIL, "default (no valid email found)"
+
+
+def pick_email(existing: str, given: str, git: str) -> str:
+    return pick_email_with_source(existing, given, git)[0]
 
 
 def run_env_script(root: Path, env_path: Path, *, interactive: bool = True) -> int:
@@ -101,7 +108,7 @@ def run_setup(
 ) -> SetupResult:
     env_path = paths.env_file(root)
     current = envfile.read(env_path)
-    chosen = pick_email(current.get("LOCAL_TEST_USER_EMAIL", ""), email, git_email())
+    chosen, source = pick_email_with_source(current.get("LOCAL_TEST_USER_EMAIL", ""), email, git_email())
     if not current.get("LOCAL_TEST_USER_EMAIL") and not interactive:
         envfile.update(env_path, {"LOCAL_TEST_USER_EMAIL": chosen})
     if run_env_script(root, env_path, interactive=interactive) != 0:
@@ -116,4 +123,6 @@ def run_setup(
     config.user_id = config.user_id or issuer.new_user_id()
     state.save(config)
     out.say(f"issuer key: {'created' if created else 'kept'} in {paths.issuer_dir()}")
-    return SetupResult(env_path, missing, created, final_email)
+    if final_email != chosen:
+        source = "chosen in the setup script"
+    return SetupResult(env_path, missing, created, final_email, source)

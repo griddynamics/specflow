@@ -75,6 +75,17 @@ def up_stream(root: Path, on_line: Callable[[str], None], *, build: bool = False
     return proc.stream(up_argv(root, build=build), on_line, env=compose_env(), cwd=root)
 
 
+def up_quiet(root: Path, *, build: bool = False) -> tuple[int, list[str]]:
+    """Start the stack with compose's progress held back; the exit code and the last meaningful lines."""
+
+    issuer.write_public()
+    lines: list[str] = []
+    code = proc.stream(up_argv(root, build=build), lines.append, env=compose_env(), cwd=root)
+    noise = ("Waiting", "Running", "Created", "Creating", "Healthy", "Starting", "Started", "Pulling")
+    tail = [line for line in lines if line.strip() and not line.strip().split(" ", 2)[-1].startswith(noise)]
+    return code, (tail or lines)[-12:]
+
+
 def restart(root: Path) -> int:
     return proc.run(compose_argv(root, "restart"), env=compose_env(), cwd=root, detached=True).returncode
 

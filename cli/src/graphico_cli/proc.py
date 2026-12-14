@@ -3,8 +3,32 @@
 from __future__ import annotations
 
 import subprocess
+import threading
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
+
+_ACTIVE: set[subprocess.Popen[str]] = set()
+_LOCK = threading.Lock()
+
+
+def _track(child: subprocess.Popen[str]) -> None:
+    with _LOCK:
+        _ACTIVE.add(child)
+
+
+def _untrack(child: subprocess.Popen[str]) -> None:
+    with _LOCK:
+        _ACTIVE.discard(child)
+
+
+def terminate_all() -> None:
+    """Stop every program still running for us (the full-screen UI calls this on quit, so it can exit at once)."""
+
+    with _LOCK:
+        children = list(_ACTIVE)
+    for child in children:
+        if child.poll() is None:
+            child.terminate()
 
 
 def run(
@@ -21,16 +45,26 @@ def run(
     ``detached`` also closes stdin, so the program can never ask a question (needed under a full-screen UI).
     """
 
-    return subprocess.run(
+    pipe = subprocess.PIPE if capture or detached else None
+    with subprocess.Popen(
         list(argv),
         env=None if env is None else dict(env),
         cwd=cwd,
-        capture_output=capture or detached,
         stdin=subprocess.DEVNULL if detached else None,
+        stdout=pipe,
+        stderr=pipe,
         text=True,
-        timeout=timeout,
-        check=False,
-    )
+    ) as child:
+        _track(child)
+        try:
+            stdout, stderr = child.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            child.kill()
+            child.communicate()
+            raise
+        finally:
+            _untrack(child)
+        return subprocess.CompletedProcess(list(argv), child.returncode, stdout, stderr)
 
 
 def stream(
@@ -51,7 +85,11 @@ def stream(
         stderr=subprocess.STDOUT,
         text=True,
     ) as child:
-        if child.stdout is not None:
-            for line in child.stdout:
-                on_line(line.rstrip("\n"))
-        return child.wait()
+        _track(child)
+        try:
+            if child.stdout is not None:
+                for line in child.stdout:
+                    on_line(line.rstrip("\n"))
+            return child.wait()
+        finally:
+            _untrack(child)

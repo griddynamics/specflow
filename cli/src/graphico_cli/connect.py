@@ -44,6 +44,14 @@ def codex_table() -> str:
     return f'{CODEX_TABLE}\nurl = "{MCP_URL}"\nhttp_headers_helper = {helper}\n'
 
 
+def path_warning() -> str:
+    """Empty when ``graphico`` is on PATH; else why the saved helper may not work."""
+
+    if shutil.which("graphico"):
+        return ""
+    return "graphico is not on PATH: the helper runs `python -m graphico_cli`; run `make cli-install` first"
+
+
 def connect_claude(scope: str = "user") -> tuple[bool, str]:
     if shutil.which("claude") is None:
         return False, "claude not found on PATH; run `graphico connect print` and paste the command"

@@ -17,6 +17,7 @@ from textual.timer import Timer
 from textual.widgets import Footer, Static
 from textual.worker import get_current_worker
 
+from graphico_cli import proc
 from graphico_cli.tui import theme
 from graphico_cli.tui.glyph import GraphGlyph
 from graphico_cli.tui.services import RECOVERABLE
@@ -228,6 +229,7 @@ class HomeScreen(Screen[None]):
         self.gapp.open_screen(name)
 
     def action_quit(self) -> None:
+        proc.terminate_all()  # a probe still running would hold the exit back
         self.app.exit()
 
     def action_copy_gaps(self) -> None:

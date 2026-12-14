@@ -50,6 +50,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     cmd = sub.add_parser("up", help="start postgres, issuer, api and mcp")
     cmd.add_argument("--build", action="store_true", help="rebuild the images first")
+    cmd.add_argument("-v", "--verbose", action="store_true", help="show compose's progress while starting")
     sub.add_parser("down", help="stop and remove the containers (volumes stay)")
     cmd = sub.add_parser("status", help="stack, project, sources, graph, gaps, plan")
     cmd.add_argument("--json", action="store_true")
@@ -60,9 +61,11 @@ def build_parser() -> argparse.ArgumentParser:
     cmd = sub.add_parser("token", help="mint a 1 h token with the local key")
     cmd.add_argument("--audience", choices=("api", "mcp"), default="api")
     cmd.add_argument("--headers", action="store_true", help='print {"Authorization": "Bearer ..."}')
+    cmd.add_argument("--json", action="store_true", help='print {"token": "..."}')
 
     cmd = sub.add_parser("connect", help="register the MCP server with Claude Code or Codex")
     cmd.add_argument("target", nargs="?", choices=("claude", "codex", "print"), default="print")
+    cmd.add_argument("--scope", choices=("user", "project", "local"), default="user", help="Claude Code scope")
 
     cmd = sub.add_parser("project", help="show, create or select the project of this folder")
     cmd.add_argument("action", nargs="?", choices=("new", "use"))
@@ -72,10 +75,12 @@ def build_parser() -> argparse.ArgumentParser:
     cmd = sub.add_parser("add", help="upload files or folders to the project")
     cmd.add_argument("paths", nargs="+", type=Path)
     cmd.add_argument("--name", default=None, help="name of the upload batch")
+    cmd.add_argument("--json", action="store_true")
 
     for name in ("build", "plan"):
         cmd = sub.add_parser(name, help=f"start the {name} and optionally follow it")
         cmd.add_argument("--wait", action="store_true")
+        cmd.add_argument("--json", action="store_true")
 
     cmd = sub.add_parser("skills", help="install the agent skills here, or list tool MCPs")
     cmd.add_argument("action", nargs="?", choices=("install", "list"), default="list")
@@ -108,12 +113,12 @@ def cmd_setup(args: argparse.Namespace) -> int:
     email = args.email or os.environ.get("GRAPHICO_EMAIL", "")
     result = setup.run_setup(root, flags, interactive=interactive, email=email)
     out.say(f"env file: {result.env_path} (values are never printed)")
-    out.say(f"sign-in email: {result.email}")
+    out.say(f"sign-in email: {result.email} ({result.email_source})")
     if result.missing:
         out.warn("still missing: " + ", ".join(result.missing))
         out.warn("pass the flags, set GRAPHICO_* env vars, or run `graphico setup` in a terminal")
         return EXIT_FAIL
-    out.say("next: graphico up")
+    out.say("next: " + status.next_step(status.collect(Path.cwd())))
     return 0
 
 
@@ -125,13 +130,29 @@ def cmd_up(args: argparse.Namespace) -> int:
     ):
         out.warn("not set up yet: run `graphico setup`")
         return EXIT_FAIL
-    code = stack.up(root, build=args.build)
-    out.say(
-        "stack is up: api http://127.0.0.1:8100, mcp http://127.0.0.1:8102/mcp"
-        if code == 0
-        else "stack failed to start"
-    )
-    return code
+    was_running = stack.health().running
+    if not was_running:
+        blocked = [c for c in doctor.check_ports() if c.status == doctor.FAIL]
+        for check in blocked:
+            out.warn(f"{check.name}: {check.detail} -> {check.fix}")
+        if blocked:
+            return EXIT_FAIL
+    tail: list[str] = []
+    if args.verbose:
+        code = stack.up(root, build=args.build)
+    else:
+        out.say("starting the stack (first start pulls images; -v shows progress)")
+        code, tail = stack.up_quiet(root, build=args.build)
+    if code == 0:
+        out.say("stack is up: api http://127.0.0.1:8100, mcp http://127.0.0.1:8102/mcp")
+        return 0
+    for line in tail:
+        out.warn(line)
+    out.warn("stack failed to start")
+    if not was_running:
+        out.warn("stopping what was started (`graphico down`)")
+        stack.down(root)
+    return EXIT_FAIL
 
 
 def cmd_status(args: argparse.Namespace) -> int:
@@ -147,7 +168,12 @@ def cmd_token(args: argparse.Namespace) -> int:
     except issuer.KeysMissingError as error:
         out.warn(str(error))
         return EXIT_FAIL
-    out.as_json({"Authorization": f"Bearer {token}"}) if args.headers else out.say(token)
+    if args.headers:
+        out.as_json({"Authorization": f"Bearer {token}"})
+    elif args.json:
+        out.as_json({"token": token})
+    else:
+        out.say(token)
     return 0
 
 
@@ -155,8 +181,10 @@ def cmd_connect(args: argparse.Namespace) -> int:
     if args.target == "print":
         out.say(connect.snippets())
         return 0
-    ok, message = connect.connect_claude() if args.target == "claude" else connect.write_codex()
+    ok, message = connect.connect_claude(args.scope) if args.target == "claude" else connect.write_codex()
     (out.say if ok else out.warn)(message)
+    if ok and (warning := connect.path_warning()):
+        out.warn(warning)
     return 0 if ok else EXIT_FAIL
 
 
@@ -199,8 +227,23 @@ def cmd_add(args: argparse.Namespace) -> int:
         out.warn("nothing to add")
         return EXIT_FAIL
     result = sources.upload(Api(), binding.project_id, found.files, name=args.name)
+    left_out = sum(found.unsupported.values())
+    kinds = ", ".join(sorted(found.unsupported))
+    if args.json:
+        out.as_json(
+            {
+                "added": result.added,
+                "already": result.already,
+                "failed": [{"path": str(i.path), "reason": i.reason} for i in result.failed],
+                "skipped": [{"path": str(i.path), "reason": i.reason} for i in found.skipped],
+                "unsupported": found.unsupported,
+            }
+        )
+        return EXIT_FAIL if result.failed else 0
     counts = f"added {result.added}, already there {result.already}, failed {len(result.failed)}"
-    out.say(f"{counts}, skipped {len(found.skipped)}")
+    out.say(f"{counts}, skipped {len(found.skipped) + left_out}")
+    if left_out:
+        out.warn(f"skipped {left_out} unsupported ({kinds})")
     for item in result.failed:
         out.warn(f"failed {item.path}: {item.reason}")
     return EXIT_FAIL if result.failed else 0
@@ -211,7 +254,9 @@ def cmd_run(args: argparse.Namespace) -> int:
     if binding is None:
         return EXIT_FAIL
     run = pipeline.build if args.command == "build" else pipeline.plan
-    final = run(Api(), binding.project_id, out.say, wait=args.wait)
+    final = run(Api(), binding.project_id, out.warn if args.json else out.say, wait=args.wait)
+    if args.json:
+        out.as_json(final)
     return EXIT_FAIL if final.get("status") == "failed" else 0
 
 

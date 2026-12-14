@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -24,6 +25,7 @@ class Skipped:
 class Collected:
     files: list[Path] = field(default_factory=list)
     skipped: list[Skipped] = field(default_factory=list)
+    unsupported: dict[str, int] = field(default_factory=dict)  # extension -> files left out of folders
 
 
 @dataclass(slots=True)
@@ -65,6 +67,9 @@ def collect(targets: Iterable[Path]) -> Collected:
                 )
                 if target.is_file() or path.suffix.lower() in LEGACY:
                     result.skipped.append(Skipped(path, reason))
+                else:
+                    kind = path.suffix.lower().lstrip(".") or "no extension"
+                    result.unsupported[kind] = result.unsupported.get(kind, 0) + 1
             elif path.stat().st_size > spec.max_bytes:
                 result.skipped.append(Skipped(path, f"larger than {spec.max_bytes // (1024 * 1024)} MB"))
             elif path.stat().st_size == 0:
@@ -106,6 +111,11 @@ def upload(
         if on_file:
             on_file(path, outcome)
     api.end_upload(project_id, result.source_id)
+    if result.already and not result.added and not result.failed:
+        # Only copies of files already there: a second batch would just list them again.
+        with contextlib.suppress(RuntimeError):
+            api.remove_source(project_id, result.source_id)
+            result.source_id = ""
     return result
 
 
@@ -137,6 +147,7 @@ def project_files(api: Api, project_id: str) -> list[ProjectFile]:
         found.extend(
             ProjectFile(str(f["name"]), FILE_WORDS.get(str(f["state"]), "UNKNOWN"), source_id, source_name)
             for f in api.source_files(project_id, source_id)
+            if f["state"] != "already_in_project"
         )
     return found
 

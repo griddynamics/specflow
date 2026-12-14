@@ -25,6 +25,13 @@ def next_step(report: dict[str, Any]) -> str:
     return next((text for due, text in steps if due), "ask your agent to work the plan (list_tasks)")
 
 
+def unique_files(source: dict[str, Any]) -> int:
+    """Files a source holds that are not copies of files already in the project."""
+
+    counts = source.get("counts") or {}
+    return int(source.get("total", 0)) - int(counts.get("already_in_project", 0))
+
+
 def collect(folder: Path, api: Api | None = None, stack: Health | None = None) -> dict[str, Any]:
     config = state.load()
     root = paths.find_repo_root(config.repo_root or None)
@@ -55,7 +62,7 @@ def _fill(report: dict[str, Any], api: Api, project_id: str) -> None:
     try:
         sources = api.sources_status(project_id)
         report["sources"] = {
-            "files": sum(int(item.get("total", 0)) for item in sources.get("sources", [])),
+            "files": sum(unique_files(item) for item in sources.get("sources", [])),
             "processed": int(sources.get("processed_documents", 0)),
         }
         build = api.build_status(project_id)

@@ -8,7 +8,7 @@ plan, and connects your coding agent. Design: `docs/graphico-cli/design.md`.
 From the repo root (needs Docker with Compose 2.24 or newer, and uv):
 
 ```sh
-make cli-install        # uv tool install --editable ./cli
+make cli-install        # uv tool install --editable ./cli; do this before `graphico connect`
 ```
 
 ## First run
@@ -17,7 +17,7 @@ make cli-install        # uv tool install --editable ./cli
 graphico doctor         # what is missing, one fix per line
 graphico setup          # secrets, LLM gateway (URL, key, 3 models), local issuer key
 graphico up             # postgres, issuer, api, mcp (compose project "graphico", ports 8100 and 8102)
-graphico connect claude # or: codex, print
+graphico connect claude # or: codex, print; --scope user|project|local (needs `make cli-install` first)
 cd ~/work/my-docs
 graphico project new my-project
 graphico add docs/ specs/
@@ -38,7 +38,7 @@ variables (`GRAPHICO_LLM_GATEWAY_URL`, `GRAPHICO_LLM_GATEWAY_API_KEY`, `GRAPHICO
 | `up [--build]` / `down` / `logs [svc]` | the `graphico` compose project |
 | `status [--json]` | stack, project, sources, graph, gaps, plan, next step |
 | `token [--audience api\|mcp] [--headers]` | a 1 h token from the local key |
-| `connect claude\|codex\|print` | register the MCP server (tokens are fetched per connection) |
+| `connect claude\|codex\|print [--scope]` | register the MCP server (tokens are fetched per connection) |
 | `project [new NAME \| use ID]` | bind this folder; installs the agent skills |
 | `add PATH...` | upload files and folders |
 | `build [--wait]` / `plan [--wait]` | start and follow |
