@@ -47,6 +47,13 @@ variables (`GRAPHICO_LLM_GATEWAY_URL`, `GRAPHICO_LLM_GATEWAY_API_KEY`, `GRAPHICO
 Secrets stay in the repo `.env.local`; `~/.graphico/` holds the issuer key (0600) and non-secret state.
 `GRAPHICO_HOME` moves that folder.
 
+## Terminal UI
+
+`graphico` in a terminal opens the TUI (a view over the commands above; screens in `docs/graphico-cli/screens.md`).
+First run opens the setup wizard. Home keys: `s` stack, `f` sources, `g` graph, `i` integrations, `,` settings,
+`q` quit; `ctrl+p` is the command palette, `esc` is back everywhere. `NO_COLOR` is honoured; 80x24 is the minimum
+(the graph glyph hides below 100 columns). Code: `cli/src/graphico_cli/tui/`; palette in `graphico.tcss` and `theme.py`.
+
 ## Develop
 
 `make cli-check` runs lint and tests.
