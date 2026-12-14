@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 from typing import Final
 
-from graphico_cli import paths, proc
+from graphico_cli import integrations, paths, proc
 from graphico_cli.issuer import MCP_URL
 
 SERVER_NAME: Final = "graphico"
@@ -72,3 +72,17 @@ def snippets() -> str:
     return f"Claude Code (run once):\n  {quoted}\n\nCodex (~/.codex/config.toml):\n" + "".join(
         f"  {line}\n" for line in codex_table().splitlines()
     )
+
+
+def clients() -> dict[str, bool]:
+    """Which agent CLIs are on PATH."""
+
+    return {name: shutil.which(name) is not None for name in ("claude", "codex")}
+
+
+def is_connected(claude: list[integrations.Server] | None, codex: list[integrations.Server] | None) -> bool:
+    return any(server.name == SERVER_NAME for server in [*(claude or []), *(codex or [])])
+
+
+def connected() -> bool:
+    return is_connected(integrations.claude_servers(), integrations.codex_servers())

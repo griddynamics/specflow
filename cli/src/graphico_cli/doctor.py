@@ -155,6 +155,13 @@ def check_email_domain(root: Path | None) -> list[Check]:
     return [Check("sign-in email", OK, email or "not set yet")]
 
 
+def run_environment_checks() -> list[Check]:
+    """What the machine must offer before any setup: Docker, ports, disk, agent CLIs."""
+
+    root = paths.find_repo_root(state.load().repo_root or None)
+    return [*check_docker(), *check_ports(), *check_disk(root), *check_tools()]
+
+
 def run_checks() -> list[Check]:
     config = state.load()
     root = paths.find_repo_root(config.repo_root or None)

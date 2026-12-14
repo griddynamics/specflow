@@ -49,8 +49,11 @@ def pick_email(existing: str, given: str, git: str) -> str:
     return DEFAULT_EMAIL
 
 
-def run_env_script(root: Path, env_path: Path) -> int:
-    return proc.run(["sh", str(root / "scripts" / "env-local.sh"), "write", str(env_path)]).returncode
+def run_env_script(root: Path, env_path: Path, *, interactive: bool = True) -> int:
+    """Not interactive: the script's stdin is closed, so it never asks (the full-screen UI cannot answer)."""
+
+    argv = ["sh", str(root / "scripts" / "env-local.sh"), "write", str(env_path)]
+    return proc.run(argv, detached=not interactive).returncode
 
 
 def _value(name: str, flags: Mapping[str, str | None], environ: Mapping[str, str]) -> str:
@@ -101,7 +104,7 @@ def run_setup(
     chosen = pick_email(current.get("LOCAL_TEST_USER_EMAIL", ""), email, git_email())
     if not current.get("LOCAL_TEST_USER_EMAIL") and not interactive:
         envfile.update(env_path, {"LOCAL_TEST_USER_EMAIL": chosen})
-    if run_env_script(root, env_path) != 0:
+    if run_env_script(root, env_path, interactive=interactive) != 0:
         message = "scripts/env-local.sh failed"
         raise RuntimeError(message)
     missing = apply_settings(env_path, flags, interactive=interactive)

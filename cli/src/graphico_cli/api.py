@@ -129,3 +129,19 @@ class Api:
     def open_gaps(self, project_id: str, limit: int = 100) -> int:
         page = self._json("GET", f"/projects/{project_id}/gaps", params={"status": "open", "limit": limit})
         return len(page.get("gaps", []))
+
+    def source_files(self, project_id: str, source_id: str) -> list[dict[str, Any]]:
+        """Every file of one source, all pages."""
+
+        items: list[dict[str, Any]] = []
+        cursor: str | None = None
+        while True:
+            params: dict[str, Any] = {"limit": 200, **({"cursor": cursor} if cursor else {})}
+            page = self._json("GET", f"/projects/{project_id}/sources/{source_id}/files", params=params)
+            items.extend(page.get("items", []))
+            cursor = page.get("next_cursor")
+            if not cursor:
+                return items
+
+    def remove_source(self, project_id: str, source_id: str) -> None:
+        self._call("DELETE", f"/projects/{project_id}/sources/{source_id}")

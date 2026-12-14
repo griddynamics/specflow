@@ -190,3 +190,32 @@ def detect(claude: list[Server] | None, codex: list[Server] | None) -> dict[str,
 
 def detect_installed() -> dict[str, str]:
     return detect(claude_servers(), codex_servers())
+
+
+IMPORT_PROMPTS: Final = {
+    "notion": "Import the Notion page <link> and its subpages into Graphico",
+    "confluence": "Import the Confluence space or page <link> into Graphico",
+    "jira": "Import the Jira epic <KEY> and its issues into Graphico",
+    "linear": "Import the Linear project <link> into Graphico",
+    "google-drive": "Import the Google Drive folder <link> into Graphico",
+    "github": "Import the docs of the GitHub repository <owner/repo> into Graphico",
+    "box": "Import the Box folder <link> into Graphico",
+    "dropbox": "Import the Dropbox folder <link> into Graphico",
+}
+EXPORT_PROMPTS: Final = {
+    "jira": "Export the Graphico plan to Jira project <KEY>",
+    "linear": "Export the Graphico plan to Linear team <KEY>",
+}
+
+
+def prompt_for(tool: Tool) -> str:
+    """The sentence to give the agent (its first kind decides: import or export)."""
+
+    table = EXPORT_PROMPTS if tool.kinds[0] == "export" else IMPORT_PROMPTS
+    return table[tool.key]
+
+
+def runnable(tool: Tool) -> bool:
+    """The add line has no ``<placeholder>`` left for the user to fill in."""
+
+    return bool(tool.add_line) and "<" not in str(tool.add_line)

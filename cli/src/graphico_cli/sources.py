@@ -107,3 +107,40 @@ def upload(
             on_file(path, outcome)
     api.end_upload(project_id, result.source_id)
     return result
+
+
+FILE_WORDS: Final = {
+    "done": "PARSED",
+    "waiting": "QUEUED",
+    "processing": "PARSING",
+    "failed": "FAILED",
+    "not_read": "SKIPPED",
+    "skipped": "SKIPPED",
+    "already_in_project": "DUPLICATE",
+}
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectFile:
+    name: str
+    word: str
+    source_id: str
+    source_name: str
+
+
+def project_files(api: Api, project_id: str) -> list[ProjectFile]:
+    """The files already in the project, one state word each."""
+
+    found: list[ProjectFile] = []
+    for source in api.sources_status(project_id).get("sources", []):
+        source_id, source_name = str(source["id"]), str(source.get("name", ""))
+        found.extend(
+            ProjectFile(str(f["name"]), FILE_WORDS.get(str(f["state"]), "UNKNOWN"), source_id, source_name)
+            for f in api.source_files(project_id, source_id)
+        )
+    return found
+
+
+def is_supported(path: Path) -> bool:
+    spec = format_of(path)
+    return spec is not None and path.is_file() and 0 < path.stat().st_size <= spec.max_bytes

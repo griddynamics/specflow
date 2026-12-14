@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import os
+import subprocess
+from collections.abc import Callable
 from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
@@ -63,6 +66,103 @@ def up(root: Path, *, build: bool = False) -> int:
 
 def down(root: Path) -> int:
     return run(root, "down")
+
+
+def up_stream(root: Path, on_line: Callable[[str], None], *, build: bool = False) -> int:
+    """Like :func:`up` with the output handed to ``on_line`` and stdin closed (for the full-screen UI)."""
+
+    issuer.write_public()
+    return proc.stream(up_argv(root, build=build), on_line, env=compose_env(), cwd=root)
+
+
+def restart(root: Path) -> int:
+    return proc.run(compose_argv(root, "restart"), env=compose_env(), cwd=root, detached=True).returncode
+
+
+def pull(root: Path) -> int:
+    """Pull newer images, then recreate what changed."""
+
+    code = proc.run(compose_argv(root, "pull", *SERVICES), env=compose_env(), cwd=root, detached=True).returncode
+    return code or proc.run(up_argv(root), env=compose_env(), cwd=root, detached=True).returncode
+
+
+def stop(root: Path) -> int:
+    return proc.run(compose_argv(root, "down"), env=compose_env(), cwd=root, detached=True).returncode
+
+
+def log_tail(root: Path, service: str | None, lines: int = 200) -> list[str]:
+    """The last log lines (all services when ``service`` is None); empty when docker says nothing."""
+
+    args = ("logs", "--no-color", "--tail", str(lines), *([service] if service else []))
+    try:
+        done = proc.run(compose_argv(root, *args), env=compose_env(), cwd=root, capture=True, timeout=20)
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    return (done.stdout + done.stderr).splitlines()
+
+
+@dataclass(frozen=True, slots=True)
+class ServiceState:
+    name: str
+    state: str  # compose state: running, exited, restarting, created, ...
+    health: str  # healthy, unhealthy, starting or ""
+    image: str = ""
+    ports: str = ""
+    uptime: str = ""
+
+
+def parse_ps(output: str) -> list[ServiceState]:
+    """``docker compose ps --format json`` prints one JSON object per line (older Compose: one array)."""
+
+    text = output.strip()
+    if not text:
+        return []
+    try:
+        rows = json.loads(text) if text.startswith("[") else [json.loads(line) for line in text.splitlines() if line]
+    except ValueError:
+        return []
+    found: dict[str, ServiceState] = {}
+    for row in rows if isinstance(rows, list) else []:
+        if not isinstance(row, dict):
+            continue
+        publishers = row.get("Publishers") or []
+        ports = ", ".join(
+            sorted({str(p["PublishedPort"]) for p in publishers if isinstance(p, dict) and p.get("PublishedPort")})
+        )
+        name = str(row.get("Service") or row.get("Name", ""))
+        found[name] = ServiceState(
+            name,
+            str(row.get("State", "")),
+            str(row.get("Health", "")),
+            str(row.get("Image", "")),
+            ports,
+            str(row.get("RunningFor", "")),
+        )
+    return [found[name] for name in SERVICES if name in found]
+
+
+def service_states(root: Path) -> list[ServiceState]:
+    try:
+        done = proc.run(
+            compose_argv(root, "ps", "--all", "--format", "json"),
+            env=compose_env(),
+            cwd=root,
+            capture=True,
+            timeout=20,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    return parse_ps(done.stdout) if done.returncode == 0 else []
+
+
+def state_word(item: ServiceState | None) -> str:
+    """One word for a service row."""
+
+    if item is None or item.state in ("", "exited", "dead"):
+        return "STOPPED"
+    if item.state == "running":
+        return {"unhealthy": "UNHEALTHY", "starting": "STARTING"}.get(item.health, "RUNNING")
+    return "STARTING"
 
 
 def logs(root: Path, service: str | None, *, follow: bool) -> int:

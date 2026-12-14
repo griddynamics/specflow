@@ -54,3 +54,9 @@ def install(folder: Path) -> list[Path]:
 
 def known_tool_keys() -> set[str]:
     return {tool.key for tool in TOOLS}
+
+
+def installed(folder: Path) -> bool:
+    """The main skill file is in the folder for Claude Code."""
+
+    return (folder / TARGETS[0] / "graphico" / "SKILL.md").is_file()
