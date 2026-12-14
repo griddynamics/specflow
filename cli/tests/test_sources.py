@@ -19,6 +19,8 @@ def make_tree(tmp_path: Path) -> Path:
     (tmp_path / "docs" / "pic.png").write_bytes(b"x")
     (tmp_path / "docs" / "empty.md").write_text("")
     (tmp_path / "docs" / ".git" / "c.md").write_text("no")
+    (tmp_path / "docs" / ".claude" / "skills").mkdir(parents=True)
+    (tmp_path / "docs" / ".claude" / "skills" / "SKILL.md").write_text("skill")
     (tmp_path / "x.drawio.svg").write_text("<svg/>")
     return tmp_path
 

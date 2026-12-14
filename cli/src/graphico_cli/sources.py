@@ -11,7 +11,7 @@ from graphico_cli.api import Api
 from graphico_cli.formats import LEGACY, format_of
 
 MAX_FILES: Final = 10_000
-SKIP_DIRS: Final = frozenset({".git", "node_modules", ".venv", "__pycache__", ".specflow"})
+SKIP_DIRS: Final = frozenset({".git", "node_modules", ".venv", "__pycache__", ".specflow", ".claude", ".agents"})
 
 
 @dataclass(frozen=True, slots=True)
