@@ -7,6 +7,8 @@ Rules for anyone, person or coding agent, who changes this repository.
 - `backend/` - Python service (uv project): `src/`, `tests/`, `examples/`, `migrations/`.
   Rules: `backend/AGENTS.md`.
 - `frontend/` - Next.js web app. Rules: `frontend/AGENTS.md`.
+- `cli/` - the `graphico` launcher (uv project, Textual TUI): runs the local stack, adds files, builds the graph.
+  Check with `make cli-check`; design in `docs/graphico-cli/design.md`.
 - `validation/` - the static checks that CI runs (`make validate`).
 - `docs/` - configuration reference, graph design, file parsers.
 - Repo root - `docker-compose.yml`, `.env.example`, `config/`, the `Makefile` that runs
