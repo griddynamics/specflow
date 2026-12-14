@@ -12,10 +12,12 @@ The dialect also
 
 - renames the schema: the files say ``graph.`` and the dialect writes the configured schema name,
 - converts the parameters the library passes to what the statements bind (a mapping is JSON text, a vector
-  is the pgvector text form, the Lucene search string is the term list of design D6),
+  is the pgvector text form, the search string is the term list of design D6),
 - puts the transaction-local settings of a vector query in front of it (``plan_cache_mode``, design risk
   1 of the spike: after five runs a prepared statement falls back to a generic plan that cannot use the
   partial HNSW index),
+- puts the settings of the two infer statements that join whole sets of a project in front of them
+  (``infer_plan_settings.sql``: no nested loops, whose cost the planner cannot estimate there),
 - holds the ``:project_id`` guard: a scoped statement that does not bind the parameter is refused.
 """
 
@@ -56,7 +58,7 @@ SCHEMA_PARAMETER: Final = "schema"
 SCHEMA_NAME: Final = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,62}$")
 MAX_HOPS: Final = 32
 MAX_VECTOR_DIMENSIONS: Final = 16000
-# The BM25 constants of the Lucene similarity (design D6); the files carry them as slots.
+# The BM25 constants (design D6); the files carry them as slots.
 BM25_K: Final = "1.2"
 BM25_B: Final = "0.75"
 # Settings of a vector query (transaction local). The ef_search is the page size k within these bounds.
@@ -103,7 +105,6 @@ _STATIC: Final[Mapping[str, Callable[[], str]]] = {
     "build.build_verify_spec_nodes": lambda: load_build_sql("build_verify_spec_nodes.sql"),
     "build.infer_xdoc_documents": lambda: load_build_sql("infer_xdoc_documents.sql"),
     "build.infer_xdoc_embeddings": lambda: load_build_sql("infer_xdoc_embeddings.sql"),
-    "build.infer_xdoc_members": lambda: load_build_sql("infer_xdoc_members.sql"),
     "gap.gap_read_gaps": lambda: load_gap_sql("gap_read_gaps.sql"),
     "gap.gap_read_first_slice": lambda: load_gap_sql("gap_read_first_slice.sql"),
     "gap.gap_delete_first_slice_findings": lambda: load_gap_sql("gap_delete_first_slice_findings.sql"),
@@ -130,7 +131,6 @@ _STATIC: Final[Mapping[str, Callable[[], str]]] = {
     "plan.plan_upsert_task_implements": lambda: load_plan_sql("plan_upsert_task_implements.sql"),
     "plan.plan_upsert_waits_for": lambda: load_plan_sql("plan_upsert_waits_for.sql"),
     "plan.plan_write_plan": lambda: load_plan_sql("plan_write_plan.sql"),
-    "core.await_indexes": lambda: load_core_sql("await_indexes.sql"),
     "core.count_nodes": lambda: load_core_sql("count_nodes.sql"),
     "core.count_search_vectors": lambda: load_core_sql("count_search_vectors.sql"),
     "core.delete_spec_node": lambda: load_core_sql("delete_spec_node.sql"),
@@ -158,8 +158,6 @@ _STATIC: Final[Mapping[str, Callable[[], str]]] = {
     "core.search_nodes_vector": lambda: load_core_sql("search_nodes_vector.sql"),
     "core.search_nodes_vector_exact": lambda: load_core_sql("search_nodes_vector_exact.sql"),
     "core.server_components": lambda: load_core_sql("server_components.sql"),
-    "core.show_constraints": lambda: load_core_sql("show_constraints.sql"),
-    "core.show_indexes": lambda: load_core_sql("show_indexes.sql"),
     "core.spec_node_exists": lambda: load_core_sql("spec_node_exists.sql"),
     "core.spec_node_relationship_types": lambda: load_core_sql("spec_node_relationship_types.sql"),
     "core.upsert_document": lambda: load_core_sql("upsert_document.sql"),
@@ -179,8 +177,11 @@ FRAGMENT_FILES: Final = frozenset(
         "syntax_parts.sql",
     }
 )
-# Build fragments (not templates of their own): the branches of infer_endpoint_subjects.
-BUILD_FRAGMENT_FILES: Final = frozenset({"infer_endpoint_via.sql", "infer_endpoint_mentions.sql"})
+# Build fragments (not templates of their own): the branches of infer_endpoint_subjects and the settings of
+# the infer statements that join whole sets of a project.
+BUILD_FRAGMENT_FILES: Final = frozenset(
+    {"infer_endpoint_via.sql", "infer_endpoint_mentions.sql", "infer_plan_settings.sql"}
+)
 # Templates the dialect runs with a custom plan cache mode (a vector search).
 _CUSTOM_PLAN: Final = frozenset({"core.search_nodes_vector", "core.search_nodes_vector_exact"})
 _FULLTEXT: Final = frozenset({"core.search_nodes_fulltext", "core.search_fragments"})
@@ -390,14 +391,18 @@ def _realization_subjects(args: Any) -> _Rendered:
     return _Rendered(text, extra)
 
 
+def _infer_settings(rendered: _Rendered) -> _Rendered:
+    return _with_setup(rendered, load_build_sql("infer_plan_settings.sql"), {"plan_cache_mode": PLAN_CACHE_MODE})
+
+
 def _similar_targets(args: Any) -> _Rendered:
     similar = _expect(args, SimilarTargets, "build.infer_similar_targets")
     text = render_query(load_build_sql("infer_similar_targets.sql"), symmetric=_boolean(symmetric=similar.symmetric))
-    return _with_setup(
-        _Rendered(text, {"rel_type": safe_name(similar.type)}),
-        load_core_sql("plan_settings.sql"),
-        {"plan_cache_mode": PLAN_CACHE_MODE},
-    )
+    return _infer_settings(_Rendered(text, {"rel_type": safe_name(similar.type)}))
+
+
+def _xdoc_members(_args: Any) -> _Rendered:
+    return _infer_settings(_Rendered(load_build_sql("infer_xdoc_members.sql")))
 
 
 _RENDERERS: Final[Mapping[str, Callable[[Any], _Rendered]]] = {
@@ -422,6 +427,7 @@ _RENDERERS: Final[Mapping[str, Callable[[Any], _Rendered]]] = {
     "build.infer_endpoint_subjects": _endpoint_subjects,
     "build.infer_realization_subjects": _realization_subjects,
     "build.infer_similar_targets": _similar_targets,
+    "build.infer_xdoc_members": _xdoc_members,
     "plan.plan_read_links": _relation(lambda: load_plan_sql("plan_read_links.sql"), "plan.plan_read_links"),
     "plan.plan_delete_links": _relation(lambda: load_plan_sql("plan_delete_links.sql"), "plan.plan_delete_links"),
 }
@@ -544,7 +550,7 @@ class PostgresDialect:
 
     @staticmethod
     def _fulltext(rendered: _Rendered, params: Mapping[str, Any]) -> _Rendered:
-        """The BM25 constants into the text; the term list of design D6 from the Lucene search string."""
+        """The BM25 constants into the text; the term list of design D6 from the search string."""
 
         text = render_query(rendered.text, bm25_k=BM25_K, bm25_b=BM25_B)
         extra = dict(rendered.extra)

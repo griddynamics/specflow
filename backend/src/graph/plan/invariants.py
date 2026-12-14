@@ -1,7 +1,7 @@
 """The plan invariants over one plan state: Diff checks the target plan, the plan checks the persisted one.
 
 Every check returns the ids that break it, sorted. A state is built from plain values, so it does not
-care whether it came from planner artifacts or from Neo4j rows.
+care whether it came from planner artifacts or from graph store rows.
 """
 
 from __future__ import annotations

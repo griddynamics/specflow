@@ -684,11 +684,12 @@ class _ToolFunction:
 # The first protocol whose tools/call carries the dialog as ``input_required``: a stateless server has no session to
 # send ``elicitation/create`` on during an older call.
 DIALOG_PROTOCOL: Final = "2026-07-28"
+NO_FINDING: Final = "Do not record the answer with add_finding: that opens a second gap and leaves this one open."
 NOT_SHOWN: Final = (
     "Nothing was recorded. If the user saw no dialog (the Claude Desktop Code tab and the VS Code extension do not "
-    "show it), give them web_url to answer on the web card."
+    "show it), give them web_url to answer on the web card. " + NO_FINDING
 )
-NO_DIALOG: Final = "Nothing was recorded: {reason} Give the user web_url to answer on the web card."
+NO_DIALOG: Final = "Nothing was recorded: {reason} Give the user web_url to answer on the web card. " + NO_FINDING
 RETRY: Final = "Nothing was recorded: {problem} Call answer_gap again so that the user can answer."
 CONTRADICTION: Final = "contradiction"
 CONTRADICTION_OWN: Final = (

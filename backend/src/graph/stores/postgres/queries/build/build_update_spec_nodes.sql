@@ -1,4 +1,4 @@
--- Persist: update the properties of existing spec nodes in a batch (SET += : a
+-- Persist: update the properties of existing spec nodes in a batch (merged: a
 -- null removes the property; the embedding goes to the vector column).
 -- Parameter rows: a JSON list of uuid and props. Rows of one uuid are folded
 -- in order. written counts the rows that found their node.

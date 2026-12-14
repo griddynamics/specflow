@@ -7,8 +7,8 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from graph.build.queries import READ_SPINE_EDGES, READ_SPINE_NODES
-from graph.core.db import Executor
 from graph.core.ontology import Condition, NodeView, Ontology, Spine
+from graph.core.store import Executor
 
 BUILD_OWNER = "build"
 ATTRIBUTE_PAIR_LEN = 2

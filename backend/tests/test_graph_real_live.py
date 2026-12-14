@@ -1,4 +1,4 @@
-"""Live e2e of the graph builder with the REAL model (LLM gateway) and the real Neo4j."""
+"""Live e2e of the graph builder with the REAL model (LLM gateway) and a real graph store."""
 
 from __future__ import annotations
 
@@ -241,7 +241,7 @@ async def build_once(
         ctx = BuildContext(
             project_id=project.project_id,
             ontology=project.ontology,
-            driver=project.store,
+            store=project.store,
             gateway=gateway,
             registry=stores.registry,
             corpus=stores.corpus,

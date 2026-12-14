@@ -1,4 +1,4 @@
--- Port of plan/queries/plan_read_stories.cypher: the persisted stories of one
+-- The persisted stories of one
 -- project, ordered by story id.
 WITH picked AS (
     SELECT

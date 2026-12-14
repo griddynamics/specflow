@@ -17,7 +17,7 @@ const DRIVE_FOLDER = "fake-synthetic-30";
 let env: Env;
 before(async () => {
   env = await startEnv(3258, 3259);
-  env.api.setTiming({ parseMs: 100, summarizeMs: 100, parseOutcome: "parsed" });
+  env.api.setTiming({ parseMs: 100, parseOutcome: "parsed" });
 });
 after(async () => {
   await env.stop();
@@ -84,7 +84,7 @@ test("FR-GDUI-0009, INT-GDUI-0002: Test connection maps the ok answer (snake_cas
   assert.equal(sent.length, 2);
   assert.equal(sent[0].headers["x-requested-with"], "specflow", "POST goes through lib/api.ts (CSRF header)");
   assert.deepEqual(JSON.parse(sent[0].body ?? "{}"), { link: folder(DRIVE_FOLDER) });
-  assert.equal(stubCalls(env.api, pid, "parse").length + stubCalls(env.api, pid, "summarize").length, 0);
+  assert.equal(stubCalls(env.api, pid, "parse").length, 0);
 });
 
 test("FR-GDUI-0012, INT-GDUI-0002: every reason code of Test connection and Save, in the stub's own answers", async () => {
@@ -329,11 +329,7 @@ test("Ready rule (owner 2026-10-19): Plan and Decisions unlock with at least one
   } finally {
     env.api.setTiming({ parseOutcome: "parsed" });
   }
-  assert.equal(
-    stubCalls(env.api, pid, "parse").length + stubCalls(env.api, pid, "summarize").length,
-    0,
-    "no browser-driven parse or summarize (K5)",
-  );
+  assert.equal(stubCalls(env.api, pid, "parse").length, 0, "no browser-driven parse (K5)");
   // A failed read blocks the gate (P21-2): it rejects.
   env.setLoggedIn(false);
   try {

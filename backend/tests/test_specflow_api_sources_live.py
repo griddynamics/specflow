@@ -2,7 +2,7 @@
 
 Requirements: INT-GDUI-0003 (one source per folder, also under concurrency; the
 start-failure compensation), INT-GDUI-0004 (progress incl. uploads), K5.
-Drive is the fake gateway; Temporal is a fake.
+Drive is the fake gateway; parses are queued in the real ``parse_jobs`` table.
 """
 
 from __future__ import annotations
@@ -12,7 +12,6 @@ import uuid
 
 from sqlalchemy import select
 
-from api import workflows
 from db import sources as sources_repo
 from db.models import Connection, ConnectionItem
 from drive.fake import FakeDriveGateway
@@ -67,19 +66,15 @@ async def test_concurrent_saves_create_exactly_one_source(live):
     assert len(await select_all(live, select(Connection))) == 1
 
 
-async def test_a_failed_import_start_deletes_the_new_source(live, monkeypatch):
+async def test_a_failed_import_start_deletes_the_new_source(live):
     live.runtime.drive = FakeDriveGateway(app_env="local", file_delay_s=0)
     pid = await make_project(live)
-
-    async def boom(runtime, project_id, connection_id, exclude=()):
-        raise RuntimeError("temporal down")
-
-    monkeypatch.setattr(workflows, "start_drive_import", boom)
+    live.runtime.drive_imports.start_error = RuntimeError("import down")
     response = await post(live, pid, "", FOLDER)
     assert response.status_code == 502
     assert response.json()["error"]["code"] == "unknown_error"
     assert not await select_all(live, select(Connection))
-    monkeypatch.undo()
+    live.runtime.drive_imports.start_error = None
     assert (await post(live, pid, "", FOLDER)).status_code == 201
 
 
@@ -109,15 +104,13 @@ async def test_status_counts_drive_files_and_uploads_and_an_upload_starts_its_pa
     async with live.repo() as session, session.begin():
         await sources_repo.finish_item(session, item_ids[0], "skipped")
         await sources_repo.finish_item(session, item_ids[1], "stored")
-    # K5: the upload itself marks processing and starts the workflow.
+    # K5: the upload itself marks processing and queues the parse.
     uploaded = await put(live, pid)
     assert uploaded.status_code == 201
     assert uploaded.json()["file"]["state"] == "processing"
-    # the save started the import workflow (05); the upload started the parse
-    assert [c["workflow"] for c in live.temporal.calls] == [
-        "DriveImportWorkflow",
-        "ParseDocumentWorkflow",
-    ]
+    # the save started the import (05); the upload started the parse
+    assert [connection for _, connection, _ in live.runtime.drive_imports.started] == [uuid.UUID(source["id"])]
+    assert len(live.parses.calls) == 1
     body = (await status(live, pid)).json()
     [one] = body["sources"]
     assert one["state"] == "importing"

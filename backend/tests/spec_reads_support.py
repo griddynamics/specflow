@@ -10,8 +10,8 @@ the stored vectors.
 
 Boundaries faked, as in ``specflow_api_agent_support``: Postgres (``FakeRepo``) and the graph store: ``ShopExecutor``
 answers the reader's queries over the fixture, so the REAL ``GraphReader`` (``hops``, ``find_nodes``, ``node``,
-``neighbours``) and the REAL ``PlanService`` and ``GapService`` run. Every query is also rendered by the Cypher and the
-PostgreSQL dialects, so a template either store lacks fails the test.
+``neighbours``) and the REAL ``PlanService`` and ``GapService`` run. Every query is also rendered by the PostgreSQL
+dialect, so a template the store lacks fails the test.
 """
 
 from __future__ import annotations
@@ -44,7 +44,6 @@ from graph.gap.gaps import gap_uuid
 from graph.plan import PlanService
 from graph.plan.models import CurrentTask
 from graph.plan.reader import LoadedPlan
-from graph.stores._bolt.cypher import binds_project_id, render_cypher
 from graph.stores.postgres.dialect import PostgresDialect
 from graph_plan_support import gap_rules, plan_ontology, plan_rules
 from graph_support import OfflineExecutor
@@ -128,7 +127,6 @@ class ShopExecutor:
         self.calls: list[tuple[str, dict[str, Any]]] = []
 
     async def read(self, query: Query, project_id: str, /, **params: Any) -> list[dict[str, Any]]:
-        assert binds_project_id(render_cypher(query))
         _POSTGRES.plan(query, {**params, "project_id": project_id})
         if self.fail is not None:
             raise self.fail

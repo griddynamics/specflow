@@ -48,7 +48,6 @@ export interface ProjectRepository {
   headSha: string | null;
   fileCount: number | null;
   sizeBytes: number | null;
-  snapshotBytes: number | null;
   checkedAt: string | null;
   clonedAt: string | null;
   createdAt: string;

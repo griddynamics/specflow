@@ -25,7 +25,7 @@ documents; `exclude`: things never to extract; both go into extraction prompts),
 
 | Field | Meaning |
 |---|---|
-| `label` | Node label (a type name in ArcadeDB, `kind` and `labels` in PostgreSQL: [data-model.md](data-model.md#per-store-mapping)) |
+| `label` | Node label (`kind` and `labels` in PostgreSQL: [data-model.md](data-model.md#storage-in-postgresql)) |
 | `origin` | Who writes it: `extracted` (build), `analysis`, `human` or `agent` (gap), `planner` (plan) |
 | `tier` | `context`, `spec`, `governance` or `plan`; readers use it to tell layers apart |
 | `role` | Required on extracted types, not allowed on others. `anchor` (a part of the system), `group` (groups other nodes), `atomic` (one commitment). Sets identity and merge defaults; `anchor` and `group` types are hub nodes, used for known terms and edge catalogs ([build.md](build.md)). |
@@ -116,7 +116,7 @@ references it. Stored judgements are keyed under `<name>@<first 12 hex of the te
 immutable `Ontology`. Any problem raises one `OntologyError` that lists every problem found. Checks:
 
 1. Known keys only, and no key written twice in one mapping; required fields present; values of the right type (`inference.cap`, `first_cap` and `first_budget`, and an inference rule's `cap` and `first_cap`, positive integers); `format_version` is 2.
-2. Labels, relation names and attribute names match safe patterns, so they can be used in Cypher; type, group, vocabulary and attribute keys are snake_case; an attribute never takes a property name the data model owns (`uuid`, `spec_id`, `name`, `embedding` and the like); each label belongs to one type, a type key is no group key, and a relation name is no label.
+2. Labels, relation names and attribute names match safe patterns; type, group, vocabulary and attribute keys are snake_case; an attribute never takes a property name the data model owns (`uuid`, `spec_id`, `name`, `embedding` and the like); each label belongs to one type, a type key is no group key, and a relation name is no label.
 3. Every reference (group, pair endpoint, `ref` target, `derive`, `derive_via`, `supported_by`, spine, inference, `conform`) resolves; every relation named by `default_from` and every attribute and value named by `default`, `where`, `not_across`, spine `exclude`, `exclude_where` and `target_exclude_where` (on a target or its owner) is declared.
 4. Each relation pair appears once; several `default` pairs of one label pair have disjoint `where` conditions (when a null value has no default, several may hold and the first declared one wins); `default_from` only on a `default` pair; `owner_rank` only on an `owner` pair; a relation with a `cue_required` pair has cues, each a valid regular expression.
 5. `id.format` prefixes are unique and no prefix is a prefix of another or of a built-in prefix (`DOC::`, `FRG::`); an id family names one type only.
@@ -140,11 +140,10 @@ immutable `Ontology`. Any problem raises one `OntologyError` that lists every pr
 Each submodule ships its own ontology file as package data: `graph.core` ships the build file
 ([spec-ontology.yaml](spec-ontology.yaml), `owner: build`), `graph.plan` ships `graph/plan/ontology.yaml` (`owner: plan`,
 [plan/ontology.md](plan/ontology.md)), and `graph.gap` ships `graph/gap/ontology.yaml` (`owner: gap`, its `Gap` and
-`Clarification` types, [gap/ontology.md](gap/ontology.md)). Beside its ontology file a submodule ships its own queries and DDL, and
-every query is registered by name in each store's dialect: `graph.gap` ships `graph/gap/ddl/gap_schema.cypher` and
-`graph/gap/queries/*.cypher`, registered as `gap.<name>` in the Cypher dialect (`stores/_bolt/cypher.py`) with SQL ports in
-`stores/postgres/queries/gap/` (`stores/postgres/dialect.py`); `graph.plan` does the same under `graph/plan/ddl/` and
-`graph/plan/queries/`. `load_ontology` merges the shipped files of the installed
+`Clarification` types, [gap/ontology.md](gap/ontology.md)). Beside its ontology file a submodule names its own queries, and
+every query is registered by name in the store's dialect: `graph.gap` names them `gap.<name>` (`graph/gap/queries.py`) with the SQL in
+`stores/postgres/queries/gap/` (`stores/postgres/dialect.py`); `graph.plan` does the same with `graph/plan/queries.py` and
+`stores/postgres/queries/plan/`. The submodules ship no DDL: the PostgreSQL schema covers their nodes and relationships. `load_ontology` merges the shipped files of the installed
 submodules into one `Ontology` and validates the union, so names stay unique across files and pairs may
 cross owners (for example a gap relation from a finding to a `FunctionalRequirement`). Vocabularies and
 node groups are shared by name across files; one declared in two files must be declared the same. The

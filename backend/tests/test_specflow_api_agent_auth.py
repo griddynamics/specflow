@@ -274,7 +274,6 @@ def test_a_deployed_api_refuses_a_plain_http_resource_url_and_the_smoke_client_a
     deployed = {
         "APP_ENV": "dev",
         "OIDC_ISSUER": "https://sso.example.test/realms/app",
-        "STORAGE_PREFIX": "dev/team/",
     }
     base = agent_env(valid_env, **deployed)
     base.pop("AUTH_JWKS_URL")

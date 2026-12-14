@@ -19,14 +19,14 @@ and result models below are exported from the package root `graph.plan`, except 
 | Name | Contract |
 |---|---|
 | `load_plan_rules(path=None, *, ontology) -> PlanRules` (sync) | Shipped plan rules by default; validated against the merged ontology; raises `PlanRulesError` listing every problem ([ontology.md](ontology.md)) |
-| `ensure_plan_schema(source, ontology, llm_config, database=None) -> tuple[str, ...]` | The core `ensure_schema` under the plan's name: creates the missing graph objects, the plan's included, and returns the names it created; idempotent (a second run returns `()`). `source` is a `GraphStore` (a Neo4j driver with `database` is deprecated, as in core); `ontology` must hold the plan ontology file. The core `ensure_schema` alone does the same, because it discovers the plan DDL shipped at `graph/plan/ddl/` |
+| `ensure_plan_schema(source, ontology, llm_config) -> tuple[str, ...]` | The core `ensure_schema` under the plan's name: creates the missing graph objects and returns the names it created; idempotent (a second run returns `()`). `source` is a `GraphStore`; `ontology` must hold the plan ontology file. The core `ensure_schema` alone does the same: the plan ships no DDL of its own |
 | `open_plan_store(root: str \| Path) -> FilePlanStore` (sync) | File implementation of the `PlanStore` port under a host-given directory |
 
 ## Plan runs
 
 | Name | Contract |
 |---|---|
-| `PlanContext` | `project_id`, `ontology`, `rules` (`PlanRules`), `driver` (the `GraphStore`; a Neo4j driver is deprecated), `gateway`, `store` (the `PlanStore`), `build_id` (the project's last build, which the graph reflects; becomes `Plan.last_build_id`), `changes` (a tuple, below; default `()`), `options` (default `PlanOptions()`), `replan` (default `False`), `run_id` (none: a new run; set: resume that run from its first unfinished step), `database` (none: the store's default), `query_executor` (none: the store's executor; tests may pass one) |
+| `PlanContext` | `project_id`, `ontology`, `rules` (`PlanRules`), `graph_store` (the `GraphStore`), `gateway`, `store` (the `PlanStore`), `build_id` (the project's last build, which the graph reflects; becomes `Plan.last_build_id`), `changes` (a tuple, below; default `()`), `options` (default `PlanOptions()`), `replan` (default `False`), `run_id` (none: a new run; set: resume that run from its first unfinished step), `query_executor` (none: the store's executor; tests may pass one) |
 | `run_plan(context) -> PlanResult` | Runs every step of [plan.md](plan.md); on a finished run returns its stored result |
 | Step functions | `graph.plan.steps.<name>`: `snapshot`, `partition`, `describe`, `project`, `tasks`, `stitch`, `review`, `diff`, `persist`, `check`. Each reads its inputs from and writes its output to the `PlanStore`. `snapshot(context)` starts a run when `run_id` is None and returns the run id; run the other steps with `context.with_run_id(id)`, then call `run_plan(context.with_run_id(id))` to store the result |
 | `estimate_plan(context) -> PlanEstimate` | Calls and input tokens per step of the plan run `context` would start, without a model call: reads the spec graph, the plan and the `PlanStore`, chooses the mode and the changed areas and parts as Snapshot and Partition would, and counts reused answers as no call. Writes nothing |
@@ -76,7 +76,7 @@ judge model). Plan calls share the gateway limit (`GRAPH_LLM_CONCURRENCY`).
 
 ## Reads
 
-`PlanReader(store_or_executor, ontology, rules, *, database=None)`. Returns plan data only; spec nodes
+`PlanReader(store_or_executor, ontology, rules)`. Returns plan data only; spec nodes
 are named by `spec_id` (aliases resolve to the current node).
 
 | Method | Contract |
@@ -99,7 +99,7 @@ exists today.
 
 ## Task lifecycle
 
-`TaskLifecycle(store_or_executor, ontology, rules, *, database=None)`. Each state change is one
+`TaskLifecycle(store_or_executor, ontology, rules, *, clock=None)`. Each state change is one
 transaction ([lifecycle.md](lifecycle.md) "Transitions"); a call that does not apply raises
 `TaskStateError` and changes nothing. A `note` is at most 500 characters (else
 `ConfigurationError("invalid_note")`), stored on the task, never logged.
@@ -214,7 +214,7 @@ rename), like the build file stores. One contract test suite runs against every 
 
 The API serves plan runs and plan reads to the web app (`backend/src/api/routers/plan.py`,
 `backend/src/api/plan/runner.py`). They mirror `/graph_build`: the run is an in-process background task, one
-per project, and the contract can move to a Temporal workflow unchanged. The routes exist when the graph build
+per project, and the contract can move to a durable job unchanged. The routes exist when the graph build
 is configured (`GRAPH_LLM_MODEL`, `GRAPH_SMALL_MODEL`, `GRAPH_EMBEDDING_MODEL`); otherwise each answers 503
 `plan_unavailable`. A non-member gets 404 `project_not_found`. Bodies hold ids, step names, counts, codes and
 the plan's own text, never document text.

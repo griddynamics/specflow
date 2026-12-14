@@ -23,8 +23,15 @@ PYPROJECT = BACKEND / "pyproject.toml"
 LOCK = BACKEND / "uv.lock"
 BASE_DEPENDENCIES = {"pydantic", "pydantic-settings", "pyyaml"}
 
-# extra -> the role whose image content lists the distributions that extra must not declare
-ABSENT_FROM_EXTRA = {"api": "api", "worker": "worker-agents", "mcp": "mcp"}
+# What the `api` extra must not declare: the libraries of `llm` and of the parser, which only the `parse`
+# extra adds (the api image installs `api` and `parse`, so its own absent set cannot say this).
+PARSE_ONLY = ("anthropic", "claude-agent-sdk", "langfuse", "dotenv", "docling-slim", "docling-core")
+
+# extra -> the distributions that extra must not declare
+ABSENT_FROM_EXTRA = {
+    "api": PARSE_ONLY,
+    "mcp": ROLE_IMAGE_CONTENT["mcp"][2],
+}
 
 
 def load_pyproject(path: Path = PYPROJECT) -> dict:
@@ -58,8 +65,8 @@ def check_extras(project: dict) -> list[str]:
     problems = []
     if names(project["dependencies"]) != BASE_DEPENDENCIES:
         problems.append(f"base dependencies are {sorted(names(project['dependencies']))}")
-    for extra, role in ABSENT_FROM_EXTRA.items():
-        forbidden = {canonicalize_name(name) for name in ROLE_IMAGE_CONTENT[role][2]}
+    for extra, absent in ABSENT_FROM_EXTRA.items():
+        forbidden = {canonicalize_name(name) for name in absent}
         leaked = names(project["optional-dependencies"][extra]) & forbidden
         if leaked:
             problems.append(f"extra {extra!r} declares {sorted(leaked)}")

@@ -1,6 +1,6 @@
 """Ports of the plan.
 
-State outside Neo4j goes through these async ports; payloads are JSON objects, so an implementation
+State outside the graph store goes through these async ports; payloads are JSON objects, so an implementation
 never needs to know the plan's models. Backend failures raise ``InfrastructureUnavailableError``.
 """
 

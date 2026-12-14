@@ -80,7 +80,6 @@ from graph.build.models import (
 from graph.build.options import BuildContext, BuildOptions, StepServices
 from graph.build.ports import BuildRecord, CorpusRevision
 from graph.build.vectors import VectorCache, text_hash
-from graph.core.db import Executor
 from graph.core.errors import ConfigurationError, ConformanceError, CorpusError, GraphError
 from graph.core.identity import local_id_families
 from graph.core.llm.judge import JudgeRunner
@@ -88,6 +87,7 @@ from graph.core.llm.usage import UsageCounts, UsageSnapshot
 from graph.core.logfields import count_fields
 from graph.core.ontology import FingerprintPart, Ontology
 from graph.core.ontology.compiled import BUILD_OWNER
+from graph.core.store import Executor
 from logger.logger import INFO, WARNING, get_logger, log_event
 
 logger = get_logger("graph.build.run")

@@ -1,4 +1,4 @@
--- Port of plan/queries/plan_write_plan.cypher. Persist, last batch: the Plan
+-- Persist, last batch: the Plan
 -- node's properties are written and the applying run id is cleared (a JSON
 -- null in the patch removes the property).
 WITH written AS (

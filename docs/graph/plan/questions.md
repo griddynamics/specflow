@@ -22,7 +22,7 @@ DAG, git progress detection). Import rule I1 of the library allows no such depen
 
 | Option | Effect |
 |---|---|
-| A. Host package (for example `backend/src/plan_executor/`), outside `graph`, using `llm`; `graph.plan` defines only the lifecycle API and the executor contract | `graph` stays a pure library; the executor gets its own short spec; the API service or a Temporal worker can run it |
+| A. Host package (for example `backend/src/plan_executor/`), outside `graph`, using `llm`; `graph.plan` defines only the lifecycle API and the executor contract | `graph` stays a pure library; the executor gets its own short spec; the api process can run it |
 | B. `graph.plan.execute` inside the library, with an I1 exception for `llm` | One place for planning and execution; breaks the library's dependency rule and ties `graph` to the agent runtime |
 | C. No executor in this release; the lifecycle API is used by tests and by hand | Smallest; nothing runs a plan end to end |
 
@@ -95,6 +95,8 @@ uniqueness constraints only for spec nodes, documents and fragments.
 | B. Extend the core `ensure_schema` to create `(group_id, uuid)` and external-id uniqueness for every declared type of any owner | One setup call; a core change (spec and code), which this work was told not to make |
 
 **Decision (2026-11-01): A.** Revisit as B when `graph.gap` needs the same.
+
+Superseded: the plan ships no DDL of its own; its nodes are covered by the store's schema (`backend/src/graph/stores/postgres/ddl/schema.sql`).
 
 **Implementation note (D1, 2026-11-01; please check).** Q6 is refined: `graph.plan` ships its DDL at
 `graph/plan/ddl/`, and the core `ensure_schema` discovers submodule DDL by default and therefore

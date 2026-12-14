@@ -4,7 +4,7 @@
 #   sh scripts/env-local.sh write ENV_FILE            (make env-local)
 #   sh scripts/env-local.sh check-keycloak ENV_FILE   (make check-keycloak-env, before make up)
 #
-# write: writes ENV_FILE with random local secrets (Postgres, the graph store, session key, RustFS keys, the bundled
+# write: writes ENV_FILE with random local secrets (Postgres, session key, the bundled
 # Keycloak's admin, QA, web-client and personal-user passwords) and a fixed id for the personal user. It asks
 # for your email (LOCAL_TEST_USER_EMAIL; Enter = git user.email; without a terminal dev@example.com), derives
 # AUTH_ALLOWED_EMAIL_DOMAINS from it (your domain and example.com, written only when missing) and asks for the
@@ -21,15 +21,15 @@
 # commands still work).
 
 # Generated secrets.
-ENV_LOCAL_NAMES="POSTGRES_ADMIN_PASSWORD DATABASE_PASSWORD DATABASE_AGENT_PASSWORD GRAPH_STORE_PASSWORD \
-SESSION_SECRET RUSTFS_ACCESS_KEY RUSTFS_SECRET_KEY \
+ENV_LOCAL_NAMES="POSTGRES_ADMIN_PASSWORD DATABASE_PASSWORD \
+SESSION_SECRET \
 KEYCLOAK_ADMIN_PASSWORD KEYCLOAK_QA_PASSWORD KEYCLOAK_WEB_CLIENT_SECRET \
 LOCAL_TEST_USER_PASSWORD LOCAL_TEST_USER_ID"
 # The names `make up` needs in the env file (the Keycloak realm is imported from them).
 KEYCLOAK_ENV_NAMES="KEYCLOAK_ADMIN_PASSWORD KEYCLOAK_QA_PASSWORD KEYCLOAK_WEB_CLIENT_SECRET \
 LOCAL_TEST_USER_EMAIL LOCAL_TEST_USER_PASSWORD LOCAL_TEST_USER_ID"
 # LLM settings asked for (never generated).
-ENV_LOCAL_INPUT_NAMES="AGENT_MODEL LLM_GATEWAY_URL LLM_GATEWAY_API_KEY"
+ENV_LOCAL_INPUT_NAMES="LLM_GATEWAY_URL LLM_GATEWAY_API_KEY"
 
 # The last value of $1 in the env file, without quotes, spaces or CR.
 val() { sed -n "s/^$1=//p" "$f" 2>/dev/null | tail -n 1 | tr -d "\"' \r"; }
@@ -45,7 +45,6 @@ email_ok() {
 
 gen() {
 	case $1 in
-		RUSTFS_ACCESS_KEY) openssl rand -hex 10;;
 		LOCAL_TEST_USER_ID) openssl rand -hex 16 | sed -E 's/^(.{8})(.{4})(.{4})(.{4})(.{12})$/\1-\2-\3-\4-\5/';;
 		*) openssl rand -hex 32;;
 	esac
@@ -79,9 +78,6 @@ write_secrets() {
 	fi
 	for name in $ENV_LOCAL_NAMES; do
 		[ -n "$(val "$name")" ] && continue
-		# A file written before GRAPH_STORE_PASSWORD existed keeps its NEO4J_PASSWORD, the password its Neo4j volume
-		# was created with: compose and the settings fall back to it, so no new one is generated.
-		[ "$name" = GRAPH_STORE_PASSWORD ] && [ -n "$(val NEO4J_PASSWORD)" ] && continue
 		put "$name" "$(gen "$name")"; added="$added $name"
 	done
 }
@@ -125,7 +121,6 @@ ask_llm() {
 		answer=""
 		if [ -t 0 ]; then
 			case $name in
-				AGENT_MODEL) hint="the model name your LLM gateway serves";;
 				LLM_GATEWAY_URL) hint="the URL of your OpenAI-compatible gateway";;
 				*) hint="input hidden";;
 			esac
@@ -144,11 +139,11 @@ ask_llm() {
 ask_graph_models() {
 	for name in GRAPH_LLM_MODEL GRAPH_SMALL_MODEL; do
 		[ -n "$(val "$name")" ] && continue
-		default="$(val AGENT_MODEL)"; answer=""
+		answer=""
 		if [ -t 0 ]; then
 			case $name in GRAPH_LLM_MODEL) hint="the graph build's main model";; *) hint="the graph build's small model";; esac
-			printf 'env-local: %s (%s; Enter = %s): ' "$name" "$hint" "${default:-skip}" >&2
-			IFS= read -r answer || answer=""; answer="${answer:-$default}"
+			printf 'env-local: %s (%s; Enter = skip): ' "$name" "$hint" >&2
+			IFS= read -r answer || answer=""
 		fi
 		if [ -z "$answer" ]; then missing="$missing $name"; continue; fi
 		store "$name" "$answer" || missing="$missing $name"

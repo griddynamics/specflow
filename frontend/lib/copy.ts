@@ -83,7 +83,6 @@ export const COPY = {
   cloneUnreachable: "GitHub did not answer. Clone again later.",
   cloneFailed: "Git could not clone the repository.",
   cloneTimeout: "The clone took longer than 10 minutes.",
-  cloneStorageFailed: "The copy could not be stored. Clone again later.",
   cloneUnexpected: "The clone check failed.",
   settingsSection: "Settings section", // the SegmentedControl label in the shell header
   settingsTabGeneral: "General",

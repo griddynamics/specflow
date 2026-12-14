@@ -15,16 +15,15 @@ import uuid
 
 import pytest
 
-from api import workflows
 from api.app import create_app
 from api.routers import sources as router
 from api.runtime import Runtime
 from api.schemas import DRIVE_FILES_LIST_MAX
-from api.workflows import start_drive_import as real_start_drive_import
 from db import removal
 from db import sources as sources_repo
 from drive.fake import FakeDriveGateway
 from drive.gateway import DriveError
+from drive.import_models import DRIVE_EXCLUDE_MAX
 from drive.reasons import Reason
 from health import Readiness
 from logger_harness import events, fields
@@ -36,7 +35,6 @@ from specflow_sources_support import (
     SYNTHETIC,
     new_project,
 )
-from temporal.sources.models import DRIVE_EXCLUDE_MAX
 
 SOURCE_KEYS = {
     "id",
@@ -134,7 +132,7 @@ async def test_a_test_counts_the_folder_and_creates_nothing(sources):
     assert all(set(c) == {"category", "processing_class", "count"} for c in cats)
     classes = [c["processing_class"] for c in cats]  # FR-GDUI-0010 order
     assert classes == sorted(classes, key=["processed", "stored_only", "skipped"].index)
-    assert not sources.repo.rows and not sources.harness.temporal.calls
+    assert not sources.repo.rows and not sources.harness.parses.calls
     assert not sources.harness.store.objects and not sources.started
 
 
@@ -233,19 +231,29 @@ async def test_a_save_creates_one_source_in_listing_and_starts_the_import(source
     me = (await sources.client.get("/api/v1/me", headers=bearer())).json()
     assert source["connected_by"] == me["id"]
     assert [(str(p), str(c)) for p, c in sources.started] == [(sources.pid, source["id"])]
-    assert not sources.harness.temporal.calls  # the hook is the only starter
+    assert not sources.harness.parses.calls  # an import queues no parse at its start
 
 
-async def test_the_default_hook_starts_the_import_workflow_and_state_stays_listing(sources, monkeypatch):
-    monkeypatch.setattr(workflows, "start_drive_import", real_start_drive_import)
+async def test_the_import_starts_in_the_api_and_state_stays_listing(sources):
     await new_project(sources)
-    response = await sources.save(SYNTHETIC)
+    response = await sources.save(link("fake-synthetic-30"), json={"link": SYNTHETIC, "exclude": ["x1"]})
     assert response.status_code == 201
     source = response.json()["source"]
-    assert source["state"] == "listing"  # the worker moves it on
-    [call] = sources.harness.temporal.calls
-    assert call["workflow"] == "DriveImportWorkflow"
-    assert call["id"] == f"drive-import-{source['id']}"
+    assert source["state"] == "listing"  # the import task moves it on
+    started = sources.harness.runtime.drive_imports.started
+    assert started == [(uuid.UUID(sources.pid), uuid.UUID(source["id"]), ["x1"])]
+    assert not sources.harness.parses.calls  # no parse queued
+
+
+async def test_a_runtime_without_the_import_runner_removes_the_new_source(sources, monkeypatch, caplog):
+    monkeypatch.setattr(sources.harness.runtime, "drive_imports", None)
+    await new_project(sources)
+    with caplog.at_level("INFO"):
+        response = await sources.save(SYNTHETIC)
+    assert response.status_code == 502 and code(response) == "unknown_error"
+    assert not sources.repo.rows
+    [failed] = events(caplog, "api.drive.import_start_failed")
+    assert fields(failed)["error_type"] == "ApiInvariantError"
 
 
 async def test_saving_the_same_folder_twice_is_409_already_connected(sources):
@@ -329,13 +337,9 @@ async def test_an_invalid_link_cannot_be_saved(sources):
     assert not sources.repo.rows
 
 
-async def test_a_failed_import_start_removes_the_source_and_says_unknown_error(sources, monkeypatch, caplog):
+async def test_a_failed_import_start_removes_the_source_and_says_unknown_error(sources, caplog):
     await new_project(sources)
-
-    async def boom(runtime, project_id, connection_id, exclude=()):
-        raise RuntimeError("temporal down secret-text")
-
-    monkeypatch.setattr(workflows, "start_drive_import", boom)
+    sources.harness.runtime.drive_imports.start_error = RuntimeError("import down secret-text")
     with caplog.at_level("DEBUG"):
         response = await sources.save(SYNTHETIC)
     assert response.status_code == 502 and code(response) == "unknown_error"
@@ -347,7 +351,7 @@ async def test_a_failed_import_start_removes_the_source_and_says_unknown_error(s
     assert fields(saved)["result"] == "failed"
     assert fields(saved)["reason"] == "unknown_error"
     assert fields(saved)["connection_id"] is None
-    monkeypatch.setattr(workflows, "start_drive_import", real_start_drive_import)
+    sources.harness.runtime.drive_imports.start_error = None
     assert (await sources.save(SYNTHETIC)).status_code == 201  # can be saved again
 
 
@@ -596,7 +600,6 @@ def runtime_factory(drive=None):
             settings=settings,
             session_factory=None,
             store=Store(),
-            temporal=None,
             graph_store=None,
             readiness=Readiness({"x": ok}, ttl=0),
             drive=drive,
@@ -649,16 +652,13 @@ def test_pdf_constant_is_importable():  # keeps the shared import used
 
 
 # ---- review fixes ------------------------------------------------------------
-async def _failing_start(monkeypatch):
-    async def boom(runtime, project_id, connection_id, exclude=()):
-        raise RuntimeError("temporal down")
-
-    monkeypatch.setattr(workflows, "start_drive_import", boom)
+async def _failing_start(sources):
+    sources.harness.runtime.drive_imports.start_error = RuntimeError("import down")
 
 
 async def test_a_failed_delete_marks_the_source_failed(sources, monkeypatch, caplog):
     await new_project(sources)
-    await _failing_start(monkeypatch)
+    await _failing_start(sources)
 
     async def no_delete(session, project_id, connection_id):
         raise RuntimeError("db hiccup")
@@ -667,14 +667,14 @@ async def test_a_failed_delete_marks_the_source_failed(sources, monkeypatch, cap
     with caplog.at_level("DEBUG"):
         response = await sources.save(SYNTHETIC)
     assert response.status_code == 502 and code(response) == "unknown_error"
-    [row] = sources.repo.rows.values()  # never left in "listing" without a worker
+    [row] = sources.repo.rows.values()  # never left in "listing" without an import
     assert (row.state, row.failure_reason) == ("failed", "unknown_error")
     assert not events(caplog, "api.drive.compensation_failed")
 
 
 async def test_when_nothing_can_be_cleaned_up_only_ids_are_logged(sources, monkeypatch, caplog):
     await new_project(sources)
-    await _failing_start(monkeypatch)
+    await _failing_start(sources)
 
     async def broken(*args, **kwargs):
         raise RuntimeError("secret db text")
@@ -823,11 +823,8 @@ async def test_the_test_body_still_refuses_exclude(sources):
     assert response.status_code == 422 and code(response) == "validation_failed"
 
 
-async def test_a_failed_import_start_after_an_exclude_removes_the_source(sources, monkeypatch):
-    async def boom(runtime, project_id, connection_id, exclude=()):
-        raise RuntimeError("down")
-
-    monkeypatch.setattr(workflows, "start_drive_import", boom)
+async def test_a_failed_import_start_after_an_exclude_removes_the_source(sources):
+    sources.harness.runtime.drive_imports.start_error = RuntimeError("down")
     await new_project(sources)
     response = await sources.post("", json={"link": SYNTHETIC, "exclude": ["a1"]})
     assert response.status_code == 502 and not sources.repo.rows

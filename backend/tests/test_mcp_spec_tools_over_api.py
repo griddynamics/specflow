@@ -219,7 +219,7 @@ async def test_a_story_tool_on_a_project_without_a_plan_is_no_plan(
 @pytest.mark.parametrize(
     ("error", "code"),
     [
-        (InfrastructureUnavailableError("neo4j_unreachable"), "graph_unavailable"),
+        (InfrastructureUnavailableError("store_unreachable"), "graph_unavailable"),
         (ConfigurationError("unknown_label", label="X"), "internal_error"),
     ],
 )

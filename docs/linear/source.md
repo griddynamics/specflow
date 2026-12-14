@@ -61,8 +61,8 @@ an issue source too). `exclude` lists issue identifiers (`^[A-Z][A-Z0-9_]*-\d+$`
 
 ## Documents
 
-Each item is stored twice, as for the other importers: the original as JSON (`original.json`) and a Markdown document
-(`origin = connection`, `status = parsed`, `parser = linear_project-convert`). One Markdown document **per issue** and
+Each item becomes one Markdown document, as for the other importers (`origin = connection`, `status = parsed`,
+`parser = linear_project-convert`); Linear's answer as JSON is not stored. One Markdown document **per issue** and
 **one per project document**. A project's own text (its short description and its Markdown overview, joined) is one
 more document, first, under the project's id; a project with no text has none, so a project with no issues and only a
 description still imports one document. External ids are `issue:<IDENTIFIER>` and `document:<document id>`.

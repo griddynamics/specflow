@@ -46,8 +46,7 @@ graph/gap/
   services/
     vector_similarity.py  cosine of vectors no store holds (question embeddings of the duplicate check)
   prompts/             relevance, investigate, judge, ai_answer, edits and reconcile prompts <name>.md (revisions in prompts.py)
-  ddl/                 gap_schema.cypher: the graph_gap_* constraints and indexes
-  queries/             one canonical .cypher file per gap query
+  queries.py           the dialect-neutral query catalog (templates gap.<name>); the SQL is in stores/postgres/queries/gap/
 ```
 
 `graph.gap` exports its public names from its package root ([api.md](api.md)).
@@ -117,7 +116,7 @@ named sites only.
 |---|---|
 | `graph.gap` imports `graph.core` and the standard library, pydantic and its own modules only | import-linter contract |
 | `graph.build` and `graph.plan` never import `graph.gap` | import-linter contract |
-| The host (`api`, `mcp_server`, `temporal`) may import all three | |
+| The host (`api`, `mcp_server`, `parser`) may import all three | |
 | An `Investigator` adapter that uses an agent runtime lives in the host (`agent_runtime/gap_investigator.py`), never in `graph.gap` | import-linter contract `gap-no-agent-runtime` (`graph.gap` imports neither `agent_runtime`, `temporal` nor the SDKs `agents`, `temporalio`) |
 
 ## Write ownership

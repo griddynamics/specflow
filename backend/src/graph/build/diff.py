@@ -50,11 +50,11 @@ from graph.build.queries import (
 )
 from graph.build.resolve import embedding_text, fold_plural, hub_surface, hub_words, tokens
 from graph.build.vectors import text_hash
-from graph.core.db import Executor
 from graph.core.errors import ConformanceError
 from graph.core.identity import SpecIdRow, allocate_spec_id, edge_uuid, node_uuid, normalise_surface, slug
 from graph.core.ontology import Ontology
 from graph.core.queries import SPEC_NODE
+from graph.core.store import Executor
 
 DOCUMENT_SPEC_PREFIX: Final = "DOC::"
 FRAGMENT_SPEC_PREFIX: Final = "FRG::"
@@ -943,7 +943,7 @@ def _attribute_names(ontology: Ontology, label: str) -> tuple[str, ...]:
 
 
 def _stored(value: Any) -> Any:
-    """A property value as diff compares it (Neo4j returns lists for arrays)."""
+    """A property value as diff compares it (a graph store returns lists for arrays)."""
 
     return list(value) if isinstance(value, tuple) else value
 

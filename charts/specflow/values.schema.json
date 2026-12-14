@@ -14,11 +14,13 @@
     "extraObjects"
   ],
   "properties": {
+    "enabled": {"type": "boolean"},
+    "global": {"type": "object"},
     "nameOverride": {"type": "string"},
     "fullnameOverride": {"type": "string"},
     "component": {
       "type": "string",
-      "enum": ["api", "frontend", "mcp", "site", "worker-agent", "worker-parse"]
+      "enum": ["api", "frontend", "mcp", "site"]
     },
     "replicaCount": {"type": "integer", "minimum": 0},
     "image": {"$ref": "#/definitions/image"},

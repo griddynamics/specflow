@@ -3,7 +3,7 @@ adapter"; FR-GINV-09, GC1).
 
 The host adapter of the gap library's ``Investigator`` port on the OpenAI Agents SDK runtime, chosen by
 ``GapSettings.investigator = "agents"`` (the structured loop stays the default). It runs in the process of the gap run
-(``Runner.run`` outside a Temporal workflow falls back to the SDK's own runner) because its reads are the run's
+(``Runner.run`` is the SDK's own runner) because its reads are the run's
 ``SiteReads``, which remember every id they showed for the site's check.
 
 - The read menu becomes one function tool per read (``node``, ``evidence``, ``neighbours``, ``trace``, ``paths``,

@@ -92,9 +92,7 @@ def stale_links(gap: StoredGap) -> list[StoredLink]:
     ]
 
 
-async def move_relations(
-    source: Any, ontology: Ontology, project_id: str, gaps: Sequence[StoredGap], *, database: str | None = None
-) -> int:
+async def move_relations(source: Any, ontology: Ontology, project_id: str, gaps: Sequence[StoredGap]) -> int:
     """Rewrite every stale ``ABOUT``/``IMPACTS`` relation of ``gaps`` under its current key, one transaction per gap
     (owner ``gap``); returns the number of relations moved."""
 
@@ -104,7 +102,7 @@ async def move_relations(
         if not stale:
             continue
         current = {link.edge_key for link in (*gap.about, *gap.impacts)}
-        writer = OwnedWriter(source, ontology, OWNER, project_id, database=database)
+        writer = OwnedWriter(source, ontology, OWNER, project_id)
         async with writer.transaction() as tx:
             for link in stale:
                 await tx.delete_relationship(link.relation, link.edge_key)

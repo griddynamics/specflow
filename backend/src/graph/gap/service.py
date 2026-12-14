@@ -385,7 +385,7 @@ class GapService:
     clock: Callable[[], datetime] | None = field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
-        self._executor: Executor = as_executor(self.executor, None)
+        self._executor: Executor = as_executor(self.executor)
         self._reader = self.reader
         self._ontology = self.ontology
         self._records = self.records

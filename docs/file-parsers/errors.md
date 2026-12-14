@@ -21,7 +21,7 @@ A Drive file that fails in the parse shows as a failed file with the same reason
 
 ## How failures are classified
 
-- `file_parsers/limits.py` defines `DocumentTooLargeError` and `DocumentParseFailedError`; the parse activity
+- `file_parsers/limits.py` defines `DocumentTooLargeError` and `DocumentParseFailedError`; the parse job
   maps them, with the PDF parser's error, to the codes above as non-retryable failures, so an attempt that
   hits a limit or a broken file does not run again.
 - Only exception type names reach the stored codes; no file content or internal message is stored.

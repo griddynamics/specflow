@@ -1,5 +1,6 @@
 """Package data of the graph library: the shipped core ontology ``graph/core/ontology/spec-ontology.yaml``, every judge
-prompt it references, the plan ontology ``graph/plan/ontology.yaml`` and the plan DDL ``graph/plan/ddl/*.cypher``.
+prompt it references, the plan ontology ``graph/plan/ontology.yaml`` and the ``.sql`` files of the PostgreSQL store
+(``graph/stores/postgres/ddl/`` and ``queries/``).
 """
 
 from __future__ import annotations
@@ -26,8 +27,8 @@ JUDGE_PROMPT_DIR = "judge_prompts"
 PLAN_ONTOLOGY_DIR = ("plan",)
 PLAN_ONTOLOGY_FILE = "ontology.yaml"
 PLAN_RULES_FILE = "plan-rules.yaml"
-PLAN_DDL_DIR = ("plan", "ddl")
-PLAN_DDL_FILE = "plan_schema.cypher"
+SQL_DIR = ("stores", "postgres")
+SQL_SUFFIX = ".sql"
 BACKEND = Path(__file__).resolve().parents[1]
 
 
@@ -66,10 +67,11 @@ def package_data() -> dict[str, bytes]:
         plan_ontology / PLAN_ONTOLOGY_FILE
     ).read_bytes()
     found[f"{PACKAGE}/{'/'.join(PLAN_ONTOLOGY_DIR)}/{PLAN_RULES_FILE}"] = (plan_ontology / PLAN_RULES_FILE).read_bytes()
-    plan_ddl = files(PACKAGE)
-    for part in PLAN_DDL_DIR:
-        plan_ddl = plan_ddl / part
-    found[f"{PACKAGE}/{'/'.join(PLAN_DDL_DIR)}/{PLAN_DDL_FILE}"] = (plan_ddl / PLAN_DDL_FILE).read_bytes()
+    sql = Path(str(files(PACKAGE).joinpath(*SQL_DIR)))
+    sql_files = sorted(sql.rglob(f"*{SQL_SUFFIX}"))
+    assert any(path.parent.name == "ddl" for path in sql_files) and len(sql_files) > 100, "no SQL files found"
+    for path in sql_files:
+        found[f"{PACKAGE}/{'/'.join(SQL_DIR)}/{path.relative_to(sql).as_posix()}"] = path.read_bytes()
     return found
 
 

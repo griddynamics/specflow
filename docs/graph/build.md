@@ -270,7 +270,7 @@ passes), `hub_calls` (the hub pass's, halves included), `failed_calls`, `truncat
    - vector pairs: each item with its 5 nearest items by candidate-vector cosine, at least 0.52. The
      candidate vector embeds `"<name>. <heading>. <quote>"` of the item line (no label, so a
      duplicate under another label of the part is found); it comes from the vector store and is never
-     written to Neo4j. `name_embedding` stays the vector of the chain and the decisions. The floor is
+     written to the graph. `name_embedding` stays the vector of the chain and the decisions. The floor is
      the highest cosine that still holds 90% of the links of TEST.2's merged hub clusters (45 of 48);
    - alias pairs: two items whose hub forms meet the name or an alias of one hub catalog entry
      (`NodesArtifact.hub_catalog`, [Extract nodes](#extract-nodes)); no floor.
@@ -733,7 +733,7 @@ dropped node that was persisted is deleted by Diff like any other node without a
 #### Quarantine
 
 An edge that Conform or inference cannot keep is listed in the build result's `quarantine` and
-stored only in the `BuildStore`, never in Neo4j. An entry holds: reason, relation, source and target
+stored only in the `BuildStore`, never in the graph. An entry holds: reason, relation, source and target
 label, source and target `spec_id` (never identity keys, which may hold document text), basis and
 evidence fragment ids. Conform runs before Diff gives `spec_id`s, so its artifact names the ends by
 identity key; the build result gives each end the `spec_id` the build's diff (else the `spec_id`
@@ -808,7 +808,7 @@ there. While persist runs, readers may see a partly applied diff.
 | Edges of an edge window | Same window content (its fragments' content hashes), same window catalog keys, same extractor fingerprint; ends mapped by identity key or alias. A unit with no changed fragment keeps its earlier nearness hubs; a failed window falls back to the stored edges of the same content, else of the same document and first fragment, clipped to the window, the fragments that answer did not hold left to Diff as `edge_failed_fragments` (Extract edges) | `ExtractionStore` |
 | Attributes of a node | Same identity key and label, same evidence fragment contents (for a hub, those naming it), same extractor fingerprint; a node supported only by the last extracted version of a skipped fragment is never asked again (its stored values are kept) | `ExtractionStore` |
 | Embeddings (node and fragment vectors) | Same text and embedding model | `ExtractionStore`, once per distinct text: kind `vectors`, key `<project_id>\|<embedding model>\|<sha256 of the text>` |
-| Embeddings (candidate vectors of hubs and id-less requirements) | As above; used only to find candidate pairs, never written to Neo4j | `ExtractionStore`, kind `vectors`, as above |
+| Embeddings (candidate vectors of hubs and id-less requirements) | As above; used only to find candidate pairs, never written to the graph | `ExtractionStore`, kind `vectors`, as above |
 | Hub consolidation decisions (merged and not merged pairs, seen items) | Same project, the same identity keys, same prompt version and judge model, and the same evidence hash (an edit that changes the item line of either hub expires it; Resolve 3) | `ExtractionStore`: kind `decisions`, key `<project_id>\|hubs\|<identity key>\|<identity key>` (node entries `<project_id>\|hubs.node\|<identity key>`; twin decisions `<project_id>\|hubs.twin\|<identity key>\|<identity key>`) |
 | Dedup verdicts | Same project, the same two identity keys, same prompt version and small model, and the same evidence hash (a changed name, `stmt` or source quote of either side expires it; Conform 2) | `ExtractionStore`: kind `decisions`, key `<project_id>\|dedup\|<identity key>\|<identity key>` |
 | Conform judge verdicts | Same project and judge input (hash of the payload), same prompt and judge model | `ExtractionStore`: kind `decisions`, key `<project_id>\|conform\|<input hash>` |
@@ -954,10 +954,8 @@ applied by an `update` build: it raises `ConfigurationError("ontology_changed")`
 `relations`) before any model call or write, and the graph stays as it was. The host migrates the
 project:
 
-1. Drop the project's graph: delete every node whose `group_id` is the project id, with its
-   relationships, in batches until none is left
-   (`MATCH (n {group_id: $project}) WITH n LIMIT 2000 DETACH DELETE n`, as
-   `examples/graph_eval.py --cleanup` does). This drops the documents, fragments and spec nodes, and
+1. Drop the project's graph: delete every node whose `group_id` is the project id (its relationships go with it:
+   `graph.edge` references `graph.node` with `ON DELETE CASCADE`). This drops the documents, fragments and spec nodes, and
    whatever another owner (gap, plan) wrote for the project.
 2. Run a build with the new ontology and without the `rebuild` flag. With no persisted graph the
    library picks `first` and builds everything under the new ontology.

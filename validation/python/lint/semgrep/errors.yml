@@ -44,7 +44,7 @@ rules:
     paths:
       include:
         # project: the typed-error/error-code policy covers the HTTP surface; the library
-        # packages (llm, graph, db, temporal, ...) raise ValueError/RuntimeError for misuse.
+        # packages (llm, graph, db, parser, ...) raise ValueError/RuntimeError for misuse.
         - "**/src/api/**"
         - "**/src/mcp_server/**"  # project: the MCP role lived under src/api/
         - "**/src/auth/**"

@@ -144,7 +144,6 @@ class RecordRun:
     now: Callable[[], datetime]
     model: str = ""
     prompt_version: str = ""
-    database: str | None = None
     build_id: str | None = None
     amendments: Amendments | None = None
     """Where an AI answer's amendment rows go; without it a gap routed ``ai`` is recorded as a question (``ask``)."""
@@ -848,7 +847,7 @@ class Recorder:
         return added
 
     def _writer(self) -> OwnedWriter:
-        return OwnedWriter(self.run.source, self.run.ontology, OWNER, self.run.project_id, database=self.run.database)
+        return OwnedWriter(self.run.source, self.run.ontology, OWNER, self.run.project_id)
 
     @asynccontextmanager
     async def _transaction(self, *, write: bool) -> AsyncIterator[OwnedWriter | None]:

@@ -52,11 +52,11 @@ from db.models import (
 from drive.categories import categorize
 from drive.model import DriveItem
 
-# An upload still ``processing`` after the parse activity's execution timeout
-# is finished for progress (the parse can no longer report back). It equals the
-# parse workflow's ``EXECUTION_TIMEOUT`` (250 min, DESIGN D11); a test pins both.
+# An upload still ``processing`` after every parse attempt could have run
+# (``db.parse_jobs``: MAX_ATTEMPTS x ATTEMPT_LIMIT + a margin, 250 min, DESIGN D11)
+# is finished for progress (the parse can no longer report back); a test pins both.
 UPLOAD_STALE_AFTER: Final = timedelta(minutes=250)
-# A Drive import has this long as a whole (workflow execution timeout). A hard
+# A Drive import has this long as a whole (the runner's hard deadline). A hard
 # timeout runs no code, so a connection older than this and still
 # listing/importing reads as failed (read time only, nothing is written).
 DRIVE_IMPORT_EXECUTION_TIMEOUT: Final = timedelta(hours=12)
@@ -314,7 +314,7 @@ async def claim_item(
     """Start one file: ``pending|processing`` -> ``processing``; the row, or ``None``.
 
     ``None`` when the source is gone or no longer ``importing`` (removed, failed)
-    or the file already has a final state. A retry of the activity claims a
+    or the file already has a final state. A retry of the file claims a
     ``processing`` file again. The source row stays locked ``FOR SHARE`` until the
     transaction ends.
     """
@@ -380,6 +380,31 @@ async def finish_item(
     return changed.one_or_none() is not None
 
 
+async def reopen_claimed_items(session: AsyncSession, connection_id: uuid.UUID) -> int:
+    """Put the files of the source that are ``processing`` back to ``pending``: a stopped process claimed them, and the
+    import that resumes takes them again (a repeated attempt finds what the first one wrote). The number of files."""
+
+    changed = await session.scalars(
+        update(ConnectionItem)
+        .where(ConnectionItem.connection_id == connection_id, ConnectionItem.state == "processing")
+        .values(state="pending", updated_at=func.now())
+        .returning(ConnectionItem.id)
+        .execution_options(synchronize_session=False)
+    )
+    return len(changed.all())
+
+
+async def importing_connections(session: AsyncSession, kind: str) -> list[tuple[uuid.UUID, uuid.UUID]]:
+    """``(project_id, id)`` of every source of ``kind`` that is ``importing``, oldest first."""
+
+    rows = await session.execute(
+        select(Connection.project_id, Connection.id)
+        .where(Connection.kind == _checked(kind, CONNECTION_KINDS, "connection kind"), Connection.state == "importing")
+        .order_by(Connection.created_at, Connection.id)
+    )
+    return [(project_id, connection_id) for project_id, connection_id in rows.all()]
+
+
 async def fail_unfinished_items(session: AsyncSession, connection_id: uuid.UUID, step: str | None = None) -> int:
     """End every ``pending`` or ``processing`` file as ``error`` / ``import_failed``
     (INT-GDUI-0004.AC4).
@@ -412,13 +437,12 @@ async def fail_unfinished_items(session: AsyncSession, connection_id: uuid.UUID,
 
 @dataclass(frozen=True)
 class DocumentFile:
-    """The stored original of a new document: its id, content, name, size and object key."""
+    """A new document's id, content, name and size; a waiting file is stored under the id."""
 
     document_id: uuid.UUID
     content_hash: str
     filename: str  # the ``original_filename`` column
     size_bytes: int
-    original_key: str
 
 
 async def insert_connection_document(
@@ -453,7 +477,6 @@ async def insert_connection_document(
                 media_type=media_type,
                 size_bytes=file.size_bytes,
                 origin=CONNECTION_ORIGIN,
-                original_key=file.original_key,
                 markdown=markdown,
                 parser=parser,
                 status=status,

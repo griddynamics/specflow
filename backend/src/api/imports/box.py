@@ -8,7 +8,7 @@ of three lanes (docs/box/source.md "Lanes"):
 
 - a parser format (PDF, DOCX, PPTX, XLSX, HTML, MD, CSV) or ``.txt``: streamed to the originals through
   ``ImportWriter.add_file`` (hashed while it streams, at most ``DOWNLOAD_SLOTS`` downloads at a time), then parsed by
-  ``worker-parse`` (which gets bytes, never Box tokens);
+  the parser (which gets bytes, never Box tokens);
 - a Box Note (``.boxnote``): its ``[extracted_text]`` representation through ``ImportWriter.add`` (parser
   ``box-convert``);
 - anything else: ended ``skipped``, never downloaded.

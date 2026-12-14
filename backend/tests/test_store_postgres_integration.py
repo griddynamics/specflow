@@ -198,9 +198,8 @@ async def seed(store: PostgresStore, ontology: Ontology, project_id: str) -> Own
 # Store, schema and error mapping
 
 
-async def test_the_store_is_a_postgres_store_with_transactions(store: PostgresStore) -> None:
+async def test_the_store_is_a_postgres_store(store: PostgresStore) -> None:
     assert store.info.backend == "postgres"
-    assert store.info.capabilities.multi_statement_tx is True
     assert store.info.server_version
     await store.check()
 
@@ -234,6 +233,14 @@ async def test_concurrent_schema_setup_does_not_collide(ontology: Ontology) -> N
             await connection.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
         for item in stores:
             await item.close()
+
+
+async def test_the_live_server_meets_the_requirements() -> None:
+    store = postgres_store(live_config())
+    try:
+        assert await store.unmet_requirement() is None
+    finally:
+        await store.close()
 
 
 async def test_a_wrong_password_is_a_rejected_login() -> None:
@@ -422,7 +429,7 @@ async def test_move_foreign_relationships_keeps_type_direction_and_self_loops(
     assert edges == [
         {"s": "new", "t": "other", "k": "k1"},
         {"s": "other", "t": "new", "k": "k2"},
-        {"s": "new", "t": "new", "k": "k3"},  # a self-loop stays a self-loop (canonical Cypher, W3)
+        {"s": "new", "t": "new", "k": "k3"},  # a self-loop stays a self-loop (W3)
     ]  # k4 joined old and new: only deleted
     assert foreign.owner == "build"
 
@@ -430,7 +437,7 @@ async def test_move_foreign_relationships_keeps_type_direction_and_self_loops(
 # Reads
 
 
-async def test_reads_return_the_row_contract_of_the_cypher_queries(
+async def test_reads_return_the_row_contract_of_the_queries(
     store: PostgresStore, ontology: Ontology, project: str
 ) -> None:
     await seed(store, ontology, project)

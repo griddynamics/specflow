@@ -25,12 +25,10 @@ from graph.core import (
     OwnershipError,
     load_ontology,
 )
-from graph.core.db import _bind
-from graph.core.queries import CORE_DDL, CORE_DDL_FILES, UPSERT_DOCUMENT, UPSERT_FRAGMENT, Query, upsert_foreign_node
-from graph.core.query_files import read_ddl_file
-from graph.core.schema import schema_objects
-from graph.stores._bolt.cypher import render_cypher
-from graph_ddl_support import load_gap_ddl
+from graph.core.queries import UPSERT_DOCUMENT, UPSERT_FRAGMENT, ForeignLabel, Query, upsert_foreign_node
+from graph.core.store import bind_project
+from graph.stores.postgres.dialect import POSTGRES_DIALECT
+from graph.stores.postgres.schema import schema_objects
 from graph_support import shipped_ontology
 
 # The graph fixtures (scripted_gateway, make_gateway, gap_ontology, graph_project) live in graph_support.
@@ -62,7 +60,7 @@ class FakeExecutor(Executor):
         self.transactions = 0
 
     def answer(self, mode: str, query: Query, project_id: str, params: dict[str, Any]) -> list[dict[str, Any]]:
-        bound = _bind(query, project_id, params)
+        bound = bind_project(query, project_id, params, require_binding=POSTGRES_DIALECT.require_project_binding)
         self.runs.append((mode, query, bound))
         for prefix, rows in self.rows.items():
             if query.name.startswith(prefix):
@@ -86,14 +84,16 @@ class FakeExecutor(Executor):
 
         yield Transaction()
 
-    def texts(self) -> list[str]:
-        return [render_cypher(query) for _, query, _ in self.runs]
+    def relation_types(self) -> set[str]:
+        """The relationship types the run's queries name (the store binds them, they are never statement text)."""
+
+        return {query.args.type for _, query, _ in self.runs if hasattr(query.args, "type")}
 
     def dump(self) -> str:
-        """Every query text and parameter of the run, as one string to search."""
+        """Every query name, argument and parameter of the run, as one string to search."""
 
         return json.dumps(
-            [[render_cypher(query), params] for _, query, params in self.runs], sort_keys=True, default=str
+            [[query.name, repr(query.args), params] for _, query, params in self.runs], sort_keys=True, default=str
         )
 
 
@@ -192,8 +192,8 @@ async def test_gap_cannot_write_documents_or_fragments(gap_ontology: Ontology) -
     assert executor.runs == []
 
 
-async def test_keyed_node_upserts_merge_on_a_uniquely_constrained_key(gap_ontology: Ontology, tmp_path: Path) -> None:
-    """Document and Fragment use their fixed-label queries; a foreign node MERGEs its label on uuid."""
+async def test_keyed_node_upserts_merge_on_a_uniquely_constrained_key(gap_ontology: Ontology) -> None:
+    """Document and Fragment use their fixed-label queries; a foreign node is upserted by its label and uuid."""
 
     build, build_runs = writer()
     await build.upsert_node(DOC.label, DOC.key, {"path": "a.md"})
@@ -204,17 +204,10 @@ async def test_keyed_node_upserts_merge_on_a_uniquely_constrained_key(gap_ontolo
     queries = [query for _, query, _ in [*build_runs.runs, *gap_runs.runs]]
     assert [query.name for query in queries] == [UPSERT_DOCUMENT.name, UPSERT_FRAGMENT.name, "upsert_node_Gap"]
     assert queries[:2] == [UPSERT_DOCUMENT, UPSERT_FRAGMENT]
-    assert "MERGE (n:Document {group_id: $project_id, document_id: $key})" in render_cypher(queries[0])
-    assert "MERGE (n:Fragment {group_id: $project_id, fragment_id: $key})" in render_cypher(queries[1])
-    assert "MERGE (n:Gap {group_id: $project_id, uuid: $key})" in render_cypher(queries[2])
+    assert queries[2].args == ForeignLabel(FINDING)
     assert [params["key"] for _, _, params in [*build_runs.runs, *gap_runs.runs]] == ["d1", "f1", "g1"]
-    ddl = load_gap_ddl(tmp_path)
-    unique = {(item.label, item.properties) for item in schema_objects(gap_ontology, ddl) if item.kind == "unique"}
-    assert {
-        ("Document", ("group_id", "document_id")),
-        ("Fragment", ("group_id", "fragment_id")),
-        (FINDING, ("group_id", "uuid")),
-    } <= unique
+    unique = {item.columns for item in schema_objects(gap_ontology) if item.unique}
+    assert {"group_id, document_id", "group_id, fragment_id", "group_id, (labels[1]), uuid"} <= unique
 
 
 @pytest.mark.parametrize("label", ["Document", "Fragment", "SpecNode"])
@@ -243,7 +236,7 @@ async def test_a_spec_id_change_is_reported_as_immutable() -> None:
     )
 
 
-# injection-shaped names never reach Cypher
+# injection-shaped names never reach a statement
 
 INJECTIONS = [
     "Module) DETACH DELETE (n",
@@ -344,40 +337,12 @@ def renamed(tmp_path_factory: pytest.TempPathFactory) -> Ontology:
     return ontology
 
 
-@pytest.fixture(scope="module")
-def renamed_ddl(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, ...]:
-    """The shipped DDL files with every relation renamed as in ``renamed`` (the DDL a renamed ontology ships)."""
+def test_the_shipped_ddl_covers_the_renamed_relations(renamed: Ontology) -> None:
+    """The store keeps relations in one table: a renamed ontology needs no DDL of its own, and none names a relation."""
 
-    shipped_dir = Path(ontology_package.__file__).parents[1] / "ddl"
-    directory = tmp_path_factory.mktemp("renamed-ddl")
-    statements: list[str] = []
-    for name in CORE_DDL_FILES:
-        text = (shipped_dir / name).read_text(encoding="utf-8")
-        for old, new in RELATIONS.items():
-            text = re.sub(rf"\b{old}\b", new, text).replace(
-                f"graph_edge_key_{old.lower()}", f"graph_edge_key_{new.lower()}"
-            )
-        (directory / name).write_text(text, encoding="utf-8")
-        statements.extend(read_ddl_file(directory / name))
-    return tuple(statements)
-
-
-def test_the_shipped_ddl_does_not_cover_the_renamed_relations(renamed: Ontology) -> None:
-    """The ontology never renders a statement: renamed relations without their DDL stop schema setup."""
-
-    with pytest.raises(ConfigurationError) as raised:
-        schema_objects(renamed, CORE_DDL)
-    assert raised.value.code == "schema_ddl_incomplete"
-    assert raised.value.fields["missing"] == len(RELATIONS)
-
-
-def test_renamed_schema_objects_use_the_renamed_relations(renamed: Ontology, renamed_ddl: tuple[str, ...]) -> None:
-    objects = schema_objects(renamed, renamed_ddl)
-    edge_indexes = {item.label: item.name for item in objects if item.entity == "RELATIONSHIP"}
-    assert edge_indexes == {new: f"graph_edge_key_{new.lower()}" for new in RELATIONS.values()}
-    texts = " ".join(render_cypher(item.query()) for item in objects)
-    assert OLD_NAMES.search(texts) is None
-    assert ":BELONGS_TO]" in texts
+    objects = schema_objects(renamed)
+    assert {"edge", "edge_key_uq"} <= {item.name for item in objects}
+    assert OLD_NAMES.search(" ".join(item.statement for item in objects)) is None
 
 
 async def test_renamed_writer_builds_queries_from_the_renamed_names(renamed: Ontology) -> None:
@@ -391,9 +356,7 @@ async def test_renamed_writer_builds_queries_from_the_renamed_names(renamed: Ont
 
     labels = [params["label"] for _, query, params in executor.runs if query.name == "upsert_spec_node"]
     assert labels == ["Component", "BehaviourNeed"]
-    texts = executor.texts()
-    assert any("[r:BELONGS_TO {group_id: $project_id, edge_key: $key}]" in text for text in texts)
-    assert any("[r:TALKS_TO {group_id: $project_id, edge_key: $key}]" in text for text in texts)
+    assert {"BELONGS_TO", "TALKS_TO"} <= executor.relation_types()
     [owned] = [
         params["owned_types"] for _, query, params in executor.runs if query.name == "move_foreign_relationships"
     ]

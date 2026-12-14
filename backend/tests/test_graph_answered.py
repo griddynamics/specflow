@@ -34,7 +34,7 @@ from graph.core.identity import SpecIdRow
 from graph.core.ontology import Ontology
 from graph_conform_support import canonical, conform_plan
 from graph_extraction_store_support import MemoryStore
-from graph_support import OfflineExecutor, ScriptedGateway, ScriptedRequest, frozen_ontology, shipped_ontology
+from graph_support import NO_GRAPH, OfflineExecutor, ScriptedGateway, ScriptedRequest, frozen_ontology, shipped_ontology
 
 pytest_plugins = ["graph_support"]
 
@@ -353,7 +353,7 @@ def context(stores: FileStores, ontology: Ontology = ONT) -> BuildContext:
     return BuildContext(
         project_id=PROJECT,
         ontology=ontology,
-        driver=None,
+        store=NO_GRAPH,
         gateway=ScriptedGateway(),
         registry=stores.registry,
         corpus=stores.corpus,

@@ -1,4 +1,4 @@
-"""Size limits of the parser and the two error types the parse activity maps to fixed codes.
+"""Size limits of the parser and the two error types the parse job maps to fixed codes.
 
 ``DocumentTooLargeError`` becomes ``document_too_large`` and ``DocumentParseFailedError`` becomes
 ``document_parse_failed`` (DESIGN N3); both are final: a retry would fail the same way. A PDF that

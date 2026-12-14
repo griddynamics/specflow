@@ -18,9 +18,9 @@ from graph.build.models import JudgedItem, JudgedItemKind
 from graph.build.queries import INFER_XDOC_DOCUMENTS, INFER_XDOC_EMBEDDINGS, INFER_XDOC_MEMBERS
 from graph.build.resolve import hub_words
 from graph.build.terms import NameIndex, hub_name_index
-from graph.core.db import Executor
 from graph.core.llm import Evidence, Verdict, meets_floor, quotes_valid
 from graph.core.ontology import QUOTE_ATTRIBUTE, InferenceRule, Ontology
+from graph.core.store import Executor
 
 MAX_FRAGMENTS: Final = 20
 """Most evidence fragments one ``cross_document`` payload shows."""
@@ -202,8 +202,8 @@ async def member_embeddings(executor: Executor, project_id: str, uuids: Iterable
 
 
 def pair_cosines(pairs: Sequence[tuple[str, str]], embeddings: Mapping[str, np.ndarray]) -> dict[frozenset[str], float]:
-    """The exact embedding cosine of each of one hub's ``pairs`` as Neo4j's ``vector.similarity.cosine``
-    gives it (up to its float32 rounding), (1 + cos) / 2, the scale of ``pair_floor``; a pair with an
+    """The exact embedding cosine of each of one hub's ``pairs`` on the graph store's vector scale
+    (up to its float32 rounding), (1 + cos) / 2, the scale of ``pair_floor``; a pair with an
     end without an embedding (or with a zero one) has none."""
 
     ends = sorted({uuid for pair in pairs for uuid in pair if uuid in embeddings})

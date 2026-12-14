@@ -1,4 +1,4 @@
--- Port of core/queries/upsert_relationship.cypher. Parameters: project_id,
+-- Parameters: project_id,
 -- s_key, s_label, t_key, t_label, rel_type, key, props. SOURCE and TARGET are
 -- slots for the node matches the dialect renders from the match_*_node
 -- fragments; their default is the match of a spec node.

@@ -1,7 +1,7 @@
 ---
 type: Design
 title: "MCP server access control"
-description: "Project membership as the single access decision, tenant isolation in Postgres and Neo4j, the rules of the write tools, untrusted content and audit"
+description: "Project membership as the single access decision, tenant isolation in Postgres and the graph store, the rules of the write tools, untrusted content and audit"
 status: stable
 tags: [mcp, auth]
 ---
@@ -23,10 +23,10 @@ The rule is the one the REST API applies; the API applies it on the agent routes
 | AC1 | Every agent route resolves the caller first: `upsert_user(principal)` provisions or refreshes the user row (same function as REST) and adopts the invites waiting for the caller's email ([../projects/data-model.md](../projects/data-model.md)), so a person invited by email has the project on their first MCP call too. |
 | AC2 | Every agent route that takes a `project_id` calls one membership function before any other read. The function wraps `db.repositories.get_member_project`; there is no second membership query. |
 | AC3 | A project that does not exist, a malformed id and a project the caller is not a member of give the same `project_not_found` result, with the same message and no timing-relevant extra work. This includes an existing project whose valid id the caller obtained some other way: the id alone grants nothing. |
-| AC4 | When membership is denied, no Neo4j query runs. |
+| AC4 | When membership is denied, no graph query runs. |
 | AC5 | `list_projects` lists only member projects (`db.repositories.list_projects`). |
 | AC6 | Membership is read on every call; nothing caches it. Removing a member takes effect on the next call. |
-| AC7 | A tool never accepts Cypher, labels, attribute filters, sort keys or another user's id from the caller. The node type of `list_features` is fixed by the tool. |
+| AC7 | A tool never accepts query text, labels, attribute filters, sort keys or another user's id from the caller. The node type of `list_features` is fixed by the tool. |
 | AC8 | The workspace binding grants nothing. The `project_id` that an agent reads from a binding file is an ordinary argument: membership is checked on every call (AC2, AC6). |
 
 The agent routes apply the membership function, in their dependency chain, to every tool declared as project-scoped
@@ -39,10 +39,10 @@ so none reaches the graph reader without it.
 | Store | Isolation | Enforced by |
 |---|---|---|
 | Postgres: users, projects, members | membership predicate in the repository query | `db.repositories` (shared with REST) |
-| Neo4j: project graph | `group_id = $project_id` in every scoped query ([../graph/data-model.md](../graph/data-model.md#partition)); the executor refuses a scoped query without `$project_id` and injects the value itself | `graph.core` executor ([../graph/architecture.md](../graph/architecture.md#import-rules), rule I3) |
-| Postgres: project-scoped tables (documents, sources), when a later tool reads them | the row-level-security agent role, scoped to the project after the membership check | `db.agent_scope` |
+| Graph store: project graph | `group_id = $project_id` in every scoped query ([../graph/data-model.md](../graph/data-model.md#partition)); the executor refuses a scoped query without `$project_id` and injects the value itself | `graph.core` executor ([../graph/architecture.md](../graph/architecture.md#import-rules), rule I3) |
+| Postgres: project-scoped tables (documents, sources), when a later tool reads them | the row-level-security agent role, scoped to the project after the membership check | the migrations (no service logs in as the role) |
 
-Neo4j has no per-user or per-project permissions: every graph read uses the service's own credentials, and the
+The graph store has no per-user or per-project permissions: every graph read uses the service's own credentials, and the
 database would return any project's nodes to any query. The membership check in code (AC2) is therefore the only guard
 in front of the graph, and it runs before every project-scoped read; the executor's `group_id` predicate then keeps
 the read inside that one project. The project id given to the graph reader is the id the membership check returned

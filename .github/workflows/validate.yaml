@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        track: [python-lint, python-scripts, python-arch, cypher, sql]
+        track: [python-lint, python-scripts, python-arch, sql]
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.2.0
@@ -40,30 +40,6 @@ jobs:
           cache-dependency-path: validation/typescript/scripts/package-lock.json
       - if: matrix.track == 'python-scripts'
         run: make validate-install-python-clones
-      # The live cypher steps (cyver, explain) start a throwaway Neo4j testcontainer on the runner's
-      # Docker daemon. Pull the image they will start (resolved exactly as the kit does: [live] image,
-      # CYPHER_CHECKS_NEO4J_IMAGE, the kit's pin) in its own step, so a slow or failing pull is
-      # reported here and not as a check timeout. When backend/cypher-checks.toml turns the live
-      # steps off, the step says so and the checks report cyver/explain as skipped with that reason.
-      - if: matrix.track == 'cypher'
-        name: Docker and the Neo4j image for the live cypher steps
-        timeout-minutes: 10
-        working-directory: validation/cypher
-        run: |
-          docker version --format 'docker server {{.Server.Version}}'
-          image=$(env -u VIRTUAL_ENV uv run python - <<'PY'
-          from pathlib import Path
-          from cypher_checks.container import neo4j_image
-          from cypher_checks.run_all import load_config
-          config = load_config(Path("../../backend/cypher-checks.toml"))
-          print(neo4j_image(config.image) if config.live else "")
-          PY
-          )
-          if [ -z "$image" ]; then
-            echo "::warning title=cypher live steps off::backend/cypher-checks.toml sets [live] enabled = false: cyver and explain will not run"
-          else
-            docker pull --quiet "$image"
-          fi
       # make exits 2 when a recipe fails, so 1 and 2 both mean "the checks found something".
       - if: matrix.track != 'python-arch'
         run: >-
@@ -97,7 +73,7 @@ jobs:
           overwrite: true
           retention-days: 14
 
-  # Licence gate G6: the locked dependency set of each image (api, worker-agents, worker-parse, mcp) is installed into a
+  # Licence gate G6: the locked dependency set of each image (api, mcp) is installed into a
   # scratch environment (no Docker image is built) and checked against the allowlist in backend/licence-gate.toml;
   # pymupdf, pymupdf4llm and pymupdf-layout must be absent and NOTICE must name the parse components.
   static-licences:
@@ -195,7 +171,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     # The Docling models the parser tests need (PDF quality gate G1), at the revisions pinned in
-    # backend/scripts/fetch_docling_models.py (the single source; a test keeps backend/docker/worker-parse/Dockerfile equal to
+    # backend/scripts/fetch_docling_models.py (the single source; a test keeps backend/docker/api/Dockerfile equal to
     # it). They are fetched once, cached by the hash of that script, and read from DOCLING_ARTIFACTS_PATH:
     # the tests themselves run offline (tests/conftest.py sets HF_HUB_OFFLINE=1).
     env:
@@ -402,10 +378,65 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+  # The live graph suites (backend/tests/test_graph_*_live.py and the PostgreSQL store suite) against a PostgreSQL
+  # service container: the same `make test-graph-live` command as on a developer machine. The values in .env.ci are
+  # those of this job's own throwaway container, not secrets. One structured-loop test is deselected: it needs a model.
+  # Tasks that add live test files add them to GRAPH_LIVE_TESTS in backend/Makefile, so this command stays the same.
+  live-postgres:
+    name: Live graph suites (PostgreSQL)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: pgvector/pgvector:0.8.7-pg17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --memory 2g --shm-size=1g
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.2.0
+        with: { enable-cache: true, python-version: "3.12" }
+      - run: make setup
+      - name: Write the env file of the service container
+        run: |
+          cat > backend/.env.ci <<'ENV'
+          GRAPH_STORE=postgres
+          GRAPH_STORE_URI=postgresql://postgres:postgres@localhost:5432/postgres
+          GRAPH_STORE_USER=postgres
+          GRAPH_STORE_PASSWORD=postgres
+          GRAPH_LLM_MODEL=ci
+          GRAPH_SMALL_MODEL=ci
+          GRAPH_EMBEDDING_MODEL=ci
+          GRAPH_EMBEDDING_DIM=3072
+          SPECFLOW_TEST_POSTGRES=1
+          DATABASE_HOST=localhost
+          DATABASE_PORT=5432
+          DATABASE_NAME=specflow
+          DATABASE_USER=specflow
+          DATABASE_PASSWORD=specflow
+          POSTGRES_ADMIN_PASSWORD=postgres
+          ENV
+      # The app role of the live database tests: a plain role that owns each scratch database (specflow_db_live_support).
+      - run: >-
+          psql -h localhost -U postgres -c "CREATE EXTENSION IF NOT EXISTS vector"
+          -c "CREATE ROLE specflow LOGIN PASSWORD 'specflow'" -c "CREATE DATABASE specflow OWNER specflow"
+        env:
+          PGPASSWORD: postgres
+      - run: >-
+          make -C backend test-graph-live ENV_FILE=.env.ci
+          PYTEST_ADDOPTS="--deselect tests/test_graph_gap_run_live.py::test_the_structured_loop_writes_gaps_options_and_a_pointer_on_the_live_store"
+      - name: Pending originals store and parse queue on PostgreSQL
+        working-directory: backend
+        run: uv run --env-file .env.ci pytest tests/test_storage_postgres_live.py tests/test_parse_jobs_live.py -q
+
   validation-gate:
     name: Validation gate
     if: always()
-    needs: [static-python, static-licences, static-typescript, site, unit-python, unit-typescript, e2e-build, e2e-production]
+    needs: [static-python, static-licences, static-typescript, site, unit-python, unit-typescript, e2e-build, e2e-production, live-postgres]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -426,7 +457,7 @@ jobs:
         continue-on-error: true
         run: >-
           python3 validation/ci/ci_report.py merge --expect
-          static-python-lint static-python-scripts static-python-arch static-cypher static-sql static-licences
+          static-python-lint static-python-scripts static-python-arch static-sql static-licences
           static-typescript-lint static-typescript-scripts static-typescript-lint-ui static-typescript-scripts-ui site unit-python unit-typescript
           e2e-build
           e2e-production-shard1 e2e-production-shard2

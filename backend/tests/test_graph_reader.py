@@ -21,7 +21,7 @@ from graph.core import (
     load_ontology,
 )
 from graph.core import reader as reader_module
-from graph.core.queries import scope_sequence, scope_via
+from graph.core.queries import ScopeSequence, ScopeVia, scope_sequence, scope_via
 from graph.core.reader import (
     DEFAULT_VECTOR_FLOOR,
     MAX_QUERY_CHARS,
@@ -33,7 +33,7 @@ from graph.core.reader import (
     _lucene_query,
     _query_terms,
 )
-from graph.stores._bolt.cypher import binds_project_id, render_cypher
+from graph.stores.postgres.dialect import POSTGRES_DIALECT, referenced_parameters
 from graph_support import (
     RENAMED_FEATURE_LABEL,
     RENAMED_FEATURE_PREFIX,
@@ -62,7 +62,7 @@ class ScriptedExecutor(Executor):
         self.project_ids: list[str] = []
 
     async def read(self, query: Any, project_id: str, /, **params: Any) -> list[dict[str, Any]]:
-        assert binds_project_id(render_cypher(query))
+        POSTGRES_DIALECT.require_project_binding(query)
         self.project_ids.append(project_id)
         self.calls.append((query.name, params))
         if query.name not in self.answers:
@@ -453,7 +453,7 @@ async def test_stop_words_only_leave_the_vector_list() -> None:
 @pytest.mark.parametrize("method", ["find_nodes", "find_fragments"])
 async def test_a_query_lucene_rejects_is_query_too_long(method: str) -> None:
     def rejected(params: Mapping[str, Any]) -> list[dict[str, Any]]:
-        raise ConformanceError("query_too_complex", store="neo4j")
+        raise ConformanceError("query_too_complex", store="postgres")
 
     executor = ScriptedExecutor({"search_nodes_fulltext": rejected, "search_fragments": rejected})
     with pytest.raises(ConfigurationError) as raised:
@@ -463,7 +463,7 @@ async def test_a_query_lucene_rejects_is_query_too_long(method: str) -> None:
 
 async def test_other_query_rejections_stay_conformance_errors() -> None:
     def rejected(params: Mapping[str, Any]) -> list[dict[str, Any]]:
-        raise ConformanceError("store_query_rejected", backend_code="Neo.ClientError.Statement.SyntaxError")
+        raise ConformanceError("store_query_rejected", backend_code="42601")
 
     with pytest.raises(ConformanceError):
         await reader(ScriptedExecutor({"search_fragments": rejected})).find_fragments(PROJECT, "x")
@@ -471,9 +471,7 @@ async def test_other_query_rejections_stay_conformance_errors() -> None:
 
 async def test_the_reader_no_longer_matches_a_backend_procedure_code() -> None:
     def rejected(params: Mapping[str, Any]) -> list[dict[str, Any]]:
-        raise ConformanceError(
-            "store_query_rejected", backend_code="Neo.ClientError.Procedure.ProcedureCallFailed", store="neo4j"
-        )
+        raise ConformanceError("store_query_rejected", backend_code="54001", store="postgres")
 
     with pytest.raises(ConformanceError) as raised:
         await reader(ScriptedExecutor({"search_fragments": rejected})).find_fragments(PROJECT, "x")
@@ -601,32 +599,28 @@ def test_scope_queries_follow_the_shipped_spine_paths() -> None:
         "read_scope_via_PART_OF_1_3",
         "read_scope_via_RELATES_TO_1_1",
     ]
-    assert all(binds_project_id(render_cypher(query)) for query in queries)
-    by_name = {query.name: render_cypher(query) for query in queries}
-    assert "-[r:PART_OF WHERE r.group_id = $project_id]-()" in by_name["read_scope_via_PART_OF_1_3"]
-    assert "{1,3}(root)" in by_name["read_scope_via_PART_OF_1_3"]
-    assert "{1,1}(root)" in by_name["read_scope_via_RELATES_TO_1_1"]
-    sequence = by_name["read_scope_sequence_GROUPED_BY_REALIZED_BY"]
-    assert "(n:SpecNode)-[r0:GROUPED_BY]->(x0:SpecNode)-[r1:REALIZED_BY]->(root)" in sequence
-    assert "none(label IN labels(x0) WHERE label IN $roots)" in sequence
-    provided = by_name["read_scope_sequence_PART_OF_PROVIDED_BY"]
-    assert "(n:SpecNode)-[r0:PART_OF]->(x0:SpecNode)-[r1:PROVIDED_BY]->(root)" in provided
+    for query in queries:
+        POSTGRES_DIALECT.require_project_binding(query)
+    by_name = {query.name: query.args for query in queries}
+    assert by_name["read_scope_via_PART_OF_1_3"] == ScopeVia(("PART_OF",), 1, 3)
+    assert by_name["read_scope_via_RELATES_TO_1_1"] == ScopeVia(("RELATES_TO",), 1, 1)
+    assert by_name["read_scope_sequence_GROUPED_BY_REALIZED_BY"].relations == ("GROUPED_BY", "REALIZED_BY")
+    assert by_name["read_scope_sequence_PART_OF_PROVIDED_BY"].relations == ("PART_OF", "PROVIDED_BY")
 
 
 def test_sequence_parts_are_every_contiguous_run_and_symmetric_steps_go_either_way() -> None:
     query = scope_sequence(("GROUPED_BY", "RELATES_TO", "REALIZED_BY"), ("RELATES_TO",))
-    assert "-[r0:GROUPED_BY]->(x0:SpecNode)-[r1:RELATES_TO]-(x1:SpecNode)-[r2:REALIZED_BY]->(root)" in render_cypher(
-        query
-    )
-    for index in (0, 1):
-        assert f"none(label IN labels(x{index}) WHERE label IN $roots)" in render_cypher(query)
+    assert query.args == ScopeSequence(("GROUPED_BY", "RELATES_TO", "REALIZED_BY"), ("RELATES_TO",))
+    params = {"project_id": "p", "spec_id": "s", "roots": [], "labels": []}
+    bound = POSTGRES_DIALECT.plan(query, params).statements[-1].params
+    assert bound["types"] == ["GROUPED_BY", "RELATES_TO", "REALIZED_BY"]
+    assert bound["either_way"] == [False, True, False]
+    assert "roots" in bound  # no step passes through a spine root
 
 
 def test_via_walks_each_edge_towards_the_root_unless_symmetric() -> None:
-    text = render_cypher(scope_via(("PART_OF",), 1, 3))
-    assert "length(p) <= $max_hops" in text
-    assert "all(i IN range(0, size(r) - 1) WHERE type(r[i]) IN $symmetric OR startNode(r[i]) = nodes(p)[i])" in text
-    assert "all(b IN nodes(p)[1..] WHERE b = root OR none(label IN labels(b) WHERE label IN $roots))" in text
+    text = POSTGRES_DIALECT.render(scope_via(("PART_OF",), 1, 3), {})
+    assert {"max_hops", "symmetric", "roots"} <= set(referenced_parameters(text))
 
 
 @pytest.mark.parametrize("bad", ["Bad name", "X) DETACH DELETE (n", ""])

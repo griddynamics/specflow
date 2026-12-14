@@ -182,14 +182,13 @@ export async function stubLog(): Promise<StubEntry[]> {
   return (await control("GET", "/log")) as StubEntry[];
 }
 
-/** Stub knobs (parseMs, summarizeMs, parseOutcome, graphMs, graphOutcome, graphStartFail, planMs, workFail, workReadFail, gapFail, sourcesFail); a null time = never finishes. */
+/** Stub knobs (parseMs, parseOutcome, graphMs, graphOutcome, graphStartFail, planMs, workFail, workReadFail, gapFail, sourcesFail); a null time = never finishes. */
 export async function stubTiming(t: Record<string, number | string | null>): Promise<void> {
   await control("POST", "/timing", t);
 }
 
 export const STUB_TIMING = {
   parseMs: 1500,
-  summarizeMs: 1500,
   parseOutcome: "parsed",
   graphMs: 1500,
   gapMs: 1000,

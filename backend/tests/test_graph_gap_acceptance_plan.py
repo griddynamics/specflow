@@ -24,7 +24,7 @@ async def test_fr_gpln_01_host_pass_plan_run_build_change_report(tmp_path, caplo
     not `replan`.
 
     The host's plan runner (``test_specflow_plan_host``): builds 3 and 4 after the plan's build 1 (a failed build 2
-    in between changed nothing); the plan run gets both reports in build order and ``replan`` false. Live on Neo4j:
+    in between changed nothing); the plan run gets both reports in build order and ``replan`` false. Live on a store:
     ``test_graph_plan_host_live``.
     """
 

@@ -21,6 +21,7 @@ from graph.core.ontology import Ontology
 from graph_probes import requires_live_graph
 from graph_replay import BuildSpec, InferSettings, ReplayRequest, ReplayStep, parse_build_spec, replay
 from graph_support import (
+    NO_GRAPH,
     SHOP_NEARNESS,
     GraphProject,
     OfflineExecutor,
@@ -62,7 +63,7 @@ async def built(tmp_path: Path, scripted_gateway: Callable[..., ScriptedGateway]
     ctx = BuildContext(
         project_id=PROJECT,
         ontology=ontology,
-        driver=None,
+        store=NO_GRAPH,
         gateway=shop_gateway(scripted_gateway, ontology),
         registry=stores.registry,
         corpus=shop_v2_corpus(1, state),

@@ -2,8 +2,7 @@
 -- (BM25 statistics are computed over the project's texts). Fine at the
 -- documented sizes; a GIN prefilter on the tsvector columns is a later
 -- optimisation.
--- BM25 replacement of core/queries/search_nodes_fulltext.cypher (Lucene
--- BM25Similarity per field, summed over name and statement_text).
+-- BM25 search (per field, summed over name and statement_text).
 -- Parameters: project_id, terms (text[], OR semantics), labels, where
 -- (jsonb), defaulted (jsonb, as in read_nodes.sql), skip,
 -- page. The slots BM25_K (1.2) and BM25_B (0.75) hold the

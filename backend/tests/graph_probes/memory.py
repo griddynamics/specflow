@@ -35,11 +35,8 @@ from graph_probes.base import (
 class MemoryProbe(GraphProbe):
     backend = "memory"
 
-    async def before_session_schema(self) -> None:
-        """Nothing to note: the schema setup creates no database the session must remove."""
-
     def __init__(self) -> None:
-        super().__init__(StoreConfig(backend="neo4j", uri="memory://", user="memory", password=SecretStr("")))
+        super().__init__(StoreConfig(backend="postgres", uri="memory://", user="memory", password=SecretStr("")))
         self._ids = itertools.count(1)
         self._nodes: dict[str, tuple[set[str], dict[str, Any]]] = {}
         self._edges: dict[str, tuple[str, str, str, dict[str, Any]]] = {}
@@ -186,9 +183,6 @@ class MemoryProbe(GraphProbe):
 
     async def await_indexes(self, timeout_s: float = 60.0) -> None:
         assert timeout_s > 0  # nothing to wait for: every write is visible at once
-
-    async def server_edition(self) -> str:
-        return "memory"
 
     # -- cleanup and isolation ---------------------------------------------------------------------
 

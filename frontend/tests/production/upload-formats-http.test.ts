@@ -11,7 +11,7 @@ import { defined } from "../support/defined";
 let env: Env;
 before(async () => {
   env = await startEnv(3254, 3255);
-  env.api.setTiming({ parseMs: 50, summarizeMs: 50, parseOutcome: "parsed" });
+  env.api.setTiming({ parseMs: 50, parseOutcome: "parsed" });
 });
 after(async () => {
   await env.stop();

@@ -12,19 +12,18 @@ from api.runtime import Runtime
 from graph.core.errors import ConfigurationError
 from health import CheckReport, CheckResult, Readiness, run_checks, run_probes
 from settings import load_settings
-from specflow_api_support import FakeTemporal
 
 
-async def test_readyz_is_200_with_all_four_checks(harness):
+async def test_readyz_is_200_with_both_checks(harness):
     response = await harness.client.get("/readyz")
     assert response.status_code == 200
     body = response.json()
     assert body["status"] == "ready"
-    assert set(body["checks"]) == {"database", "temporal", "storage", "graph"}
+    assert set(body["checks"]) == {"database", "graph"}
     assert all(c["ok"] and c["detail"] == "ok" for c in body["checks"].values())
 
 
-@pytest.mark.parametrize("failing", ["database", "temporal", "storage", "graph"])
+@pytest.mark.parametrize("failing", ["database", "graph"])
 async def test_readyz_is_503_naming_the_failing_check_without_secrets(harness, failing):
     async def broken() -> None:
         raise ConnectionError("postgres://user:hunter2@10.1.1.1/db")
@@ -43,10 +42,10 @@ async def test_a_hanging_check_times_out_without_blocking_the_others(harness):
     async def hang() -> None:
         await asyncio.Event().wait()
 
-    harness.runtime.readiness = Readiness({**harness.probes, "storage": hang}, ttl=0, timeout=0.05)
+    harness.runtime.readiness = Readiness({**harness.probes, "graph": hang}, ttl=0, timeout=0.05)
     response = await harness.client.get("/readyz")
     assert response.status_code == 503
-    assert response.json()["checks"]["storage"]["detail"] == "timeout"
+    assert response.json()["checks"]["graph"]["detail"] == "timeout"
     assert response.json()["checks"]["database"]["ok"] is True
 
 
@@ -84,16 +83,14 @@ async def test_probe_details_are_fixed_codes():
 
 def test_the_report_exit_code_is_zero_only_when_every_check_is_ok():
     ok = CheckResult("database", ok=True, detail="ok", duration_ms=1)
-    bad = CheckResult("storage", ok=False, detail="timeout", duration_ms=2000)
+    bad = CheckResult("graph", ok=False, detail="timeout", duration_ms=2000)
     assert int(CheckReport({"database": ok})) == 0
-    assert int(CheckReport({"database": ok, "storage": bad})) == 1
-    assert CheckReport({"database": ok}).all_ok and not CheckReport({"storage": bad}).all_ok
+    assert int(CheckReport({"database": ok, "graph": bad})) == 1
+    assert CheckReport({"database": ok}).all_ok and not CheckReport({"graph": bad}).all_ok
 
 
-async def test_the_temporal_probe_fails_when_the_server_is_not_serving():
-    temporal = FakeTemporal(healthy=False)
-    report = await run_probes({"temporal": health.temporal_probe(temporal)})
-    assert report["temporal"].ok is False
+def test_readyz_has_two_checks():
+    assert set(health.CHECK_NAMES) == {"database", "graph"}
 
 
 async def test_the_graph_probe_wraps_the_raising_store_check():
@@ -105,7 +102,7 @@ async def test_the_graph_probe_wraps_the_raising_store_check():
     assert report["graph"].ok is False and report["graph"].detail == "unavailable"
 
 
-async def test_run_checks_for_the_worker_covers_db_temporal_storage_and_graph_only_with_agents(monkeypatch, valid_env):
+async def test_run_checks_for_the_parser_covers_the_database(monkeypatch, valid_env):
 
     async def ok() -> None:
         return None
@@ -116,25 +113,12 @@ async def test_run_checks_for_the_worker_covers_db_temporal_storage_and_graph_on
         async def dispose(self) -> None:
             closed.append("engine")
 
-    class Store:
-        async def close(self) -> None:
-            closed.append("graph")
-
     monkeypatch.setattr("db.session.build_engine", lambda _settings: Engine())
-    monkeypatch.setattr(health, "build_store", lambda _config: Store())
-    monkeypatch.setattr(
-        "storage.factory.build_object_store",
-        lambda _settings, **_kw: SimpleNamespace(check=ok),
-    )
     monkeypatch.setattr(health, "database_probe", lambda _engine: ok)
-    monkeypatch.setattr(health, "_temporal_check", lambda _settings: ok)
-    monkeypatch.setattr(health, "graph_probe", lambda _store: ok)
 
-    both = await run_checks("worker", settings=load_settings("worker", valid_env))
-    assert set(both) == {"database", "temporal", "storage", "graph"} and int(both) == 0
-    assert closed == ["engine", "graph"]
-    parse_only = await run_checks("worker", settings=load_settings("worker", valid_env, queues=["parse"]))
-    assert set(parse_only) == {"database", "temporal", "storage"}
+    report = await run_checks("parser", settings=load_settings("parser", valid_env))
+    assert set(report) == {"database"} and int(report) == 0
+    assert closed == ["engine"]
 
 
 async def test_run_checks_exit_code_is_one_when_a_dependency_is_down(monkeypatch, valid_env):
@@ -146,10 +130,8 @@ async def test_run_checks_exit_code_is_one_when_a_dependency_is_down(monkeypatch
         raise ConnectionError("down")
 
     monkeypatch.setattr("db.session.build_engine", lambda _s: SimpleNamespace(dispose=ok))
-    monkeypatch.setattr("storage.factory.build_object_store", lambda _s, **_kw: SimpleNamespace(check=ok))
     monkeypatch.setattr(health, "database_probe", lambda _e: down)
-    monkeypatch.setattr(health, "_temporal_check", lambda _s: ok)
-    report = await run_checks("worker", settings=load_settings("worker", valid_env, queues=["parse"]))
+    report = await run_checks("parser", settings=load_settings("parser", valid_env))
     assert int(report) == 1 and report["database"].ok is False
 
 
@@ -158,13 +140,12 @@ def test_the_runtime_dataclass_is_the_only_shared_state():
         "settings",
         "session_factory",
         "store",
-        "temporal",
         "graph_store",
         "readiness",
     } <= set(Runtime.__dataclass_fields__)
 
 
-@pytest.mark.parametrize("code", ["store_not_available", "store_sdk_missing"])
+@pytest.mark.parametrize("code", ["store_uri_invalid", "store_name_invalid"])
 async def test_run_checks_reports_a_store_that_cannot_be_built_as_unavailable_with_its_code(
     monkeypatch, valid_env, code
 ):
@@ -172,21 +153,18 @@ async def test_run_checks_reports_a_store_that_cannot_be_built_as_unavailable_wi
         return None
 
     def refuse(_config):
-        raise ConfigurationError(code, store="arcadedb", install_extra="secret-extra")
+        raise ConfigurationError(code, store="postgres", detail="secret-detail")
 
     logged: list[dict] = []
     monkeypatch.setattr(health, "log_event", lambda _l, _level, event, **f: logged.append({"event": event, **f}))
 
     monkeypatch.setattr("db.session.build_engine", lambda _s: SimpleNamespace(dispose=ok))
-    monkeypatch.setattr("storage.factory.build_object_store", lambda _s, **_kw: SimpleNamespace(check=ok))
     monkeypatch.setattr(health, "database_probe", lambda _e: ok)
-    monkeypatch.setattr(health, "_temporal_check", lambda _s: ok)
     monkeypatch.setattr(health, "build_store", refuse)
-    valid_env["GRAPH_STORE"] = "arcadedb"
 
-    report = await run_checks("worker", settings=load_settings("worker", valid_env))
+    report = await run_checks("api", settings=load_settings("api", valid_env))
 
     assert int(report) == 1
     assert (report["graph"].ok, report["graph"].detail) == (False, f"unavailable ({code})")
     assert {"event": "health.graph.store_unbuildable", "code": code} in logged
-    assert "secret-extra" not in repr(logged)
+    assert "secret-detail" not in repr(logged)

@@ -28,8 +28,8 @@ HUB_PASS: Final = 0.2
 VECTOR_WEIGHT: Final = 0.3
 VECTOR_CANDIDATES: Final = 50
 SIMILAR_ONLY_BAND: Final = 0.05
-"""A node found by its vector alone is kept only within this vector score of the best candidate's: Neo4j's
-``(1 + cos) / 2``, so 0.1 of raw cosine. Unrelated text of one project sits within a narrow band of the seeds
+"""A node found by its vector alone is kept only within this vector score of the best candidate's: the
+store's ``(1 + cos) / 2``, so 0.1 of raw cosine. Unrelated text of one project sits within a narrow band of the seeds
 (about 0.62 to 0.80 on the QA shop), so an absolute floor cannot tell the tail from a near match."""
 SIMILAR_ONLY_MAX: Final = 10
 """At most this many nodes found by their vector alone."""

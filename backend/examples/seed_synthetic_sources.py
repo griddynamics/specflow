@@ -6,9 +6,9 @@ empty (SPECS sources-ux 3.2 "Rehearsal", H1(01)):
     uv run --env-file ../.env.local examples/seed_synthetic_sources.py --database specflow_rehearsal
     uv run --env-file ../.env.local examples/seed_synthetic_sources.py --database specflow_rehearsal --counts
 
-It writes plain SQL rows only. It never touches GCS, Temporal, Drive or any other service,
-and it never reads production data: every name, hash and key is made up. All object keys it
-stores are fake and point to nothing.
+It writes plain SQL rows only. It never touches Drive, the parser or any other service,
+and it never reads production data: every name, hash and key is made up. All original keys it
+stores are fake and name no stored bytes.
 
 Data (default scale 1.0, deterministic for one ``--seed``):
 - 30 projects, 12 users;

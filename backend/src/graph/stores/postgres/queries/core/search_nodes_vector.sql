@@ -1,4 +1,4 @@
--- HNSW page, port of search_nodes_vector.cypher. Parameters: project_id,
+-- HNSW page. Parameters: project_id,
 -- model, vector, labels, where, limit, k. The slot DIM holds the dimension of
 -- the partial halfvec index (at most 4000 for an index), rendered from the
 -- length of :vector. The adapter runs it with SET LOCAL plan_cache_mode =

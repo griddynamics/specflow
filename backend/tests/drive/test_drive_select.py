@@ -61,10 +61,10 @@ def test_fake_in_kubernetes_is_refused_and_logged(caplog):
 
 def test_the_role_reaches_the_fake():
     api = build_drive_gateway("local", {})
-    worker = build_drive_gateway("local", {}, role="worker")
+    imports = build_drive_gateway("local", {}, role="import")
     api.list_all("fake-import-fails")  # api role: listing works (Test and Save pass)
     with pytest.raises(DriveError) as raised:
-        worker.list_all("fake-import-fails")
+        imports.list_all("fake-import-fails")
     assert raised.value.reason is Reason.NO_ACCESS
 
 

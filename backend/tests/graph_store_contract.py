@@ -7,29 +7,22 @@ reached it. An adapter milestone adds its harness here and the whole suite runs 
 
 What the suite proves offline (the neutral half of the contract): the project-id guard in front of the
 backend, error classes and neutral codes with the store name, the retry policy, transactions (one
-all-or-nothing group, or a commit per statement when ``multi_statement_tx`` is false), rows passing
-through as plain data, and the property payloads (``None`` removes a property, lists keep their order,
-scalars keep their type) reaching the backend unchanged. What only a real backend can show (the columns of
-each query, the stored form of a value) is the live suites' and the golden parity's job.
+all-or-nothing group), rows passing through as plain data, and the property payloads (``None`` removes a
+property, lists keep their order, scalars keep their type) reaching the backend unchanged. What only a real
+backend can show (the columns of each query, the stored form of a value) is the live suites' and the golden
+parity's job.
 """
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+import json
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from types import SimpleNamespace
-from typing import Any, Final, Protocol
+from typing import Any, Final, Protocol, cast
 
-import httpx
-from neo4j.exceptions import (
-    AuthError,
-    ClientError,
-    DatabaseError,
-    Forbidden,
-    ServiceUnavailable,
-    TransientError,
-)
-from pydantic import SecretStr
+import asyncpg
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from graph.core import (
     ConfigurationError,
@@ -37,7 +30,8 @@ from graph.core import (
     GraphWriteError,
     InfrastructureUnavailableError,
 )
-from graph.core.queries import PING, SERVER_COMPONENTS
+from graph.core.dialect import ExecutionPlan
+from graph.core.queries import Query
 from graph.core.store import (
     QUERY_TOO_COMPLEX,
     STORE_ACCESS_DENIED,
@@ -48,12 +42,9 @@ from graph.core.store import (
     STORE_UNREACHABLE,
     STORE_WRITE_FAILED,
     GraphStore,
-    StoreCapabilities,
 )
-from graph.stores._bolt.cypher import render_cypher
-from graph.stores.arcadedb import AdminClient, ArcadeDbStore
-from graph.stores.arcadedb.dialect import NODE_LABELS_READ, RELATIONSHIP_TYPES
-from graph.stores.neo4j import Neo4jStore
+from graph.stores.postgres import PostgresDialect, PostgresStore
+from graph.stores.postgres.dialect import referenced_parameters
 
 CANARY: Final = "message carrying secret-value-123"
 FAILURES: Final = (
@@ -82,6 +73,9 @@ EXPECTED: Final[dict[str, tuple[tuple[type, str], tuple[type, str]]]] = {
     "too_complex": ((ConformanceError, QUERY_TOO_COMPLEX), (GraphWriteError, STORE_WRITE_FAILED)),
 }
 CHECK_FAILURES: Final = ("unreachable", "auth_rejected", "database_not_found")
+# A lost connection is transient on PostgreSQL: it is retried, then mapped; every other failure is permanent.
+RETRIED_FAILURES: Final = ("unreachable",)
+PERMANENT_FAILURES: Final = tuple(kind for kind in FAILURES if kind not in RETRIED_FAILURES)
 
 
 @dataclass
@@ -96,7 +90,6 @@ class AdapterHarness(Protocol):
     """One adapter around a fake SDK."""
 
     backend: str
-    capabilities: StoreCapabilities
     statements: list[Executed]
     events: list[str]  # "begin", "statement", "commit", "rollback" in order, one set per transaction
     sleeps: list[float]  # the waits between retries
@@ -114,145 +107,154 @@ class AdapterHarness(Protocol):
         """The next ``store.check()`` fails as the SDK would (a kind of ``CHECK_FAILURES``)."""
 
 
-# The Bolt harness: Neo4j (and ArcadeDB, which speaks Bolt) over a fake ``neo4j`` driver ---------------
+# The PostgreSQL harness: the PostgreSQL store over a fake SQLAlchemy engine ----------------------------
 
 
-def _hydrate(cls: type[Exception], code: str) -> Exception:
-    return cls._hydrate_neo4j(code=code, message=CANARY)
+def _wrapped(error: asyncpg.PostgresError) -> DBAPIError:
+    return DBAPIError("statement", {}, error)  # SQLAlchemy wraps every driver error
 
 
-_ERRORS: Final[dict[str, Callable[[], Exception]]] = {
-    "unreachable": lambda: ServiceUnavailable(CANARY),
-    "auth_rejected": lambda: AuthError(CANARY),
-    "access_denied": lambda: Forbidden(CANARY),
-    "database_not_found": lambda: _hydrate(ClientError, "Neo.ClientError.Database.DatabaseNotFound"),
-    "query_rejected": lambda: _hydrate(ClientError, "Neo.ClientError.Statement.SyntaxError"),
-    "server_error": lambda: _hydrate(DatabaseError, "Neo.DatabaseError.General.UnknownError"),
-    "too_complex": lambda: _hydrate(ClientError, "Neo.ClientError.Procedure.ProcedureCallFailed"),
-    "transient": lambda: _hydrate(TransientError, "Neo.TransientError.Transaction.DeadlockDetected"),
+_ERRORS: Final[dict[str, Callable[[], BaseException]]] = {
+    "unreachable": lambda: _wrapped(asyncpg.ConnectionDoesNotExistError(CANARY)),
+    "auth_rejected": lambda: _wrapped(asyncpg.InvalidPasswordError(CANARY)),
+    "access_denied": lambda: _wrapped(asyncpg.InsufficientPrivilegeError(CANARY)),
+    "database_not_found": lambda: _wrapped(asyncpg.InvalidCatalogNameError(CANARY)),
+    "query_rejected": lambda: _wrapped(asyncpg.PostgresSyntaxError(CANARY)),
+    "server_error": lambda: _wrapped(asyncpg.DiskFullError(CANARY)),
+    "too_complex": lambda: _wrapped(asyncpg.StatementTooComplexError(CANARY)),
+    "transient": lambda: _wrapped(asyncpg.DeadlockDetectedError(CANARY)),
 }
+# The parameters the dialect sends as JSON text; the harness records what they hold.
+_JSON_PARAMETERS: Final = frozenset({"props"})
+# A parameter only the transaction-local settings in front of a vector or infer statement bind: such a
+# statement is not a library statement, so it is answered with no rows and not recorded.
+_SETTINGS_PARAMETER: Final = "plan_cache_mode"
 
 
-def _error(kind: str) -> Exception:
-    return _ERRORS[kind]()
+class _FilledDialect(PostgresDialect):
+    """The PostgreSQL dialect with a placeholder for every parameter a statement binds that the caller did not
+    pass: the suite runs the catalog without each query's parameters (what each binds is the dialect's own suite,
+    ``tests/test_store_postgres.py``), so the guard, the error map and the transactions are what is tested here."""
+
+    def plan(self, query: Query, params: Mapping[str, Any]) -> ExecutionPlan:
+        filled = {"vector": [0.5, 0.25], "k": 10, "query": "a b", **params}
+        for name in referenced_parameters(self.render(query, filled)):
+            filled.setdefault(name, None)
+        return super().plan(query, filled)
 
 
 class _Result:
+    returns_rows = True
+
     def __init__(self, rows: list[dict[str, Any]]) -> None:
         self._rows = rows
 
-    async def data(self) -> list[dict[str, Any]]:
-        return [dict(row) for row in self._rows]
+    def mappings(self) -> _Result:
+        return self
+
+    def all(self) -> list[dict[str, Any]]:
+        return self._rows
 
 
 class _Transaction:
-    def __init__(self, harness: BoltHarness, mode: str) -> None:
+    def __init__(self, harness: PostgresHarness) -> None:
         self._harness = harness
-        self._mode = mode
-        self._closed = False
+        self.is_active = True
         harness.events.append("begin")
 
-    async def run(self, text: str, params: dict[str, Any] | None = None) -> _Result:
-        h = self._harness
-        if text == RELATIONSHIP_TYPES:  # ArcadeDB: read before a merge or a move, not a library query
-            return _Result([{"relationshipType": name} for name in h.relationship_types])
-        if text == NODE_LABELS_READ:  # ArcadeDB: read before a label repair, not a library query
-            return _Result([])
-        params = params or {}
-        h.events.append("statement")
-        h.statements.append(Executed(self._mode, dict(params)))
-        kind = h.failures.pop(0) if h.failures else None
-        if kind is not None:
-            raise _error(kind)
-        return _Result(h.rows)
+    def __await__(self) -> Any:
+        async def begun() -> _Transaction:
+            return self
+
+        return begun().__await__()
 
     async def commit(self) -> None:
-        self._closed = True
+        self.is_active = False
         self._harness.events.append("commit")
 
     async def rollback(self) -> None:
-        self._closed = True
+        self.is_active = False
         self._harness.events.append("rollback")
 
-    def closed(self) -> bool:
-        return self._closed
 
-
-class _Session:
-    def __init__(self, harness: BoltHarness) -> None:
+class _Connection:
+    def __init__(self, harness: PostgresHarness) -> None:
         self._harness = harness
+        self._mode = "write"
+        self._begun = False
 
-    async def __aenter__(self) -> _Session:
+    async def __aenter__(self) -> _Connection:
         return self
 
-    async def __aexit__(self, *exc_info: Any) -> None:
+    async def __aexit__(self, *exc_info: object) -> None:
         return None
 
-    async def _managed(self, mode: str, work: Callable[[_Transaction], Awaitable[Any]]) -> Any:
-        transaction = _Transaction(self._harness, mode)
-        try:
-            result = await work(transaction)
-        except BaseException:
-            await transaction.rollback()
-            raise
-        await transaction.commit()
-        return result
+    async def execution_options(self, **options: Any) -> _Connection:
+        if options.get("postgresql_readonly"):
+            self._mode = "read"
+        return self
 
-    async def execute_write(self, work: Callable[[_Transaction], Awaitable[Any]]) -> Any:
-        return await self._managed("write", work)
+    def begin(self) -> _Transaction:
+        self._begun = True
+        return _Transaction(self._harness)
 
-    async def execute_read(self, work: Callable[[_Transaction], Awaitable[Any]]) -> Any:
-        return await self._managed("read", work)
+    async def execute(self, _statement: Any, params: dict[str, Any]) -> _Result:
+        h = self._harness
+        if not self._begun:  # the readiness check: one statement outside a transaction
+            kind, h.check_failure = h.check_failure, None
+            if kind is not None:
+                failure = _ERRORS[kind]()
+                raise failure
+            return _Result([{"ok": 1}])
+        if _SETTINGS_PARAMETER in params:
+            return _Result([])
+        recorded = {
+            name: json.loads(value) if name in _JSON_PARAMETERS and isinstance(value, str) else value
+            for name, value in params.items()
+        }
+        h.events.append("statement")
+        h.statements.append(Executed(self._mode, recorded))
+        kind = h.failures.pop(0) if h.failures else None
+        if kind is not None:
+            failure = _ERRORS[kind]()
+            raise failure
+        return _Result([dict(row) for row in h.rows])
 
-    async def begin_transaction(self) -> _Transaction:
-        return _Transaction(self._harness, "write")
 
-
-class _Driver:
-    def __init__(self, harness: BoltHarness) -> None:
+class _Engine:
+    def __init__(self, harness: PostgresHarness) -> None:
         self._harness = harness
 
-    def session(self, **_options: Any) -> _Session:
-        return _Session(self._harness)
-
-    async def verify_connectivity(self) -> None:
-        kind, self._harness.check_failure = self._harness.check_failure, None
-        if kind is not None:
-            raise _error(kind)
-
-    async def execute_query(self, text: str, *_args: Any, **_kwargs: Any) -> Any:
-        if text == render_cypher(SERVER_COMPONENTS):
-            return SimpleNamespace(records=[{"name": "Neo4j Kernel", "versions": ["5.26.0"], "edition": "community"}])
-        if text == render_cypher(PING):
-            return SimpleNamespace(records=[{"ok": 1}])
-        return SimpleNamespace(records=[])
-
-    async def close(self) -> None:
-        return None
+    def connect(self) -> _Connection:
+        return _Connection(self._harness)
 
 
-BOLT_CAPABILITIES: Final = StoreCapabilities(multi_statement_tx=True)
+class _HarnessStore(PostgresStore):
+    """The PostgreSQL store with the filled dialect (see ``_FilledDialect``)."""
+
+    def __init__(self, harness: PostgresHarness) -> None:
+        async def sleep(delay: float) -> None:
+            harness.sleeps.append(delay)
+
+        super().__init__(cast(AsyncEngine, _Engine(harness)), sleep=sleep)
+        self._dialect = _FilledDialect(self.schema)
 
 
 @dataclass
-class BoltHarness:
-    """The Neo4j adapter (``backend="neo4j"``) over a fake driver; a Bolt-speaking store passes its own name."""
+class PostgresHarness:
+    """The PostgreSQL adapter over a fake SQLAlchemy engine: each statement inside a transaction is recorded
+    with its mode (a read-only transaction is a read) and answers the scripted rows or failure."""
 
-    backend: str = "neo4j"
-    capabilities: StoreCapabilities = BOLT_CAPABILITIES
+    backend: str = "postgres"
     statements: list[Executed] = field(default_factory=list)
     events: list[str] = field(default_factory=list)
     sleeps: list[float] = field(default_factory=list)
     rows: list[dict[str, Any]] = field(default_factory=list)
     failures: list[str | None] = field(default_factory=list)
     check_failure: str | None = None
-    relationship_types: tuple[str, ...] = ()
 
     def store(self) -> GraphStore:
-        async def sleep(delay: float) -> None:
-            self.sleeps.append(delay)
-
-        return Neo4jStore(_Driver(self), "graphdb", sleep=sleep)
+        return _HarnessStore(self)
 
     def answer(self, rows: list[dict[str, Any]]) -> None:
         self.rows = rows
@@ -264,27 +266,6 @@ class BoltHarness:
         self.check_failure = kind
 
 
-@dataclass
-class ArcadeDbHarness(BoltHarness):
-    """The ArcadeDB adapter over the same fake driver (it speaks Bolt); its admin client is never reached."""
-
-    backend: str = "arcadedb"
-    relationship_types: tuple[str, ...] = ("FLAGS", "PART_OF")
-
-    def store(self) -> GraphStore:
-        async def sleep(delay: float) -> None:
-            self.sleeps.append(delay)
-
-        def unreachable(_request: httpx.Request) -> httpx.Response:
-            raise AssertionError("a query must not use the HTTP admin API")
-
-        admin = AdminClient(
-            "http://arcadedb.invalid:2480", "root", SecretStr("x"), transport=httpx.MockTransport(unreachable)
-        )
-        return ArcadeDbStore(_Driver(self), admin, "graphdb", sleep=sleep)
-
-
 HARNESSES: Final[dict[str, Callable[[], AdapterHarness]]] = {
-    "neo4j": BoltHarness,
-    "arcadedb": ArcadeDbHarness,
+    "postgres": PostgresHarness,
 }

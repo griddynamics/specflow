@@ -253,7 +253,7 @@ class Shop:
         return BuildContext(
             project_id=self.project_id,
             ontology=self.ontology,
-            driver=self.project.store,
+            store=self.project.store,
             gateway=gateway,
             registry=self.stores.registry,
             corpus=FileCorpusSource(corpus, self.root) if corpus else shop_corpus(snapshot, self.root),

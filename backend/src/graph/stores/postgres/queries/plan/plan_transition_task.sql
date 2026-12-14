@@ -1,4 +1,4 @@
--- Port of plan/queries/plan_transition_task.cypher. Lifecycle: one task state
+-- Lifecycle: one task state
 -- change. The task is matched on its immutable key and locked first (FOR
 -- UPDATE), so its status and claim token are read after any concurrent change
 -- commits; the change applies only from an allowed status, when its story is

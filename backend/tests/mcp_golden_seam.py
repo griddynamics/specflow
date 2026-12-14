@@ -70,7 +70,7 @@ def backend_double(monkeypatch: pytest.MonkeyPatch, valid_env: dict[str, str]) -
             if scenario == "database_down":  # after the rig installed its FakeRepo, which it would replace
                 refuse_database(monkeypatch)
             if scenario == "not_ready":
-                probes = {"database": _ok, "temporal": _ok, "storage": _ok, "graph": _down}
+                probes = {"database": _ok, "graph": _down}
                 rig.runtime.readiness = Readiness(probes, ttl=0)
             transport = httpx.ASGITransport(app=rig.app, raise_app_exceptions=False)
 

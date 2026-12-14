@@ -8,6 +8,7 @@
 -- another size or a zero vector (NaN distance) never matches; the size is
 -- compared inside CASE so the planner cannot call <=> on mixed sizes. Rows:
 -- uuid and candidates (a JSON list of uuid and score); ordered by uuid.
+-- The adapter runs it with the settings of infer_plan_settings.sql.
 WITH subjects AS (
     SELECT
         s.id,

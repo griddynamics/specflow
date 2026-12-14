@@ -33,7 +33,7 @@ def check_config(**over: str) -> subprocess.CompletedProcess[str]:
 
 
 def test_check_config_exits_0_with_only_the_minimal_variables():
-    """FR-MCP-OPS-01: auth, MCP and API_INTERNAL_URL only: no DATABASE_*, GRAPH_STORE_*, Temporal, storage or LLM."""
+    """FR-MCP-OPS-01: auth, MCP and API_INTERNAL_URL only: no DATABASE_*, GRAPH_STORE_* or LLM."""
 
     assert check_config().returncode == 0
 

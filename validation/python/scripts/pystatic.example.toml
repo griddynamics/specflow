@@ -83,7 +83,7 @@ max-bytes = 1048576
 [source-ownership]
 # Directories that each run their own validation over their sources.
 projects = ["services/orders", "web"]
-# extensions = [".py", ".pyi", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".css", ".sql", ".cypher", ".sh"]
+# extensions = [".py", ".pyi", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".css", ".sql", ".sh"]
 
 # Sources outside every project, each group with its written reason and, when a project's checks
 # run over them, that owner. A pattern that matches nothing is a configuration error.
@@ -124,7 +124,7 @@ reporters = ["json", "sarif"]
 # ---------------------------------------------------------------- package-data
 [package-data]
 package-dir = "src"
-data-suffixes = [".sql", ".cypher", ".json"]
+data-suffixes = [".sql", ".json"]
 
 # ---------------------------------------------------------------- docs-bundle
 [docs-bundle]

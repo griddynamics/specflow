@@ -57,3 +57,5 @@ node_modules/
 .next/
 /out/
 /site/out/
+charts/specflow-stack/charts/
+charts/specflow-stack/Chart.lock

@@ -24,8 +24,7 @@ Rules shared by every importer:
   folder or file link of the resolved item, for Dropbox the `https://www.dropbox.com/home<path>` address of the resolved item (a
   shared link is never stored).
   A Notion source holds the pages and databases ticked together: `link` is the first of them ([../notion/source.md](../notion/source.md)).
-- **Originals and Markdown.** Each item is stored twice: the API's answer as JSON (`original.json` in object storage) and
-  a Markdown document (`origin = connection`, `status = parsed`, `parser = <kind>-convert`). The document starts with the
+- **Originals and Markdown.** Each item becomes one Markdown document; the API's answer as JSON is not stored as a file (see [../mission-control/integrations-api.md](../mission-control/integrations-api.md)), the document has `origin = connection`, `status = parsed`, `parser = <kind>-convert`. It starts with the
   title as its heading; the graph reads it like any other (`doc:<document id>` lineage, path `<source name>/<item name>`).
 - **Import once** (D7). There is no sync. Adding a changed page again creates a new source; its documents differ by
   content hash, so the graph holds the old and the new version until the old source is removed (removing a source removes
@@ -124,7 +123,7 @@ download; Graphico only reads). One link per source: a folder (the whole tree be
 (`folder` or `file`), `name`, `files` (importable, at most 1000), `skipped` (other types), `folders` and `capped`.
 
 Two things differ from the Atlassian importers. The files are binary: PDF, DOCX, PPTX, XLSX, HTML, MD, CSV and TXT are
-downloaded and stored as originals (`ImportWriter.add_file`) and then parsed by `worker-parse` like an upload, so a Box file
+downloaded and held in PostgreSQL until they are parsed (`ImportWriter.add_file`) and then parsed by the parser like an upload, so a Box file
 is `processing` until the parser finishes. A Box Note (`.boxnote`) is read as plain text through its `[extracted_text]`
 representation and stored `parsed` (parser `box-convert`). Everything else is declared and ends `skipped`. And a **shared link
 is never stored**: `connections.link` is the canonical `https://app.box.com/folder/<id>` or `/file/<id>` of the resolved item.
@@ -147,7 +146,7 @@ add it to your Dropbox first). The check answers `kind`, `name`, the importable 
 `exclude`.
 
 Like Box, the files are binary: PDF, DOCX, PPTX, XLSX, HTML, MD, CSV and TXT are downloaded by id and stored as originals
-(`ImportWriter.add_file`) and then parsed by `worker-parse`. The lane table and caps are shared with Box
+(`ImportWriter.add_file`) and then parsed by the parser. The lane table and caps are shared with Box
 (`api/imports/files.py`, DB18). A Paper doc is exported as Markdown and stored `parsed` (parser `dropbox-convert`) once its
 export is recorded live; until then it is `skipped` (DB10). Everything else is declared and ends `skipped`. An entry the project
 already holds unchanged (same `id:`, `server_modified`, size, still linked to a document) is a `duplicate` without a download

@@ -153,7 +153,6 @@ export const repo = (over: Partial<ProjectRepository> = {}): ProjectRepository =
   headSha: "3f2a1c9aaaa",
   fileCount: 18,
   sizeBytes: null,
-  snapshotBytes: null,
   checkedAt: null,
   clonedAt: null,
   createdAt: "2026-10-26T08:10:00Z",

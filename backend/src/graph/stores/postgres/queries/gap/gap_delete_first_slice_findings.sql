@@ -1,4 +1,4 @@
--- Port of gap/queries/gap_delete_first_slice_findings.cypher. Delete the
+-- Delete the
 -- first-slice Finding nodes of the project; their edges cascade.
 WITH deleted AS (
     DELETE FROM graph.node

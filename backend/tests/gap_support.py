@@ -2,10 +2,10 @@
 first-slice findings).
 
 ``MemoryGapExecutor`` implements the ``Executor`` surface (``read``, ``write``, ``tx``) over dictionaries and answers
-the queries the library runs by name with the semantics of their Cypher and SQL files: the gap queries, the
+the queries the library runs by name with the semantics of their SQL files: the gap queries, the
 foreign-node and relationship writes ``OwnedWriter`` issues, and the two spec-node reads the alias resolution uses. A
-transaction that raises undoes its writes. Every query is also rendered by the Cypher and PostgreSQL dialects, so a
-template either store lacks, or a statement that does not bind the project id, fails the test.
+transaction that raises undoes its writes. Every query is also checked by the PostgreSQL dialect, so a template the
+store lacks, or a statement that does not bind the project id, fails the test.
 
 ``spec_graph`` builds the spec nodes the gaps are about; ``rekey_spec``, ``merge_spec`` and ``delete_spec`` change
 them as a build would; ``plant_finding`` writes a first-slice finding as the first slice stored it.
@@ -21,7 +21,6 @@ from typing import Any, Final
 
 from graph.core.errors import GraphWriteError
 from graph.core.queries import Query
-from graph.stores._bolt.cypher import binds_project_id, render_cypher
 from graph.stores.postgres.dialect import PostgresDialect
 
 PROJECT: Final = "shop"
@@ -138,7 +137,7 @@ class MemoryGapExecutor:
 
     def _run(self, query: Query, project_id: str, params: Mapping[str, Any]) -> list[dict[str, Any]]:
         assert project_id == self.project_id
-        assert binds_project_id(render_cypher(query)), query.name
+        _POSTGRES.require_project_binding(query)
         if query.project_scoped and query.template.partition(".")[0] in {"gap", "core"}:
             _POSTGRES.plan(query, {**params, "project_id": project_id})
         name = query.name
@@ -225,7 +224,7 @@ class MemoryGapExecutor:
         return next(((spec_id, node) for spec_id, node in self.specs.items() if node["uuid"] == uuid), None)
 
     def _q_gap_read_gaps(self, params: Mapping[str, Any]) -> list[dict[str, Any]]:
-        """``gap_read_gaps``: gaps of the statuses (and ids) with their relations, as the Cypher and SQL return them."""
+        """``gap_read_gaps``: gaps of the statuses (and ids) with their relations, as the SQL returns them."""
 
         rows = []
         for (label, uuid), props in sorted(self.nodes.items(), key=lambda item: item[1].get("gap_id", "")):

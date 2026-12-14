@@ -1,11 +1,11 @@
 ---
 type: Design
 title: "Accepted formats"
-description: "Accepted formats and upload caps, the upload API, storage keys, Drive classes and the frontend"
+description: "Accepted formats and upload caps, the upload API, pending originals, Drive classes and the frontend"
 status: stable
 tags: [file-parsers]
 ---
-# formats.md: accepted formats, upload API, storage keys, Drive classes and the frontend
+# formats.md: accepted formats, upload API, pending originals, Drive classes and the frontend
 
 ## Accepted formats
 
@@ -56,14 +56,16 @@ whose first bytes are a PDF or a ZIP (after an optional UTF-8 byte order mark), 
 Without this rule a PDF stored as Markdown, or a workbook stored as a Word file, would skip the limits of its
 real format.
 
-## Storage keys
+## Pending originals
 
-- The original is stored at `projects/<project>/documents/<document>/original.<extension>`; a PDF keeps
-  `original.pdf`, so objects stored before Office and web formats stay valid. Code that has the document row
-  reads `documents.original_key`.
-- Removal and the cleanup sweep delete everything under the document prefix
-  `projects/<project>/documents/<document>/`. `delete_by_prefix` accepts no other prefix shape, so a mistake
-  cannot delete a project; every object store (GCS, S3, in-memory) implements it.
+- An uploaded file waits in PostgreSQL (`pending_originals` for the header, `pending_original_chunks` for the bytes)
+  under the id of its document until its parse ends; then its rows are deleted. A document has at most one waiting
+  file. The file is written before its document row (under the id the new document gets); an upload that reads a
+  failed document again moves its file to that document's id in the same transaction. The media type of the file is
+  `documents.media_type`; the file name of an upload never reaches the store.
+- Removal of a source deletes the waiting files of its deleted documents after the removal commits, one short
+  transaction each. The sweep of the parser (once a minute, [runtime.md](runtime.md#the-parser-loop)) deletes
+  bytes that no waiting document needs any more.
 
 ## Drive import
 

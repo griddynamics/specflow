@@ -419,21 +419,3 @@ async def test_the_paging_of_450_files_is_200_200_50_in_group_then_name_order(
         "waiting": 250,
         "done": 100,
     }
-
-
-async def test_sweep_candidates_reports_the_source_and_the_ids_without_a_document(
-    sources_world: SourcesWorld,
-) -> None:
-    world = sources_world
-    async with world.factory() as session, session.begin():
-        source = await make_drive(session, world.project_a, world.user_id)
-        kept = await add_doc(session, world.project_a, "kept", source_id=source)
-        gone = [uuid.uuid4(), uuid.uuid4()]
-
-        present, missing = await sf.sweep_candidates(session, world.project_a, source, [kept, *gone])
-        absent, none_missing = await sf.sweep_candidates(session, world.project_a, uuid.uuid4(), [kept])
-        other_project, _ = await sf.sweep_candidates(session, world.project_b, source, [])
-
-    assert present is True and sorted(missing) == sorted(gone)
-    assert absent is False and none_missing == []
-    assert other_project is False  # another project's id is never "present"

@@ -45,11 +45,11 @@ from graph.build.queries import (
 )
 from graph.build.spine import SpineEdge, SpineGraph, SpineNode, attribute_values, condition_attributes
 from graph.build.validator import InMemoryGraphView, ProposalChecker, ViewEdge, ViewNode, violations
-from graph.core.db import Executor
 from graph.core.errors import ConformanceError
 from graph.core.identity import SpecIdRegistry, SpecIdRow, allocate_spec_id, slug
 from graph.core.logfields import count_fields
 from graph.core.ontology import Ontology
+from graph.core.store import Executor
 from logger.logger import INFO, WARNING, get_logger, log_event
 
 logger = get_logger("graph.build.verify")

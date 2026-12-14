@@ -14,7 +14,7 @@ from sqlalchemy.exc import DBAPIError, OperationalError
 
 from db import batches, removal
 from db import repositories as repo
-from db.batches import AddOutcome, decide_outcome
+from db.batches import decide_outcome
 from db.sources import DocumentFile
 
 
@@ -56,16 +56,6 @@ def test_the_outcome_table(is_batch, kind, status, stale, expected) -> None:
     assert decide_outcome(holder_is_batch=is_batch, holder_kind=kind, doc_status=status, doc_stale=stale) == expected
 
 
-def test_only_an_added_file_keeps_the_uploaded_object() -> None:
-    for outcome, discard in (
-        ("added", False),
-        ("read_again", True),
-        ("already_in_project", True),
-        ("duplicate", True),
-    ):
-        assert AddOutcome(outcome, None, None, None, None).discard_upload is discard
-
-
 # Errors ---------------------------------------------------------------------------
 
 
@@ -104,7 +94,6 @@ async def test_add_start_and_legacy_map_a_lock_wait_timeout() -> None:
                 content_hash="h",
                 filename="f",
                 size_bytes=1,
-                original_key="k",
             ),
             user_id=pid,
         )

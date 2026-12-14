@@ -46,7 +46,7 @@ OUT_OF_RANGE: dict[str, dict[str, Any]] = {  # one argument the contract refuses
     "expand_brief": {"budget_tokens": 1},
 }
 FAILURES = {
-    "graph_down": (InfrastructureUnavailableError("neo4j_unreachable"), 503, "graph_unavailable"),
+    "graph_down": (InfrastructureUnavailableError("store_unreachable"), 503, "graph_unavailable"),
     "bug": (ConfigurationError("unknown_label", label="X"), 500, "internal_error"),
 }
 
@@ -142,7 +142,7 @@ async def test_a_graph_outage_or_a_bug_below_a_route_keeps_its_code(spec, tool, 
     response = await call(spec, tool)
 
     assert code_of(response) == (status, code)
-    assert response.json()["error"]["details"] == {} and "neo4j" not in response.text
+    assert response.json()["error"]["details"] == {} and "store_unreachable" not in response.text
 
 
 @pytest.mark.parametrize("tool", ROUTES)

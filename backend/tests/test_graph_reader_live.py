@@ -916,7 +916,7 @@ async def build(project: GraphProject, gateway: ScriptedGateway, root: Path, pid
     ctx = BuildContext(
         project_id=pid,
         ontology=project.ontology,
-        driver=project.store,
+        store=project.store,
         gateway=gateway,
         registry=stores.registry,
         corpus=shop_corpus(1, root),

@@ -118,7 +118,7 @@ async def test_a_gap_service_that_cannot_be_built_is_left_out_and_logged(caplog)
 
 
 async def test_a_store_outage_of_the_gap_service_passes_through() -> None:
-    port = OpenGaps(lambda: Runner(error=InfrastructureUnavailableError("neo4j_unreachable")))
+    port = OpenGaps(lambda: Runner(error=InfrastructureUnavailableError("store_unreachable")))
 
     with pytest.raises(InfrastructureUnavailableError):
         await port.findings("p")

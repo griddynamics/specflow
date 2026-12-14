@@ -1,4 +1,4 @@
--- Port of plan/queries/plan_lock_stories.cypher. Story calls: lock the Story
+-- Story calls: lock the Story
 -- rows of a claim unit (FOR UPDATE, in one fixed order for every caller), then
 -- answer their stored properties, the claim token included, as they are after
 -- any concurrent change commits.

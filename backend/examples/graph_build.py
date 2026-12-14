@@ -1,4 +1,4 @@
-"""Build the knowledge graph of a folder of markdown documents into Neo4j."""
+"""Build the knowledge graph of a folder of markdown documents into the graph store."""
 
 from __future__ import annotations
 
@@ -139,7 +139,7 @@ async def main() -> None:
         ctx = BuildContext(
             project_id=args.project,
             ontology=ontology,
-            driver=store,
+            store=store,
             gateway=gateway,
             registry=stores.registry,
             corpus=stores.corpus,

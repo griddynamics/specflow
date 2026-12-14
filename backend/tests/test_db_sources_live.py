@@ -22,13 +22,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from api.errors import ApiError
 from api.routers.documents import require_project
+from db import imports as imports_db
 from db import repositories as repo
 from db import sources
-from db.agent_scope import (
-    agent_scope,
-    build_agent_session_factory,
-    dispose_agent_session_factory,
-)
 from db.models import Connection, ConnectionItem, Document
 from db.session import build_engine, build_session_factory
 from db.sources import DocumentFile
@@ -36,6 +32,7 @@ from drive.model import DriveItem
 from settings import DatabaseSettings
 from specflow_db_live_support import (
     AgentRole,
+    read_as_role,
 )
 from specflow_live import requires_live
 from specflow_sources_live_support import add_item, make_batch
@@ -145,7 +142,6 @@ async def add_upload(
             content_hash=sha(label),
             filename=f"{label}.pdf",
             size_bytes=1,
-            original_key=f"projects/{project}/documents/{document_id}/original.pdf",
         ),
         project_id=project,
         uploaded_by=None,
@@ -408,7 +404,6 @@ async def test_insert_connection_document_inserts_with_origin_connection(session
             content_hash=sha("g1"),
             filename="doc",
             size_bytes=12,
-            original_key="projects/x/documents/y/original.json",
         ),
         project_id=world.project_a,
         media_type=DOC_MIME,
@@ -424,7 +419,7 @@ async def test_insert_connection_document_inserts_with_origin_connection(session
         "# Doc",
         None,
     )
-    assert (row.version, row.summarization_status) == (1, "none")
+    assert row.version == 1
 
 
 async def test_a_duplicate_hash_returns_the_existing_row(session: AsyncSession, world: World) -> None:
@@ -437,7 +432,6 @@ async def test_a_duplicate_hash_returns_the_existing_row(session: AsyncSession, 
             content_hash=sha("same"),
             filename="again",
             size_bytes=1,
-            original_key="k",
         ),
         project_id=world.project_a,
         media_type=PDF_MIME,
@@ -456,7 +450,6 @@ async def test_a_retry_with_the_same_id_and_hash_is_a_no_op(session: AsyncSessio
             content_hash=sha("r"),
             filename="r",
             size_bytes=1,
-            original_key="k",
         ),
         "media_type": PDF_MIME,
     }
@@ -477,7 +470,6 @@ async def test_the_same_hash_in_another_project_is_a_new_document(session: Async
             content_hash=sha("shared"),
             filename="x",
             size_bytes=1,
-            original_key="k",
         ),
         project_id=world.project_b,
         media_type=PDF_MIME,
@@ -632,7 +624,6 @@ async def test_progress_legacy_uploads_only_and_the_stale_upload_rule(session: A
             content_hash=sha("drive"),
             filename="d",
             size_bytes=1,
-            original_key="k",
         ),
         project_id=world.project_a,
         media_type=DOC_MIME,
@@ -684,6 +675,84 @@ async def test_claim_item_claims_pending_and_processing_only_while_the_source_im
 
     await sources.set_connection_state(session, conn.id, "failed", failure_reason="no_access")
     assert await sources.claim_item(session, world.project_a, conn.id, second) is None
+
+
+async def test_reopen_claimed_items_puts_only_the_processing_files_of_the_source_back(
+    session: AsyncSession, world: World
+) -> None:
+    conn = await connect(session, world)
+    other = await connect(session, world, folder="1OtherFolderId_abcdefghijkl")
+    await sources.upsert_items(session, conn.id, world.project_a, [item(i) for i in range(4)])
+    await sources.upsert_items(session, other.id, world.project_a, [item(9)])
+    for connection in (conn, other):
+        await sources.set_connection_state(session, connection.id, "importing")
+    first, second, third, _fourth = await sources.next_pending_items(session, conn.id, 4)
+    [elsewhere] = await sources.next_pending_items(session, other.id, 1)
+    for item_id in (first, second):
+        assert await sources.claim_item(session, world.project_a, conn.id, item_id) is not None
+    assert await sources.finish_item(session, second, "processed")
+    assert await sources.claim_item(session, world.project_a, other.id, elsewhere) is not None
+
+    assert await sources.reopen_claimed_items(session, conn.id) == 1
+    assert await sources.reopen_claimed_items(session, conn.id) == 0
+
+    states = {
+        row.id: row.state
+        for row in await session.scalars(select(ConnectionItem).execution_options(populate_existing=True))
+    }
+    assert (states[first], states[second], states[third], states[elsewhere]) == (
+        "pending",
+        "processed",
+        "pending",
+        "processing",
+    )
+
+
+async def test_importing_connections_lists_the_importing_sources_of_a_kind(session: AsyncSession, world: World) -> None:
+    importing = await connect(session, world)
+    listing = await connect(session, world, folder="1OtherFolderId_abcdefghijkl")
+    elsewhere = await connect(session, world, project=world.project_b)
+    for connection in (importing, elsewhere):
+        await sources.set_connection_state(session, connection.id, "importing")
+
+    found = await sources.importing_connections(session, "gdrive")
+
+    assert set(found) >= {(world.project_a, importing.id), (world.project_b, elsewhere.id)}
+    assert (world.project_a, listing.id) not in found
+    assert await sources.importing_connections(session, "dropbox") == []
+    with pytest.raises(ValueError, match="connection kind"):
+        await sources.importing_connections(session, "nope")
+
+
+async def test_fail_interrupted_ends_only_the_states_asked_for(session: AsyncSession, world: World) -> None:
+    listing = await connect(session, world)
+    importing = await connect(session, world, folder="1OtherFolderId_abcdefghijkl")
+    await sources.upsert_items(session, listing.id, world.project_a, [item(1)])
+    await sources.set_connection_state(session, importing.id, "importing")
+    before = await imports_db.database_now(session)
+    await session.execute(
+        text("UPDATE connections SET updated_at = now() - interval '1 minute' WHERE id IN (:a, :b)"),
+        {"a": listing.id, "b": importing.id},
+    )
+
+    failed = await imports_db.fail_interrupted(session, ("gdrive",), before=before, states=("listing",))
+
+    assert failed == [listing.id]
+    rows = {
+        row.id: (row.state, row.failure_reason)
+        for row in await session.scalars(
+            select(Connection)
+            .where(Connection.id.in_([listing.id, importing.id]))
+            .execution_options(populate_existing=True)
+        )
+    }
+    assert rows == {listing.id: ("failed", "unknown_error"), importing.id: ("importing", None)}
+    [ended] = await session.scalars(
+        select(ConnectionItem)
+        .where(ConnectionItem.connection_id == listing.id)
+        .execution_options(populate_existing=True)
+    )
+    assert (ended.state, ended.error_reason) == ("error", "import_failed")
 
 
 async def test_lock_importing_connection_returns_the_row_only_for_an_importing_source(
@@ -848,7 +917,6 @@ async def test_a_document_gets_its_holder_from_insert_connection_document(sessio
             content_hash=sha("held"),
             filename="held",
             size_bytes=1,
-            original_key="k",
         ),
         project_id=world.project_a,
         media_type=DOC_MIME,
@@ -861,7 +929,6 @@ async def test_a_document_gets_its_holder_from_insert_connection_document(sessio
             content_hash=sha("bare"),
             filename="bare",
             size_bytes=1,
-            original_key="k",
         ),
         project_id=world.project_a,
         media_type=DOC_MIME,
@@ -871,11 +938,12 @@ async def test_a_document_gets_its_holder_from_insert_connection_document(sessio
 
 
 async def test_the_agent_role_has_no_grant_on_the_holder_column(
-    agent_factory: async_sessionmaker[AsyncSession], world: World
+    migrated_database: DatabaseSettings, agent_role: AgentRole, world: World
 ) -> None:
     with pytest.raises(DBAPIError) as caught:
-        async with agent_scope(agent_factory, world.project_a) as session:
-            await session.execute(text("SELECT source_id FROM documents"))
+        await read_as_role(
+            migrated_database, agent_role.name, "SELECT source_id FROM documents", project_id=world.project_a
+        )
     assert "permission denied" in str(caught.value.orig)
 
 
@@ -897,57 +965,36 @@ async def test_a_non_member_gets_project_not_found_through_require_project(
     assert (caught.value.status, caught.value.code) == (404, "project_not_found")
 
 
-@pytest_asyncio.fixture
-async def agent_factory(
-    migrated_database: DatabaseSettings, agent_role: AgentRole
-) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
-    factory = build_agent_session_factory(migrated_database, agent_role.settings())
-    try:
-        yield factory
-    finally:
-        await dispose_agent_session_factory(factory)
-
-
-# (table, ids, project ids, one) reads of the agent role, per source table of migration 0001_initial
+# (table, ids) reads of the agent role, per source table of migration 0001_initial
 AGENT_READS = (
-    ("connections", "SELECT id FROM connections", "SELECT project_id FROM connections", "SELECT 1 FROM connections"),
-    (
-        "connection_items",
-        "SELECT id FROM connection_items",
-        "SELECT project_id FROM connection_items",
-        "SELECT 1 FROM connection_items",
-    ),
+    ("connections", "SELECT id FROM connections"),
+    ("connection_items", "SELECT id FROM connection_items"),
 )
 
 
 async def test_the_agent_role_has_no_grant_on_the_new_tables(
-    agent_factory: async_sessionmaker[AsyncSession], world: World
+    migrated_database: DatabaseSettings, agent_role: AgentRole, world: World
 ) -> None:
-    for _table, read_ids, _read_projects, _read_one in AGENT_READS:
+    for _table, read_ids in AGENT_READS:
         with pytest.raises(DBAPIError) as caught:
-            async with agent_scope(agent_factory, world.project_a) as session:
-                await session.execute(text(read_ids))
+            await read_as_role(migrated_database, agent_role.name, read_ids, project_id=world.project_a)
         assert "permission denied" in str(caught.value.orig)
 
 
-async def test_the_rls_policy_scopes_the_agent_role_to_its_project(
-    agent_factory: async_sessionmaker[AsyncSession], agent_role: AgentRole, world: World
+async def test_a_grant_alone_shows_the_agent_role_no_source_row(
+    migrated_database: DatabaseSettings, agent_role: AgentRole, world: World
 ) -> None:
-    # Skipped like the migration's agent role check when the agent role does not exist: the
-    # ``agent_role`` fixture creates it, so it runs wherever the live tier runs.
+    """Revision 0020 dropped the policy that scoped the role to a project: with row-level security on and no policy,
+    a role given SELECT reads no row, in its project, another one or none."""
+
     async with world.factory() as session, session.begin():
         for project in (world.project_a, world.project_b):
             conn = await connect(session, world, project)
             await sources.upsert_items(session, conn.id, project, [item(1)])
-        # The scratch database is the test's own: grant only here to exercise the policy.
+        # The scratch database is the test's own: grant only here.
         role = f'"{agent_role.name}"'
         await session.execute(text(f"GRANT SELECT ON connections, connection_items TO {role}"))
 
-    for _table, _read_ids, read_projects, read_one in AGENT_READS:
-        async with agent_scope(agent_factory, world.project_a) as session:
-            rows = (await session.execute(text(read_projects))).all()
-        assert {r.project_id for r in rows} == {world.project_a}
-        async with agent_scope(agent_factory, uuid.uuid4()) as session:
-            assert (await session.execute(text(read_one))).all() == []
-        async with agent_factory() as session:  # no scope set
-            assert (await session.execute(text(read_one))).all() == []
+    for _table, read_ids in AGENT_READS:
+        for scope in (world.project_a, uuid.uuid4(), None):
+            assert await read_as_role(migrated_database, agent_role.name, read_ids, project_id=scope) == []

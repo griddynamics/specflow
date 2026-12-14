@@ -1,9 +1,10 @@
 """The ``specflow`` command: one entrypoint per deployment role.
 
-``specflow api [--check-config]`` ·
-``specflow worker [--queue parse|agents]... [--check] [--check-config]`` ·
-``specflow migrate`` · ``specflow mcp [--check-config]``. A role's work lives in a module that is imported only
-when its command runs, so ``--check-config`` and ``--help`` never depend on it.
+``specflow api [--check-config]`` (also checks the settings of the parser role: the api runs the parser as its child) ·
+``specflow parser [--check] [--check-config]`` ·
+``specflow migrate`` · ``specflow mcp [--check-config]`` · ``specflow preflight`` (probes every dependency).
+A role's work lives in a module that is imported only when its command runs, so ``--check-config`` and
+``--help`` never depend on it.
 Each work module exposes ``run(settings: RoleSettings)`` returning an exit
 code, ``None`` (success) or ``bool``.
 """
@@ -21,7 +22,6 @@ from logger.correlation import new_request_context
 from logger.logger import ERROR, get_logger, log_event
 from logger.logger import close as close_logger
 from settings import (
-    WORKER_QUEUE_NAMES,
     ConfigurationError,
     McpRoleSettings,
     Role,
@@ -36,7 +36,7 @@ EXIT_FAILED: Final = 1
 EXIT_CONFIGURATION: Final = 2
 
 _API_MODULE: Final = "api.server"
-_WORKER_MODULE: Final = "temporal.worker"
+_PARSER_MODULE: Final = "parser.run"
 _MCP_MODULE: Final = "mcp_server.server"
 _MIGRATE_MODULE: Final = "db.migrate"
 _HEALTH_MODULE: Final = "health"
@@ -44,29 +44,24 @@ _HEALTH_MODULE: Final = "health"
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="specflow", description="Run a specflow role.")
-    roles = parser.add_subparsers(dest="role", metavar="{api,worker,migrate,mcp}", required=True)
+    roles = parser.add_subparsers(dest="role", metavar="{api,parser,migrate,mcp,preflight}", required=True)
     api = roles.add_parser("api", help="serve the HTTP API")
     api.add_argument("--check-config", action="store_true", help="validate settings and exit")
-    worker = roles.add_parser("worker", help="poll the Temporal task queues")
-    worker.add_argument(
-        "--queue",
-        action="append",
-        choices=WORKER_QUEUE_NAMES,
-        help="queue to poll, repeatable (default: WORKER_QUEUES)",
-    )
-    worker.add_argument("--check", action="store_true", help="probe dependencies and exit 0 or 1")
-    worker.add_argument("--check-config", action="store_true", help="validate settings and exit")
+    parser_role = roles.add_parser("parser", help="parse the queued documents")
+    parser_role.add_argument("--check", action="store_true", help="probe dependencies and exit 0 or 1")
+    parser_role.add_argument("--check-config", action="store_true", help="validate settings and exit")
     roles.add_parser("migrate", help="apply database migrations")
     mcp = roles.add_parser("mcp", help="serve the MCP endpoint")
     mcp.add_argument("--check-config", action="store_true", help="validate settings and exit")
+    roles.add_parser("preflight", help="probe every dependency of an installation, exit 0 or 1")
     return parser
 
 
-def _load(role: Role, queues: Sequence[str] | None = None) -> RoleSettings | McpRoleSettings | None:
+def _load(role: Role) -> RoleSettings | McpRoleSettings | None:
     """Load the role's settings; log and return ``None`` when they are refused."""
 
     try:
-        return load_settings("mcp") if role == "mcp" else load_settings(role, queues=queues)
+        return load_settings("mcp") if role == "mcp" else load_settings(role)
     except ConfigurationError as error:
         log_event(
             logger,
@@ -121,7 +116,9 @@ async def _await(awaitable: Any) -> Any:
 
 def _api(args: argparse.Namespace) -> int:
     settings = _load("api")
-    if settings is None:
+    # The api starts the parser (``specflow parser``, api.parser_process) on the same environment: a setting the
+    # parser role refuses fails the api's start, not the first upload.
+    if settings is None or _load("parser") is None:
         return EXIT_CONFIGURATION
     if args.check_config:
         return EXIT_OK
@@ -137,16 +134,22 @@ def _mcp(args: argparse.Namespace) -> int:
     return _run(_MCP_MODULE, "run", settings)
 
 
-def _worker(args: argparse.Namespace) -> int:
-    settings = _load("worker", args.queue)
+def _parser_role(args: argparse.Namespace) -> int:
+    settings = _load("parser")
     if settings is None:
         return EXIT_CONFIGURATION
     if args.check_config:
         return EXIT_OK
     if args.check:
-        # The parsed settings carry --queue; a reload from the environment would not.
-        return _run(_HEALTH_MODULE, "run_checks", "worker", settings=settings)
-    return _run(_WORKER_MODULE, "run", settings)
+        return _run(_HEALTH_MODULE, "run_checks", "parser", settings=settings)
+    return _run(_PARSER_MODULE, "run", settings)
+
+
+def _preflight(_args: argparse.Namespace) -> int:
+    settings = _load("api")
+    if settings is None:
+        return EXIT_CONFIGURATION
+    return _run(_HEALTH_MODULE, "run_preflight", settings)
 
 
 def _migrate(_args: argparse.Namespace) -> int:
@@ -158,9 +161,10 @@ def _migrate(_args: argparse.Namespace) -> int:
 
 _COMMANDS: Final[dict[str, Callable[[argparse.Namespace], int]]] = {
     "api": _api,
-    "worker": _worker,
+    "parser": _parser_role,
     "migrate": _migrate,
     "mcp": _mcp,
+    "preflight": _preflight,
 }
 
 

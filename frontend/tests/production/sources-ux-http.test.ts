@@ -10,7 +10,7 @@ import { jsonResponse, pdfFile, startEnv, withHook, type Env } from "./p16-suppo
 let env: Env;
 before(async () => {
   env = await startEnv(3252, 3253);
-  env.api.setTiming({ parseMs: 100, summarizeMs: 100, parseOutcome: "parsed" });
+  env.api.setTiming({ parseMs: 100, parseOutcome: "parsed" });
 });
 after(async () => {
   await env.stop();

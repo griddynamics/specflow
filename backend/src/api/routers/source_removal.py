@@ -3,12 +3,14 @@
 Requirements: FR-SRC-0016/0017, NFR-REL-0003, NFR-PERF-0003, NFR-SEC-0002,
 NFR-MAIN-0002.
 
-One transaction deletes the rows and starts the cleanup workflows (before the commit,
-so a failed start rolls everything back). After the commit, in this order [R09]:
-terminate the Drive import, start the re-reads (16 at once), delete the objects inline
-(re-reads and deletes share one 20 s budget, the sweeps take what is left [R08]),
-answer 204. The cleanup start runs under the project lock, so it stops after 10 s. Nothing after the commit can
-change the answer. Logs: ids, counts and codes, never a name.
+One transaction deletes the rows. After the commit, in this order [R09]: cancel the Drive import (it has ended
+when the cancel returns, so nothing writes a file after the deletes), start the re-reads (16 at once, within 20 s
+[R08]), delete the files that waited for the parse of a deleted document (only those that have one; up to
+``DELETE_BATCH`` per transaction), answer 204.
+The files are not deleted in the removal transaction: deleting the bytes takes time in proportion to their size
+(about 20 s per GB), and that transaction holds the project, source and document rows. A delete that fails is
+logged and left to the sweep of the stored files (``db.parse_jobs.sweep_originals``), as is what an api restart
+interrupts. Nothing after the commit can change the answer. Logs: ids, counts and codes, never a name.
 """
 
 from __future__ import annotations
@@ -21,7 +23,6 @@ from typing import Any, Final
 
 from fastapi import APIRouter, Response
 
-from api import workflows
 from api.batch_files import retry_once, start_parse_or_mark_failed
 from api.contained import Contained
 from api.deps import RuntimeDep, UserDep
@@ -32,20 +33,14 @@ from db import removal
 from db.batches import LockConflictError, LockTimeoutError, SourceNotFoundError
 from db.removal import Removal, RevisionChainError
 from logger.logger import INFO, WARNING, get_logger, log_event
-from storage.base import ObjectStore
 
 logger = get_logger("api.routers.source_removal")
 router = APIRouter(tags=["sources"])
 
-DELETE_BUDGET_SECONDS: Final = 20.0  # R08: the inline object deletes stop here
-DELETE_CONCURRENCY: Final = 16
-REPARSE_CONCURRENCY: Final = 16  # re-read starts at once; they share the 20 s budget
-CLEANUP_START_TIMEOUT: Final = 10.0  # the start runs under the project lock (review m1)
+REPARSE_BUDGET_SECONDS: Final = 20.0  # R08: the re-read starts stop here
+REPARSE_CONCURRENCY: Final = 16  # re-read starts at once
+DELETE_BATCH: Final = 50  # waiting files deleted per statement and transaction
 LOGGED_IDS: Final = 20
-
-
-class CleanupStartError(Exception):
-    """A cleanup workflow could not be started: the removal is rolled back."""
 
 
 def _millis(started: float) -> int:
@@ -87,46 +82,45 @@ async def run_bounded[T](
     return [item for item, task in zip(items, tasks, strict=True) if task.cancelled() or task.exception() is not None]
 
 
-async def delete_objects(store: ObjectStore, prefixes: Iterable[str], *, budget: float, concurrency: int) -> int:
-    """Delete the objects under each document prefix, ``concurrency`` calls at once, stop at ``budget`` seconds.
-
-    Returns how many prefixes were NOT deleted (failed, or still waiting at the budget).
-    """
-
-    left = await run_bounded(
-        dict.fromkeys(prefixes),
-        store.delete_by_prefix,
-        budget=budget,
-        concurrency=concurrency,
-    )
-    return len(left)
-
-
 async def _attempt(runtime: Runtime, pid: uuid.UUID, sid: uuid.UUID) -> Removal:
-    """One removal transaction: rows first, then the cleanup workflows, then the commit."""
+    """One removal transaction: the rows, then the commit."""
 
-    removal_id = uuid.uuid4()
     async with runtime.transaction() as session:
-        result = await removal.remove_source(session, pid, sid)
-        try:
-            await asyncio.wait_for(
-                workflows.start_cleanups(runtime, pid, sid, result.sweep_document_ids, removal_id),
-                CLEANUP_START_TIMEOUT,
-            )
-        except Exception as error:  # a timeout too: the row lock is not held for ever
-            raise CleanupStartError(type(error).__name__) from error
-        return result
+        return await removal.remove_source(session, pid, sid)
+
+
+async def _stop_drive_import(runtime: Runtime, sid: uuid.UUID) -> None:
+    """Best-effort stop of the removed source's Drive import; never raises (SPECS 6.2). No running import (finished,
+    never started) is the normal case. Late writes of a Drive thread that outlives the task are fenced in the
+    database."""
+
+    runner = runtime.drive_imports
+    outcome, error_type = "not_running", None
+    with Contained() as cancel:
+        if runner is not None and runner.is_running(sid):
+            await runner.cancel(sid)
+            outcome = "cancelled"
+    if cancel.failed:
+        outcome, error_type = "failed", cancel.error_type
+    log_event(
+        logger,
+        WARNING if outcome == "failed" else INFO,
+        "api.source.drive_terminate",
+        source_id=str(sid),
+        outcome=outcome,
+        error_type=error_type,
+    )
 
 
 async def _after_commit(runtime: Runtime, user_id: uuid.UUID, pid: uuid.UUID, sid: uuid.UUID, done: Removal) -> None:
-    """Terminate, re-read, delete objects (R09). Each step is isolated: the answer is 204."""
+    """Cancel the import, re-read, delete the waiting files (R09). Each step is isolated: the answer is 204."""
 
+    ids: dict[str, Any] = {"project_id": str(pid), "source_id": str(sid)}
     if done.kind == "gdrive":
-        await workflows.terminate_drive_import(runtime, sid)  # never raises
-    began = time.monotonic()
+        await _stop_drive_import(runtime, sid)  # never raises; the import has ended when it returns
 
     async def reparse(document_id: uuid.UUID) -> None:
-        with Contained() as start:  # the sweeps and the next read are unaffected
+        with Contained() as start:  # the deletes and the next read are unaffected
             await start_parse_or_mark_failed(runtime, user_id, pid, document_id)
         if start.failed:
             log_event(
@@ -142,7 +136,7 @@ async def _after_commit(runtime: Runtime, user_id: uuid.UUID, pid: uuid.UUID, si
     waiting = await run_bounded(
         done.reparse,
         reparse,
-        budget=DELETE_BUDGET_SECONDS,
+        budget=REPARSE_BUDGET_SECONDS,
         concurrency=REPARSE_CONCURRENCY,
     )
     if waiting:
@@ -155,33 +149,17 @@ async def _after_commit(runtime: Runtime, user_id: uuid.UUID, pid: uuid.UUID, si
             failed_count=len(waiting),
             document_ids=[str(i) for i in waiting[:LOGGED_IDS]],
         )
-    left_budget = max(DELETE_BUDGET_SECONDS - (time.monotonic() - began), 0.0)
-    left = len(done.object_prefixes)  # kept when the deletes fail as a whole
-    with Contained() as delete:
-        left = await delete_objects(
-            runtime.store,
-            done.object_prefixes,
-            budget=left_budget,
-            concurrency=DELETE_CONCURRENCY,
-        )
-    if delete.failed:
-        log_event(
-            logger,
-            WARNING,
-            "api.source.delete_failed",
-            project_id=str(pid),
-            source_id=str(sid),
-            error_type=delete.error_type,
-        )
-    if left:
-        log_event(
-            logger,
-            WARNING,
-            "api.source.objects_left",
-            project_id=str(pid),
-            source_id=str(sid),
-            failed_count=left,
-        )
+    failed = 0
+    error_type = None
+    files = done.waiting_files  # only the deleted documents that have a waiting file
+    for start in range(0, len(files), DELETE_BATCH):
+        batch = files[start : start + DELETE_BATCH]
+        with Contained() as delete:
+            await runtime.store.delete_many(batch)
+        if delete.failed:
+            failed, error_type = failed + len(batch), delete.error_type
+    if failed:
+        log_event(logger, WARNING, "api.source.delete_failed", **ids, failed_count=failed, error_type=error_type)
 
 
 @router.delete("/projects/{pid}/sources/{sid}", status_code=204)
@@ -209,9 +187,6 @@ async def remove_source(pid: uuid.UUID, sid: uuid.UUID, runtime: RuntimeDep, use
         raise source_not_found() from None
     except LockTimeoutError:
         failed("lock_timeout")
-        raise removal_unavailable() from None
-    except CleanupStartError:
-        failed("cleanup_start_failed")
         raise removal_unavailable() from None
     except RevisionChainError:  # R14: never retried
         failed("revision_fk")

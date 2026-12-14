@@ -6,7 +6,7 @@ from importlib.resources import files
 from typing import get_args
 
 from graph.core import Ontology, load_ontology
-from graph.core.schema import schema_objects
+from graph.core.store import foreign_labels
 from graph.plan.names import (
     PLAN_LABELS,
     PLAN_RELATIONS,
@@ -28,6 +28,7 @@ from graph.plan.names import (
     plan_ontology_version,
     plan_vocabularies,
 )
+from graph.stores.postgres.schema import schema_objects
 
 
 def test_the_shipped_plan_ontology_is_discovered_by_default() -> None:
@@ -75,28 +76,12 @@ def test_plan_names_come_from_the_shipped_ontology_vocabularies() -> None:
     assert plan_ontology_version() == "2.0"
 
 
-def test_default_schema_objects_cover_the_shipped_plan_ontology() -> None:
+def test_the_store_schema_covers_the_shipped_plan_ontology() -> None:
     ontology = load_ontology()
-    objects = schema_objects(ontology)
+    objects = schema_objects(ontology)  # refuses a schema that misses an object
 
-    assert {
-        "graph_plan_id",
-        "graph_plan_area_id",
-        "graph_plan_story_id",
-        "graph_plan_task_id",
-        "graph_foreign_uuid_plan",
-        "graph_foreign_uuid_workarea",
-        "graph_foreign_uuid_story",
-        "graph_foreign_uuid_task",
-        "graph_plan_task_status",
-        "graph_plan_task_story",
-        "graph_plan_story_area",
-        "graph_edge_key_in_area",
-        "graph_edge_key_in_story",
-        "graph_edge_key_implements",
-        "graph_edge_key_waits_for",
-        "graph_edge_key_supersedes",
-    } <= {item.name for item in objects}
+    assert {"node_foreign_uq", "edge_key_uq"} <= {item.name for item in objects}
+    assert set(PLAN_LABELS) <= set(foreign_labels(ontology))  # plan nodes are foreign nodes
 
 
 def test_the_plan_owns_every_plan_label_and_relation_and_build_owns_spec_dependencies() -> None:

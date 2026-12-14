@@ -10,6 +10,11 @@ from api.app import create_app
 from settings import RoleSettings
 
 HOST = str(IPv4Address(0))  # 0.0.0.0, every interface of the container
+#: Seconds the open requests get at a stop before the lifespan stops the parser: 5 s for the requests + 20 s for the
+#: parser's stop (``api.parser_process.STOP_TIMEOUT``) < the 30 s the container gets (compose ``stop_grace_period``,
+#: ``terminationGracePeriodSeconds``). An upload cut off here is uploaded again; a parse cut off by a kill spends an
+#: attempt.
+REQUEST_GRACE_SECONDS = 5
 
 
 def run(settings: RoleSettings) -> int:
@@ -23,6 +28,7 @@ def run(settings: RoleSettings) -> int:
         access_log=False,
         server_header=False,
         date_header=True,
+        timeout_graceful_shutdown=REQUEST_GRACE_SECONDS,
     )
     uvicorn.Server(config).run()
     return 0

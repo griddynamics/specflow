@@ -1,7 +1,7 @@
 """Graph build of a project: ``POST`` starts it in the background, ``GET`` reads its status.
 
 The build runs in this process (``api.graph_build.runner``); the contract matches the other
-long-running endpoints (``202`` at once, then poll), so it can move to Temporal unchanged.
+long-running endpoints (``202`` at once, then poll), so it can move out of this process unchanged.
 Handlers never touch the graph store: only the background task does.
 """
 

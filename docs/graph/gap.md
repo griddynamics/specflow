@@ -89,13 +89,7 @@ merges spec nodes the `ABOUT` edges move to the survivor; when it deletes a node
 | `Finding.uuid` | `uuid5(NAMESPACE, "<project_id>\|gap\|<finding_id>")`, the core `NAMESPACE` |
 | `ExternalRef.uuid` | `uuid5(NAMESPACE, "<project_id>\|gap\|ref\|<type>\|<value>")` |
 
-**Constraints and indexes.** Names start with `graph_gap_`; DDL at `graph/gap/ddl/gap_schema.cypher`,
-discovered by the core `ensure_schema` as the plan's is. Unique `Finding (group_id, finding_id)`
-`graph_gap_finding_id`, and the core foreign-label constraints on `(group_id, uuid)` of both labels;
-range indexes `Finding (group_id, status)` `graph_gap_finding_status` and `Finding (group_id,
-dedupe_key)` `graph_gap_finding_dedupe`; `(group_id, edge_key)` on both relations. Per-store mapping and
-queries as for plan nodes ([plan/data-model.md](plan/data-model.md) "Per-store mapping"); SQL ports in
-`stores/postgres/queries/gap/`.
+**Constraints and indexes.** None are left: the constraints and indexes of the first slice went with its library.
 
 ## Rules
 

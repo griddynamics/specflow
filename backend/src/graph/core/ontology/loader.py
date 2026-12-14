@@ -76,7 +76,7 @@ SUBMODULE_FILE: Final = "ontology.yaml"
 JUDGE_PROMPT_DIR: Final = "judge_prompts"
 
 NAME_PATTERN: Final = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,63}$")
-"""Labels and relation names: safe to render into Cypher."""
+"""Labels and relation names: the safe-name pattern of the query catalog (``graph.core.queries.SAFE_NAME``)."""
 DERIVE_PARTS: Final = 2
 """Parts of a derive entry ``<type or group>.<ref attribute>``."""
 KEY_PATTERN: Final = re.compile(r"^[a-z][a-z0-9_]{0,63}$")

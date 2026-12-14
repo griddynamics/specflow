@@ -1,4 +1,4 @@
-"""CI fetches the Docling models at the revisions the worker-parse image bakes in (static check, no network)."""
+"""CI fetches the Docling models at the revisions the api image bakes in (static check, no network)."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import yaml
 from scripts import fetch_docling_models as fetch_script
 
 ROOT = Path(__file__).resolve().parents[2]
-DOCKERFILE = ROOT / "backend" / "docker" / "worker-parse" / "Dockerfile"
+DOCKERFILE = ROOT / "backend" / "docker" / "api" / "Dockerfile"
 WORKFLOW = ROOT / ".github" / "workflows" / "validate.yaml"
 
 

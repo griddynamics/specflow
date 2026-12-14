@@ -3,8 +3,8 @@
 Any member reads them, adds or removes one. A repository is added when the GitHub connection of the project
 (the member ``PUT /projects/{pid}/integrations/github`` bound, docs/mission-control/integrations-api.md) can read it
 through the app (the list of ``GET /integrations/github/repositories``, as that member); every clone check then uses
-that member's connection (``added_by``, kept equal to the bound member). The clone check runs on the agents worker
-(``GithubSnapshotWorkflow``); a start that fails marks the repository ``failed`` with ``github_clone_failed``. Events
+that member's connection (``added_by``, kept equal to the bound member). The clone check runs in this process
+(``api.github_clone``); a start that fails marks the repository ``failed`` with ``github_clone_failed``. Events
 carry ids and codes only.
 """
 
@@ -14,14 +14,14 @@ import uuid
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Response
-from temporalio.exceptions import TemporalError
 
+from api.contained import Contained
 from api.deps import MemberDep, RuntimeDep, UserDep
+from api.errors import required
 from api.github import github_connections, github_error, repository_exists, repository_not_found
 from api.project_integrations import acting_member
 from api.runtime import Runtime
 from api.schemas import ProjectRepositoriesOut, ProjectRepositoryIn, ProjectRepositoryOut
-from api.workflows import start_github_snapshot
 from db import github as github_db
 from db.github import RepositoryExistsError, RepositoryRow
 from db.integrations import GITHUB
@@ -29,8 +29,6 @@ from github.client import Repository
 from github.codes import GitHubCode, GitHubError
 from github.connections import GitHubConnections
 from logger.logger import INFO, WARNING, get_logger, log_event
-from storage.base import ObjectStoreError
-from storage.keys import repository_prefix
 
 logger = get_logger("api.routers.repositories")
 router = APIRouter(prefix="/projects/{pid}/repositories", tags=["repositories"])
@@ -62,7 +60,6 @@ def _out(found: RepositoryRow, user_id: uuid.UUID) -> ProjectRepositoryOut:
             "head_sha": row.head_sha,
             "file_count": row.file_count,
             "size_bytes": row.size_bytes,
-            "snapshot_bytes": row.snapshot_bytes,
             "checked_at": row.checked_at,
             "cloned_at": row.cloned_at,
             "created_at": row.created_at,
@@ -81,12 +78,10 @@ async def _read(runtime: Runtime, pid: uuid.UUID, rid: uuid.UUID, user_id: uuid.
 async def _start(runtime: Runtime, pid: uuid.UUID, rid: uuid.UUID) -> None:
     """Start the clone check; a start that fails is ``failed`` with ``github_clone_failed`` (the owner retries)."""
 
-    try:
-        await start_github_snapshot(runtime, pid, rid)
-    except TemporalError as error:
-        log_event(
-            logger, WARNING, "api.github.snapshot.start_failed", repository_id=str(rid), error=type(error).__name__
-        )
+    with Contained() as started:
+        required(runtime.github_clones, "the clone checks exist when GitHub is configured").start(pid, rid)
+    if started.failed:
+        log_event(logger, WARNING, "api.github.snapshot.start_failed", repository_id=str(rid), error=started.error_type)
         async with runtime.transaction() as session:
             await github_db.fail_clone(session, pid, rid, GitHubCode.CLONE_FAILED.value, now=datetime.now(UTC))
         return
@@ -146,17 +141,12 @@ async def create_project_repository(
 
 @router.delete("/{rid}", status_code=204)
 async def remove_project_repository(rid: str, membership: MemberDep, runtime: RuntimeDep) -> Response:
-    """Remove the repository and its snapshots (a snapshot a running check stores after this is deleted by it)."""
+    """Remove the repository; a check that is running for it ends quietly (its row is gone)."""
 
     pid, repository_id = membership.project.id, _repository_id(rid)
     async with runtime.transaction() as session:
         deleted = await github_db.delete_repository(session, pid, repository_id)
     if not deleted:
         raise repository_not_found()
-    try:
-        removed = await runtime.store.delete_by_prefix(repository_prefix(str(pid), str(repository_id)))
-    except ObjectStoreError as error:  # the row is gone; a snapshot left behind is only logged
-        log_event(logger, WARNING, "api.github.snapshot.delete_failed", repository_id=rid, error=type(error).__name__)
-    else:
-        log_event(logger, INFO, "api.github.repository_removed", repository_id=rid, objects=removed)
+    log_event(logger, INFO, "api.github.repository_removed", repository_id=rid)
     return Response(status_code=204)

@@ -2,7 +2,7 @@
 
 Every function runs inside the caller's session and transaction: it flushes
 but never commits. Status transitions are single UPDATE statements; the
-"started" transitions (``mark_processing``, ``mark_summarizing``) are
+"started" transition (``mark_processing``) is
 conditional, so a repeated click changes nothing and returns ``False``. Error
 columns only ever hold one of the fixed codes below, never exception text.
 """
@@ -41,17 +41,16 @@ PARSE_ERROR_CODES: Final = frozenset(
         "document_parse_failed",
         "document_not_found",
         "original_not_found",
-        "workflow_start_failed",
+        "workflow_start_failed",  # the parse could not be queued; the name is historical (stored rows, API, UI)
         "internal_error",
     }
 )
-SUMMARIZATION_ERROR_CODES: Final = frozenset({"agent_failed", "tool_failed", "workflow_start_failed", "internal_error"})
 DISPLAY_NAME_MAX: Final = 200
 PDF_MEDIA_TYPE: Final = "application/pdf"
 UPLOAD_ORIGIN: Final = "upload"
 
-# The two columns that can be megabytes. List reads and updates never need them.
-LARGE_COLUMNS: Final = ("markdown", "summarization")
+# The column that can be megabytes. List reads and updates never need it.
+LARGE_COLUMNS: Final = ("markdown",)
 
 _ACTOR_CHARS = re.compile(r"[^a-z0-9._-]")
 
@@ -349,7 +348,6 @@ async def insert_document(
         media_type=media_type,
         size_bytes=file.size_bytes,
         origin=UPLOAD_ORIGIN,
-        original_key=file.original_key,
         uploaded_by=uploaded_by,
         source_id=source_id,
     )
@@ -377,7 +375,7 @@ async def list_documents(
     statement = (
         select(Document)
         .where(Document.project_id == project_id)
-        .options(*_defer_large())  # the list view shows neither (DocumentOut)
+        .options(*_defer_large())  # a list never reads the Markdown
     )
     return await _page(session, statement, Document, limit, cursor)
 
@@ -387,7 +385,7 @@ def _defer_large() -> tuple[Any, ...]:
 
 
 async def get_document_state(session: AsyncSession, project_id: uuid.UUID, document_id: uuid.UUID) -> Document | None:
-    """Like ``get_document`` without ``markdown`` and ``summarization``.
+    """Like ``get_document`` without ``markdown``.
 
     For callers that only look at the status. Reading a deferred column on the
     result raises (async sessions cannot lazy load), so it cannot be misused.
@@ -426,7 +424,7 @@ async def _update_document(
     row = (await session.scalars(statement)).one_or_none()
     if row is None:
         return False
-    # RETURNING skips the two large columns; a row the caller already holds
+    # RETURNING skips the large column; a row the caller already holds
     # gets the values just written (plain strings only) instead.
     written = {n: values[n] for n in LARGE_COLUMNS if isinstance(values.get(n), str)}
     held = session.identity_map.get(identity_key(Document, document_id)) if written else None
@@ -489,45 +487,3 @@ async def mark_parsed(
 async def mark_failed(session: AsyncSession, project_id: uuid.UUID, document_id: uuid.UUID, code: str) -> bool:
     code = _checked(code, PARSE_ERROR_CODES)
     return await _update_document(session, project_id, document_id, {"status": "failed", "error": code})
-
-
-async def mark_summarizing(session: AsyncSession, project_id: uuid.UUID, document_id: uuid.UUID) -> bool:
-    """A parsed document's summary -> ``running``; ``False`` when already running or not parsed."""
-
-    return await _update_document(
-        session,
-        project_id,
-        document_id,
-        {"summarization_status": "running", "summarization_error": None},
-        Document.status == "parsed",
-        Document.summarization_status != "running",
-    )
-
-
-async def save_summarization(
-    session: AsyncSession,
-    project_id: uuid.UUID,
-    document_id: uuid.UUID,
-    summary: str,
-    model: str,
-) -> bool:
-    """Overwrite the summary (C8) and set ``succeeded``."""
-
-    values = {
-        "summarization": summary,
-        "summarization_model": model,
-        "summarization_status": "succeeded",
-        "summarization_error": None,
-        "summarized_at": func.now(),
-    }
-    return await _update_document(session, project_id, document_id, values)
-
-
-async def mark_summarization_failed(
-    session: AsyncSession, project_id: uuid.UUID, document_id: uuid.UUID, code: str
-) -> bool:
-    """Set ``failed`` with a fixed code; an earlier summary stays."""
-
-    code = _checked(code, SUMMARIZATION_ERROR_CODES)
-    values = {"summarization_status": "failed", "summarization_error": code}
-    return await _update_document(session, project_id, document_id, values)

@@ -1,6 +1,6 @@
 -- Create or update one Document by its document_id (unique per project).
--- Properties merge as SET += does: a null value removes the property; the key
--- is not part of :props.
+-- Properties merge into the stored ones: a null value removes the property;
+-- the key is not part of :props.
 WITH written AS (
     INSERT INTO graph.node (group_id, kind, labels, props)
     VALUES (

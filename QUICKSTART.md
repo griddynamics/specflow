@@ -7,11 +7,10 @@ together. For every setting, see [`docs/configuration.md`](docs/configuration.md
 
 | Need | Why | Notes |
 |---|---|---|
-| Docker with the Compose plugin (Compose 2.24 or later) | Runs the whole stack | Docker Desktop, OrbStack or Docker Engine. `worker-parse` alone is limited to 3 GiB of memory |
+| Docker with the Compose plugin (Compose 2.24 or later) | Runs the whole stack | Docker Desktop, OrbStack or Docker Engine. The `api` container, which runs the parser, is limited to 4 GiB of memory |
 | `make` and `openssl` | `make env-local` writes random local secrets and asks for your sign-in email and your LLM settings | Already on macOS and most Linux systems |
 | Chromium or Firefox | Sign in to the web app | Safari refuses the `Secure` cookies of the local Keycloak on `http://localhost` |
-| An OpenAI-compatible LLM gateway | Summaries and the knowledge-graph build | You need its URL, an API key and a model name |
-| Temporal | Runs the background workflows | Use your own on `localhost:7233`, or start the bundled one (`WITH=temporal`) |
+| An OpenAI-compatible LLM gateway | The knowledge-graph build | You need its URL, an API key and a model name |
 | Langfuse (optional) | Shows the agent traces | Use your own, start the bundled one (`WITH=langfuse`), or leave it off |
 
 For development you also need [uv](https://docs.astral.sh/uv/), Python 3.12 and
@@ -21,9 +20,9 @@ Node.js 20.9 or newer.
 
 1. Write the local env file. It generates the local secrets, including the password and the id of your local
    sign-in user. Then it asks for your sign-in email (Enter takes `git config user.email`; with no terminal it uses
-   `dev@example.com`), for your LLM settings: `AGENT_MODEL`, `LLM_GATEWAY_URL` and `LLM_GATEWAY_API_KEY` (the key is
+   `dev@example.com`), for your LLM settings: `LLM_GATEWAY_URL` and `LLM_GATEWAY_API_KEY` (the key is
    not shown as you type; Enter skips a question), and for the knowledge-graph models that **Build knowledge** needs:
-   `GRAPH_LLM_MODEL` and `GRAPH_SMALL_MODEL` (Enter takes your `AGENT_MODEL`) and `GRAPH_EMBEDDING_MODEL`. When you
+   `GRAPH_LLM_MODEL` and `GRAPH_SMALL_MODEL` and `GRAPH_EMBEDDING_MODEL`. When you
    give an embedding model it also asks for `GRAPH_EMBEDDING_DIM`, the vector size of that model (required, no
    default; check it in your gateway's model list). It also sets `AUTH_ALLOWED_EMAIL_DOMAINS` to the domain of your
    email plus `example.com`. Run it again after every update: it adds any secret a release introduced, asks only for
@@ -46,14 +45,13 @@ Node.js 20.9 or newer.
 3. Start the stack. Pick the line that fits you:
 
    ```shell
-   make up                          # you already run Temporal on localhost:7233
-   make up WITH=temporal            # start a bundled Temporal too
-   make up WITH=temporal,langfuse   # bundled Temporal and Langfuse
+   make up                          # the default stack
+   make up WITH=langfuse            # with the bundled Langfuse for traces
    ```
 
    `make up` builds the images, starts the services, including the local Keycloak, and waits until they are
    healthy. If `.env.local` is missing or lacks a Keycloak value, it stops at once and tells you to run `make env-local`.
-   The first build is slow: the `worker-parse` image downloads PyTorch and the
+   The first build is slow: the `api` image downloads PyTorch and the
    Docling models once, and then runs without network access.
 
 4. Open http://localhost:3001 and press "Sign in". Use `localhost`, not `127.0.0.1`: the sign-in returns to
@@ -74,8 +72,8 @@ Node.js 20.9 or newer.
    [`docs/configuration.md`](docs/configuration.md)). Formats, limits and error
    codes are in [`docs/file-parsers/`](docs/file-parsers/INDEX.md).
 
-The graph store defaults to Neo4j. To run the stack on another store, add it to `WITH`:
-`make up WITH=arcadedb` or `make up WITH=postgres` ([recipes](docs/configuration.md#graph-store-of-the-stack)).
+The graph lives in the `postgres` service, so no other server starts
+([details](docs/configuration.md#graph-store-of-the-stack)).
 
 Stop the stack with `make down`. This keeps your data. `make down-volumes` deletes
 the local databases and files: use it only for a clean start.
@@ -102,14 +100,9 @@ exist any more, and nothing migrates its data. Once, on the upgrade:
 | Service | Port on your machine | Role |
 |---|---|---|
 | `frontend` | 3001 | Next.js web app |
-| `api` | 8000 | FastAPI: projects, sources, uploads, workflow starts, the knowledge-graph build; serves the agent routes the `mcp` service reads through; runs the database migrations on start |
+| `api` | 8000 | FastAPI: projects, sources, uploads, imports, the GitHub clone check, the knowledge-graph build; serves the agent routes the `mcp` service reads through; runs the database migrations on start. It also runs the parser as a child process: documents (PDF, Word, PowerPoint, Excel, HTML, Markdown, CSV) to Markdown. 4 GiB |
 | `mcp` | 8002 | MCP endpoint for coding agents such as Claude Code: read-only project tools; sign-in through the local Keycloak. Its own small image (`specflow-mcp`); it holds no database or graph credentials and reads everything through `api`, so it starts after `api` is healthy |
-| `worker-parse` | - | Temporal worker: documents (PDF, Word, PowerPoint, Excel, HTML, Markdown, CSV) to Markdown; its own image, 3 GiB |
-| `worker-agents` | - | Temporal worker: AI summaries |
-| `postgres` | 5433 | Projects, documents, Markdown, summaries |
-| `neo4j` (default graph store) | 7474 (browser), 7687 | The knowledge graph. `make up WITH=arcadedb` runs ArcadeDB instead (`arcadedb`: 2480, 7688); `make up WITH=postgres` keeps the graph in `postgres` |
-| `rustfs` | 19000 | Local S3-compatible object storage for uploaded files |
-| `temporal` (with `WITH=temporal`) | 7233, 8233 (UI) | Bundled Temporal dev server |
+| `postgres` | 5433 | Projects, documents, Markdown, the knowledge graph, the parse queue, and the bytes of an uploaded file until it is parsed |
 | `langfuse-*` (with `WITH=langfuse`) | 3000 | Bundled Langfuse for traces |
 | `site` | 3002 | The public landing page: the static export of `site/` served by BusyBox httpd. No configuration and no dependency on the rest of the stack |
 | `keycloak` | 8180 | Local identity provider: signs you in to the web app and to Claude Code. It starts with every `make up` and keeps no data volume |
@@ -145,30 +138,24 @@ For more detail, see [Local endpoint](docs/mcp-server/deployment.md#local-endpoi
 flowchart LR
     user([Browser]) --> fe[frontend<br/>Next.js]
     fe --> api[api<br/>FastAPI]
-    api --> pg[(Postgres)]
-    api --> s3[(Object storage<br/>S3 or GCS)]
-    api --> tmp{{Temporal}}
-    tmp --> wp[worker-parse<br/>documents to Markdown]
-    tmp --> wa[worker-agents<br/>summaries]
-    wp --> s3
+    api --> pg[(Postgres<br/>data, graph, parse queue)]
+    api --> wp[parser<br/>child process of the api]
     wp --> pg
-    wa --> pg
-    wa --> llm[[LLM gateway<br/>OpenAI-compatible]]
-    api --> neo[(Graph store<br/>Neo4j, ArcadeDB or Postgres)]
-    api --> llm
-    wa -.-> lf[[Langfuse<br/>traces]]
+    api --> llm[Model endpoint]
+    api -.-> lf[[Langfuse<br/>traces]]
+    cc([Coding agent]) --> mcp[mcp]
+    mcp --> api
 ```
 
 How a document flows through the system:
 
-1. You add a source. The `api` stores each file in object storage, write-once.
-2. A Temporal workflow asks `worker-parse` to turn the file (PDF, Word, PowerPoint,
-   Excel, HTML, Markdown or CSV) into Markdown. The Markdown goes to Postgres. A file
-   over a limit ends as `document_too_large`; one that cannot be read ends as
-   `document_parse_failed` (or `pdf_parse_failed` for a PDF).
-3. `worker-agents` writes a summary of each document with the LLM gateway.
-4. When you build the project, the `api` reads all current documents and builds
-   a typed knowledge graph in the graph store: modules, features, capabilities and requirements,
+1. You add a source. The `api` keeps the bytes of each file in Postgres and queues a parse job there.
+2. The parser, a child process of the `api`, takes the job and turns the file (PDF, Word, PowerPoint,
+   Excel, HTML, Markdown or CSV) into Markdown. The Markdown goes to Postgres and the bytes are deleted: the app keeps
+   the Markdown of a document, never the file. A file over a limit ends as `document_too_large`; one that cannot be
+   read ends as `document_parse_failed` (or `pdf_parse_failed` for a PDF).
+3. When you build the project, the `api` reads all current documents and builds
+   a typed knowledge graph in the graph store (PostgreSQL): modules, features, capabilities and requirements,
    how they relate, and which lines of which documents state them. A later build
    changes only what the changed documents affect.
 
@@ -179,13 +166,16 @@ The graph follows an ontology file (`docs/graph/spec-ontology.yaml`). The design
 
 The same images run on any cloud. You need:
 
-- Postgres, a graph store (Neo4j 5.26+, ArcadeDB 26.10+, or PostgreSQL 15+ with pgvector 0.8+; `GRAPH_STORE` picks it) and Temporal that the services can reach.
-- An object-storage bucket. Choose the provider with a cloud profile file
-  (`SPECFLOW_CONFIG_FILE`: `cloud: gcp`, `aws` or `local`) or with `STORAGE_BACKEND`.
-- An OpenID Connect provider for sign-in (`OIDC_ISSUER`, and a client for the web app).
+- PostgreSQL 15+ with pgvector 0.8+. It holds the application data, the graph, the parse queue and a file's bytes until
+  it is parsed. This is the only data service you need.
+- An OpenID Connect provider for sign-in (`OIDC_ISSUER`, and a client for the web app). Only Keycloak has been tested.
+- A model endpoint: an OpenAI-compatible gateway that serves the three graph models.
 
-[`docs/configuration.md`](docs/configuration.md) lists every variable, with its
-default, and the cloud profile format.
+On Kubernetes, install the whole product with one Helm release and one Secret: see
+[`charts/specflow/chart-guide.md`](charts/specflow/chart-guide.md). The command `specflow preflight` (`helm test` in the
+chart, `make preflight` locally) checks that the database, the graph store, the identity provider and the model
+endpoint answer. [`docs/configuration.md`](docs/configuration.md) lists every variable, with its default. An existing
+installation follows [`docs/upgrade-fewer-services.md`](docs/upgrade-fewer-services.md).
 
 ## Develop
 
@@ -198,7 +188,8 @@ make frontend-setup  # one `npm ci` at the root for the npm workspace (packages/
 |---|---|
 | `make up`, `make down` | Start and stop the stack |
 | `make logs`, `make ps` | Follow the logs; list the services and their health |
-| `make api`, `make worker` | Run the API or a worker on your machine against the local stack |
+| `make api`, `make parser` | Run the API (it starts the parser itself) or the parser alone on your machine against the local stack |
+| `make preflight` | Check the database, the graph store, the identity provider and the model endpoint |
 | `make check` | Backend lint and offline tests |
 | `make frontend-lint frontend-build` | Frontend lint and build |
 | `make ui-test` | Render tests of the shared UI package `packages/ui` |
@@ -208,7 +199,7 @@ make frontend-setup  # one `npm ci` at the root for the npm workspace (packages/
 
 | Folder | What is in it |
 |---|---|
-| `backend/` | Python service: API, workers, graph library. See [`backend/README.md`](backend/README.md). |
+| `backend/` | Python service: API, parser, MCP server, graph library. See [`backend/README.md`](backend/README.md). |
 | `frontend/` | Next.js web app. See [`frontend/README.md`](frontend/README.md). |
 | `packages/ui/` | `@graphico/ui`: the shared components and styles of the Mission Control canvas and the landing page |
 | `site/` | The public landing page, a static export (its own image, `specflow-site`) |

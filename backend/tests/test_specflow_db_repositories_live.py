@@ -61,7 +61,6 @@ async def add_document(
             content_hash=hashlib.sha256(label.encode()).hexdigest(),
             filename=f"{label}.pdf",
             size_bytes=len(label),
-            original_key=f"projects/{project_id}/documents/{did}/original.pdf",
         ),
         project_id=project_id,
         uploaded_by=user_id,
@@ -133,24 +132,19 @@ async def test_documents_insert_duplicate_find_list_and_get(session: AsyncSessio
     in_b = await add_document(session, b.id, "alpha")
 
     assert caught.value.existing.id == doc.id
-    assert (doc.status, doc.summarization_status, doc.media_type) == (
-        "uploaded",
-        "none",
-        "application/pdf",
-    )
+    assert (doc.status, doc.media_type) == ("uploaded", "application/pdf")
     assert (await repo.find_by_hash(session, a.id, doc.content_hash)).id == doc.id
     assert [d.id for d in (await repo.list_documents(session, a.id, 10)).items] == [doc.id]
     assert await repo.get_document(session, a.id, in_b.id) is None
     assert (await repo.get_document(session, b.id, in_b.id)).id == in_b.id
 
 
-async def test_parse_and_summary_transitions_are_single_flight(session: AsyncSession) -> None:
+async def test_parse_transitions_are_single_flight(session: AsyncSession) -> None:
     owner = await repo.upsert_user(session, Principal("o", "owner@x.org", "O"))
     project = await repo.create_project(session, owner.id, "A")
     doc = await add_document(session, project.id, "alpha")
     pid, did = project.id, doc.id
 
-    assert await repo.mark_summarizing(session, pid, did) is False  # not parsed yet
     assert await repo.mark_processing(session, pid, did) is True
     assert await repo.mark_processing(session, pid, did) is False  # repeated click
     assert await repo.mark_failed(session, pid, did, "pdf_parse_failed") is True
@@ -160,24 +154,6 @@ async def test_parse_and_summary_transitions_are_single_flight(session: AsyncSes
     assert await repo.mark_parsed(session, pid, did, "# md", "pymupdf") is True
     assert (doc.status, doc.markdown, doc.parser) == ("parsed", "# md", "pymupdf")
     assert await repo.mark_processing(session, pid, did) is False  # already parsed
-
-    assert await repo.mark_summarizing(session, pid, did) is True
-    assert await repo.mark_summarizing(session, pid, did) is False  # double click
-    assert await repo.save_summarization(session, pid, did, "first", "m1") is True
-    assert (doc.summarization_status, doc.summarization) == ("succeeded", "first")
-    assert doc.summarized_at is not None
-
-    assert await repo.mark_summarizing(session, pid, did) is True  # rerun (C8)
-    assert await repo.mark_summarization_failed(session, pid, did, "tool_failed") is True
-    assert (doc.summarization_status, doc.summarization_error) == ("failed", "tool_failed")
-    assert doc.summarization == "first"  # a failure keeps the old summary
-    assert await repo.mark_summarizing(session, pid, did) is True
-    assert await repo.save_summarization(session, pid, did, "second", "m2") is True
-    assert (doc.summarization, doc.summarization_model, doc.summarization_error) == (
-        "second",
-        "m2",
-        None,
-    )
     assert doc.updated_at >= doc.created_at  # refreshed by RETURNING, no lazy load
 
 
@@ -286,7 +262,7 @@ async def test_list_and_status_reads_do_not_load_the_large_columns(session: Asyn
     state = await repo.get_document_state(session, project.id, doc.id)
     for row in (listed, state):
         unloaded = attributes.instance_state(row).unloaded
-        assert {"markdown", "summarization"} <= unloaded
+        assert "markdown" in unloaded
         assert row.status == "parsed"
     session.expunge_all()
     detail = await repo.get_document(session, project.id, doc.id)
@@ -313,7 +289,6 @@ async def test_insert_document_writes_the_holder_and_defaults_to_none(session: A
             content_hash=hashlib.sha256(b"held").hexdigest(),
             filename="held.pdf",
             size_bytes=4,
-            original_key=f"projects/{project.id}/documents/{did}/original.pdf",
         ),
         project_id=project.id,
         uploaded_by=owner.id,

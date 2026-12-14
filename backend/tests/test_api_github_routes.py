@@ -17,9 +17,7 @@ from urllib.parse import parse_qs, urlsplit
 import httpx
 import pytest
 import pytest_asyncio
-from temporalio.service import RPCError, RPCStatusCode
 
-from api.routers import repositories as repositories_router
 from db import github as github_module
 from db.github import ConnectionRows, RepositoryExistsError, RepositoryRow
 from db.models import ProjectRepository
@@ -28,12 +26,10 @@ from github.connections import GitHubConnections
 from github_support import CLIENT_CANARY, CODE_CANARY, LOGIN, USER_ID, FakeGitHub, MemoryStore, github_settings, repo
 from integrations_db_fakes import FakeIntegrationsDb
 from specflow_api_agent_support import ALPHA, agent_env, serve_agent
-from storage.keys import repository_snapshot
 from test_api_atlassian_routes import call, error_of
 
 ALICE, BEN, CAROL = "alice@example.com", "ben@example.com", "carol@example.com"
 RETURN = "/projects/p/settings?tab=github"
-SHA = "b" * 40
 REPOSITORY_FUNCTIONS = (
     "list_repositories",
     "get_repository",
@@ -118,15 +114,18 @@ async def rig(monkeypatch, valid_env):
         integrations.install(monkeypatch)
         started: list[tuple[uuid.UUID, uuid.UUID]] = []
 
-        async def start(_runtime: Any, project_id: uuid.UUID, repository_id: uuid.UUID) -> str:
-            if rig_state.start_fails:
-                raise RPCError("temporal down", RPCStatusCode.UNAVAILABLE, b"")
-            started.append((project_id, repository_id))
-            return f"github-snapshot-{repository_id}"
-
         rig_state = SimpleNamespace(start_fails=False)
-        monkeypatch.setattr(repositories_router, "start_github_snapshot", start)
+
+        class RecordingClones:
+            """``Runtime.github_clones``: records the starts (the real runner is tested on its own)."""
+
+            def start(self, project_id: uuid.UUID, repository_id: uuid.UUID) -> None:
+                if rig_state.start_fails:
+                    raise RuntimeError("the runner is closed")
+                started.append((project_id, repository_id))
+
         runtime, repo_ = served.runtime, served.repo
+        runtime.github_clones = RecordingClones()
         connections = GitHubConnections(github_settings(), store=store.transaction, client=github.client())
         runtime.github = connections
         ben = await repo_.upsert_user(None, SimpleNamespace(subject=f"user:{BEN}", email=BEN, name=None))
@@ -350,22 +349,17 @@ async def test_a_start_that_fails_marks_the_repository_failed(rig) -> None:
     assert (body["clone_state"], body["failure_code"]) == ("failed", "github_clone_failed")
 
 
-async def test_removing_a_repository_deletes_its_snapshots(rig) -> None:
+async def test_removing_a_repository_deletes_its_row(rig) -> None:
     await connect(rig)
     await bind(rig)
     rid = (await call(rig, "POST", f"projects/{ALPHA}/repositories", body={"github_repo_id": 7})).json()["id"]
-    key = repository_snapshot(ALPHA, rid, SHA)
-    writer = await rig.runtime.store.open_writer(key, content_type="application/gzip")
-    await writer.write(b"tar")
-    await writer.close()
-
     assert error_of(await call(rig, "DELETE", f"projects/{ALPHA}/repositories/{rid}", CAROL)) == (
         404,
         "project_not_found",
     )
     assert (await call(rig, "DELETE", f"projects/{ALPHA}/repositories/{rid}", BEN)).status_code == 204  # D6
 
-    assert rig.db.rows == {} and not await rig.runtime.store.exists(key)
+    assert rig.db.rows == {}
     for path in (f"repositories/{rid}", "repositories/not-a-uuid"):
         assert error_of(await call(rig, "DELETE", f"projects/{ALPHA}/{path}")) == (404, "repository_not_found")
 

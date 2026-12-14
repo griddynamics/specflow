@@ -1,4 +1,4 @@
--- Port of core/queries/search_nodes_vector_exact.cypher. Parameters:
+-- Parameters:
 -- project_id, model, vector (text '[..]'), labels (text[]), where (jsonb
 -- object: equality on props, JSON null = property absent), limit.
 -- Rows: uuid, spec_id and score = (1 + cos) / 2 = (2 - (a <=> b)) / 2, best

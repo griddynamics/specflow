@@ -99,7 +99,7 @@ sequenceDiagram
 |---|---|
 | The refresh token is stored encrypted (Fernet) in `box_connections` with `refresh_expires_at` (now + 60 days); the access token (60 minutes) lives in the process's memory only, per user, until 60 s before `expires_in` | no plaintext token at rest |
 | **Refresh tokens rotate and work once, with no grace period.** A refresh runs under a per-user lock and `FOR UPDATE` on the row; the rotated refresh token is committed before the new access token is used; callers that waited get the same token; the token call runs in its own task that a cancelled caller does not cancel (`integrations.tokens`) | Box kills the old refresh token on every refresh |
-| Only the api refreshes. Worker processes never get a Box token | no second writer of the rotating token |
+| Only the api refreshes. The parser never gets a Box token | no second writer of the rotating token |
 | A `401` from the REST API (`box_token_refused` inside) refreshes once and asks once more | an access token can end early |
 | `400 invalid_grant` (60 days without use, revoked, used twice) or a refresh token that no longer decrypts (a rotated `BOX_TOKEN_KEY`) sets `status` `expired`: `box_reconnect_required`; an expired connection is never refreshed again until the user reconnects | no retry storm, a clear action |
 | Any other refresh failure keeps the connection `active`: `429`, `5xx`, a timeout or a transport error is `box_unreachable`; any other refusal (a wrong client secret) is `box_auth_failed` | an outage or a bad deployment setting must not log every user out |

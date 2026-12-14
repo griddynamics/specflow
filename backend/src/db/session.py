@@ -19,8 +19,10 @@ def build_engine(
     settings: DatabaseSettings,
     *,
     echo: bool = False,
+    pool_size: int | None = None,
+    max_overflow: int | None = None,
 ) -> AsyncEngine:
-    """Build a lazy async engine; no connection is made until first use.
+    """Build a lazy async engine; no connection is made until first use. Pool options left out keep the defaults.
 
     ``hide_parameters`` keeps bound values (emails, filenames, hashes) out of
     SQLAlchemy error messages, which the API and the worker may log.
@@ -28,7 +30,13 @@ def build_engine(
     The caller owns ``await engine.dispose()``.
     """
 
-    return new_engine(settings.url(), echo=echo, connect_args=settings.connect_args())
+    return new_engine(
+        settings.url(),
+        echo=echo,
+        pool_size=pool_size,
+        max_overflow=max_overflow,
+        connect_args=settings.connect_args(),
+    )
 
 
 def build_session_factory(

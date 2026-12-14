@@ -1,4 +1,4 @@
-"""In-process gap runs of the API: one background task per project (no Temporal yet), as the build and plan runners.
+"""In-process gap runs of the API: one background task per project, as the build and plan runners.
 
 Wired like the plan runner (docs/graph/gap/api.md "Host runner"): the run artifact store under ``GRAPH_STATE_DIR``
 (``open_gap_run_store``, beside the build and plan stores), the runtime's graph store, ``load_ontology()`` (the gap

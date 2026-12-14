@@ -1,4 +1,4 @@
--- Port of plan/queries/plan_upsert_waits_for.cypher. Persist: MERGE WAITS_FOR
+-- Persist: MERGE WAITS_FOR
 -- between tasks, with its source (planner or stitch) in row.properties. Rows:
 -- a JSON list of source, target, key and properties. written counts the rows
 -- whose two nodes exist.

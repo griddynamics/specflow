@@ -1,5 +1,5 @@
 # MCP image: `specflow mcp`, the MCP server as an HTTP router over the API (it calls the API at API_INTERNAL_URL).
-# It installs the `mcp` extra only: no database, graph, Temporal, LLM, parser or object-storage library, and no
+# It installs the `mcp` extra only: no database, graph, LLM, parser or file-storage library, and no
 # migrations (the API image runs them). Port 8002 serves the MCP endpoint plus GET /healthz (liveness)
 # and GET /readyz (the API's readiness passed through).
 # Build context: backend/ (the last stage is the image; no --target needed):

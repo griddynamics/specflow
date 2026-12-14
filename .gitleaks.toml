@@ -14,8 +14,3 @@ paths = ['''(^|/)validation/python/lint/semgrep/fixtures/python\.py$''']
 description = "Semgrep rule fixture: the example access key from the AWS documentation, used to test the same rule"
 targetRules = ["aws-access-token"]
 paths = ['''(^|/)validation/python/lint/semgrep/fixtures/python\.py$''']
-
-[[allowlists]]
-description = "Unit test value: a dummy API key in a settings fixture, not a real credential"
-targetRules = ["generic-api-key"]
-paths = ['''(^|/)backend/tests/test_specflow_temporal_core_agent\.py$''']

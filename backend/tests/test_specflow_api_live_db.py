@@ -1,20 +1,15 @@
 """Tier 2 (``SPECFLOW_TEST_POSTGRES=1``): the API on a real, migrated scratch database.
 
 AC-7.2, 7.3 and 7.4 against the real repositories (``/me``, project create) and the
-batch upload route on the real rows. Object storage is the in-memory store and
-Temporal is a fake; with ``SPECFLOW_TEST_TEMPORAL=1`` one more test starts the real
-parse workflow by name.
+batch upload route on the real rows. Object storage is the in-memory store; the upload
+queues its parse in the real ``parse_jobs`` table.
 """
 
 from __future__ import annotations
 
-import httpx
 from sqlalchemy import select
-from temporalio.client import Client
-from temporalio.contrib.pydantic import pydantic_data_converter
 
-from db.models import Document, ProjectMember, User
-from specflow_api_live_support import open_harness
+from db.models import Document, ParseJobRow, ProjectMember, User
 from specflow_api_support import PDF, bearer
 from specflow_live import requires_live
 
@@ -70,38 +65,15 @@ async def test_a_non_member_gets_404_on_the_project_routes(live):
         assert (await live.client.get(path, headers=eve)).status_code == 404
 
 
-@requires_live("TEMPORAL")
-async def test_the_real_temporal_accepts_the_parse_start_by_name(migrated_database, valid_env, temporal_live):
-    """No workflow code needs to exist: the upload's start only records the workflow on its queue (K5)."""
+async def test_an_upload_queues_its_parse_once(live):
+    """K5: the upload route queues the parse of the new document; a second enqueue of it queues nothing."""
 
-    client = await Client.connect(
-        valid_env["TEMPORAL_ADDRESS"],
-        namespace=temporal_live.client.namespace,
-        data_converter=pydantic_data_converter,
-    )
-    engine, factory, _store, app = await open_harness(
-        migrated_database, valid_env, client, id_prefix=temporal_live.id_prefix
-    )
-    async with app.router.lifespan_context(app):
-        transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
-        async with httpx.AsyncClient(transport=transport, base_url="http://test") as http:
-            pid = (await http.post("/api/v1/projects", json={"name": "t"}, headers=bearer())).json()["id"]
-            started = await http.post(
-                f"/api/v1/projects/{pid}/sources/uploads",
-                json={"expected_files": 1},
-                headers=bearer(),
-            )
-            assert started.status_code == 201
-            sid = started.json()["source"]["id"]
-            added = await http.post(
-                f"/api/v1/projects/{pid}/sources/{sid}/files?filename=a.pdf",
-                content=PDF,
-                headers={**bearer(), **PDF_HEADERS},
-            )
-            assert added.status_code == 201
-            async with factory() as session:
-                [row] = list((await session.scalars(select(Document))).all())
-            handle = client.get_workflow_handle(f"{temporal_live.id_prefix}doc-parse-{row.id}")
-            temporal_live.track(handle)
-            assert (await handle.describe()).status.name == "RUNNING"
-    await engine.dispose()
+    pid = await make_project(live)
+    added = await put(live, pid)
+    assert added.status_code == 201
+
+    [row] = await select_all(live, select(Document))
+    [job] = await select_all(live, select(ParseJobRow))
+    assert (job.document_id, str(job.project_id), job.attempts, job.leased_until) == (row.id, pid, 0, None)
+    assert row.status == "processing"
+    assert live.parses.calls == [row.id]

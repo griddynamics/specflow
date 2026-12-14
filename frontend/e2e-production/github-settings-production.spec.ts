@@ -114,7 +114,7 @@ test.describe("GitHub on the V2 Integrations page and canvas", { tag: "@producti
     await expect(node).toContainText("Cloned · GitHub");
     await node.getByRole("button").click();
     const detail = dialog(page, "payments-api");
-    await expect(detail).toContainText("Cloned. 3f9c2e1 · 1,204 files · 3.2 MB. The build does not read repositories yet.");
+    await expect(detail).toContainText("Cloned. 3f9c2e1 · 1,204 files · 9.0 MB. The build does not read repositories yet.");
   });
 
   test("a repository is removed from its node after the confirmation; Keep asks nothing of the API", async ({ page, requests }) => {

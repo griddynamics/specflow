@@ -1,4 +1,4 @@
--- Port of plan/queries/plan_upsert_supersedes.cypher. Persist: MERGE
+-- Persist: MERGE
 -- SUPERSEDES from a new task revision to the task it replaces. Rows: a JSON
 -- list of source, target and key. written counts the rows whose two nodes
 -- exist.

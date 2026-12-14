@@ -40,7 +40,7 @@ from api.schemas import SourceKindName
 from db import imports as imports_db
 from db import sources as sources_db
 from db.models import CONNECTION_KINDS
-from storage.memory import InMemoryObjectStore
+from object_store_fake import InMemoryObjectStore
 
 PROJECT, USER = uuid.UUID(int=1), uuid.UUID(int=2)
 ERROR_TEXT = "text-of-the-error-canary"
@@ -108,7 +108,7 @@ def database(monkeypatch: pytest.MonkeyPatch) -> Database:
 
 @pytest.fixture
 async def runner(database: Database):
-    made = ImportRunner(transaction=transaction, store=InMemoryObjectStore(app_env="local"))
+    made = ImportRunner(transaction=transaction, store=InMemoryObjectStore())
     yield made
     await made.aclose()
 
@@ -228,7 +228,7 @@ async def test_a_source_removed_before_its_turn_is_never_imported(runner, databa
 
 
 async def test_at_most_the_bound_of_imports_run_at_once_and_the_rest_wait_for_a_slot(database) -> None:
-    runner = ImportRunner(transaction=transaction, store=InMemoryObjectStore(app_env="local"), max_concurrent=2)
+    runner = ImportRunner(transaction=transaction, store=InMemoryObjectStore(), max_concurrent=2)
     gate, two_running, active, peak = asyncio.Event(), asyncio.Event(), [0], [0]
 
     async def importer(_job: ImportJob, _writer: Any) -> None:
@@ -275,7 +275,7 @@ async def test_one_task_per_source_a_second_start_changes_nothing(runner, databa
 
 
 async def test_closing_cancels_the_running_imports_and_refuses_new_ones(database) -> None:
-    runner = ImportRunner(transaction=transaction, store=InMemoryObjectStore(app_env="local"))
+    runner = ImportRunner(transaction=transaction, store=InMemoryObjectStore())
     started = asyncio.Event()
 
     async def importer(_job: ImportJob, _writer: Any) -> None:

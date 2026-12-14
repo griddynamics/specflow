@@ -1,4 +1,4 @@
-"""Live Neo4j first build of the shop corpus with the scripted gateway."""
+"""Live graph-store first build of the shop corpus with the scripted gateway."""
 
 from __future__ import annotations
 
@@ -166,7 +166,7 @@ async def build_shop(
     ctx = BuildContext(
         project_id=project_id,
         ontology=project.ontology,
-        driver=project.store,
+        store=project.store,
         gateway=gateway,
         registry=stores.registry,
         corpus=shop_corpus(1, root),

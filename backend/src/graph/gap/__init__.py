@@ -2,8 +2,8 @@
 
 Imports ``graph.core`` only, never ``graph.build`` or ``graph.plan`` (FR-GOWN-03). The ontology file ``ontology.yaml``
 ships as package data and is merged by ``load_ontology``; ``gap-rules.yaml`` is read by ``load_gap_rules``;
-``ddl/gap_schema.cypher`` is applied by the core ``ensure_schema`` (``ensure_gap_schema``), which also runs the
-migration of first-slice findings (``migrate_first_slice``): a first-slice finding is now a development gap.
+``ensure_gap_schema`` runs the core ``ensure_schema`` and then the migration of first-slice findings
+(``migrate_first_slice``): a first-slice finding is now a development gap.
 """
 
 from __future__ import annotations

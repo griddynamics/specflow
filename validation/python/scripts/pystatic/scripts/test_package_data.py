@@ -31,7 +31,7 @@ packages = ["src"]
 def _make_fixture_project(root: Path, *, extra_hatch_config: str = "") -> None:
     (root / "src" / "pkg").mkdir(parents=True)
     (root / "src" / "pkg" / "__init__.py").touch()
-    (root / "src" / "pkg" / "x.cypher").write_text("MATCH (n) RETURN n\n")
+    (root / "src" / "pkg" / "x.sql").write_text("SELECT 1;\n")
     (root / "pyproject.toml").write_text(_PYPROJECT.format(extra=extra_hatch_config))
 
 
@@ -39,14 +39,14 @@ def test_doc_anchor_resolves() -> None:
     assert doc_anchor_exists(rule.DOC) is True
 
 
-def test_expected_files_finds_cypher_and_sql_files(tmp_path: Path) -> None:
+def test_expected_files_finds_the_sql_files_and_skips_other_files(tmp_path: Path) -> None:
     (tmp_path / "src" / "a").mkdir(parents=True)
-    (tmp_path / "src" / "a" / "x.cypher").write_text("MATCH (n) RETURN n\n")
+    (tmp_path / "src" / "a" / "x.sql").write_text("SELECT 2;\n")
     (tmp_path / "src" / "a" / "y.sql").write_text("SELECT 1;\n")
     (tmp_path / "src" / "a" / "notes.md").write_text("not packaged data\n")
 
     found = {p.name for p in rule._expected_files(tmp_path)}
-    assert found == {"x.cypher", "y.sql"}
+    assert found == {"x.sql", "y.sql"}
 
 
 def test_expected_files_is_empty_with_no_src(tmp_path: Path) -> None:
@@ -60,7 +60,7 @@ def test_complete_fixture_is_clean(tmp_path: Path) -> None:
 
 
 def test_missing_from_wheel_is_flagged(tmp_path: Path) -> None:
-    _make_fixture_project(tmp_path, extra_hatch_config='exclude = ["*.cypher"]')
+    _make_fixture_project(tmp_path, extra_hatch_config='exclude = ["*.sql"]')
     findings = rule._check_at(tmp_path)
     assert len(findings) == 1
     assert findings[0].rule == "package-data-missing-from-wheel"

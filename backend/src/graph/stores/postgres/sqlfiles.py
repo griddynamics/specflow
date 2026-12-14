@@ -2,9 +2,9 @@
 
 A query file holds one statement under ``--`` header comments; the text handed to the driver is the file's
 non-comment lines, stripped and joined with newlines, without the closing ``;``. A DDL file holds several
-statements, each ended by ``;`` (a ``$$`` quoted function body may hold ``;``). Like the canonical Cypher
-files, every query file is a complete statement as it stands; a part only known at run time (a hop count,
-a node match) is a slot ``/*__NAME__*/default/*__NAME__*/`` the dialect fills.
+statements, each ended by ``;`` (a ``$$`` quoted function body may hold ``;``). Every query file is a
+complete statement as it stands; a part only known at run time (a hop count, a node match) is a slot
+``/*__NAME__*/default/*__NAME__*/`` the dialect fills.
 """
 
 from __future__ import annotations

@@ -110,7 +110,7 @@ def _node_conditions(
         params[f"{tag}label"] = label
     for index, (name, value) in enumerate(where.items()):
         if value is None:
-            conditions.append("FALSE")  # an equality with null never holds (Cypher)
+            conditions.append("FALSE")  # an equality with null never holds
             continue
         if name == "group_id":
             conditions.append(f"{alias}.group_id = :{tag}v{index}")
@@ -138,10 +138,6 @@ class PostgresProbe(GraphProbe):
     backend = "postgres"
     lucene_semantics = False
 
-    @override
-    async def before_session_schema(self) -> None:
-        """Nothing to note: the schema setup creates no database the session must remove."""
-
     def __init__(self, config: StoreConfig) -> None:
         super().__init__(config)
         self._schema = config.name or DEFAULT_SCHEMA
@@ -160,8 +156,8 @@ class PostgresProbe(GraphProbe):
             return [dict(row) for row in result.mappings().all()] if result.returns_rows else []
 
     async def _ensure_schema(self) -> None:
-        """A fresh schema is created on first use (a Neo4j database keeps its indexes between runs; a new
-        PostgreSQL schema has none): with the dimension of ``GRAPH_EMBEDDING_DIM``, else the data model's."""
+        """A fresh schema is created on first use (an existing database keeps its indexes between runs; a
+        new PostgreSQL schema has none): with the dimension of ``GRAPH_EMBEDDING_DIM``, else the data model's."""
 
         found = await self._execute(
             "SELECT 1 AS present FROM pg_class AS c JOIN pg_namespace AS ns ON ns.oid = c.relnamespace "
@@ -466,10 +462,6 @@ class PostgresProbe(GraphProbe):
     async def await_indexes(self, timeout_s: float = 60.0) -> None:
         # Indexes are built inside the statement that creates them and a read sees every committed write.
         assert timeout_s >= 0
-
-    @override
-    async def server_edition(self) -> str:
-        return "postgresql"
 
     # -- cleanup and isolation ---------------------------------------------------------------------
 

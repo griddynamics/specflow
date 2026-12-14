@@ -19,24 +19,78 @@ tests:
       - contains:
           path: spec.template.spec.containers[0].env
           content:
-            name: GRAPH_STORE_URI
-            valueFrom:
-              secretKeyRef:
-                name: specflow-api
-                key: GRAPH_STORE_URI
+            name: GRAPH_STORE
+            value: postgres
         template: deployment.yaml
-      - contains:
-          path: spec.template.spec.containers[0].env
-          content:
-            name: GRAPH_STORE_PASSWORD
-            valueFrom:
-              secretKeyRef:
-                name: specflow-api
-                key: GRAPH_STORE_PASSWORD
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].env[*].name
+          pattern: "^GRAPH_STORE_(URI|USER|PASSWORD)$"
         template: deployment.yaml
       - isKind:
           of: PersistentVolumeClaim
         template: pvc.yaml
+
+  - it: renders the API with room for its parser child
+    values:
+      - ../examples/components/api.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.terminationGracePeriodSeconds
+          value: 30
+        template: deployment.yaml
+      - equal:
+          path: spec.template.spec.containers[0].resources
+          value:
+            requests:
+              cpu: "2"
+              memory: 4Gi
+            limits:
+              cpu: "4"
+              memory: 4Gi
+        template: deployment.yaml
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: PARSER_HEALTH_PORT
+            value: "8001"
+        template: deployment.yaml
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: tmp
+            emptyDir:
+              sizeLimit: 1Gi
+        template: deployment.yaml
+      - notContains:
+          path: spec.template.spec.containers[0].ports
+          content:
+            containerPort: 8001
+          any: true
+        template: deployment.yaml
+
+  - it: renders the API clone folder for the GitHub clone check
+    values:
+      - ../examples/components/api.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: TMPDIR
+            value: /var/tmp/specflow
+        template: deployment.yaml
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: clones
+            emptyDir:
+              sizeLimit: 4Gi
+        template: deployment.yaml
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: clones
+            mountPath: /var/tmp/specflow
+        template: deployment.yaml
 
   - it: renders the frontend contract
     values:
@@ -139,75 +193,3 @@ tests:
                 name: specflow-mcp
                 key: DATABASE_HOST
         template: deployment.yaml
-
-  - it: renders the agent worker contract without a Service
-    values:
-      - ../examples/components/worker-agent.yaml
-    asserts:
-      - equal:
-          path: spec.template.spec.containers[0].image
-          value: docker.io/griddynamics/specflow-worker-agents:2.0.0
-        template: deployment.yaml
-      - equal:
-          path: spec.template.spec.terminationGracePeriodSeconds
-          value: 150
-        template: deployment.yaml
-      - equal:
-          path: spec.template.spec.containers[0].ports[0].containerPort
-          value: 8001
-        template: deployment.yaml
-      - isNull:
-          path: spec.template.spec.containers[0].readinessProbe.httpGet
-        template: deployment.yaml
-      - equal:
-          path: spec.template.spec.containers[0].readinessProbe.exec.command
-          value:
-            - specflow
-            - worker
-            - --check
-        template: deployment.yaml
-      - contains:
-          path: spec.template.spec.containers[0].env
-          content:
-            name: DATABASE_AGENT_PASSWORD
-            valueFrom:
-              secretKeyRef:
-                name: specflow-worker-agent
-                key: DATABASE_AGENT_PASSWORD
-        template: deployment.yaml
-      - hasDocuments:
-          count: 0
-        template: service.yaml
-
-  - it: renders the parse worker contract with its own image
-    values:
-      - ../examples/components/worker-parse.yaml
-    asserts:
-      - equal:
-          path: spec.template.spec.containers[0].image
-          value: docker.io/griddynamics/specflow-worker-parse:2.0.0
-        template: deployment.yaml
-      - equal:
-          path: spec.template.spec.terminationGracePeriodSeconds
-          value: 150
-        template: deployment.yaml
-      - equal:
-          path: spec.template.spec.containers[0].ports[0].containerPort
-          value: 8001
-        template: deployment.yaml
-      - equal:
-          path: spec.template.spec.volumes[0].emptyDir.sizeLimit
-          value: 1Gi
-        template: deployment.yaml
-      - contains:
-          path: spec.template.spec.containers[0].env
-          content:
-            name: DRIVE_IDENTITY_EMAIL
-            valueFrom:
-              secretKeyRef:
-                name: specflow-worker-parse
-                key: DRIVE_IDENTITY_EMAIL
-        template: deployment.yaml
-      - hasDocuments:
-          count: 0
-        template: service.yaml

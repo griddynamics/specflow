@@ -306,14 +306,6 @@ async def test_file_page_refuses_a_limit_outside_1_to_200() -> None:
             await sf.file_page(None, ID, ID, None, bad)
 
 
-def test_the_sweep_is_one_statement_scoped_to_the_project() -> None:
-    sql = " ".join(str(sf._SWEEP).split())
-
-    assert ";" not in sql and "project_id = :project_id" in sql
-    # A candidate is missing only when no document row has its id, in any project.
-    assert "NOT EXISTS ( SELECT 1 FROM documents AS d WHERE d.id = candidate.document_id )" in sql
-
-
 # The shared contract file ---------------------------------------------------------------
 
 

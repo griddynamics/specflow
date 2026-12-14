@@ -62,12 +62,12 @@ def mapped(error: Exception) -> tuple[int, str] | None:
     ("error", "expected"),
     [
         pytest.param(
-            InfrastructureUnavailableError("neo4j_unreachable"),
+            InfrastructureUnavailableError("store_unreachable"),
             (503, "graph_unavailable"),
             id="graph-outage",
         ),
         pytest.param(
-            GraphDownAndOsError("neo4j_unreachable"),
+            GraphDownAndOsError("store_unreachable"),
             (503, "graph_unavailable"),
             id="graph-before-database",
         ),
@@ -100,7 +100,7 @@ def test_agent_error_maps_infrastructure_failures_and_leaves_a_bug_to_the_generi
 def test_a_graph_outage_is_checked_before_is_database_unreachable():
     """Plan 04 Rules: ``InfrastructureUnavailableError`` first (a lower layer's outage that is also an ``OSError``)."""
 
-    both = GraphDownAndOsError("neo4j_unreachable")
+    both = GraphDownAndOsError("store_unreachable")
     assert isinstance(both, OSError)
     result = agent_error(both)
     assert isinstance(result, ApiError) and (result.status, result.code) == (
@@ -191,7 +191,7 @@ async def test_a_mapped_infrastructure_failure_logs_one_event_with_the_code_and_
         "InfrastructureUnavailableError",
     )
     assert not record.exc_info
-    assert "neo4j_unreachable" not in log_haystack(caplog)
+    assert "store_unreachable" not in log_haystack(caplog)
 
 
 # --- the lazy load fails: 500 internal_error, the API keeps serving -------------------------------------------------

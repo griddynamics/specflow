@@ -83,10 +83,10 @@ def test_an_override_replaces_the_reported_licence(config: licence_gate.Config) 
 
 @pytest.mark.parametrize("name", ["pymupdf", "PyMuPDF4LLM", "pymupdf_layout"])
 def test_a_pymupdf_package_fails_in_any_licence(config: licence_gate.Config, name: str) -> None:
-    findings = licence_gate.check_listing(config.policy, "worker-parse", [row(name, "MIT")])
+    findings = licence_gate.check_listing(config.policy, "api", [row(name, "MIT")])
     assert len(findings) == 1
     assert "forbidden" in findings[0]
-    assert findings[0].startswith("worker-parse: ")
+    assert findings[0].startswith("api: ")
 
 
 def test_a_clean_listing_has_no_findings(config: licence_gate.Config) -> None:
@@ -122,7 +122,7 @@ def test_an_override_must_match_an_installed_package_at_its_pinned_version(confi
     assert gone == [f"override {licence_gate.normalise(pinned[0]['Name'])} matches no installed package: drop it from the config"]
 
 
-DOCKERFILES = {role: f"docker/{role}/Dockerfile" for role in ("api", "worker-agents", "worker-parse", "mcp")}
+DOCKERFILES = {role: f"docker/{role}/Dockerfile" for role in ("api", "mcp")}
 
 
 @pytest.mark.parametrize("role", DOCKERFILES)
@@ -143,7 +143,7 @@ def test_notice_findings_list_the_missing_names() -> None:
         "NOTICE does not name lxml (a dependency of the parse set)",
         "NOTICE does not name ghost (a dependency of the parse set)",
         "NOTICE does not mention 'weights'",
-        "notice package ghost is not in the worker-parse tree: drop it from the config",
+        "notice package ghost is not in the parse tree: drop it from the config",
     ]
 
 
@@ -168,7 +168,7 @@ def test_notice_names_match_on_word_boundaries() -> None:
 
 
 def test_main_fails_when_a_role_holds_pymupdf(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    """Scenario: api and worker-agents are clean, worker-parse gains pymupdf4llm and an AGPL package -> exit 1, both named.
+    """Scenario: mcp is clean, the api (which carries the parse set) gains pymupdf4llm and an AGPL package -> exit 1.
 
     gate -> uv sync (stubbed) -> pip-licenses (stubbed rows) -> allowlist and forbidden checks -> findings on stderr
     """
@@ -181,16 +181,16 @@ def test_main_fails_when_a_role_holds_pymupdf(monkeypatch: pytest.MonkeyPatch, c
     parse_tree += pinned_rows(config)
     envs = {role["name"]: "-".join(role["extras"]) for role in config.data["roles"]}
     listings = {env: clean for env in envs.values()}
-    listings[envs["worker-parse"]] = [*parse_tree, row("pymupdf4llm", "AGPL-3.0-or-later"), row("somelib", "AGPL-3.0-only")]
+    listings[envs["api"]] = [*parse_tree, row("pymupdf4llm", "AGPL-3.0-or-later"), row("somelib", "AGPL-3.0-only")]
     monkeypatch.setattr(licence_gate, "sync_env", lambda _project, extras, target: Path("-".join(extras)))
     monkeypatch.setattr(licence_gate, "list_licences", lambda _pip, python: listings[python.name])
 
     assert licence_gate.main(["--config", str(CONFIG), "--workdir", "unused"]) == licence_gate.EXIT_FINDINGS
 
     err = capsys.readouterr().err
-    assert "worker-parse: pymupdf4llm 1.0 is forbidden" in err
-    assert "worker-parse: somelib 1.0: licence 'AGPL-3.0-only' is not on the allowlist" in err
-    assert "api:" not in err
+    assert "api: pymupdf4llm 1.0 is forbidden" in err
+    assert "api: somelib 1.0: licence 'AGPL-3.0-only' is not on the allowlist" in err
+    assert "mcp:" not in err
 
 
 def test_main_is_clean_for_allowed_trees(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:

@@ -163,12 +163,10 @@ class _Migration:
         project_id: str,
         records: GapRecords,
         *,
-        database: str | None,
         clock: Callable[[], datetime],
     ) -> None:
         self.source = source
-        self.database = database
-        self.executor: Executor = as_executor(source, database)
+        self.executor: Executor = as_executor(source)
         self.ontology = ontology
         self.project_id = project_id
         self.records = records
@@ -185,7 +183,7 @@ class _Migration:
         return created_at, updated_at, _instant(item.props.get("resolved_at"), updated_at)
 
     def writer(self) -> OwnedWriter:
-        return OwnedWriter(self.source, self.ontology, OWNER, self.project_id, database=self.database)
+        return OwnedWriter(self.source, self.ontology, OWNER, self.project_id)
 
     async def run(self) -> MigrationResult:
         rows = await self.executor.read(READ_FIRST_SLICE, self.project_id)
@@ -407,11 +405,10 @@ async def migrate_first_slice(
     project_id: str,
     records: GapRecords,
     *,
-    database: str | None = None,
     clock: Callable[[], datetime] | None = None,
 ) -> MigrationResult:
     """Migrate the first-slice findings of one project (module docstring); a project without ``Finding`` nodes is
-    left as it is. ``source`` is a ``GraphStore`` (or, deprecated, a driver with ``database``); ``ontology`` must hold
+    left as it is. ``source`` is a ``GraphStore``; ``ontology`` must hold
     the gap ontology file; ``clock`` gives UTC times for values a finding does not hold (tests inject one)."""
 
     migration = _Migration(
@@ -419,7 +416,6 @@ async def migrate_first_slice(
         ontology,
         validate_project_id(project_id),
         records,
-        database=database,
         clock=clock or (lambda: datetime.now(UTC)),
     )
     return await migration.run()

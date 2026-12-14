@@ -130,8 +130,7 @@ async def graph_view(project: GraphProject, project_id: str) -> GraphView:
 
 async def drop_project_graph(project: GraphProject, project_id: str) -> int:
     """Delete every node of the project's ``group_id`` with its relationships; return how many (the
-    procedure of "Migration", as ``examples/graph_eval.py --cleanup`` runs it).
-    """
+    procedure of "Migration")."""
 
     return await project.delete_nodes(select(), project_id=project_id)
 

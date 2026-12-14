@@ -17,11 +17,11 @@ from graph.build.infer_bound import Bounded, RuleLimits
 from graph.build.models import BacklogQueue, BuildResult, InferenceReport
 from graph.build.options import BuildOptions
 from graph.build.ports import BuildRecord
-from graph.core.db import Executor
 from graph.core.errors import LLMError, LLMFatalError
 from graph.core.llm import JudgeRunner
 from graph.core.llm.gateway import request_tokens
 from graph.core.ontology import InferenceRule, InferenceSpec, Ontology
+from graph.core.store import Executor
 from graph_support import ScriptedGateway
 from test_graph_infer import (
     CONT1,

@@ -15,7 +15,6 @@ from graph.core import LLMConfig
 from graph.core.config import DEFAULT_BUDGETS
 from graph.core.errors import LLMError, LLMFatalError
 from graph.core.llm.usage import UsageRecorder
-from graph.stores import StoreConfig
 from graph_bench import (
     Cassette,
     CassetteError,
@@ -26,7 +25,6 @@ from graph_bench import (
     capped_budgets,
     check_output_paths,
     check_question_arguments,
-    check_wipe,
     decode_vector,
     embed_key,
     encode_vector,
@@ -36,7 +34,6 @@ from graph_bench import (
     rank_metrics,
     require_ignored_path,
     structured_key,
-    wipe_notice,
 )
 
 API_KEY = "sk-test-not-a-real-key"
@@ -266,17 +263,6 @@ def test_question_file_and_rank_metrics(tmp_path: Path) -> None:
     }
 
 
-def test_wipe_is_neo4j_only(tmp_path: Path) -> None:
-    arcade = StoreConfig(backend="arcadedb", uri="http://x", user="u", password=SecretStr("p"))
-    with pytest.raises(SystemExit, match="Neo4j only"):
-        check_wipe(SimpleNamespace(wipe=True, state=tmp_path), arcade)
-    neo = StoreConfig(backend="neo4j", uri="bolt://x", user="u", password=SecretStr("p"))
-    (tmp_path / "stale").write_text("x")
-    with pytest.raises(SystemExit, match="empty"):
-        check_wipe(SimpleNamespace(wipe=True, state=tmp_path), neo)
-    check_wipe(SimpleNamespace(wipe=False, state=tmp_path), arcade)
-
-
 def write_cassette(path: Path, *lines: str) -> None:
     path.write_text("".join(line + "\n" for line in lines), encoding="utf-8")
 
@@ -473,10 +459,3 @@ def test_question_arguments_fail_loudly(tmp_path: Path) -> None:
         SimpleNamespace(command="replay", questions=questions, **(base | {"qa_cassette": cassette}))
     )
     check_question_arguments(SimpleNamespace(command="replay", questions=None, **base))
-
-
-def test_wipe_notice_names_backend_host_and_project_without_credentials() -> None:
-    neo = StoreConfig(backend="neo4j", uri="bolt://user:hunter2@db.internal:7688", user="u", password=SecretStr("pw"))
-    notice = wipe_notice(neo, "bench-demo")
-    assert "neo4j" in notice and "db.internal:7688" in notice and "'bench-demo'" in notice
-    assert "hunter2" not in notice and "pw" not in notice.replace("project", "")

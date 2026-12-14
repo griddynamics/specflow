@@ -1,5 +1,5 @@
 """Detection time of graph.gap on a generated spec graph (NFR-GPERF-01: 5,000 spec nodes within 30 seconds, no model
-call). Run through the cross-store benchmark: ``make graph-bench ARGS="gap-detect --nodes 5000"``.
+call). Run through the graph benchmark: ``make graph-bench ARGS="gap-detect --nodes 5000"``.
 
 The graph is generated in memory: per module one ``Module``, five features of seven requirements each, two
 interfaces, two data entities, three quality requirements and two open questions (50 nodes), every node quoting a

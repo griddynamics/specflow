@@ -20,7 +20,7 @@ class GraphError(Exception):
 
 
 class ConfigurationError(GraphError):
-    """Invalid settings or options, unsupported Neo4j, rejected Neo4j credentials."""
+    """Invalid settings or options, an unsupported graph store, rejected graph store credentials."""
 
 
 class OntologyError(ConfigurationError):
@@ -59,11 +59,11 @@ class LLMFatalError(LLMError):
 
 
 class InfrastructureUnavailableError(GraphError):
-    """The LLM endpoint, Neo4j or a port backend is unreachable."""
+    """The LLM endpoint, the graph store or a port backend is unreachable."""
 
 
 class GraphWriteError(GraphError):
-    """A Neo4j write failed; persist resumes where it stopped."""
+    """A graph store write failed; persist resumes where it stopped."""
 
 
 class ConformanceError(GraphError):

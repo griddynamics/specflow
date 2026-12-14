@@ -137,7 +137,7 @@ NOTICE file must name.
 
 ```sh
 python3 validation/ci/licence_gate.py --config backend/licence-gate.toml
-python3 validation/ci/licence_gate.py --config backend/licence-gate.toml --env worker-parse=/path/to/venv/bin/python
+python3 validation/ci/licence_gate.py --config backend/licence-gate.toml --env api=/path/to/venv/bin/python
 ```
 
 For each role it runs `uv sync --frozen --no-dev --no-install-project --extra ...` into a scratch environment,

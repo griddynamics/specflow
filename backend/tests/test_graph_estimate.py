@@ -133,7 +133,7 @@ def context(
     values: dict[str, Any] = {
         "project_id": PROJECT,
         "ontology": frozen_ontology(),  # mechanics tests: the frozen v1.3 ontology
-        "driver": None,
+        "store": None,
         "gateway": gateway,
         "registry": stores.registry,
         "corpus": FileCorpusSource(folder, root),

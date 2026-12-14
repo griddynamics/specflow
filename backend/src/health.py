@@ -1,4 +1,4 @@
-"""Dependency health checks shared by ``/readyz`` and ``specflow worker --check``.
+"""Dependency health checks shared by ``/readyz`` and ``specflow parser --check``.
 
 A check never reports exception text: ``detail`` is one of the fixed codes
 below. Each probe has its own 2 s timeout and the API caches a whole snapshot
@@ -8,31 +8,34 @@ for 10 s (SPECS AC-7.11, AC-4.5, AC-2.3).
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from datetime import timedelta
 from typing import Any, Final
 
+import openai
 from sqlalchemy import text
 
+from auth.fetch import fetch_json
+from auth.jwks import DISCOVERY_PATH
 from db import session as db_session
 from graph.core.errors import ConfigurationError
 from graph.stores import build_store
 from logger.logger import INFO, WARNING, get_logger, log_event
-from settings import DatabaseRole, RoleSettings, load_settings
-from storage import factory as storage_factory
-from temporal import client as temporal_client
+from settings import DatabaseRole, GraphBuildSettings, RoleSettings, load_settings
 
 logger = get_logger("health")
 
 CHECK_TIMEOUT_SECONDS: Final = 2.0
 CACHE_SECONDS: Final = 10.0
-CLI_TIMEOUT_SECONDS: Final = 5.0  # `worker --check` connects from scratch
+CLI_TIMEOUT_SECONDS: Final = 5.0  # `parser --check` connects from scratch
 DETAIL_OK: Final = "ok"
 DETAIL_TIMEOUT: Final = "timeout"
 DETAIL_UNAVAILABLE: Final = "unavailable"
-CHECK_NAMES: Final = ("database", "temporal", "storage", "graph")
+CHECK_NAMES: Final = ("database", "graph")
+PREFLIGHT_LIMIT_SECONDS: Final = 30.0  # `specflow preflight` limit for each check (the models answer slowly)
+PREFLIGHT_RETRIES: Final = 0  # a refusing endpoint is reported at once, not retried
 
 Probe = Callable[[], Awaitable[None]]
 
@@ -40,7 +43,7 @@ Probe = Callable[[], Awaitable[None]]
 @dataclass(frozen=True, slots=True)
 class CheckResult:
     """One dependency check: ``ok`` plus a fixed ``detail`` code (never exception text). A library
-    ``ConfigurationError`` adds its own code, e.g. ``unavailable (store_sdk_missing)``."""
+    ``ConfigurationError`` adds its own code, e.g. ``unavailable (store_uri_invalid)``."""
 
     name: str
     ok: bool
@@ -68,13 +71,21 @@ class _ProbeFailedError(Exception):
         self.code = code  # the code of a library ConfigurationError (a fixed string, never a value)
 
 
+class _RefusedError(Exception):
+    """A preflight check that ran and found the dependency wrong: ``code`` is its fixed ``detail``."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+
 async def _await_probe(probe: Probe, limit_seconds: float) -> None:
-    """Await ``probe`` within the limit: a timeout stays ``TimeoutError``, any other failure
-    becomes ``_ProbeFailedError`` (only its type name is carried on)."""
+    """Await ``probe`` within the limit: a timeout stays ``TimeoutError`` and a preflight refusal passes through;
+    any other failure becomes ``_ProbeFailedError`` (only its type name is carried on)."""
 
     try:
         await asyncio.wait_for(probe(), limit_seconds)
-    except TimeoutError:
+    except (TimeoutError, _RefusedError):
         raise
     except Exception as error:  # any failure means not ready
         code = error.code if isinstance(error, ConfigurationError) else None
@@ -141,19 +152,6 @@ def database_probe(engine: Any) -> Probe:
     return probe
 
 
-def temporal_probe(client: Any) -> Probe:
-    async def probe() -> None:
-        if not await client.service_client.check_health(timeout=timedelta(seconds=CHECK_TIMEOUT_SECONDS)):
-            raise RuntimeError("temporal is not serving")
-
-    return probe
-
-
-def storage_probe(store: Any) -> Probe:
-    check: Probe = store.check  # a cached listing, never an object read
-    return check
-
-
 def graph_probe(store: Any) -> Probe:
     """The graph store's own reachability check (``GraphStore.check``)."""
 
@@ -162,8 +160,8 @@ def graph_probe(store: Any) -> Probe:
 
 
 def _graph_unconfigured(code: str) -> Probe:
-    """A probe for a store that cannot be built (unknown adapter, missing SDK): reported as unavailable
-    with the ``ConfigurationError`` code ``build_store`` raised (``store_not_available``, ``store_sdk_missing``)."""
+    """A probe for a store that cannot be built (an invalid URI or schema name): reported as unavailable
+    with the ``ConfigurationError`` code ``build_store`` raised (``store_uri_invalid``, ``store_name_invalid``)."""
 
     async def probe() -> None:
         raise ConfigurationError(code)
@@ -171,11 +169,35 @@ def _graph_unconfigured(code: str) -> Probe:
     return probe
 
 
+def _add_store_probes(
+    settings: RoleSettings,
+    probes: dict[str, Probe],
+    cleanups: list[Callable[[], Awaitable[None]]],
+    graph_check: Callable[[Any], Probe],
+) -> None:
+    """The ``database`` probe on a throwaway engine and, when a graph store is configured, the ``graph`` probe
+    (``graph_check`` of the store, or the store's configuration error); their closes go to ``cleanups``."""
+
+    engine = db_session.build_engine(settings.database)
+    cleanups.append(engine.dispose)
+    probes["database"] = database_probe(engine)
+    if settings.graph_store is None:
+        return
+    try:
+        graph = build_store(settings.graph_store.to_store_config())
+    except ConfigurationError as error:
+        log_event(logger, WARNING, "health.graph.store_unbuildable", code=error.code)
+        probes["graph"] = _graph_unconfigured(error.code)
+        return
+    cleanups.append(graph.close)
+    probes["graph"] = graph_check(graph)
+
+
 async def run_checks(role: DatabaseRole, *, settings: RoleSettings | None = None) -> CheckReport:
     """Check every dependency ``role`` needs, with throwaway connections.
 
     Loads the settings from the environment unless given. ``int(report)`` is the
-    exit code ``specflow worker --check`` returns.
+    exit code ``specflow parser --check`` returns.
     """
 
     if settings is None:
@@ -183,24 +205,7 @@ async def run_checks(role: DatabaseRole, *, settings: RoleSettings | None = None
     cleanups: list[Callable[[], Awaitable[None]]] = []
     probes: dict[str, Probe] = {}
     try:
-        engine = db_session.build_engine(settings.database)
-        cleanups.append(engine.dispose)
-        probes["database"] = database_probe(engine)
-        if settings.temporal is not None:
-            probes["temporal"] = _temporal_check(settings)
-        if settings.storage is not None:
-            probes["storage"] = storage_probe(
-                storage_factory.build_object_store(settings.storage, app_env=settings.app.app_env)
-            )
-        if settings.graph_store is not None:
-            try:
-                graph = build_store(settings.graph_store.to_store_config())
-            except ConfigurationError as error:
-                log_event(logger, WARNING, "health.graph.store_unbuildable", code=error.code)
-                probes["graph"] = _graph_unconfigured(error.code)
-            else:
-                cleanups.append(graph.close)
-                probes["graph"] = graph_probe(graph)
+        _add_store_probes(settings, probes, cleanups, graph_probe)
         report = await run_probes(probes, CLI_TIMEOUT_SECONDS)
     finally:
         for cleanup in cleanups:
@@ -219,12 +224,202 @@ async def run_checks(role: DatabaseRole, *, settings: RoleSettings | None = None
     return report
 
 
-def _temporal_check(settings: RoleSettings) -> Probe:
+HttpGet = Callable[..., Awaitable[Any]]
+_OK_SCHEMA: Final = {
+    "type": "object",
+    "properties": {"ok": {"type": "boolean"}},
+    "required": ["ok"],
+    "additionalProperties": False,
+}
+_PROBE_MESSAGE: Final = [{"role": "user", "content": "Answer with ok set to true."}]
+# A function tool in the form of the Responses API (name and parameters at the top level).
+_PROBE_TOOL: Final = {
+    "type": "function",
+    "name": "report",
+    "description": "Report that the call works.",
+    "parameters": _OK_SCHEMA,
+}
+
+
+async def _fetch_json(url: str, *, limit_seconds: float) -> Any:
+    """The api's own hardened fetch (``auth.fetch``: size cap, overall deadline, no redirects), off the event loop."""
+
+    return await asyncio.to_thread(fetch_json, url, timeout=limit_seconds)
+
+
+def _graph_environment_probe(graph: Any) -> Probe:
+    """``store.check()``, then what the PostgreSQL store says about its server (``unmet_requirement``: server and
+    ``vector`` versions)."""
+
     async def probe() -> None:
-        connection = await temporal_client.open_connection(settings)
-        try:
-            await temporal_probe(connection.client)()
-        finally:
-            await asyncio.to_thread(connection.tracing.shutdown)
+        await graph.check()
+        if (code := await graph.unmet_requirement()) is not None:
+            raise _RefusedError(code)
 
     return probe
+
+
+def _identity_probe(settings: RoleSettings, http: HttpGet) -> Probe:
+    """Reach the provider as the api does (``auth.jwks.JwksCache``): with ``AUTH_JWKS_URL`` the keys are read there
+    and the discovery document is never fetched (the issuer may be a public address the api cannot reach); without
+    it the discovery document at the issuer names the ``jwks_uri`` and its ``issuer`` must equal ``OIDC_ISSUER``."""
+
+    async def probe() -> None:
+        auth = settings.auth
+        if auth is None:
+            raise ValueError("no_auth")
+        jwks_url = auth.jwks_url
+        if not jwks_url:
+            if not auth.issuer:
+                raise ValueError("no_issuer")
+            discovery = await http(f"{auth.issuer.rstrip('/')}{DISCOVERY_PATH}")
+            if discovery.get("issuer") != auth.issuer:
+                raise _RefusedError("issuer_mismatch")
+            jwks_url = discovery["jwks_uri"]
+        keys = await http(jwks_url)
+        if not keys.get("keys"):
+            raise _RefusedError("no_keys")
+
+    return probe
+
+
+def _model_probe(models: GraphBuildSettings, client: Any, limit_seconds: float) -> Probe:
+    """A strict ``json_schema`` completion as the graph gateway sends it (model, messages, ``response_format``; no
+    output limit) on the main and the small model. Each request has half of the check's limit, so the small model
+    is tried when the main one is slow; the first failure in that order is the check's detail."""
+
+    async def one(model: str) -> None:
+        response = await client.chat.completions.create(
+            model=model,
+            messages=_PROBE_MESSAGE,
+            response_format={
+                "type": "json_schema",
+                "json_schema": {"name": "preflight", "strict": True, "schema": _OK_SCHEMA},
+            },
+        )
+        try:
+            answer = json.loads(response.choices[0].message.content)
+        except (TypeError, ValueError, IndexError, AttributeError):
+            raise _RefusedError("no_schema_output") from None
+        if not isinstance(answer, dict) or set(answer) != {"ok"} or not isinstance(answer["ok"], bool):
+            raise _RefusedError("no_schema_output")
+
+    async def probe() -> None:
+        outcomes = await asyncio.gather(
+            *(asyncio.wait_for(one(model), limit_seconds / 2) for model in (models.main_model, models.small_model)),
+            return_exceptions=True,
+        )
+        for outcome in outcomes:
+            if isinstance(outcome, BaseException):
+                raise outcome
+
+    return probe
+
+
+def _tools_probe(models: GraphBuildSettings, client: Any) -> Probe:
+    """One required tool call as the gap investigator sends it (``agent_runtime.gap_investigator``): the Responses
+    API on the main model, not stored. Chat completions are not asked: a model with reasoning refuses function
+    tools there and takes them only in the Responses API."""
+
+    async def probe() -> None:
+        response = await client.responses.create(
+            model=models.main_model,
+            input=_PROBE_MESSAGE,
+            tools=[_PROBE_TOOL],
+            tool_choice="required",
+            store=False,
+        )
+        if not any(getattr(item, "type", None) == "function_call" for item in response.output):
+            raise _RefusedError("no_tool_call")
+
+    return probe
+
+
+def _embedding_probe(models: GraphBuildSettings, client: Any) -> Probe:
+
+    async def probe() -> None:
+        response = await client.embeddings.create(
+            model=models.embedding_model, input="preflight", encoding_format="float"
+        )
+        if len(response.data[0].embedding) != models.embedding_dim:
+            raise _RefusedError("dimension_mismatch")
+
+    return probe
+
+
+async def _run_preflight_check(name: str, probe: Probe, limit_seconds: float) -> CheckResult:
+    """One check within the limit; a ``_RefusedError`` is its own fixed code, any other failure ``unavailable``."""
+
+    started = time.perf_counter()
+    ok, detail = True, DETAIL_OK
+    try:
+        await _await_probe(probe, limit_seconds)
+    except TimeoutError:
+        ok, detail = False, DETAIL_TIMEOUT
+    except _RefusedError as refusal:
+        ok, detail = False, refusal.code
+    except _ProbeFailedError as failure:  # only the type name is logged, never the text
+        ok, detail = False, DETAIL_UNAVAILABLE
+        log_event(logger, WARNING, "health.check.failed", check=name, error_type=failure.error_type)
+    return CheckResult(name, ok, detail, int((time.perf_counter() - started) * 1000))
+
+
+async def run_preflight(
+    settings: RoleSettings,
+    *,
+    limit_seconds: float = PREFLIGHT_LIMIT_SECONDS,
+    http: HttpGet | None = None,
+    model_client: Any | None = None,
+) -> CheckReport:
+    """Check every dependency of an installation, one after the other, and name the ones that fail.
+
+    The database, the graph store (for PostgreSQL also its server and ``vector`` versions), the identity provider
+    and, when the graph build is configured, the model endpoint (a schema answer, a tool call, an embedding of
+    the configured size). Each check has its own ``limit_seconds``. ``int(report)`` is the exit code.
+    """
+
+    getter: HttpGet = http or (lambda url: _fetch_json(url, limit_seconds=limit_seconds))
+    cleanups: list[Callable[[], Awaitable[None]]] = []
+    probes: dict[str, Probe] = {}
+    try:
+        _add_store_probes(settings, probes, cleanups, _graph_environment_probe)
+        probes["identity"] = _identity_probe(settings, getter)
+        models = settings.graph_build
+        if models is None:
+            log_event(logger, INFO, "preflight.model.skipped")
+        else:
+            client = model_client
+            if client is None:
+                client = openai.AsyncOpenAI(
+                    base_url=models.llm_gateway_url,
+                    api_key=models.llm_gateway_api_key.get_secret_value(),
+                    max_retries=PREFLIGHT_RETRIES,
+                    timeout=limit_seconds,
+                )
+                cleanups.append(client.close)
+            probes["model"] = _model_probe(models, client, limit_seconds)
+            probes["model_tools"] = _tools_probe(models, client)
+            probes["embedding"] = _embedding_probe(models, client)
+        report = CheckReport()
+        for name, probe in probes.items():
+            result = await _run_preflight_check(name, probe, limit_seconds)
+            report[name] = result
+            log_event(
+                logger,
+                INFO,
+                "health.check.completed",
+                role="preflight",
+                check=name,
+                ok=result.ok,
+                detail=result.detail,
+                duration_ms=result.duration_ms,
+            )
+    finally:
+        for cleanup in cleanups:
+            await asyncio.shield(cleanup())
+    failed = [name for name, result in report.items() if not result.ok]
+    if failed:
+        log_event(logger, WARNING, "preflight.failed", failed=failed)
+    else:
+        log_event(logger, INFO, "preflight.passed")
+    return report

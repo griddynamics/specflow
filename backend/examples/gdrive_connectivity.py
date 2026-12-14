@@ -6,7 +6,7 @@ GOOGLE_APPLICATION_CREDENTIALS):
     uv run --env-file ../.env.local python examples/gdrive_connectivity.py "<folder link>"
     uv run --env-file ../.env.local python examples/gdrive_connectivity.py "<folder link>" --refresh
 
-Run inside an api or worker pod (the image has the libraries but not examples/,
+Run inside an api pod (the image has the libraries but not examples/,
 so the script comes in on stdin):
 
     kubectl exec -i <pod> -- python - "<folder link>" < examples/gdrive_connectivity.py

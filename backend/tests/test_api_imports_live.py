@@ -41,10 +41,9 @@ from jira.confluence_links import PageTarget
 from notion.fake import PRD_PAGE_ID, WIKI_PAGE_ID
 from notion.links import NotionLink
 from notion_support import FakeNotionConnections
+from object_store_fake import InMemoryObjectStore
 from settings import DatabaseSettings
 from specflow_live import requires_live
-from storage.keys import document_prefix
-from storage.memory import InMemoryObjectStore
 from test_api_import_notion import FAKE_CONVERTER, ONBOARDING
 
 pytestmark = requires_live("POSTGRES")
@@ -66,7 +65,7 @@ async def factory(migrated_database: DatabaseSettings) -> AsyncIterator[async_se
 
 @pytest.fixture
 def store() -> InMemoryObjectStore:
-    return InMemoryObjectStore(app_env="local")
+    return InMemoryObjectStore()
 
 
 @pytest.fixture
@@ -123,7 +122,7 @@ async def test_pages_stored_by_an_importer_are_the_graph_corpus_of_the_project(f
         rows = (
             await session.execute(
                 text(
-                    "SELECT d.original_filename, d.origin, d.status, d.parser, d.source_id, d.markdown, d.original_key,"
+                    "SELECT d.original_filename, d.origin, d.status, d.parser, d.source_id, d.markdown,"
                     " i.state, i.external_id, i.document_id = d.id AS linked "
                     "FROM documents d JOIN connection_items i ON i.document_id = d.id "
                     "WHERE d.project_id = :p ORDER BY d.original_filename"
@@ -138,8 +137,7 @@ async def test_pages_stored_by_an_importer_are_the_graph_corpus_of_the_project(f
         for r in rows
     )
     assert [r.markdown for r in rows] == [PAGES[0][2], PAGES[1][2]]
-    for row in rows:
-        assert await store.exists(row.original_key)
+    assert store.objects == {}  # a text import stores no file
     corpus = await PostgresCorpusSource(factory).snapshot(str(project))
     assert [(c.path, c.title, c.markdown) for c in corpus] == [
         ("Space ORD/Order limits", "Order limits", PAGES[0][2]),
@@ -197,12 +195,13 @@ async def test_removing_the_source_deletes_its_documents_and_items_as_an_upload_
     documents = [
         row[0] async for row in _rows(factory, "SELECT id FROM documents WHERE source_id = :s", s=job.source_id)
     ]
+    assert len(documents) == 2
 
     async with factory() as session, session.begin():
         done = await removal.remove_source(session, project, job.source_id)
 
     assert done.kind == "confluence" and not done.handed_over and not done.drive_import_open
-    assert sorted(done.object_prefixes) == sorted(document_prefix(str(project), str(d)) for d in documents)
+    assert done.waiting_files == []  # converted pages keep no file
     assert await scalar(factory, "SELECT count(*) FROM documents WHERE project_id = :p", p=project) == 0
     assert await scalar(factory, "SELECT count(*) FROM connection_items WHERE project_id = :p", p=project) == 0
     assert await scalar(factory, "SELECT count(*) FROM connections WHERE project_id = :p", p=project) == 0
@@ -229,7 +228,7 @@ async def test_a_source_removed_while_importing_stops_the_import_at_its_next_wri
 
     assert await scalar(factory, "SELECT count(*) FROM documents WHERE project_id = :p", p=project) == 0
     assert await scalar(factory, "SELECT count(*) FROM connections WHERE project_id = :p", p=project) == 0
-    assert store.objects == {}  # the original the importer stored before it found the source gone is deleted
+    assert store.objects == {}  # a text import stores no file
 
 
 async def test_the_start_ends_interrupted_imports_of_the_imported_kinds_and_leaves_every_other_source(
@@ -270,7 +269,7 @@ async def test_the_start_ends_interrupted_imports_of_the_imported_kinds_and_leav
         ("confluence", "listing"): "failed",
         ("jira_epic", "importing"): "failed",
         ("confluence", "done"): "done",
-        ("upload", "importing"): "importing",  # Temporal ends those
+        ("upload", "importing"): "importing",  # not an import: the recovery leaves it
     }
     reason = await scalar(
         factory, "SELECT failure_reason FROM connections WHERE id = :i", i=ids["jira_epic", "importing"]
@@ -441,7 +440,7 @@ async def test_a_notion_import_is_the_corpus_with_slim_originals_and_a_skipped_p
         None,
     )
     assert card.counts["done"] == 3 and sum(card.counts.values()) == 4  # the page nobody shared is a problem item
-    assert job.source_id is not None and all(b"person@example.com" not in blob for blob in store.objects.values())
+    assert job.source_id is not None and store.objects == {}  # a text import stores no file
 
 
 async def test_a_notion_import_of_an_unshared_link_fails_the_source_with_no_access(factory, runner) -> None:

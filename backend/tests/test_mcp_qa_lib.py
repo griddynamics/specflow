@@ -859,7 +859,7 @@ def test_require_env_names_missing_variables_only_and_hints_for_keycloak_names()
 
 def test_require_env_has_no_keycloak_hint_for_other_names() -> None:
     with pytest.raises(SystemExit) as raised:
-        require_env("NEO4J_PASSWORD", environ={})
+        require_env("DATABASE_PASSWORD", environ={})
 
     assert "make env-local" not in str(raised.value)
 
@@ -871,12 +871,11 @@ def test_apply_local_defaults_never_overrides_a_value() -> None:
 
     assert environ["DATABASE_PORT"] == "6000"
     assert environ["DATABASE_HOST"] == "localhost"
-    assert environ["NEO4J_URI"] == "bolt://localhost:7687"
-    assert urlsplit(environ["NEO4J_URI"]).port == 7687
+    assert environ["DATABASE_USER"] == "specflow"
 
 
 async def test_graph_store_unconfigured_raises_a_qa_error_naming_the_names() -> None:
-    with pytest.raises(QaError, match="GRAPH_STORE_URI, GRAPH_STORE_USER, GRAPH_STORE_PASSWORD"):
+    with pytest.raises(QaError, match="DATABASE_HOST, DATABASE_NAME, DATABASE_USER, DATABASE_PASSWORD"):
         async with graph_store({}):
             pytest.fail("no store without configuration")
 
@@ -1962,7 +1961,6 @@ STACK_SECRETS = {
     "DATABASE_PASSWORD": "db-credential-0001",
     "KEYCLOAK_QA_PASSWORD": "kc-credential-0001",
     "KEYCLOAK_WEB_CLIENT_SECRET": "kc-credential-0003",
-    "NEO4J_PASSWORD": "neo-credential-0001",
 }
 KEPT_ENV = {
     "PATH": "/usr/bin",

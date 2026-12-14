@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import os
 import time
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass, field
@@ -14,9 +15,12 @@ from typing import Any, Final
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from agent_runtime import tracing
+from api.contained import Contained
 from api.errors import ApiError, database_unavailable, graph_unavailable, required
 from api.gap.notice import GapNotice
 from api.gap.runner import GapRunner
+from api.github_clone.runner import CloneCheckRunner
 from api.github_projects.runner import GitHubProjectsRunner
 from api.graph_build.runner import GraphBuildRunner
 from api.imports import ImportRunner
@@ -30,43 +34,78 @@ from api.linear import wiring as linear_wiring
 from api.linear_gaps import wiring as linear_gaps_wiring
 from api.linear_plan import wiring as linear_plan_wiring
 from api.notion_plan.runner import NotionPlanRunner
+from api.parser_process import HealthCheck, ParserProcess
 from api.plan.runner import GraphPlanRunner
 from api.plan_destinations import PlanDestinations
 from box.connections import BoxConnections
+from db import parse_jobs
 from db import session as db_session
 from db.box import connection_store as box_connection_store
 from db.dropbox import connection_store as dropbox_connection_store
 from db.github import connection_store
 from db.models import Project
 from db.notion import connection_store as notion_connection_store
+from db.pending_originals import POOL_OVERFLOW, POOL_SIZE, PostgresObjectStore
 from db.session import is_database_unreachable
 from dropbox.connections import DropboxConnections
+from github.clone_check import CloneCheck, SessionSnapshotRows
 from github.connections import GitHubConnections
 from graph.core import InfrastructureUnavailableError
 from graph.core.store import as_executor
 from graph.gap import GapSettings
 from graph.plan.reader import load_plan
 from graph.stores import build_store
-from health import (
-    Readiness,
-    database_probe,
-    graph_probe,
-    storage_probe,
-    temporal_probe,
-)
+from health import Readiness, database_probe, graph_probe
 from jira.http import HttpJiraGateway
 from logger.correlation import run_in_context
 from logger.logger import INFO, WARNING, get_logger, log_event
 from notion.connections import NotionConnections
-from settings import GRAPH_BUILD_SWITCHES, AtlassianOAuthSettings, GraphBuildSettings, JiraModeSettings, RoleSettings
-from storage import factory as storage_factory
-from temporal import client as temporal_client
+from parser import health_server
+from settings import (
+    GRAPH_BUILD_SWITCHES,
+    AtlassianOAuthSettings,
+    GraphBuildSettings,
+    JiraModeSettings,
+    RoleSettings,
+    parser_variables,
+)
 
 logger = get_logger("api.runtime")
 
 DRIVE_POOL_SIZE: Final = 8  # threads of the API's own Drive pool
 DRIVE_IDENTITY_POOL_SIZE: Final = 2  # identity reads never queue behind folder calls
 DRIVE_TEST_CONCURRENCY: Final = 4  # Drive calls in flight per process (B4)
+LOOPBACK: Final = "127.0.0.1"  # the parser child's health port is read inside the container
+#: The process and runtime variables the parser child gets besides its role's settings (``parser_variables``), by exact
+#: name: the interpreter's search path and home, the temporary directory, the time zone and the CA bundles.
+PARSER_RUNTIME_NAMES: Final = (
+    "PATH",
+    "HOME",
+    "TMPDIR",
+    "LANG",
+    "TZ",
+    "MALLOC_ARENA_MAX",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "REQUESTS_CA_BUNDLE",
+    "VIRTUAL_ENV",
+)
+#: ... and by prefix: locale, the interpreter, Hugging Face and Docling (the baked models, offline), the thread counts
+#: of the math libraries and torch, libpq's TLS names (the parser role refuses the unsupported ones as the api does),
+#: uv, and the central logger's ``LOGS_*`` (logger.config).
+PARSER_RUNTIME_PREFIXES: Final = (
+    "LC_",
+    "PYTHON",
+    "HF_",
+    "DOCLING_",
+    "OMP_",
+    "MKL_",
+    "OPENBLAS_",
+    "TORCH_",
+    "PG",
+    "UV_",
+    "LOGS_",
+)
 
 
 def agent_error(error: Exception) -> ApiError | None:
@@ -93,10 +132,8 @@ class Runtime:
     settings: RoleSettings
     session_factory: Any
     store: Any
-    temporal: Any
     graph_store: Any  # graph.core.store.GraphStore; /readyz, the graph build runner and the agent reads use it
     readiness: Readiness
-    id_prefix: str = ""  # tier-2 tests prefix workflow ids and task queues
     drive: Any = None  # drive.gateway.DriveGateway; None = Drive unavailable
     drive_pool: ThreadPoolExecutor | None = None
     identity_pool: ThreadPoolExecutor | None = None
@@ -114,6 +151,8 @@ class Runtime:
     slack: Any = None
     # github.connections.GitHubConnections; None = the GitHub integration is off (503); GITHUB_APP_CLIENT_ID sets it.
     github: Any = None
+    # api.github_clone.runner.CloneCheckRunner: the clone checks that run in this process; None when GitHub is off
+    github_clones: Any = None
     # box.connections.BoxConnections; None = the Box integration is off (503); BOX_OAUTH_CLIENT_ID sets it.
     box: Any = None
     # dropbox.connections.DropboxConnections; None = the Dropbox integration is off (503); DROPBOX_OAUTH_CLIENT_ID
@@ -135,11 +174,17 @@ class Runtime:
     linear_gaps: Any = None
     # api.notion_plan.runner.NotionPlanRunner: the Notion plan destination; None when Notion is off
     notion_plan: Any = None
+    # api.drive_import.runner.DriveImportRunner: the Google Drive imports of this process; built by the app's lifespan
+    # with the Drive gateway (api.app.start_drive_imports)
+    drive_imports: Any = None
     # api.imports.ImportRunner: the importers that run in this process (Confluence, Jira epics, Linear projects,
     # Box links)
     imports: Any = None
     # api.agent_reads.AgentReads, loaded on the first agent read; independent of the graph build switches
     agent_reads: Any = None
+    # api.parser_process.ParserProcess: the parser child (``specflow parser``); built here, started and stopped by the
+    # app's lifespan. None = no parser (the tests' runtimes)
+    parser: Any = None
     cleanups: list[Callable[[], Awaitable[None]]] = field(default_factory=list)
 
     @asynccontextmanager
@@ -236,31 +281,41 @@ class Runtime:
 RuntimeFactory = Callable[[RoleSettings], Awaitable[Runtime]]
 
 
-async def build_runtime(settings: RoleSettings) -> Runtime:
-    """Engine, ONE storage client, the Temporal client, the graph store and,
-    when configured, the graph build runner.
+def parser_environment(environ: Mapping[str, str] | None = None) -> dict[str, str]:
+    """The environment of the parser child: what the parser role's settings read (``settings.parser_variables``) and
+    the process variables of ``PARSER_RUNTIME_NAMES`` and ``PARSER_RUNTIME_PREFIXES``, taken from ``environ`` (default:
+    this process's). Nothing else: the parser runs native code on uploaded files, so it never holds the integration
+    keys, OAuth secrets or model keys of the api. A name that is unset stays absent."""
 
-    A Temporal that cannot be reached fails the start (the container restarts);
-    the database, storage and graph store are lazy and show up in ``/readyz``.
+    source = os.environ if environ is None else environ
+    names = {*parser_variables(), *PARSER_RUNTIME_NAMES}
+    return {name: value for name, value in source.items() if name in names or name.startswith(PARSER_RUNTIME_PREFIXES)}
+
+
+async def build_runtime(settings: RoleSettings) -> Runtime:
+    """Tracing, the engine, the object store on its own engine, the graph store, the parser child (not started: the
+    app's lifespan starts it) and, when configured, the graph build runner.
+
+    Tracing (``agent_runtime.tracing``) covers the in-process graph build, gap and plan runs: Langfuse when the
+    ``LANGFUSE_*`` settings are set, else the agents SDK tracing is switched off; it is flushed and shut down when the
+    runtime closes. The database and graph store are lazy and show up in ``/readyz``.
     """
 
-    storage = required(settings.storage, "the api role requires storage settings")
-    required(settings.temporal, "the api role requires temporal settings")
     graph_settings = required(settings.graph_store, "the api role requires graph store settings")
     async with AsyncExitStack() as stack:
+        handle = tracing.configure(settings)
+        stack.push_async_callback(asyncio.to_thread, handle.shutdown)
         engine = db_session.build_engine(settings.database)
         stack.push_async_callback(engine.dispose)
-        store = storage_factory.build_object_store(storage, app_env=settings.app.app_env)
-        stack.push_async_callback(store.close)
+        # The store has its own pool: an upload holds a connection for its whole stream, never one of the requests'.
+        store_engine = db_session.build_engine(settings.database, pool_size=POOL_SIZE, max_overflow=POOL_OVERFLOW)
+        stack.push_async_callback(store_engine.dispose)
+        store = PostgresObjectStore(store_engine)
         graph_store = build_store(graph_settings.to_store_config())
         stack.push_async_callback(graph_store.close)
-        connection = await temporal_client.open_connection(settings)
-        stack.push_async_callback(asyncio.to_thread, connection.tracing.shutdown)
         readiness = Readiness(
             {
                 "database": database_probe(engine),
-                "temporal": temporal_probe(connection.client),
-                "storage": storage_probe(store),
                 "graph": graph_probe(graph_store),
             }
         )
@@ -269,9 +324,12 @@ async def build_runtime(settings: RoleSettings) -> Runtime:
             settings=settings,
             session_factory=session_factory,
             store=store,
-            temporal=connection.client,
             graph_store=graph_store,
             readiness=readiness,
+            parser=ParserProcess(
+                env=parser_environment(),
+                health=HealthCheck(f"http://{LOOPBACK}:{settings.app.parser_health_port}{health_server.PATH}"),
+            ),
         )
         if settings.jira is not None:
             _add_jira(runtime, settings.jira, settings, stack)
@@ -279,6 +337,11 @@ async def build_runtime(settings: RoleSettings) -> Runtime:
             log_event(logger, INFO, "api.github.mode", mode="on")
             runtime.github = GitHubConnections(settings.github, store=connection_store(runtime.transaction))
             stack.push_async_callback(runtime.github.aclose)
+            runtime.github_clones = CloneCheckRunner(
+                CloneCheck(SessionSnapshotRows(runtime.transaction), runtime.github), transaction=runtime.transaction
+            )
+            stack.push_async_callback(runtime.github_clones.aclose)
+            await runtime.github_clones.start_recovery()
         linear_wiring.add_linear(runtime, settings.linear, stack)  # LINEAR S1
         if settings.box is not None:
             log_event(logger, INFO, "api.box.mode", mode="on")
@@ -295,6 +358,7 @@ async def build_runtime(settings: RoleSettings) -> Runtime:
         runtime.imports = ImportRunner(transaction=runtime.transaction, store=store)
         stack.push_async_callback(runtime.imports.aclose)
         await runtime.imports.start_recovery()
+        await queue_waiting_documents(runtime)  # before the lifespan starts the parser
         linear_import_wiring.add_linear_importer(runtime, stack)  # LINEAR S4
         if settings.graph_build is None:
             # Build knowledge answers 503 graph_build_unavailable until one of these is set (all three are needed).
@@ -303,6 +367,29 @@ async def build_runtime(settings: RoleSettings) -> Runtime:
             _add_runners(runtime, settings.graph_build, settings.gap or GapSettings(), stack)
         runtime.cleanups.append(stack.pop_all().aclose)
     return runtime
+
+
+async def queue_waiting_documents(runtime: Runtime) -> None:
+    """Queue the waiting documents whose bytes are stored but whose job was never written (the api stopped between
+    the document and its ``enqueue``: uploads, Box and Dropbox imports, the re-reads of a source removal). A failure is
+    logged by class and never stops the start."""
+
+    queued = 0
+    with Contained() as queue:
+        async with runtime.session_factory() as session, session.begin():
+            queued = await parse_jobs.enqueue_waiting(session)
+    if queue.failed:
+        log_event(logger, WARNING, "api.parse.waiting_queue_failed", error_type=queue.error_type)
+    else:
+        log_event(logger, INFO, "api.parse.waiting_queued", count=queued)
+
+
+async def queue_parse(runtime: Runtime, project_id: uuid.UUID, document_id: uuid.UUID) -> bool:
+    """Queue the document's parse (``db.parse_jobs``; the parser child works it off) in its own transaction; ``False``
+    when its job exists already (queued or running). A failure to queue raises."""
+
+    async with runtime.transaction() as session:
+        return await parse_jobs.enqueue(session, project_id, document_id)
 
 
 async def project_name(session_factory: Any, project_id: str) -> str | None:

@@ -16,17 +16,6 @@ test('cross-file and within-file copies fail at the configured clone size', asyn
   assert.ok((await local.detect('local.js', source + '\n' + source, 'javascript')).length > 0);
 });
 
-test('Cypher uses its own grammar and reports copies', async () => {
-  const detector = createDetector();
-  const query =
-    Array.from(
-      { length: 18 },
-      (_, index) => `OPTIONAL MATCH (n)-[:REL${String(index)}]->(value${String(index)})`,
-    ).join('\n') + '\nRETURN n';
-  await detector.detect('first.cypher', query, 'cypher');
-  assert.ok((await detector.detect('second.cypher', query, 'cypher')).length > 0);
-});
-
 test('independent assertions are omitted but fixture implementations remain compared', () => {
   const source = 'const fixture = { value: 3 };\nexpect(fixture.value).toBe(3);\n';
   const result = implementationSource('example.test.ts', source);

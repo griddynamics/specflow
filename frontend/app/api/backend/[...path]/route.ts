@@ -96,7 +96,7 @@ function forward(req: Request, url: URL, headers: Record<string, string>): Promi
     up.on("error", () => {
       resolve(problem(502, "upstream_unavailable"));
     });
-    // A client abort destroys the upstream request, so the API sees it and aborts its storage writer.
+    // A client abort destroys the upstream request, so the API sees it and aborts its upload writer.
     req.signal.addEventListener("abort", () => up.destroy());
     if (req.body) {
       const pace = gcPacer();

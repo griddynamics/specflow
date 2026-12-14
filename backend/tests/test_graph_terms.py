@@ -372,15 +372,15 @@ def test_names_differing_only_in_spaces_and_punctuation_are_one_hub_and_suffixed
         entry("CreativeForce", M),
         entry("Agent run", "Feature"),
         entry("AgentRun", "Capability"),  # another label: never joined
-        entry("Neo4j"),
-        entry("Neo4j database"),  # a name plus a word: joined only by an alias the text gives
+        entry("Postgres"),
+        entry("Postgres database"),  # a name plus a word: joined only by an alias the text gives
     )
     assert [(hub.name, hub.label, hub.aliases) for hub in result.hubs] == [
         ("Agent run", "Feature", ()),
         ("AgentRun", "Capability", ()),
         ("Creative Force", M, ("CreativeForce",)),
-        ("Neo4j", M, ()),
-        ("Neo4j database", M, ()),
+        ("Postgres", M, ()),
+        ("Postgres database", M, ()),
     ]
     assert terms.squashed("creative force") == terms.squashed("creativeforce") == "creativeforce"
 

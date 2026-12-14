@@ -9,14 +9,14 @@ tags: [mcp]
 
 ## Process
 
-The MCP server is a fourth backend role next to `api`, `worker` and `migrate`: `specflow mcp [--check-config]`. It is the
+The MCP server is a fourth backend role next to `api`, `parser` and `migrate`: `specflow mcp [--check-config]`. It is the
 agent-facing backend-for-frontend, as the web app's server side is the browser's: it runs in its own container (compose
 service `mcp`) from its own image `specflow-mcp` (`backend/docker/mcp/Dockerfile`, which installs only the `mcp`
 dependency extra, [Package layout](#package-layout)), listens on `MCP_PORT` ([Settings](#settings)), and needs only the
-API at `API_INTERNAL_URL` and the IdP's JWKS. It holds no Postgres or Neo4j credentials: every tool call becomes one
+API at `API_INTERNAL_URL` and the IdP's JWKS. It holds no Postgres or graph store credentials: every tool call becomes one
 `GET` (a read tool) or `POST` (a write tool) on an [API agent route](#api-agent-routes) with the caller's own bearer token, and the API does the membership
 check, the reads, the paging, the cursors and the error codes. It is the only backend service with a public route; the
-`api` container stays internal. It never runs migrations and never starts a database, graph store, Temporal, storage,
+`api` container stays internal. It never runs migrations and never starts a database, graph store, file storage,
 Drive or LLM client. Its availability is the API's (accepted, [Operations](#operations)).
 
 ```mermaid
@@ -36,13 +36,13 @@ flowchart LR
         agentr --> repo[db.repositories]
     end
     repo --> pg[(Postgres)]
-    reads --> neo[(Neo4j)]
+    reads --> graph[(Graph store)]
     web[Web BFF] -->|"/api/v1/*, web token"| api
     classDef svc fill:#dbeafe,stroke:#1e3a8a,color:#0f172a
     classDef store fill:#fef3c7,stroke:#92400e,color:#0f172a
     classDef ext fill:#e5e7eb,stroke:#374151,color:#0f172a
     class guard,reg,client,ready,guidance,prm,agentr,reads,repo svc
-    class pg,neo store
+    class pg,graph store
     class agent,web,jwks ext
     linkStyle default stroke:#64748b
 ```
@@ -53,7 +53,7 @@ sequenceDiagram
     participant G as MCP guard
     participant R as MCP registry
     participant P as API agent router
-    participant D as Postgres / Neo4j
+    participant D as Postgres / graph store
     A->>G: POST /mcp tools/call (Bearer MCP token)
     G->>G: verify (MCP policy); 401 + PRM challenge on failure
     G->>R: principal in scope
@@ -154,11 +154,9 @@ only, and shared modules import only base libraries at module level.
 | Set | Holds | Installed by |
 |---|---|---|
 | base `[project] dependencies` | what every role imports at startup (settings, logger, auth basics) | every image |
-| extra `api` | FastAPI, uvicorn, Alembic, SQLAlchemy and asyncpg, the graph store drivers, the Temporal client, Drive, the LLM SDKs (in-process graph build and plan), tracing | api image (which also runs `migrate`) |
-| extra `worker` | the Temporal worker, the agent SDK (`openai-agents`), SQLAlchemy and asyncpg, the graph store drivers, Drive, tracing | worker-agents, worker-parse |
+| extra `api` | FastAPI, uvicorn, Alembic, SQLAlchemy and asyncpg, the graph store drivers, Drive, the LLM SDKs (in-process graph build and plan), tracing | api image (which also runs `migrate`) |
 | extra `mcp` | the `mcp` SDK, Starlette, uvicorn, httpx, PyJWT | mcp image |
-| extra `parse` | Docling, torch, OpenCV, PDFium, and the `llm` libraries the parser uses (anthropic, claude-agent-sdk, langfuse, dotenv) | worker-parse |
-| extras `gcp`, `aws`, `tigergraph` | unchanged | api and the workers (`gcp`, `aws`; not the mcp image); opt-in (`tigergraph`) |
+| extra `parse` | Docling, torch, OpenCV, PDFium, and the `llm` libraries the parser uses (anthropic, claude-agent-sdk, langfuse, dotenv) | api image (the parser is its child process) |
 | group `dev` | test and lint tools; the dev venv installs every extra | dev, CI |
 
 ## Tool registry
@@ -332,8 +330,8 @@ Both new codes are agent error codes with their status in the API's error-code r
 | # | Rule |
 |---|---|
 | M1 | `mcp_server` may import `agent_contracts`, `auth` (not `auth.dependencies`), `logger`, `settings`, the `mcp` SDK, Starlette, uvicorn, httpx, pydantic and the standard library. `agent_contracts` imports only the standard library, pydantic and the public models of `graph.plan`. |
-| M2 | `mcp_server` never imports `db`, `graph` (its models come only through `agent_contracts`), `temporal`, `storage`, `llm`, `drive`, `agent_runtime`, `health`, `api`, `auth.dependencies`, FastAPI, `sqlalchemy`, `asyncpg` or `neo4j` directly, and loads none of their libraries at runtime; the REST app never imports `mcp_server`, and never imports the `mcp` SDK directly (the agent SDKs it uses depend on it). |
-| M3 | No Cypher and no `neo4j` import in the agent routes; every graph read is a `GraphReader` method, and every plan read a `PlanService` method. A route composes no plan logic of its own: it checks membership, calls one service method, pages the answer and maps `PlanReadError` to its error code. A read route calls no lifecycle method (claims, state changes); a write route calls one `PlanService` story or progress call, or the `graph.gap` gap service call (`raise_gap` or `add_note`), after the membership check; a blocking finding is the one composed write, inside `raise_gap` (guard, write the development gap, block the story, take the gap out again when the block fails: [../graph/gap/lifecycle.md](../graph/gap/lifecycle.md) "Development gaps"). Write routes still run no Cypher. |
+| M2 | `mcp_server` never imports `db`, `graph` (its models come only through `agent_contracts`), `llm`, `drive`, `agent_runtime`, `health`, `api`, `auth.dependencies`, FastAPI, `sqlalchemy` or `asyncpg` directly, and loads none of their libraries at runtime; the REST app never imports `mcp_server`, and never imports the `mcp` SDK directly (the agent SDKs it uses depend on it). |
+| M3 | No query text and no store SDK import in the agent routes; every graph read is a `GraphReader` method, and every plan read a `PlanService` method. A route composes no plan logic of its own: it checks membership, calls one service method, pages the answer and maps `PlanReadError` to its error code. A read route calls no lifecycle method (claims, state changes); a write route calls one `PlanService` story or progress call, or the `graph.gap` gap service call (`raise_gap` or `add_note`), after the membership check; a blocking finding is the one composed write, inside `raise_gap` (guard, write the development gap, block the story, take the gap out again when the block fails: [../graph/gap/lifecycle.md](../graph/gap/lifecycle.md) "Development gaps"). Write routes still run no query text. |
 | M4 | No SQL and no ORM query in the agent routes; every Postgres read or write is a `db.repositories` function. |
 
 Import-linter contracts in `backend/importlinter.toml` (on direct imports) enforce M1 and M2. The role import test
@@ -341,9 +339,7 @@ Import-linter contracts in `backend/importlinter.toml` (on direct imports) enfor
 check per image that a forbidden package is absent, so M2 also holds at runtime. A backend-wide contract
 (`connections-in-composition-roots`) lets only the composition roots open a connection: `mcp_server` opens none, and
 the agent reads take the graph store from the REST runtime (`Runtime.graph_store`). The validation tracks catch query
-text in the API layer: the SQL track flags SQL text anywhere under `backend/src`, and the Cypher track scans the API
-layer, the agent routes included, for inline Cypher. For that, the `[python] exclude` list of
-`backend/cypher-checks.toml` holds no pattern that matches `api/**`.
+text in the API layer: the SQL track flags SQL text anywhere under `backend/src`, the agent routes included.
 
 ## Transport
 
@@ -428,7 +424,7 @@ the ingress timeout of 30 s), no retries, `trust_env=False` and `follow_redirect
 The API-side mapping is in [API agent routes](#api-agent-routes). A token that expires between the MCP guard and the
 API gives `internal_error` (`ApiAuthRejected`), not a 401 challenge; the client refreshes on its next call (accepted).
 
-Messages are fixed strings. No error carries Cypher, SQL, driver text, token content, API message text or another
+Messages are fixed strings. No error carries query text, SQL, driver text, token content, API message text or another
 project's existence.
 
 ## Logging and audit
@@ -458,7 +454,7 @@ which user read which project and when. There is no audit table; the log pipelin
 
 | Failure | Behavior | Recovery |
 |---|---|---|
-| Neo4j down | the graph and plan tools answer `graph_unavailable` (from the API); `/readyz` not ready (the API's `graph` check) | automatic when Neo4j returns |
+| Graph store down | the graph and plan tools answer `graph_unavailable` (from the API); `/readyz` not ready (the API's `graph` check) | automatic when the graph store returns |
 | Postgres down | every tool answers `database_unavailable` (from the API, also during provisioning); `/readyz` not ready (the API's `database` check) | automatic |
 | API down | every tool answers `internal_error` (`error_type` `ApiUnreachable`, or `ApiTimeout` after 25 s); `/readyz` answers `503` with both checks not ok, detail `api_unreachable` | automatic when the API returns |
 | MCP audience or claim profile differs between api and mcp | the MCP guard accepts the token, the API refuses it: every tool answers `internal_error` (`ApiAuthRejected`) | set the same values in both roles ([deployment.md](deployment.md#troubleshooting)) |
@@ -468,7 +464,7 @@ which user read which project and when. There is no audit table; the log pipelin
 | Bad ontology or plan rules | the affected agent routes answer `internal_error` and log one event; the API keeps running | fix the ontology or the rules |
 | Replica crash | stateless: the next request goes to another replica | none |
 
-Accepted: MCP availability is the API's availability (the API start needs Temporal), and agent reads share the one
+Accepted: MCP availability is the API's availability (the API start needs the database and the graph store), and agent reads share the one
 API replica with the web app. One extra internal hop per call is budgeted: the p95 of a tool call stays within 50 ms
 of the p95 before the split ([testing.md](testing.md#stack-gate)).
 
@@ -476,14 +472,14 @@ of the p95 before the split ([testing.md](testing.md#stack-gate)).
 
 | # | Decision | Rejected alternatives and why |
 |---|---|---|
-| AD1 (revised) | A separate role in its own container (compose service `mcp`) with its own image `specflow-mcp`, built from the one `backend/pyproject.toml` with only the `mcp` extra; every role image installs only its own extras | Revised when MCP became a router over the API (AD8): the role no longer needs the data access, the ORM or the graph drivers of the `api` image, and the public process should carry nothing it does not run. A uv workspace per service: moves every shared module; revisited if the services diverge. The original decision follows as history: built from the same image as `api`. Serving `/mcp` from the API process: MCP must be public, so the API process would sit behind a public route with only ingress path rules keeping `/api/v1` internal (one wrong rule exposes every REST method), and that process holds the storage, Temporal, Drive and LLM credentials. Its start also fails while Temporal is unreachable, and mounting needs extra wiring (a mounted app's lifespan never runs; a catch-all mount changes the API's 404). A separate repository or image: duplicates settings, auth and data access for no gain |
+| AD1 (revised) | A separate role in its own container (compose service `mcp`) with its own image `specflow-mcp`, built from the one `backend/pyproject.toml` with only the `mcp` extra; every role image installs only its own extras | Revised when MCP became a router over the API (AD8): the role no longer needs the data access, the ORM or the graph drivers of the `api` image, and the public process should carry nothing it does not run. A uv workspace per service: moves every shared module; revisited if the services diverge. The original decision follows as history: built from the same image as `api`. Serving `/mcp` from the API process: MCP must be public, so the API process would sit behind a public route with only ingress path rules keeping `/api/v1` internal (one wrong rule exposes every REST method), and that process holds (at the time of the decision) the storage, Temporal, Drive and LLM credentials. Its start also failed (at the time of the decision) while Temporal was unreachable, and mounting needs extra wiring (a mounted app's lifespan never runs; a catch-all mount changes the API's 404). A separate repository or image: duplicates settings, auth and data access for no gain |
 | AD2 | The official `mcp` SDK, in the range of [Transport](#transport), with a thin tool registry of our own | FastMCP 3 (Rosetta's choice, [overview.md](overview.md#key-terms)): richer tool management (transforms, versioning, per-session visibility) and Redis-backed background tasks, but it requires `mcp` below 2, which moves the agent SDKs' (`claude-agent-sdk`, `openai-agents`) `mcp` dependency from 2.x back to 1.x; its task workers would be a second job system next to Temporal; its OAuth proxy is not used ([auth.md](auth.md)). Revisited when FastMCP supports `mcp` 2.x ([later.md](later.md)) |
 | AD3 | Stateless sessions, JSON responses | Streamed (SSE) responses: progress and elicitation during a call, which no planned tool needs yet; they are one SDK setting plus streaming-friendly ingress away ([later.md](later.md)). Stateful sessions: need affinity or a shared event store across replicas, for server messages outside a call that nothing uses |
-| AD4 | The paged read is a `GraphReader` method in `graph.core` | MCP-owned Cypher: a second Cypher home outside the validated query folders, against the graph library's rule that every query lives in its query modules ([../graph/architecture.md](../graph/architecture.md#import-rules), rule I3) |
+| AD4 | The paged read is a `GraphReader` method in `graph.core` | MCP-owned query text: a second query home outside the store adapter, against the graph library's rule that no query text lives outside it ([../graph/architecture.md](../graph/architecture.md#import-rules), rule I3) |
 | AD5 (revised) | Membership, provisioning and every Postgres read go through the API: the agent routes call `db.repositories` (`list_projects`, `get_member_project`, `upsert_user`); the MCP role has no database access | Revised with AD8: the MCP role holds no data-store credentials, so the access decision moved with the reads into the API, next to the REST one. The original decision follows as history: Postgres access from the MCP role through `db.repositories`. MCP-owned SQL: a second membership query that can drift from the REST one, which is the access decision itself |
 | AD6 (revised) | Code in the top-level package `mcp_server` | Revised with AD8: the role imports neither FastAPI nor the ORM any more, so a top-level package needs no new import-linter exception (its own contracts confine it, M1 and M2), and the `api` package stops carrying a second process. The original decision follows as history: code in `api/mcp/`; a top-level package would have needed new import-linter exceptions, because the web framework is confined to `api` and `auth`, and the ORM to `api`, `db` and `temporal` |
 | AD7 | The workspace binding is a file in the user's repository that the agent reads and writes; the server guides with instructions and a prompt ([tools.md](tools.md#workspace-binding)). The server stays stateless, every call keeps an explicit `project_id`, and it works with any client that loads server instructions and can write files | A server-side "current project": the server never sees the workspace, and the stateless JSON transport rules out roots and elicitation. A request header from `.mcp.json` with an optional `project_id`: it changes the tool contract and repeats the binding in each agent's own config; it is the fallback in [later.md](later.md). Only a section in `CLAUDE.md` or `AGENTS.md`: it mixes data into the user's own instruction files and needs a different file per agent. A `select_project` tool: it cannot write the file either, and the model could call it on its own, while choosing a project is the user's decision |
-| AD8 | MCP is a second backend-for-frontend, like the web app's server side: each tool maps to one [API agent route](#api-agent-routes) (`GET` for a read, `POST` for a write) whose response equals the tool output; MCP forwards the caller's MCP token unchanged, and the API accepts the MCP audience only on that route group ([auth.md](auth.md#decisions), AA9). The hop is plain HTTP inside the cluster, as for the web app; a NetworkPolicy lets only the frontend and mcp pods reach the API | The status quo with its own image (MCP keeps direct database and graph reads): the smallest change and MCP stays available without the API, but the public process keeps the data-store credentials, and write tools and Temporal tasks would need a second path later. MCP served from the API process (mounting `/mcp`): refused by AD1, the API process with its storage, Temporal, Drive and LLM credentials would sit behind a public route. For the auth of the hop: a token exchange (RFC 8693) puts a confidential client and its secret in the public process, and production IdP support is unverified; a service token plus an asserted user lets a leaked MCP credential act as any user. TLS on the internal hop: decided later for both backends-for-frontends together. Costs accepted: one extra hop, MCP availability = API availability, agent load on the one API replica, tool shapes carried by the API |
+| AD8 | MCP is a second backend-for-frontend, like the web app's server side: each tool maps to one [API agent route](#api-agent-routes) (`GET` for a read, `POST` for a write) whose response equals the tool output; MCP forwards the caller's MCP token unchanged, and the API accepts the MCP audience only on that route group ([auth.md](auth.md#decisions), AA9). The hop is plain HTTP inside the cluster, as for the web app; a NetworkPolicy lets only the frontend and mcp pods reach the API | The status quo with its own image (MCP keeps direct database and graph reads): the smallest change and MCP stays available without the API, but the public process keeps the data-store credentials, and write tools and Temporal tasks would need a second path later. MCP served from the API process (mounting `/mcp`): refused by AD1, the API process with its storage, Temporal, Drive and LLM credentials (at the time of the decision) would sit behind a public route. For the auth of the hop: a token exchange (RFC 8693) puts a confidential client and its secret in the public process, and production IdP support is unverified; a service token plus an asserted user lets a leaked MCP credential act as any user. TLS on the internal hop: decided later for both backends-for-frontends together. Costs accepted: one extra hop, MCP availability = API availability, agent load on the one API replica, tool shapes carried by the API |
 | AD9 | Write tools are `POST` agent routes on fixed noun paths, `project_id` in the query and the other arguments as a JSON body; the method follows the annotations, so a declaration gets no method field | REST resource paths (`/stories/{id}/claim`, `DELETE` for a release): new path parameters and dependency shapes for no gain. A `GET` with query parameters: a write on a safe method |
 | AD10 | Writes are idempotent by state: a repeat with the same arguments changes nothing and answers as the first call did; the story keeps its last claim token until the next claim; no request id argument and no request store | A Postgres store keyed by a request id: a table, retention, a row that is not atomic with the graph write, and a stale replay when an agent reuses an id such as `1`. A request id for audit only: an argument the agent must invent while MCP already joins both logs by `X-Request-ID` |
 | AD11 | Error results may carry typed `details` beside the fixed message, validated against `ErrorDetails` | No details: the agent needs one or two more calls per refusal. Refusals as success results: breaks `isError` |

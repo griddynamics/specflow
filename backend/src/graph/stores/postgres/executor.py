@@ -43,7 +43,6 @@ from graph.core.store import (
     STORE_READ_FAILED,
     STORE_UNREACHABLE,
     STORE_WRITE_FAILED,
-    StoreCapabilities,
     bind_project,
     retry_transient,
 )
@@ -55,7 +54,6 @@ from postgres import new_engine, ssl_argument, transaction
 logger = get_logger("graph.stores.postgres")
 
 __all__ = [
-    "CAPABILITIES",
     "CONNECTION_TIMEOUT_SECONDS",
     "DEFAULT_POOL_SIZE",
     "PostgresExecutor",
@@ -66,7 +64,6 @@ __all__ = [
     "sqlstate",
 ]
 
-CAPABILITIES: Final = StoreCapabilities(multi_statement_tx=True)
 CONNECTION_TIMEOUT_SECONDS: Final = 5.0
 DEFAULT_POOL_SIZE: Final = 5
 MAX_OVERFLOW: Final = 0
@@ -332,14 +329,12 @@ class PostgresExecutor:
         *,
         retry_delays: Sequence[float] = RETRY_DELAYS_SECONDS,
         sleep: Callable[[float], Awaitable[None]] | None = None,
-        capabilities: StoreCapabilities = CAPABILITIES,
         backend: str = BACKEND,
     ) -> None:
         self._engine = engine
         self._dialect = dialect
         self._retry_delays = tuple(retry_delays)
         self._sleep = sleep or asyncio.sleep
-        self.capabilities = capabilities
         self._backend = backend
 
     async def read(self, query: Query, project_id: str, /, **params: Any) -> list[Record]:

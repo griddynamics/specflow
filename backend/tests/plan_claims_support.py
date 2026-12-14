@@ -3,7 +3,7 @@
 ``MemoryPlanExecutor`` implements the ``Executor`` surface the plan library uses (``read``, ``write``, ``tx``) over
 dictionaries shaped like the plan queries' rows. It answers the plan read queries and runs the lifecycle statements
 (``CLAIM_TASK``, ``TRANSITION_TASK``) and the story-call statements (``LOCK_STORIES``, ``LOCK_TASKS``, ``SET_STORIES``,
-``SET_TASKS``) by name with the semantics of their Cypher and SQL files: a lock statement takes a per-node lock held to
+``SET_TASKS``) by name with the semantics of their SQL files: a lock statement takes a per-node lock held to
 the end of the transaction; a transaction's writes go to its own overlay, which its reads see over the committed rows
 and which is applied when it ends without an error (dropped when it raises), so other calls read committed rows only.
 Every statement yields to the event loop once, so concurrent calls really interleave.

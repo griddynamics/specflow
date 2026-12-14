@@ -7,6 +7,8 @@ tags: [mcp]
 ---
 # implementation.md: implementation log of the MCP server
 
+> Superseded in part: the entries that mention the bundled Temporal, `AGENT_MODEL`, or an API start that needs Temporal describe the stack before the fewer-services change; see [../upgrade-fewer-services.md](../upgrade-fewer-services.md).
+
 ## How to use this file
 
 - This is a short, high-level log for future readers. It is the only change log of the MCP server.
@@ -102,7 +104,7 @@ Template:
 ### MCP-M4: MCP role, transport and auth guard
 
 - Date and commits: 2026-10-31, 32d3539
-- Summary: `specflow mcp` serves stateless Streamable HTTP with SDK 2.3 on port 8002 and starts with database, Neo4j,
+- Summary: `specflow mcp` serves stateless Streamable HTTP with SDK 2.3 on port 8002 and starts with database, the graph store,
   auth and MCP settings only. A guard in front of `/mcp` checks the token (401 with the PRM challenge, 403 without
   one), the PRM is served at both well-known paths, and Host, Origin, body-size and method checks, readiness probes
   and import contracts complete the role. An independent security review found no high finding; its fixes are in.
@@ -246,7 +248,7 @@ Template:
 ### MCP split: the MCP server in its own image, reading through the API
 
 - Date and commits: 2026-11-11, 8fa7137, 26b247e, 827961d, 0291ab6, 8ced3cd, 2a5e7a9, b1b7e86
-- Summary: the `mcp` role no longer runs from the `api` image or reads Postgres and Neo4j. Milestones: (1) the design
+- Summary: the `mcp` role no longer runs from the `api` image or reads Postgres and the graph store. Milestones: (1) the design
   documents describe the target and a golden contract test pins the MCP surface (protocol, HTTP answers, tool results
   and errors, cursors); (2) the API serves the six tools from `/api/v1/agent/*` under the MCP token policy, with the
   shared `agent_contracts` package; (3) the code moved to the top-level package `mcp_server`, which now turns each tool

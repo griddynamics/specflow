@@ -17,7 +17,6 @@ from typing import Any
 import pytest
 import pytest_asyncio
 
-from api import workflows
 from db import sources as sources_repo
 from db.session import build_engine, build_session_factory
 from drive.fake import FakeDriveGateway
@@ -132,10 +131,21 @@ class FakeSources:
 class Sources:
     """The calls a sources test makes, for one project at a time."""
 
-    def __init__(self, harness: Any, repo: FakeSources, started: list[tuple]) -> None:
-        self.harness, self.repo, self.started = harness, repo, started
+    def __init__(self, harness: Any, repo: FakeSources) -> None:
+        self.harness, self.repo = harness, repo
         self.pid = ""
-        self.excluded: list[list[str]] = []  # the exclude list of each started import
+
+    @property
+    def started(self) -> list[tuple[uuid.UUID, uuid.UUID]]:
+        """The ``(project, source)`` of each import the runtime's import runner started."""
+
+        return [(project, source) for project, source, _ in self.harness.runtime.drive_imports.started]
+
+    @property
+    def excluded(self) -> list[list[str]]:
+        """The exclude list of each started import."""
+
+        return [exclude for _, _, exclude in self.harness.runtime.drive_imports.started]
 
     @property
     def client(self):
@@ -165,17 +175,7 @@ def sources(harness, monkeypatch):
     fake = FakeSources()
     fake.install(monkeypatch)
     harness.runtime.drive = FakeDriveGateway(app_env="local", file_delay_s=0)
-    started: list[tuple] = []
-
-    context = Sources(harness, fake, started)
-
-    async def hook(runtime, project_id, connection_id, exclude=()):
-        started.append((project_id, connection_id))
-        context.excluded.append(list(exclude))
-        return f"drive-import-{connection_id}"
-
-    monkeypatch.setattr(workflows, "start_drive_import", hook)
-    return context
+    return Sources(harness, fake)
 
 
 async def new_project(ctx: Sources, email: str = "alice@example.com") -> str:

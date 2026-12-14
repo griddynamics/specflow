@@ -1,7 +1,7 @@
 """Plan runs: the ten steps, run one by one or all by ``run_plan``, resumable from the ``PlanStore``.
 
-A step that fails on the model endpoint, Neo4j or the store leaves the run unfinished: the host resumes it
-with its run id, and no planner call is repeated. A failure that a resume would repeat (a configuration
+A step that fails on the model endpoint, the graph store or the plan store leaves the run unfinished: the host
+resumes it with its run id, and no planner call is repeated. A failure that a resume would repeat (a configuration
 error, a target plan that breaks an invariant) ends the run ``failed``, which frees the project.
 
 Each step reads its inputs from and writes its output to the ``PlanStore``. ``snapshot`` starts a run
@@ -100,7 +100,7 @@ ReaderFactory = Callable[[PlanContext], Any]
 
 
 def _graph_reader(context: PlanContext) -> GraphReader:
-    return GraphReader(context.query_executor, context.ontology, database=context.database)
+    return GraphReader(context.query_executor, context.ontology)
 
 
 def _now() -> datetime:

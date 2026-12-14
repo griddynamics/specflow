@@ -1,11 +1,11 @@
-"""Record and replay graph builds for the cross-store benchmark (plan M5), and export a canonical snapshot.
+"""Record and replay graph builds for the graph benchmark (plan M5), and export a canonical snapshot.
 
 Run from backend/ (record needs the LLM gateway environment, replay does not):
 
     make graph-bench ARGS="record --project bench-demo --corpus <v1 folder> \
-        --state <state folder> --cassette ../.graph-bench/v1.jsonl --out ../.graph-bench/report --label v1 --wipe"
+        --state <state folder> --cassette ../.graph-bench/v1.jsonl --out ../.graph-bench/report --label v1"
     make graph-bench ARGS="replay --project bench-demo --corpus <v1 folder> \
-        --state <fresh state folder> --cassette ../.graph-bench/v1.jsonl --out ../.graph-bench/report --label v1 --wipe"
+        --state <fresh state folder> --cassette ../.graph-bench/v1.jsonl --out ../.graph-bench/report --label v1"
     make graph-bench ARGS="gap-detect --nodes 5000"
 
 ``gap-detect`` times graph.gap's detection on a generated graph (examples/gap_detect_bench.py, NFR-GPERF-01); it
@@ -39,21 +39,19 @@ snapshot, and a stale one of the label is removed first), sets ``"ok": false`` i
 Output paths are corpus-derived data (cassettes hold prompts, snapshots hold document text): ``--out``, a
 recording ``--cassette`` and a recorded ``--qa-cassette`` must be under ``.graph-bench/`` at the root of this
 repository (git-ignored by the root ``.gitignore``) or outside the repository; anything else is refused.
-``--wipe`` prints the store backend, host and project before it deletes.
 
 Both commands leave ``<out>/<label>.snapshot.json`` (canonical graph: nodes and edges without build ids,
 timestamps and vectors, sorted) and ``<out>/<label>.summary.json`` (build result, verification report, counts,
 wall time, LLM usage) and print the summary, never document text or keys.
 
-The graph store comes from GRAPH_STORE (default neo4j), GRAPH_STORE_URI, GRAPH_STORE_USER, GRAPH_STORE_PASSWORD,
-GRAPH_STORE_NAME and GRAPH_STORE_ADMIN_URI (NEO4J_URI/_USER/_PASSWORD/_DATABASE stand in for a Neo4j store);
-``--namespace`` replaces the store name for one run (ArcadeDB: a new database, PostgreSQL: a new schema; ensure_schema
-creates it). ``--wipe`` (Neo4j only) deletes the project first. Nodes and edges are read through the store's test probe
-(``tests/graph_probes``), so the snapshot is the same code on every store; run the script with ``tests`` on the
-import path (``make graph-bench ARGS="..."``, or ``PYTHONPATH=tests uv run python examples/graph_bench.py ...``).
-``qa`` reports invariants and, given a question file, fulltext/vector/fused MRR, top-1 and top-5. Record also needs
-LLM_GATEWAY_URL, LLM_GATEWAY_API_KEY, GRAPH_LLM_MODEL, GRAPH_SMALL_MODEL, GRAPH_EMBEDDING_MODEL, GRAPH_EMBEDDING_DIM.
-"""
+The graph store comes from GRAPH_STORE (default postgres), GRAPH_STORE_URI, GRAPH_STORE_USER, GRAPH_STORE_PASSWORD,
+and GRAPH_STORE_NAME (postgres without GRAPH_STORE_URI: DATABASE_*); ``--namespace`` replaces the store name for one
+run (PostgreSQL: a new schema; ensure_schema creates it), which isolates runs. Nodes and edges are read through the
+store's test probe (``tests/graph_probes``), so the snapshot is the same code on every store; run the script with
+``tests`` on the import path (``make graph-bench ARGS="..."``, or ``PYTHONPATH=tests uv run python
+examples/graph_bench.py ...``). ``qa`` reports invariants and, given a question file, fulltext/vector/fused MRR, top-1
+and top-5. Record also needs LLM_GATEWAY_URL, LLM_GATEWAY_API_KEY, GRAPH_LLM_MODEL,
+GRAPH_SMALL_MODEL, GRAPH_EMBEDDING_MODEL, GRAPH_EMBEDDING_DIM. """
 
 from __future__ import annotations
 
@@ -83,7 +81,7 @@ from graph.core.errors import LLMError, LLMFatalError
 from graph.core.llm import Gateway, UsageSnapshot, strict_json_schema, untrusted
 from graph.core.llm.usage import UsageRecorder
 from graph.core.ontology.compiled import BUILD_OWNER
-from graph.core.queries import SEARCH_NODES_VECTOR_EXACT, Query
+from graph.core.queries import SEARCH_NODES_VECTOR_EXACT
 from graph.core.store import Executor
 from graph.stores import StoreConfig, build_store
 from graph_probes import PROBES, views
@@ -427,6 +425,16 @@ class ChatBackend(Protocol):
         prompt: str,
     ) -> Any: ...
 
+    async def warm_up(
+        self,
+        call_class: CallClass,
+        model: str | None,
+        messages: Sequence[Mapping[str, Any]],
+        output_type: type[Any],
+        *,
+        prompt: str,
+    ) -> None: ...
+
     async def embed(self, texts: Sequence[str]) -> list[list[float]]: ...
 
 
@@ -495,6 +503,18 @@ class RecordingGateway:
             raise
         entry["response"] = {"json": result.model_dump_json(by_alias=True)}
         return answer_structured(self._cassette.put(entry), output_type)
+
+    async def warm_up(
+        self,
+        call_class: CallClass,
+        model: str | None,
+        messages: Sequence[Mapping[str, Any]],
+        output_type: type[Any],
+        *,
+        prompt: str,
+    ) -> None:
+        """Only fills the provider's prompt cache: passed to the real gateway, nothing is stored."""
+        await self._real.warm_up(call_class, model, messages, output_type, prompt=prompt)
 
     async def embed(self, texts: Sequence[str]) -> list[list[float]]:
         model = self._real.config.embedding_model
@@ -585,6 +605,18 @@ class ReplayGateway:
             return answer_structured(entry, output_type)
         finally:
             self._usage.call(call_class, prompt, duration_s=time.monotonic() - started, failed=failed)
+
+    async def warm_up(
+        self,
+        call_class: CallClass,
+        model: str | None,
+        messages: Sequence[Mapping[str, Any]],
+        output_type: type[Any],
+        *,
+        prompt: str,
+    ) -> None:
+        """Replay makes no request, so there is no cache to fill."""
+        del call_class, model, messages, output_type, prompt  # the Gateway signature; nothing is read
 
     async def embed(self, texts: Sequence[str]) -> list[list[float]]:
         model = self._config.embedding_model
@@ -773,29 +805,9 @@ def llm_config(env: Mapping[str, str], timeout_s: float | None = None, min_attem
     )
 
 
-# The only raw Cypher of this file (tests/test_graph_probes_structure.py allows exactly this statement): wiping
-# a project is Neo4j only (one database on the Community edition); other stores isolate runs with --namespace.
-WIPE = Query.literal(
-    "example.wipe",
-    "MATCH (n {group_id: $project_id}) WITH n LIMIT 2000 DETACH DELETE n RETURN count(*) AS c",
-)
-
-
-async def wipe_project(executor: Executor, project: str) -> int:
-    """Delete every node (and relationship) of the project in batches; returns the node count."""
-
-    deleted = 0
-    while True:
-        records = await executor.write(WIPE, project)
-        count = int(records[0]["c"])
-        if not count:
-            return deleted
-        deleted += count
-
-
 def store_settings(namespace: str | None) -> StoreConfig:
-    """The graph store of the environment (``GRAPH_STORE``, ``GRAPH_STORE_URI/_USER/_PASSWORD/_NAME/_ADMIN_URI``;
-    ``NEO4J_*`` stand in for a Neo4j store), with ``namespace`` as the store name when given."""
+    """The graph store of the environment (``GRAPH_STORE``, ``GRAPH_STORE_URI/_USER/_PASSWORD/_NAME``),
+    with ``namespace`` as the store name when given."""
 
     try:
         config = load_graph_store_settings().to_store_config()
@@ -816,8 +828,7 @@ def add_store_arguments(command: argparse.ArgumentParser) -> None:
     command.add_argument("--project", required=True, help="project id (graph partition)")
     command.add_argument(
         "--namespace",
-        help="store name of this run (ArcadeDB: a database, PostgreSQL: a schema; created by ensure_schema); "
-        "default GRAPH_STORE_NAME",
+        help="store name of this run (PostgreSQL: a schema; created by ensure_schema); default GRAPH_STORE_NAME",
     )
     command.add_argument("--out", required=True, type=Path, help="folder for the output files")
     command.add_argument("--label", required=True, help="file name stem of the outputs, e.g. v1")
@@ -835,11 +846,6 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         command.add_argument("--corpus", required=True, type=Path, help="folder of .md documents")
         command.add_argument("--state", required=True, type=Path, help="folder of the file stores")
         command.add_argument("--cassette", required=True, type=Path, help="cassette file (.jsonl)")
-        command.add_argument(
-            "--wipe",
-            action="store_true",
-            help="Neo4j only: delete the project first (needs an empty state); other stores use --namespace",
-        )
         command.add_argument("--rebuild", action="store_true", help="ask for a rebuild")
         command.add_argument(
             "--no-inference",
@@ -924,14 +930,6 @@ def check_question_arguments(args: argparse.Namespace) -> None:
         raise SystemExit(f"--qa-cassette {args.qa_cassette} does not exist (use --record-embeddings to create it)")
 
 
-def wipe_notice(config: StoreConfig, project: str) -> str:
-    """What ``--wipe`` is about to delete: backend, host and project (never credentials)."""
-
-    parts = urlsplit(config.uri)
-    host = f"{parts.hostname or config.uri}" + (f":{parts.port}" if parts.port else "")
-    return f"--wipe: deleting project {project!r} from {config.backend} at {host}"
-
-
 def write_snapshot(args: argparse.Namespace, data: bytes, *, ok: bool) -> str:
     """Write the snapshot; a failed run gets ``<label>.snapshot.FAILED.json``, never the normal name."""
 
@@ -958,21 +956,6 @@ def clear_outputs(args: argparse.Namespace) -> None:
 
     for name in (f"{args.label}.snapshot.json", f"{args.label}.snapshot.FAILED.json", f"{args.label}.summary.json"):
         (args.out / name).unlink(missing_ok=True)
-
-
-async def announce_and_wipe(store: Any, config: StoreConfig, project: str) -> int:
-    print(wipe_notice(config, project), file=sys.stderr)
-    log_event(logger, INFO, "example.graph_bench.wipe", store=config.backend, project=project)
-    return await wipe_project(store.executor(), project)
-
-
-def check_wipe(args: argparse.Namespace, config: StoreConfig) -> None:
-    if not args.wipe:
-        return
-    if config.backend != "neo4j":
-        raise SystemExit(f"--wipe is Neo4j only (GRAPH_STORE={config.backend}); use --namespace for a fresh store")
-    if args.state.exists() and any(args.state.iterdir()):
-        raise SystemExit("--wipe needs a missing or empty --state folder (stale state does not fit a wiped graph)")
 
 
 def open_gateway(args: argparse.Namespace) -> tuple[Any, LLMConfig]:
@@ -1209,7 +1192,6 @@ async def main() -> None:
     check_question_arguments(args)
     check_output_paths(args)
     config = store_settings(args.namespace)
-    check_wipe(args, config)
     gateway, llm = open_gateway(args)
     clear_outputs(args)
     ontology = load_ontology()
@@ -1219,7 +1201,6 @@ async def main() -> None:
         raise RuntimeError("file stores were opened without a corpus")
     store, probe = build_store(config), open_probe(config)
     try:
-        wiped = await announce_and_wipe(store, config, args.project) if args.wipe else None
         schema_started = time.monotonic()
         created = await ensure_schema(store, ontology, llm)
         schema_s = time.monotonic() - schema_started
@@ -1227,7 +1208,7 @@ async def main() -> None:
         ctx = BuildContext(
             project_id=args.project,
             ontology=ontology,
-            driver=store,
+            store=store,
             gateway=gateway,
             registry=stores.registry,
             corpus=stores.corpus,
@@ -1258,7 +1239,6 @@ async def main() -> None:
             "namespace": config.name,
             "unit_tokens": unit_tokens,
             "inference": not args.no_inference,
-            "wiped_nodes": wiped,
             "wall_s": round(wall_s, 2),
             "timings_s": {
                 "ensure_schema": round(schema_s, 2),

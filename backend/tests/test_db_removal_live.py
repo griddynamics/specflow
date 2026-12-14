@@ -16,6 +16,7 @@ from sqlalchemy import text
 from db import removal, sources
 from db.batches import LockConflictError, SourceNotFoundError
 from db.removal import LockTimeoutError, RevisionChainError, remove_source
+from drive.importer import drive_document_id
 from specflow_live import requires_live
 from specflow_sources_live_support import (
     add_doc,
@@ -34,20 +35,26 @@ from specflow_sources_write_support import (
     tx,
     wait_until_blocked,
 )
-from storage import keys
-from temporal.ids import drive_document_id
 
 pytestmark = requires_live("POSTGRES")
 
 MIN = timedelta(minutes=1)
 
 
-def prefix(project, document_id) -> str:
-    return keys.document_prefix(str(project), str(document_id))
+async def put_file(s, document_id: uuid.UUID) -> None:
+    """A waiting file of ``document_id`` (chunk first, header last, as the store writes them)."""
+
+    await s.execute(
+        text("INSERT INTO pending_original_chunks (document_id, seq, data) VALUES (:d, 0, 'x')"), {"d": document_id}
+    )
+    await s.execute(
+        text("INSERT INTO pending_originals (document_id, content_type, size) VALUES (:d, 'application/pdf', 1)"),
+        {"d": document_id},
+    )
 
 
-def drive_prefix(project, source, ext) -> str:
-    return prefix(project, drive_document_id(source, ext))
+def drive_file(source, ext) -> uuid.UUID:
+    return drive_document_id(source, ext)
 
 
 async def removed_files(session, project) -> int:
@@ -80,6 +87,8 @@ async def test_a_drive_source_of_11_files_goes_with_its_rows_and_counts_them(sou
         await put_item(s, p, src, "w2", "processing")
         await put_item(s, p, src, "w3", "processing")
         await put_item(s, p, src, "w4", "pending")
+        await put_file(s, drive_document_id(src, "w2"))  # streamed, waiting for its document row
+        await put_file(s, held[0])  # still waiting for its parse
         return src, other, held, theirs
 
     src, other, held, theirs = await tx(w, build)
@@ -87,9 +96,8 @@ async def test_a_drive_source_of_11_files_goes_with_its_rows_and_counts_them(sou
 
     assert (result.kind, result.file_count, result.drive_import_open) == ("gdrive", 11, True)
     assert result.handed_over == [] and result.reparse == []
-    want = {drive_prefix(p, src, e) for e in ("s1", "w2", "w3")} | {prefix(p, d) for d in held}
-    assert set(result.object_prefixes) == want
-    assert set(result.sweep_document_ids) == set(held) | {drive_document_id(src, e) for e in ("s1", "w2", "w3")}
+    # only ids that may have a file (processing items, deleted documents) AND have one are listed (review M1)
+    assert set(result.waiting_files) == {drive_file(src, "w2"), held[0]}
 
     async def check(s):
         assert not await source_exists(s, src) and await source_exists(s, other)
@@ -164,13 +172,13 @@ async def test_an_upload_batch_is_removed_with_its_documents(sources_world) -> N
         for n in range(2):
             docs.append(await add_doc(s, p, f"u{n}", status="parsed", source_id=batch))
             await add_item(s, batch, p, f"u{n}", "pending", document_id=docs[-1])
+        await put_file(s, docs[1])
         return batch, docs
 
     batch, docs = await tx(w, build)
     result = await tx(w, lambda s: remove_source(s, p, batch))
     assert (result.kind, result.file_count, result.drive_import_open) == ("upload", 2, False)
-    assert result.object_prefixes == sorted(prefix(p, d) for d in docs)
-    assert set(result.sweep_document_ids) == set(docs)
+    assert result.waiting_files == [docs[1]]  # the parsed one without a file is not deleted again
 
     async def check(s):
         assert not await source_exists(s, batch) and await documents(s, p) == 0
@@ -232,7 +240,7 @@ async def test_the_document_goes_to_the_oldest_of_two_listers(sources_world) -> 
     result = await tx(w, lambda s: remove_source(s, p, src))
 
     assert result.handed_over == [doc] and result.reparse == []
-    assert result.object_prefixes == [] and result.sweep_document_ids == []
+    assert result.waiting_files == []
     row = await tx(w, lambda s: doc_row(s, doc))
     assert (row.source_id, row.status) == (oldest, "parsed")  # a Done file stays Done (SD7)
     assert await tx(w, lambda s: item_count(s, oldest)) == 1  # the listers keep their items
@@ -241,10 +249,10 @@ async def test_the_document_goes_to_the_oldest_of_two_listers(sources_world) -> 
 @pytest.mark.parametrize(
     ("status", "media", "reread", "after"),
     [
-        ("failed", "application/pdf", True, "processing"),
+        ("failed", "application/pdf", False, "failed"),  # its bytes are gone after the parse
         ("uploaded", "application/pdf", True, "processing"),
-        ("processing", "application/pdf", True, "processing"),  # fresh: stays processing, always listed
-        ("failed", "text/markdown", True, "processing"),  # S06: every accepted format is read again
+        ("processing", "application/pdf", False, "processing"),  # its parse is open
+        ("uploaded", "text/markdown", True, "processing"),  # S06: every accepted format is read again
         ("ingested", "application/pdf", False, "ingested"),
     ],
 )
@@ -256,6 +264,30 @@ async def test_a_handed_over_file_is_read_again_only_when_not_done(sources_world
     assert result.reparse == ([doc] if reread else [])
     row = await tx(w, lambda s: doc_row(s, doc))
     assert (row.source_id, row.status) == (targets[0], after)
+
+
+async def test_a_removal_rereads_uploaded_documents_only(sources_world) -> None:
+    """Only an ``uploaded`` document has bytes no parse has read; a handed-over ``failed`` document stays failed."""
+
+    w, p = sources_world, sources_world.project_a
+
+    async def build(s):
+        src = await make_drive(s, p, w.user_id, age=60 * MIN)
+        target = await make_drive(s, p, w.user_id, age=30 * MIN)
+        docs = {}
+        for status in ("uploaded", "failed", "processing", "parsed"):
+            docs[status] = await put_drive_doc(s, p, src, status, status=status)
+            await put_item(s, p, src, status, "processed", document_id=docs[status])
+            await put_item(s, p, target, status, "duplicate", document_id=docs[status])
+        return src, docs
+
+    src, docs = await tx(w, build)
+    result = await tx(w, lambda s: remove_source(s, p, src))
+
+    assert sorted(result.handed_over) == sorted(docs.values())
+    assert result.reparse == [docs["uploaded"]]
+    statuses = {status: (await tx(w, lambda s, d=doc: doc_row(s, d))).status for status, doc in docs.items()}
+    assert statuses == {"uploaded": "processing", "failed": "failed", "processing": "processing", "parsed": "parsed"}
 
 
 async def test_r01_a_processing_item_handed_over_keeps_its_object_key(sources_world) -> None:
@@ -272,14 +304,15 @@ async def test_r01_a_processing_item_handed_over_keeps_its_object_key(sources_wo
         await put_item(s, p, second, "busy", "duplicate", document_id=doc)
         # a second processing item whose document does not exist yet: all variants go
         await put_item(s, p, src, "early", "processing")
+        await put_file(s, doc)
+        await put_file(s, drive_document_id(src, "early"))
         return src, second, doc
 
     src, second, doc = await tx(w, build)
     result = await tx(w, lambda s: remove_source(s, p, src))
 
-    assert result.handed_over == [doc] and result.reparse == [doc]
-    assert set(result.object_prefixes) == {drive_prefix(p, src, "early")}  # nothing of "busy"
-    assert drive_document_id(src, "busy") in result.sweep_document_ids  # the sweep re-checks
+    assert result.handed_over == [doc] and result.reparse == []
+    assert set(result.waiting_files) == {drive_file(src, "early")}  # nothing of "busy"
     row = await tx(w, lambda s: doc_row(s, doc))
     assert (row.source_id, row.status) == (second, "processing")
 
@@ -296,7 +329,7 @@ async def test_r01_an_id_that_still_has_a_document_row_contributes_no_key(source
 
     src, doc = await tx(w, build)
     result = await tx(w, lambda s: remove_source(s, p, src))
-    assert result.object_prefixes == [] and await tx(w, lambda s: doc_row(s, doc)) is not None
+    assert result.waiting_files == [] and await tx(w, lambda s: doc_row(s, doc)) is not None
 
 
 async def test_a_listed_document_is_never_deleted_without_a_lister(sources_world) -> None:
@@ -426,18 +459,18 @@ async def test_a_deadlock_with_another_writer_is_a_lock_conflict(sources_world) 
     assert rows_left[0].n == 2
 
 
-async def test_a_stale_processing_file_is_listed_and_its_clock_restarts(sources_world) -> None:
+async def test_a_stale_processing_file_is_handed_over_not_read_again_and_its_clock_restarts(sources_world) -> None:
     w, p = sources_world, sources_world.project_a
     src, doc, _targets = await tx(w, lambda s: build_listed(s, w, "processing", listers=1, age=61 * MIN))
     result = await tx(w, lambda s: remove_source(s, p, src))
-    assert result.reparse == [doc]
+    assert result.handed_over == [doc] and result.reparse == []
     row = await tx(
         w,
         lambda s: rows(
             s, "SELECT status, updated_at > now() - interval '5 minutes' AS fresh FROM documents WHERE id = :i", i=doc
         ),
     )
-    assert (row[0].status, row[0].fresh) == ("processing", True)
+    assert (row[0].status, row[0].fresh) == ("processing", True)  # the hand-over touches the row
 
 
 async def test_drive_import_open_is_read_with_the_source_locked(sources_world) -> None:

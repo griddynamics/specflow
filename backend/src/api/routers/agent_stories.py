@@ -10,7 +10,7 @@ Same ``AgentRoute``, auth and membership-first dependency chain as ``api.routers
 from the token (``AgentUserDep``), never from an argument. A write route checks the argument formats before the
 library call, calls one ``PlanService`` story call and maps the library's refusals to the tool codes and typed
 ``details``; nothing is written on a refusal. Each write logs one ``api.agent.written`` event: route, ids, outcome and
-``repeat``, never a label, branch, note, name or claim token. Nothing here writes SQL or Cypher.
+``repeat``, never a label, branch, note, name or claim token. Nothing here writes SQL.
 """
 
 from __future__ import annotations

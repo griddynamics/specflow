@@ -1,4 +1,4 @@
--- Port of gap/queries/gap_read_gaps.cypher. Gaps whose status is in
+-- Gaps whose status is in
 -- :statuses (and whose gap id is in :gap_ids, when that list is not empty),
 -- each with its ABOUT and IMPACTS nodes (relation, spec id, uuid, labels,
 -- name, spec id aliases, the documents holding the node's evidence, edge

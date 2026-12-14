@@ -1,4 +1,4 @@
--- Port of plan/queries/plan_read_tasks.cypher: the persisted tasks of one
+-- The persisted tasks of one
 -- project, ordered by task id.
 WITH picked AS (
     SELECT
