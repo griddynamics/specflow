@@ -138,8 +138,11 @@ class Services:
             "other": connect.snippets(),
         }
 
+    def connected_clients(self) -> frozenset[str]:
+        return connect.connected_clients(self.folder)
+
     def agent_connected(self) -> bool:
-        return connect.connected()
+        return connect.connected(self.folder)
 
     # Project
     def projects(self) -> list[dict[str, Any]]:

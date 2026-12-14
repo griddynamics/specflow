@@ -124,6 +124,9 @@ class FakeServices(Services):
             "other": self.snippet(),
         }
 
+    def connected_clients(self) -> frozenset[str]:
+        return frozenset({"claude"}) if self.agent else frozenset()
+
     def agent_connected(self) -> bool:
         return self.agent
 

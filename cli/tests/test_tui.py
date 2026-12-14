@@ -14,6 +14,7 @@ from graphico_cli import doctor, integrations, status
 from graphico_cli.api import ApiError
 from graphico_cli.tui import glyph, splash, theme, wizard
 from graphico_cli.tui import home as home_module
+from graphico_cli.tui.agent_screen import PROMPTS, AgentScreen
 from graphico_cli.tui.app import GraphicoApp, GraphicoCommands
 from graphico_cli.tui.base import AppScreen
 from graphico_cli.tui.graph_screen import GraphScreen
@@ -417,7 +418,7 @@ async def test_palette_lists_every_command(tmp_path: Path) -> None:
             "Start stack",
             "Stop stack",
             "Update images",
-            "Connect agent",
+            "Agent",
             "Add files",
             "Switch project",
             "Copy MCP snippet",
@@ -625,15 +626,59 @@ async def test_enter_copies_gaps_prompt_and_generates_plan(tmp_path: Path) -> No
 
 
 @pytest.mark.asyncio
-async def test_enter_opens_the_wizard_for_agent_and_start(tmp_path: Path) -> None:
+async def test_enter_opens_the_agent_screen_when_not_connected(tmp_path: Path) -> None:
     app, _ = make(tmp_path, agent=False)
     async with app.run_test(size=SIZE) as pilot:
         await settle(pilot)
         assert app.screen.rows["Agent"] == "NOT CONNECTED"  # type: ignore[attr-defined]
         await pilot.press("enter")
         await settle(pilot)
-        assert isinstance(app.screen, wizard.SetupScreen)
-        assert wizard.STEPS[app.screen.index] == "agent"
+        assert isinstance(app.screen, AgentScreen)
+
+
+@pytest.mark.asyncio
+async def test_m_opens_the_agent_screen_and_connects(tmp_path: Path) -> None:
+    app, fake = make(tmp_path, agent=False)
+    async with app.run_test(size=SIZE) as pilot:
+        await settle(pilot)
+        await pilot.press("m")
+        await settle(pilot)
+        assert isinstance(app.screen, AgentScreen)
+        assert app.screen.query_one("#frame").border_title == "agent"
+        words = [str(o.prompt) for o in app.screen.query_one("#agents", OptionList).options]
+        assert [w.split()[-1] for w in words] == ["FOUND", "MISSING", "snippet"]
+        assert str(app.screen.query_one("#restart", Static).content) == ""
+        await pilot.press("enter")  # Claude Code
+        await settle(pilot)
+        assert ("connect", "claude") in fake.calls
+        restart = str(app.screen.query_one("#restart", Static).content)
+        assert restart == "Restart your agent session so it loads the server."
+        assert "CONNECTED" in str(app.screen.query_one("#agents", OptionList).options[0].prompt)
+        await pilot.press("escape")
+        await settle(pilot)
+        assert isinstance(app.screen, HomeScreen)
+
+
+@pytest.mark.asyncio
+async def test_agent_screen_skills_and_prompt_copy(tmp_path: Path) -> None:
+    app, fake = make(tmp_path)
+    copied: list[str] = []
+    app.copy_to_clipboard = copied.append  # type: ignore[method-assign]
+    async with app.run_test(size=SIZE) as pilot:
+        await settle(pilot)
+        app.open_screen("agent")
+        await settle(pilot)
+        assert "INSTALLED" in str(app.screen.query_one("#skills-line", Static).content)
+        await pilot.press("s")
+        await settle(pilot)
+        assert ("skills", None) in fake.calls
+        await pilot.press("tab")  # to the sentences
+        await pilot.press("down", "down", "c")
+        await settle(pilot)
+        await pilot.press("enter")
+        await settle(pilot)
+    assert copied == ["Build the Graphico graph", "Build the Graphico graph"]
+    assert PROMPTS[0][0] == "Add materials/ to Graphico"
 
 
 @pytest.mark.asyncio

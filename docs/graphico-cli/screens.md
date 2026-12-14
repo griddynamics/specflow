@@ -15,7 +15,7 @@ Flow:
 ```
 splash ─▶ first run? ──yes──▶ Setup wizard ──▶ Home
                 └──no───────────────────────────▶ Home
-Home ─▶ Stack │ Sources │ Graph │ Integrations │ Settings   (each: esc ▶ Home)
+Home ─▶ Stack │ Sources │ Graph │ Agent │ Integrations │ Settings   (each: esc ▶ Home)
 ```
 
 ---
@@ -60,7 +60,7 @@ connected shows `NOT CONNECTED`. `enter` always does the next step.
 │                                │  Add the documents Graphico should  │
 │                                │  read: specs, notes, designs.  enter│
 ├────────────────────────────────┴─────────────────────────────────────┤
-│ s stack  f sources  g graph  i integrations  , settings  enter next  │
+│ s stack f sources g graph m agent i integrations , settings ⏎ next   │
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -74,7 +74,7 @@ Next step, first match wins (`next_step` in `tui/home.py`), and what `enter` doe
 | files still parsing | Reading your files: N of M. | Sources |
 | graph not built or failed | Build the graph from your N files. | start build |
 | graph building | Building the graph. This takes a few minutes. | Graph |
-| agent not connected | Connect your agent so it can answer gaps. | wizard, agent step |
+| agent not connected | Connect your agent so it can answer gaps. | Agent (`m`) |
 | gaps open | Open your agent and say "answer gaps". | copy the prompt |
 | no plan | Generate the implementation plan. | start plan |
 | plan done | Ask your agent what to build first, or export the plan to Jira or Linear (i). | Integrations |
@@ -349,6 +349,50 @@ Export detail (Jira) is the same, with the prompt
 
 ---
 
+## Agent (Home key `m`)
+
+Connect the agent, check the skills, and the sentences to say to it. The connect list is the
+same widget as the wizard's agent step. After a connect: one line telling the user to restart
+the agent session. `c` copies the highlighted command or sentence; `<link>` and `<KEY>` are
+placeholders the user fills in.
+
+```
+┌ agent ───────────────────────────────────────────────────────────────┐
+│ ▸ Claude Code    FOUND                                               │
+│   Codex          MISSING                                             │
+│   Other          snippet                                             │
+│                                                                      │
+│   claude mcp add-json --scope user graphico '{"type": "http", ...}'  │
+│   Restart your agent session so it loads the server.                 │
+│                                                                      │
+│   Skills  INSTALLED                                                  │
+│                                                                      │
+│   Say to your agent                                                  │
+│ ▸ Add materials/ to Graphico                                         │
+│   runs graphico add                                                  │
+│   Import the Notion page <link> into Graphico                        │
+│   graphico-import skill; files land in materials/notion/             │
+│   Build the Graphico graph                                           │
+│   runs graphico build --wait                                         │
+│   Answer the open Graphico gaps                                      │
+│   MCP answer_gaps; it asks you for every answer                      │
+│   Generate the Graphico plan                                         │
+│   runs graphico plan --wait                                          │
+│   What should I build first?                                         │
+│   MCP list_tasks and get_task_brief                                  │
+│   Export the Graphico plan to Jira project <KEY>                     │
+│   graphico-export-plan skill                                         │
+├──────────────────────────────────────────────────────────────────────┤
+│ enter connect  c copy  s skills                           esc back   │
+└──────────────────────────────────────────────────────────────────────┘
+```
+
+`tab` moves between the connect list and the sentences. `enter` connects on the connect
+list; `c` (or `enter`) copies on the sentences. Skills are `INSTALLED` when both
+`.claude/skills` and `.agents/skills` have them; `s` installs or refreshes.
+
+---
+
 ## Command palette (`ctrl+p`, from anywhere)
 
 ```
@@ -361,7 +405,7 @@ Export detail (Jira) is the same, with the prompt
 └──────────────────────────────────────────────┘
 ```
 
-Also: Setup, Doctor, Start stack, Stop stack, Update images, Connect agent, Add files,
+Also: Setup, Doctor, Start stack, Stop stack, Update images, Agent, Add files,
 Switch project, Copy MCP snippet, Open logs.
 
 ---

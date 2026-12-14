@@ -16,6 +16,7 @@ from textual.screen import Screen
 
 from graphico_cli import clipboard, doctor, proc
 from graphico_cli.tui import wizard
+from graphico_cli.tui.agent_screen import AgentScreen
 from graphico_cli.tui.base import Answer, ConfirmScreen
 from graphico_cli.tui.graph_screen import GraphScreen
 from graphico_cli.tui.home import HomeScreen
@@ -187,7 +188,7 @@ class GraphicoApp(App[None]):
             "setup": wizard.SetupScreen,
             "doctor": wizard.doctor_screen,
             "start": wizard.start_screen,
-            "agent": wizard.agent_screen,
+            "agent": AgentScreen,
             "project": wizard.project_screen,
             "logs": lambda: LogScreen(None),
         }
@@ -275,7 +276,7 @@ class GraphicoApp(App[None]):
                 "Pull newer images",
                 lambda: self.confirm("Pull newer images and restart?", lambda: self.stack_action("update")),
             ),
-            ("Connect agent", "Claude Code, Codex or a snippet", go("agent")),
+            ("Agent", "Connect, skills and what to say", go("agent")),
             ("Add files", "Pick files from this folder", go("sources")),
             ("Switch project", "Bind this folder to a project", go("project")),
             ("Copy MCP snippet", "For agents not listed", self.copy_snippet),

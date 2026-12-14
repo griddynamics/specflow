@@ -269,3 +269,17 @@ def test_build_wait_prints_activity_and_why_it_failed(
     assert lines[1].endswith("  Build failed: llm_unreachable")
     assert lines[-2] == "The LLM gateway did not answer (embedding, m, 4 attempts)."
     assert lines[-1].startswith("Fix: Check LLM_GATEWAY_URL")
+
+
+@pytest.mark.parametrize("scope", ["user", "local", "project", "none"])
+def test_claude_configured_reads_every_scope(tmp_path: Path, scope: str) -> None:
+    folder = tmp_path / "work"
+    folder.mkdir()
+    server = {"graphico": {"type": "http"}}
+    config: dict[str, Any] = {"mcpServers": server if scope == "user" else {}}
+    if scope == "local":
+        config["projects"] = {str(folder.resolve()): {"mcpServers": server}}
+    if scope == "project":
+        (folder / ".mcp.json").write_text(json.dumps({"mcpServers": server}))
+    (tmp_path / "claude.json").write_text(json.dumps(config))
+    assert connect.claude_configured(folder, tmp_path / "claude.json") is (scope != "none")

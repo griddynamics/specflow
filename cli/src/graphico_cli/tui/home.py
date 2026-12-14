@@ -167,6 +167,7 @@ class HomeScreen(Screen[None]):
         Binding("s", "open('stack')", "stack"),
         Binding("f", "open('sources')", "sources"),
         Binding("g", "open('graph')", "graph"),
+        Binding("m", "open('agent')", "agent"),
         Binding("i", "open('integrations')", "integrations"),
         Binding("comma", "open('settings')", "settings", key_display=","),
         Binding("enter", "next", "next"),
@@ -305,9 +306,9 @@ class HomeScreen(Screen[None]):
         match step.action:
             case "start":
                 app.open_screen("start")
-            case "project" | "agent":
+            case "project":
                 app.open_setup(step.action)
-            case "sources" | "graph" | "integrations":
+            case "sources" | "graph" | "integrations" | "agent":
                 app.open_screen(step.action)
             case "build" | "plan":
                 app.run_job(step.action)

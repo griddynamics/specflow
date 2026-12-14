@@ -9,7 +9,7 @@ import shlex
 import shutil
 import sys
 from pathlib import Path
-from typing import Final
+from typing import Any, Final
 
 from graphico_cli import integrations, paths, proc
 from graphico_cli.issuer import MCP_URL
@@ -94,9 +94,36 @@ def clients() -> dict[str, bool]:
     return {name: shutil.which(name) is not None for name in ("claude", "codex")}
 
 
+def claude_configured(folder: Path | None = None, config: Path | None = None) -> bool:
+    """The graphico server in Claude Code's own config, read directly (``claude mcp list`` health-checks every
+    server and can take longer than any sane timeout): user scope and this folder's local scope in
+    ``~/.claude.json``, project scope in ``<folder>/.mcp.json``."""
+
+    where = (folder or Path.cwd()).resolve()
+    user = _json(config or Path.home() / ".claude.json")
+    local = (user.get("projects") or {}).get(str(where)) or {}
+    project = _json(where / ".mcp.json")
+    return any(SERVER_NAME in (block.get("mcpServers") or {}) for block in (user, local, project))
+
+
+def _json(path: Path) -> dict[str, Any]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def connected_clients(folder: Path | None = None) -> frozenset[str]:
+    """Which agent CLIs (claude, codex) have the graphico server."""
+
+    found = {"claude": claude_configured(folder), "codex": is_connected(None, integrations.codex_servers())}
+    return frozenset(name for name, ok in found.items() if ok)
+
+
 def is_connected(claude: list[integrations.Server] | None, codex: list[integrations.Server] | None) -> bool:
     return any(server.name == SERVER_NAME for server in [*(claude or []), *(codex or [])])
 
 
-def connected() -> bool:
-    return is_connected(integrations.claude_servers(), integrations.codex_servers())
+def connected(folder: Path | None = None) -> bool:
+    return bool(connected_clients(folder))

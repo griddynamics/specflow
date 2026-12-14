@@ -6,7 +6,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, ClassVar, Final, cast
 
 from rich.text import Text
-from textual import events, work
+from textual import work
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
@@ -17,6 +17,7 @@ from textual.widgets.option_list import Option
 
 from graphico_cli import doctor, stack
 from graphico_cli.tui import theme
+from graphico_cli.tui.agent_connect import AgentConnect
 from graphico_cli.tui.base import AppScreen
 from graphico_cli.tui.services import KEY_FIELDS, RECOVERABLE
 
@@ -354,99 +355,19 @@ class StartStep(Step):
 
 
 class AgentStep(Step):
-    """Detected agents are listed; ``enter`` connects one. Below, the highlighted row's command in full:
-    ``c`` or a click copies it."""
+    """The shared connect list; a successful connect moves on, ``s`` skips."""
 
-    BINDINGS: ClassVar = [Binding("c", "copy", "copy"), Binding("s", "skip", "skip")]
-    ROWS: ClassVar = (("claude", "Claude Code"), ("codex", "Codex"), ("other", "Other"))
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.words: dict[str, str] = {}
-        self.commands: dict[str, str] = {}
+    BINDINGS: ClassVar = [Binding("s", "skip", "skip")]
 
     def compose(self) -> ComposeResult:
-        yield OptionList(id="agents")
-        yield Static(id="snippet", classes="status-line")
+        yield AgentConnect()
 
     def activate(self) -> None:
-        self.query_one(OptionList).focus()
-        self._detect()
+        self.query_one(AgentConnect).activate()
 
-    @work(thread=True, exclusive=True, group="agent-detect")
-    def _detect(self) -> None:
-        services = self.gapp.services
-        found = services.clients()
-        commands = services.agent_commands()
-        self.app.call_from_thread(self.fill, found, commands)
-
-    def fill(self, found: dict[str, bool], commands: dict[str, str]) -> None:
-        self.commands = commands
-        for key, _ in self.ROWS:
-            if key != "other" and self.words.get(key) != "CONNECTED":
-                self.words[key] = "FOUND" if found.get(key) else "MISSING"
-        self.words["other"] = "snippet"
-        self.paint()
-        self.show_command()
-
-    def paint(self) -> None:
-        options = self.query_one(OptionList)
-        highlighted = options.highlighted or 0
-        options.clear_options()
-        for key, name in self.ROWS:
-            line = Text(f"{name:<14}")
-            word = self.words.get(key, "—")
-            line.append_text(Text(word, style=theme.MUTED) if key == "other" else theme.state_text(word))
-            options.add_option(Option(line, id=key))
-        options.highlighted = highlighted
-
-    def highlighted_key(self) -> str:
-        options = self.query_one(OptionList)
-        index = options.highlighted or 0
-        return self.ROWS[index][0] if index < len(self.ROWS) else "other"
-
-    def show_command(self) -> None:
-        text = self.commands.get(self.highlighted_key(), "")
-        self.query_one("#snippet", Static).update(Text(text, style=theme.MUTED))
-
-    def on_option_list_option_highlighted(self, event: OptionList.OptionHighlighted) -> None:
+    def on_agent_connect_connected(self, event: AgentConnect.Connected) -> None:
         event.stop()
-        self.show_command()
-
-    def on_click(self, event: events.Click) -> None:
-        if event.widget is not None and event.widget.id == "snippet":
-            self.action_copy()
-
-    def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
-        event.stop()
-        key = event.option_id or ""
-        if key == "other":
-            self.action_copy()
-        elif self.words.get(key) != "FOUND" and self.words.get(key) != "CONNECTED":
-            self.notify(f"{key} is not on PATH: copy the command (c) and run it where it is", severity="warning")
-        else:
-            self._connect(key)
-
-    @work(thread=True, exclusive=True, group="agent-connect")
-    def _connect(self, key: str) -> None:
-        try:
-            ok, message = self.gapp.services.connect_agent(key)
-        except RECOVERABLE as error:
-            ok, message = False, str(error)
-        self.app.call_from_thread(self.connected, key, message, ok=ok)
-
-    def connected(self, key: str, message: str, *, ok: bool) -> None:
-        self.notify(message, severity="information" if ok else "error", timeout=4)
-        if ok:
-            self.words[key] = "CONNECTED"
-            self.paint()
-            self.post_message(self.Done())
-
-    def action_copy(self) -> None:
-        text = self.commands.get(self.highlighted_key(), "")
-        if text:
-            self.app.copy_to_clipboard(text)
-            self.notify("copied", timeout=2)
+        self.post_message(self.Done())
 
     def action_skip(self) -> None:
         self.post_message(self.Done())
@@ -641,10 +562,6 @@ def doctor_screen() -> StepScreen:
 
 def start_screen() -> StepScreen:
     return StepScreen(StartStep, "start stack")
-
-
-def agent_screen() -> StepScreen:
-    return StepScreen(AgentStep, "connect agent")
 
 
 def project_screen() -> StepScreen:

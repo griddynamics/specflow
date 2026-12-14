@@ -57,6 +57,6 @@ def known_tool_keys() -> set[str]:
 
 
 def installed(folder: Path) -> bool:
-    """The main skill file is in the folder for Claude Code."""
+    """The main skill file is in the folder for both agents."""
 
-    return (folder / TARGETS[0] / "graphico" / "SKILL.md").is_file()
+    return all((folder / target / "graphico" / "SKILL.md").is_file() for target in TARGETS)
