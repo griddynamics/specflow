@@ -534,13 +534,15 @@ class SetupScreen(AppScreen):
     """The wizard. ``esc`` is one step back; on the first step it leaves.
 
     ``checks`` are environment checks already run (during the splash): the check step shows them, and when none
-    failed the wizard opens on the keys step.
+    failed the wizard opens on the keys step. ``start`` opens a later step: a configured machine in a folder that is
+    not bound to a project yet goes to start, agent or project.
     """
 
-    def __init__(self, checks: list[doctor.Check] | None = None) -> None:
+    def __init__(self, checks: list[doctor.Check] | None = None, *, start: str = "check") -> None:
         super().__init__()
         self.index = 0
         self.checks = checks
+        self.start = STEPS.index(start)
 
     def compose(self) -> ComposeResult:
         yield Static(id="stepbar")
@@ -552,6 +554,9 @@ class SetupScreen(AppScreen):
         yield Footer()
 
     def on_mount(self) -> None:
+        if self.start:
+            self.go(self.start)  # a later step: setup is done, this folder still needs the rest
+            return
         if self.checks is None:
             self.go(0)
             return

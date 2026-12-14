@@ -48,7 +48,7 @@ def collect(folder: Path, api: Api | None = None, stack: Health | None = None) -
         "stack": {"api": beat.api, "mcp": beat.mcp},
         "project": {"id": binding.project_id, "name": binding.project_name} if binding else None,
         "sources": {"files": 0, "processed": 0},
-        "graph": {"status": None, "changes": {}},
+        "graph": {"status": None, "changes": {}, "error_code": None},
         "gaps_open": 0,
         "plan": {"status": None, "has_plan": False},
     }
@@ -66,11 +66,21 @@ def _fill(report: dict[str, Any], api: Api, project_id: str) -> None:
             "processed": int(sources.get("processed_documents", 0)),
         }
         build = api.build_status(project_id)
-        report["graph"] = {"status": build.get("status"), "changes": build.get("spec_changes") or {}}
+        report["graph"] = {
+            "status": build.get("status"),
+            "changes": build.get("spec_changes") or {},
+            "error_code": build.get("error_code"),
+        }
         report["gaps_open"] = api.open_gaps(project_id)
         plan = api.plan_status(project_id)
         report["plan"] = {"status": plan.get("status"), "has_plan": bool(plan.get("has_plan"))}
-    except (ApiError, OSError, RuntimeError, ValueError) as error:
+    except ApiError as error:
+        if error.code == "project_not_found":  # the bound project was deleted: the folder is unbound for now
+            report["project"] = None
+            report["project_stale"] = True
+        else:
+            report["error"] = str(error)
+    except (OSError, RuntimeError, ValueError) as error:
         report["error"] = str(error)
 
 

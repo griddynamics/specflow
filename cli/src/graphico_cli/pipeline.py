@@ -42,8 +42,10 @@ def follow(
     *,
     wait_seconds: Callable[[float], None] = pause,
     interval: float = POLL_SECONDS,
+    tick: Callable[[], None] | None = None,
 ) -> dict[str, Any]:
-    """Poll until the run is no longer ``running``; ``emit`` each change of the description."""
+    """Poll until the run is no longer ``running``; ``emit`` each change of the description; ``tick`` after
+    every poll (the build prints the api's activity lines there)."""
 
     last = ""
     while True:
@@ -52,15 +54,24 @@ def follow(
         if line != last:
             emit(line)
             last = line
+        if tick is not None:
+            tick()
         if status.get("status") != RUNNING:
             return status
         wait_seconds(interval)
 
 
-def build(api: Api, project_id: str, emit: Callable[[str], None], *, wait: bool) -> dict[str, Any]:
+def build(
+    api: Api,
+    project_id: str,
+    emit: Callable[[str], None],
+    *,
+    wait: bool,
+    tick: Callable[[], None] | None = None,
+) -> dict[str, Any]:
     status = api.start_build(project_id)
     emit(describe_build(status))
-    return follow(lambda: api.build_status(project_id), describe_build, emit) if wait else status
+    return follow(lambda: api.build_status(project_id), describe_build, emit, tick=tick) if wait else status
 
 
 def plan(api: Api, project_id: str, emit: Callable[[str], None], *, wait: bool) -> dict[str, Any]:

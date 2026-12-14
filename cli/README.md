@@ -36,6 +36,7 @@ variables (`GRAPHICO_LLM_GATEWAY_URL`, `GRAPHICO_LLM_GATEWAY_API_KEY`, `GRAPHICO
 | `doctor [--json]` | checks with one-line fixes |
 | `setup [--non-interactive]` | writes `.env.local`, creates the issuer key |
 | `up [--build]` / `down` / `logs [svc]` | the `graphico` compose project |
+| `reset [--yes]` | stop the stack and delete its local data (`graphico-*` volumes only); for a fresh start or after `.env.local` was regenerated |
 | `status [--json]` | stack, project, sources, graph, gaps, plan, next step |
 | `token [--audience api\|mcp] [--headers]` | a 1 h token from the local key |
 | `connect claude\|codex\|print [--scope]` | register the MCP server (tokens are fetched per connection) |

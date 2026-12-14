@@ -70,6 +70,19 @@ class Startup:
     agent: bool
     checks: list[doctor.Check] | None = None
 
+    def setup_step(self) -> str | None:
+        """Where the wizard must open, or None for Home: a folder with no project opens on the first step it lacks."""
+
+        if self.first_run:
+            return "check"
+        report = self.report or {}
+        if report.get("project"):
+            return None
+        stack = report.get("stack") or {}
+        if not (stack.get("api") and stack.get("mcp")):
+            return "start"
+        return "project" if self.agent else "agent"
+
 
 class GraphicoApp(App[None]):
     CSS_PATH = "graphico.tcss"
@@ -157,10 +170,11 @@ class GraphicoApp(App[None]):
                 home.apply_report(startup.report)
             if startup.agent:
                 home.set_agent(connected=True)
-        if startup.first_run:
+        step = startup.setup_step()
+        if step is not None:
             while len(self.screen_stack) > BASE_DEPTH:
                 self.pop_screen()
-            self.push_screen(wizard.SetupScreen(startup.checks))
+            self.push_screen(wizard.SetupScreen(startup.checks, start=step))
 
     # Navigation
     def make_screen(self, name: str) -> Screen[None] | None:
@@ -189,6 +203,13 @@ class GraphicoApp(App[None]):
         while len(self.screen_stack) > BASE_DEPTH:
             self.pop_screen()
         self.push_screen(screen)
+
+    def open_setup(self, step: str) -> None:
+        """The wizard opened on ``step`` (``esc`` still returns to Home)."""
+
+        while len(self.screen_stack) > BASE_DEPTH:
+            self.pop_screen()
+        self.push_screen(wizard.SetupScreen(None, start=step))
 
     def open_log(self, service: str | None, *, push: bool = False) -> None:
         if not push:

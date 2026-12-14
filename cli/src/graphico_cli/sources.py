@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import contextlib
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
+from enum import StrEnum
 from pathlib import Path
 from typing import Final
 
@@ -37,7 +38,7 @@ class AddResult:
     source_id: str = ""
 
 
-def _walk(target: Path) -> Iterable[Path]:
+def walk(target: Path) -> Iterable[Path]:
     if target.is_file():
         yield target
         return
@@ -55,7 +56,7 @@ def collect(targets: Iterable[Path]) -> Collected:
         if not target.exists():
             result.skipped.append(Skipped(target, "not found"))
             continue
-        for path in _walk(target):
+        for path in walk(target):
             resolved = path.resolve()
             if resolved in seen:
                 continue
@@ -136,6 +137,7 @@ class ProjectFile:
     word: str
     source_id: str
     source_name: str
+    reason: str = ""  # why parsing failed or the file was skipped, as the API words it
 
 
 def project_files(api: Api, project_id: str) -> list[ProjectFile]:
@@ -145,7 +147,13 @@ def project_files(api: Api, project_id: str) -> list[ProjectFile]:
     for source in api.sources_status(project_id).get("sources", []):
         source_id, source_name = str(source["id"]), str(source.get("name", ""))
         found.extend(
-            ProjectFile(str(f["name"]), FILE_WORDS.get(str(f["state"]), "UNKNOWN"), source_id, source_name)
+            ProjectFile(
+                str(f["name"]),
+                FILE_WORDS.get(str(f["state"]), "UNKNOWN"),
+                source_id,
+                source_name,
+                str(f.get("reason") or ""),
+            )
             for f in api.source_files(project_id, source_id)
             if f["state"] != "already_in_project"
         )
@@ -155,3 +163,99 @@ def project_files(api: Api, project_id: str) -> list[ProjectFile]:
 def is_supported(path: Path) -> bool:
     spec = format_of(path)
     return spec is not None and path.is_file() and 0 < path.stat().st_size <= spec.max_bytes
+
+
+def unavailable_reason(path: Path) -> str | None:
+    """Why a local file can never be added (None: it can)."""
+
+    spec = format_of(path)
+    if spec is None:
+        return "legacy format" if path.suffix.lower() in LEGACY else "unsupported"
+    size = path.stat().st_size
+    if size > spec.max_bytes:
+        return "too big"
+    return "empty" if size == 0 else None
+
+
+def scan(folder: Path) -> dict[Path, str | None]:
+    """Every file under ``folder`` by relative path (same walk and skipped folders as ``collect``).
+
+    The value is ``unavailable_reason``: None for a file that can be added. Dotfiles (``.DS_Store``, ``.env``)
+    are left out: never sources, only noise in the tree.
+    """
+
+    found: dict[Path, str | None] = {}
+    for path in walk(folder):
+        if path.name.startswith("."):
+            continue
+        try:
+            found[path.relative_to(folder)] = unavailable_reason(path)
+        except OSError:
+            continue
+        if len(found) >= MAX_FILES:
+            break
+    return found
+
+
+class State(StrEnum):
+    ADDABLE = "addable"
+    PARSED = "parsed"
+    WORKING = "working"  # queued or parsing
+    FAILED = "failed"
+    UNAVAILABLE = "unavailable"  # unsupported, too big, empty: never selectable
+
+
+@dataclass(frozen=True, slots=True)
+class FileState:
+    state: State
+    reason: str = ""  # unavailable reason, or the parse error of a failed file
+    source_id: str = ""
+    source_name: str = ""
+
+
+_WORD_STATE: Final = {
+    "PARSED": State.PARSED,
+    "QUEUED": State.WORKING,
+    "PARSING": State.WORKING,
+    "FAILED": State.FAILED,
+    "SKIPPED": State.FAILED,
+}
+_RANK: Final = {State.PARSED: 0, State.WORKING: 1, State.FAILED: 2}
+
+
+def merge(local: Mapping[Path, str | None], project: Iterable[ProjectFile]) -> dict[Path, FileState]:
+    """The state of each local file: what the project says about it, else addable or unavailable.
+
+    The API's file records carry no content hash, size or path, only the uploaded file name, so a local file is
+    matched by its file name. Two local files with the same name in different folders therefore share one state
+    (both look parsed once either was added); the cost is one false green, never a lost file.
+    A name present in several sources keeps the best state (parsed, then working, then failed).
+    """
+
+    best: dict[str, tuple[State, ProjectFile]] = {}
+    for item in project:
+        state = _WORD_STATE.get(item.word)
+        if state is None:
+            continue
+        known = best.get(item.name)
+        if known is None or _RANK[state] < _RANK[known[0]]:
+            best[item.name] = (state, item)
+    merged: dict[Path, FileState] = {}
+    for path, reason in local.items():
+        hit = best.get(path.name)
+        if hit is not None:
+            state, item = hit
+            merged[path] = FileState(state, item.reason, item.source_id, item.source_name)
+        elif reason is not None:
+            merged[path] = FileState(State.UNAVAILABLE, reason)
+        else:
+            merged[path] = FileState(State.ADDABLE)
+    return merged
+
+
+def addable_under(states: Mapping[Path, FileState], folder: Path) -> list[Path]:
+    """The addable files inside ``folder`` at any depth (``Path('.')`` is everything)."""
+
+    return sorted(
+        p for p, s in states.items() if s.state is State.ADDABLE and (folder == Path() or folder in p.parents)
+    )

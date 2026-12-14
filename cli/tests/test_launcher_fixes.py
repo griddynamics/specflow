@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -86,6 +88,7 @@ def _ready_up(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *, running: bool)
     (tmp_path / ".env.local").write_text("POSTGRES_ADMIN_PASSWORD=a\nDATABASE_PASSWORD=b\n")
     monkeypatch.setattr(stack, "health", lambda client=None: stack.Health(api=running, mcp=running))
     monkeypatch.setattr(stack, "down", lambda root: seen.append("down") or 0)
+    monkeypatch.setattr(stack, "prepare", lambda root: "")
     return seen
 
 
@@ -146,7 +149,9 @@ def test_build_json_and_exit_code(
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(main, "Api", lambda: None)
     final = {"status": "failed", "error_code": "x"}
-    monkeypatch.setattr(pipeline, "build", lambda api, pid, emit, wait: final)
+    monkeypatch.setattr(pipeline, "build", lambda api, pid, emit, wait, tick=None: final)
+    monkeypatch.setattr(main.state, "load", lambda: SimpleNamespace(root=lambda: tmp_path))
+    monkeypatch.setattr(main.stack, "log_tail", lambda root, service, lines: [])
     assert main.main(["build", "--wait", "--json"]) == 1
     assert json.loads(capsys.readouterr().out) == final
     monkeypatch.setattr(pipeline, "plan", lambda api, pid, emit, wait: {"status": "succeeded"})
@@ -176,3 +181,91 @@ def test_clipboard_uses_the_first_tool_that_exists(monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr(proc, "run", fake_run)
     assert clipboard.copy("hello")
     assert seen == [(["xclip", "-selection", "clipboard"], "hello")]
+
+
+def test_up_stops_when_the_database_has_other_passwords(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _ready_up(monkeypatch, tmp_path, running=False)
+    monkeypatch.setattr(doctor, "check_ports", list)
+    monkeypatch.setattr(stack, "prepare", lambda root: stack.MISMATCH)
+    started: list[bool] = []
+    monkeypatch.setattr(stack, "up_quiet", lambda *a, **k: started.append(True) or (0, []))
+    assert main.main(["up"]) == 1
+    assert "graphico reset" in capsys.readouterr().err
+    assert not started
+
+
+def test_prepare_recreates_the_issuer_and_checks_the_password(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    (tmp_path / ".env.local").write_text("DATABASE_PASSWORD=new\n")
+    monkeypatch.setattr(stack.issuer, "write_public", lambda: None)
+    monkeypatch.setattr(paths, "env_file", lambda root: root / ".env.local")
+    calls: list[list[str]] = []
+
+    def fake_run(argv: Any, **kwargs: Any) -> Any:
+        calls.append(list(argv))
+        login = any("psql" in part for part in argv)
+        code = 1 if login else 0  # volume exists, postgres starts, login fails
+        if login:
+            assert kwargs["env"]["PGPASSWORD"] == "new"
+            assert "new" not in argv
+        return subprocess.CompletedProcess(list(argv), code, "", "")
+
+    monkeypatch.setattr(proc, "run", fake_run)
+    assert stack.prepare(tmp_path) == stack.MISMATCH
+    assert any(argv[-4:] == ["rm", "--stop", "--force", "issuer"] for argv in calls)
+
+
+def test_reset_removes_only_graphico_volumes(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    calls: list[list[str]] = []
+    monkeypatch.setattr(proc, "run", lambda argv, **k: calls.append(list(argv)) or subprocess.CompletedProcess(argv, 0))
+    assert stack.reset(tmp_path) == 0
+    assert "-v" not in calls[0]
+    assert "down" in calls[0]
+    assert calls[-1] == ["docker", "volume", "rm", *stack.VOLUMES]
+
+
+def test_own_ports_reads_the_graphico_containers(monkeypatch: pytest.MonkeyPatch) -> None:
+    ports = "127.0.0.1:8102->8102/tcp\n127.0.0.1:8100->8000/tcp\n"
+    monkeypatch.setattr(proc, "run", lambda argv, **k: subprocess.CompletedProcess(argv, 0, ports, ""))
+    assert stack.own_ports() == {8100, 8102}
+
+
+def test_build_wait_prints_activity_and_why_it_failed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    project.write(tmp_path, PID, "demo")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(main, "Api", lambda: None)
+    monkeypatch.setattr(main.state, "load", lambda: SimpleNamespace(root=lambda: tmp_path))
+    log: list[str] = []
+    monkeypatch.setattr(main.stack, "log_tail", lambda root, service, lines: list(log))
+
+    def build(
+        api: object, pid: str, emit: Callable[[str], None], *, wait: bool, tick: Callable[[], None] | None
+    ) -> dict[str, Any]:
+        emit("building graph")
+        log.append(
+            json.dumps(
+                {
+                    "asctime": "2026-12-14T19:13:37.042Z",
+                    "levelname": "WARNING",
+                    "event": "api.graph_build.failed",
+                    "request_id": "r1",
+                    "project_id": pid,
+                    "error_code": "llm_unreachable",
+                    "error_type": "InfrastructureUnavailableError",
+                    "error_fields": {"call_class": "embedding", "model": "m", "attempts": 4},
+                }
+            )
+        )
+        assert tick is not None
+        tick()
+        return {"status": "failed", "error_code": "llm_unreachable"}
+
+    monkeypatch.setattr(pipeline, "build", build)
+    assert main.main(["build", "--wait"]) == 1
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[1].endswith("  Build failed: llm_unreachable")
+    assert lines[-2] == "The LLM gateway did not answer (embedding, m, 4 attempts)."
+    assert lines[-1].startswith("Fix: Check LLM_GATEWAY_URL")

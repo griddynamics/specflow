@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -9,7 +10,8 @@ import pytest
 from textual.pilot import Pilot
 from textual.widgets import Input, OptionList, Static, Tree
 
-from graphico_cli import doctor, integrations
+from graphico_cli import doctor, integrations, status
+from graphico_cli.api import ApiError
 from graphico_cli.tui import glyph, splash, theme, wizard
 from graphico_cli.tui import home as home_module
 from graphico_cli.tui.app import GraphicoApp, GraphicoCommands
@@ -20,8 +22,8 @@ from graphico_cli.tui.integrations_screen import IntegrationDetail, Integrations
 from graphico_cli.tui.settings_screen import SettingsScreen
 from graphico_cli.tui.sources_screen import SourcesScreen
 from graphico_cli.tui.splash import SplashScreen
-from graphico_cli.tui.stack_screen import StackScreen
-from tui_fakes import CANARY, FakeServices, report
+from graphico_cli.tui.stack_screen import LogScreen, StackScreen
+from tui_fakes import CANARY, PID, FakeServices, report
 
 SIZE = (120, 40)
 
@@ -295,44 +297,6 @@ async def test_narrow_terminal_hides_the_glyph_and_80x24_works(tmp_path: Path) -
 
 
 @pytest.mark.asyncio
-async def test_sources_selection_excludes_unsupported_files(tmp_path: Path) -> None:
-    (tmp_path / "notes.md").write_text("# notes")
-    (tmp_path / "legal.docx").write_text("x")
-    (tmp_path / "logo.svg").write_text("<svg/>")
-    (tmp_path / "sub").mkdir()
-    (tmp_path / "sub" / "deep.pdf").write_text("x")
-    app, fake = make(tmp_path)
-    async with app.run_test(size=SIZE) as pilot:
-        await settle(pilot)
-        await pilot.press("f")
-        await settle(pilot)
-        screen = app.screen
-        assert isinstance(screen, SourcesScreen)
-        tree = screen.query_one("#tree", Tree)
-        labels = [str(n.label) for n in tree.root.children]
-        assert labels[0] == "sub/"
-        assert any("logo.svg" in label and "unsupported" in label for label in labels)
-        by_name = {n.data.name: n for n in tree.root.children if n.data}
-        tree.move_cursor(by_name["logo.svg"])
-        await pilot.press("space")
-        assert not screen.selected  # not selectable
-        tree.move_cursor(by_name["notes.md"])
-        await pilot.press("space")
-        assert screen.selected == {tmp_path / "notes.md"}
-        assert str(by_name["notes.md"].label).startswith("☑")
-        tree.move_cursor(by_name["sub"])
-        await pilot.press("space")  # a folder selects its supported files
-        assert screen.selected == {tmp_path / "notes.md", tmp_path / "sub" / "deep.pdf"}
-        await pilot.press("a")
-        await settle(pilot)
-        added = next(v for name, v in fake.calls if name == "add")
-        assert sorted(p.name for p in added) == ["deep.pdf", "notes.md"]
-        assert not screen.selected
-        left = screen.query_one("#files", OptionList)
-        assert "PARSED" in str(left.get_option_at_index(0).prompt)
-
-
-@pytest.mark.asyncio
 async def test_settings_masks_secrets_and_blank_keeps_the_value(tmp_path: Path) -> None:
     app, fake = make(tmp_path)
     async with app.run_test(size=SIZE) as pilot:
@@ -573,3 +537,207 @@ async def test_first_run_waits_for_the_splash(tmp_path: Path, monkeypatch: pytes
         await pilot.pause(0.8)
         await settle(pilot)
         assert isinstance(app.screen, wizard.SetupScreen)
+
+
+@pytest.mark.parametrize("step", ["project", "start"])
+@pytest.mark.asyncio
+async def test_unbound_folder_opens_the_step_it_needs(tmp_path: Path, step: str) -> None:
+    stack_up = step == "project"
+    fake_report = report(project=None, stack={"api": stack_up, "mcp": stack_up})
+    app, _ = make(tmp_path, report=fake_report)
+    async with app.run_test(size=SIZE) as pilot:
+        await settle(pilot)
+        assert isinstance(app.screen, wizard.SetupScreen)
+        assert wizard.STEPS[app.screen.index] == step
+
+
+NEXT_CASES: list[tuple[dict[str, Any], bool, str, str]] = [
+    ({"stack": {"api": False, "mcp": False}}, True, "Stack", "start"),
+    ({"project": None}, True, "Sources", "project"),
+    ({"sources": {"files": 0, "processed": 0}, "graph": {"status": None, "changes": {}}}, True, "Sources", "sources"),
+    ({"sources": {"files": 5, "processed": 2}, "graph": {"status": None, "changes": {}}}, True, "Sources", "sources"),
+    ({"graph": {"status": None, "changes": {}}}, True, "Graph", "build"),
+    ({"graph": {"status": "failed", "changes": {}}}, True, "Graph", "build"),
+    ({"graph": {"status": "running", "changes": {}}}, True, "Graph", "graph"),
+    ({}, False, "Agent", "agent"),
+    ({}, True, "Gaps", "copy"),
+    ({"gaps_open": 0, "plan": {"status": "running", "has_plan": False}}, True, "Plan", "none"),
+    ({"gaps_open": 0}, True, "Plan", "plan"),
+    ({"gaps_open": 0, "plan": {"status": "idle", "has_plan": True}}, True, "Plan", "integrations"),
+]
+
+
+@pytest.mark.parametrize(("over", "agent", "row", "action"), NEXT_CASES)
+def test_next_step_covers_every_state(over: dict[str, Any], *, agent: bool, row: str, action: str) -> None:
+    step = home_module.next_step(report(**over), agent=agent)
+    assert step is not None
+    assert (step.row, step.action) == (row, action)
+    assert step.sentence
+
+
+def test_next_step_texts_and_stale_binding() -> None:
+    assert home_module.next_step(None, agent=True) is None
+    parsing = home_module.next_step(report(sources={"files": 5, "processed": 2}, graph={"status": None}), agent=True)
+    assert parsing is not None
+    assert parsing.sentence == "Reading your files: 2 of 5."
+    stale = home_module.next_step(report(project=None, project_stale=True), agent=True)
+    assert stale is not None
+    assert stale.sentence == "This folder's project no longer exists. Link it to a project."
+
+
+@pytest.mark.asyncio
+async def test_fresh_project_home_shows_next_row_and_sentence(tmp_path: Path) -> None:
+    fresh = report(sources={"files": 0, "processed": 0}, graph={"status": None, "changes": {}}, gaps_open=0)
+    app, _ = make(tmp_path, report=fresh)
+    async with app.run_test(size=SIZE) as pilot:
+        await settle(pilot)
+        assert str(app.screen.query_one("#row-sources", Static).content).strip() == "▸ Sources  NEXT"
+        assert app.screen.rows["Graph"] == "—"  # type: ignore[attr-defined]
+        assert str(app.screen.query_one("#next", Static).content).startswith("Add the documents Graphico should read")
+        await pilot.press("enter")
+        await settle(pilot)
+        assert isinstance(app.screen, SourcesScreen)
+
+
+@pytest.mark.asyncio
+async def test_enter_builds_when_the_graph_is_missing(tmp_path: Path) -> None:
+    app, fake = make(tmp_path, report=report(graph={"status": None, "changes": {}}, gaps_open=0))
+    async with app.run_test(size=SIZE) as pilot:
+        await settle(pilot)
+        await pilot.press("enter")
+        await settle(pilot)
+        assert ("build", None) in fake.calls
+
+
+@pytest.mark.asyncio
+async def test_enter_copies_gaps_prompt_and_generates_plan(tmp_path: Path) -> None:
+    app, fake = make(tmp_path)
+    copied: list[str] = []
+    app.copy_to_clipboard = copied.append  # type: ignore[method-assign]
+    async with app.run_test(size=SIZE) as pilot:
+        await settle(pilot)
+        await pilot.press("enter")
+        assert copied == ["answer gaps"]
+        app.screen.report = report(gaps_open=0)  # type: ignore[attr-defined]
+        await pilot.press("enter")
+        await settle(pilot)
+        assert ("plan", None) in fake.calls
+
+
+@pytest.mark.asyncio
+async def test_enter_opens_the_wizard_for_agent_and_start(tmp_path: Path) -> None:
+    app, _ = make(tmp_path, agent=False)
+    async with app.run_test(size=SIZE) as pilot:
+        await settle(pilot)
+        assert app.screen.rows["Agent"] == "NOT CONNECTED"  # type: ignore[attr-defined]
+        await pilot.press("enter")
+        await settle(pilot)
+        assert isinstance(app.screen, wizard.SetupScreen)
+        assert wizard.STEPS[app.screen.index] == "agent"
+
+
+@pytest.mark.asyncio
+async def test_stale_binding_opens_the_wizard_on_project(tmp_path: Path) -> None:
+    app, _ = make(tmp_path, report=report(project=None, project_stale=True))
+    async with app.run_test(size=SIZE) as pilot:
+        await settle(pilot)
+        assert isinstance(app.screen, wizard.SetupScreen)
+        assert wizard.STEPS[app.screen.index] == "project"
+        home = app.screen_stack[1]
+        assert "no longer exists" in str(home.query_one("#next", Static).content)
+        assert "─" not in str(home.query_one("#frame").border_title)
+
+
+def test_status_reports_a_deleted_project_as_missing(tmp_path: Path) -> None:
+    class Gone:
+        def sources_status(self, _id: str) -> dict[str, Any]:
+            raise ApiError(404, "project_not_found", "The project does not exist.")
+
+    data: dict[str, Any] = {"project": {"id": "x", "name": "old"}, "sources": {}, "graph": {}, "plan": {}}
+    status._fill(data, Gone(), "x")  # type: ignore[arg-type]
+    assert data["project"] is None
+    assert data["project_stale"] is True
+    assert "error" not in data
+
+
+FAILED_BUILD_LOG = [
+    json.dumps(row)
+    for row in (
+        {
+            "asctime": "2026-12-14T19:13:26.760Z",
+            "levelname": "INFO",
+            "event": "api.graph_build.requested",
+            "request_id": "r1",
+            "project_id": PID,
+            "documents": 2,
+        },
+        {
+            "asctime": "2026-12-14T19:13:31.730Z",
+            "levelname": "INFO",
+            "event": "graph.llm.retry",
+            "request_id": "r1",
+            "call_class": "embedding",
+            "attempt": 3,
+            "reason": "connection",
+            "delay_ms": 5184,
+        },
+        {
+            "asctime": "2026-12-14T19:13:37.042Z",
+            "levelname": "WARNING",
+            "event": "api.graph_build.failed",
+            "request_id": "r1",
+            "project_id": PID,
+            "error_code": "llm_unreachable",
+            "error_type": "InfrastructureUnavailableError",
+            "error_fields": {"call_class": "embedding", "model": "openai/text-embedding-3-large", "attempts": 4},
+        },
+        {
+            "asctime": "2026-12-14T19:13:38.000Z",
+            "levelname": "INFO",
+            "event": "api.graph_build.requested",
+            "request_id": "r2",
+            "project_id": "other",
+            "documents": 9,
+        },
+    )
+]
+
+
+@pytest.mark.asyncio
+async def test_graph_screen_explains_a_failed_build_and_lists_activity(tmp_path: Path) -> None:
+    failed = report(graph={"status": "failed", "changes": {}, "error_code": "llm_unreachable"}, gaps_open=0)
+    app, _ = make(tmp_path, report=failed, api_lines=FAILED_BUILD_LOG)
+    copied: list[str] = []
+    app.copy_to_clipboard = copied.append  # type: ignore[method-assign]
+    async with app.run_test(size=SIZE) as pilot:
+        await settle(pilot)
+        await pilot.press("g")
+        await settle(pilot)
+        screen = app.screen
+        assert isinstance(screen, GraphScreen)
+        shown = str(screen.query_one("#error", Static).render())
+        assert "The LLM gateway did not answer (embedding, openai/text-embedding-3-large, 4 attempts)." in shown
+        assert "LLM_GATEWAY_URL" in shown
+        assert screen.shown[0].endswith("  Build requested, 2 documents")
+        assert screen.shown[1].endswith("  LLM call retried (embedding, attempt 3, connection), next in 5.2s")
+        assert len(screen.shown) == 3  # the other project's line is not here
+        assert all(line[2] == ":" for line in screen.shown)
+        await pilot.press("c")
+        assert len(copied) == 1
+        assert "llm_unreachable" in copied[0]
+        await pilot.press("l")
+        await settle(pilot)
+        assert isinstance(app.screen, LogScreen)
+        await pilot.press("escape")
+        await settle(pilot)
+        assert isinstance(app.screen, GraphScreen)
+
+
+@pytest.mark.asyncio
+async def test_graph_screen_has_no_error_panel_after_a_good_build(tmp_path: Path) -> None:
+    app, _ = make(tmp_path, api_lines=FAILED_BUILD_LOG)
+    async with app.run_test(size=SIZE) as pilot:
+        await settle(pilot)
+        await pilot.press("g")
+        await settle(pilot)
+        assert not app.screen.query_one("#error").display

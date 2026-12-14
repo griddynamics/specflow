@@ -42,6 +42,8 @@ AMBER_WORDS: Final = frozenset(
         "SKIPPED",
         "DUPLICATE",
         "CHECKING",
+        "NEXT",
+        "NOT CONNECTED",
     }
 )
 RED_WORDS: Final = frozenset({"FAILED", "UNHEALTHY", "ERROR"})

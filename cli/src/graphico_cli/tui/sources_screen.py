@@ -1,7 +1,9 @@
-"""Screen 5: sources. Left, the files already in the project; right, the current folder to add more from."""
+"""Screen 5: sources. One tree of the current folder; a file's colour is its state in the project."""
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import ClassVar, Final, cast
 
@@ -9,78 +11,126 @@ from rich.text import Text
 from textual import work
 from textual.app import ComposeResult
 from textual.binding import Binding, BindingType
-from textual.containers import Horizontal, Vertical
+from textual.containers import Vertical
 from textual.timer import Timer
-from textual.widgets import Footer, Label, OptionList, Tree
-from textual.widgets.option_list import Option
+from textual.widgets import Footer, Label, Tree
 from textual.widgets.tree import TreeNode
 
-from graphico_cli import sources
+from graphico_cli import formats, sources
+from graphico_cli.sources import FileState, State
 from graphico_cli.tui import theme
 from graphico_cli.tui.base import Answer, AppScreen, ConfirmScreen
 from graphico_cli.tui.services import RECOVERABLE
 
-NAME_WIDTH: Final = 28
-SETTLED: Final = frozenset({"PARSED", "FAILED", "SKIPPED", "DUPLICATE", "UNKNOWN"})
 POLL_SECONDS: Final = 3.0
+KIB: Final = 1024
+COLORS: Final = {
+    State.ADDABLE: theme.INK,
+    State.PARSED: theme.OK,
+    State.WORKING: theme.WORKING,
+    State.FAILED: theme.FAILED,
+    State.UNAVAILABLE: theme.MUTED,
+}
 
 
-def listing(folder: Path) -> list[Path]:
-    """One folder level: directories first, no dotfiles, none of the launcher's skipped folders."""
+@dataclass(frozen=True, slots=True)
+class Entry:
+    """A tree node's data: a path relative to the folder."""
 
-    try:
-        items = sorted(folder.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower()))
-    except OSError:
-        return []
-    return [p for p in items if not p.name.startswith(".") and p.name not in sources.SKIP_DIRS]
+    path: Path
+    is_dir: bool
 
 
-class FileTree(Tree[Path]):
-    """The folder tree; ``space`` selects a file instead of folding a folder (``enter`` still folds)."""
+@dataclass(slots=True)
+class Folder:
+    dirs: dict[str, Folder] = field(default_factory=dict)
+    files: list[Path] = field(default_factory=list)
 
-    BINDINGS: ClassVar[list[BindingType]] = [Binding("space", "pick", "select")]
+
+def nest(paths: list[Path]) -> Folder:
+    root = Folder()
+    for path in sorted(paths, key=lambda p: [part.lower() for part in p.parts]):
+        folder = root
+        for part in path.parts[:-1]:
+            folder = folder.dirs.setdefault(part, Folder())
+        folder.files.append(path)
+    return root
+
+
+def summary(states: dict[Path, FileState]) -> str:
+    """``2 parsed · 1 failed · 3 to add``; zero parts are left out."""
+
+    count = {s: sum(1 for v in states.values() if v.state is s) for s in State}
+    parts = (
+        (count[State.PARSED], "parsed"),
+        (count[State.WORKING], "parsing"),
+        (count[State.FAILED], "failed"),
+        (count[State.ADDABLE], "to add"),
+    )
+    return " · ".join(f"{n} {word}" for n, word in parts if n)
+
+
+def size_text(size: int) -> str:
+    if size < KIB:
+        return f"{size} B"
+    return f"{size / KIB:.0f} KB" if size < formats.MIB else f"{size / formats.MIB:.1f} MB"
+
+
+class FileTree(Tree[Entry]):
+    """``space`` selects instead of folding; ``enter`` folds a folder or shows a file's details."""
+
+    BINDINGS: ClassVar[list[BindingType]] = [
+        Binding("space", "pick", "select"),
+        Binding("enter", "details", "details"),
+    ]
 
     def action_pick(self) -> None:
         cast("SourcesScreen", self.screen).action_pick()
 
+    def action_details(self) -> None:
+        node = self.cursor_node
+        if node is None or node.data is None:
+            return
+        if node.data.is_dir:
+            node.toggle()
+        else:
+            cast("SourcesScreen", self.screen).show_details(node.data.path)
+
 
 class SourcesScreen(AppScreen):
     BINDINGS: ClassVar[list[BindingType]] = [
-        Binding("a", "add", "add selected"),
-        Binding("tab", "switch_pane", "switch pane"),
+        Binding("a", "add", "add"),
         Binding("d", "remove", "remove"),
+        Binding("r", "refresh", "refresh"),
         *AppScreen.BINDINGS,
     ]
 
     def __init__(self) -> None:
         super().__init__()
-        self.files: list[sources.ProjectFile] = []
+        self.local: dict[Path, str | None] | None = None
+        self.states: dict[Path, FileState] = {}
         self.selected: set[Path] = set()
-        self._timer: Timer | None = None
         self.no_project = False
+        self._timer: Timer | None = None
 
     def compose(self) -> ComposeResult:
-        with Vertical(id="frame", classes="panel"), Horizontal(id="sources-body"):
-            with Vertical(id="pane-left", classes="pane"):
-                yield Label("In project", classes="pane-title")
-                yield OptionList(id="files")
-            with Vertical(id="pane-right", classes="pane"):
-                yield Label(id="folder-title", classes="pane-title")
-                yield FileTree(self.gapp.services.folder.name, data=self.gapp.services.folder, id="tree")
+        folder = self.gapp.services.folder
+        with Vertical(id="frame", classes="panel"):
+            yield FileTree(f"{folder.name}/", id="tree")
+            yield Label(id="detail", classes="sources-line")
+            yield Label(id="summary", classes="sources-line")
         yield Footer()
 
     def on_mount(self) -> None:
-        self.query_one("#frame").border_title = "sources"
-        folder = self.gapp.services.folder
-        self.query_one("#folder-title", Label).update(str(folder))
+        frame = self.query_one("#frame")
+        frame.border_title = "sources"
         tree = self.query_one("#tree", Tree)
         tree.show_root = False
         tree.root.expand()
-        self.fill(tree.root, folder)
         tree.focus()
 
     def on_screen_resume(self) -> None:
-        self.load_files()
+        self.load(rescan=self.local is None)
         if self._timer is None:
             self._timer = self.set_interval(POLL_SECONDS, self.poll)
 
@@ -90,81 +140,130 @@ class SourcesScreen(AppScreen):
             self._timer = None
 
     def poll(self) -> None:
-        if any(f.word not in SETTLED for f in self.files):
-            self.load_files()
+        if any(s.state is State.WORKING for s in self.states.values()):
+            self.load(rescan=False)
 
-    # Left pane
+    def action_refresh(self) -> None:
+        self.load(rescan=True)
+
+    # Loading
     @work(thread=True, exclusive=True, group="sources-load")
-    def load_files(self) -> None:
+    def load(self, *, rescan: bool) -> None:
         services = self.gapp.services
         try:
-            found = services.project_files()
+            local = sources.scan(services.folder) if rescan or self.local is None else self.local
             bound = services.binding() is not None
-        except RECOVERABLE:
+            found = services.project_files() if bound else []
+        except RECOVERABLE as error:
+            self.app.call_from_thread(self.notify, str(error), severity="error")
             return
-        self.app.call_from_thread(self.show_files, found, bound=bound)
+        self.app.call_from_thread(self.show, local, found, bound=bound)
 
-    def show_files(self, found: list[sources.ProjectFile], *, bound: bool) -> None:
-        self.files = found
-        self.no_project = not bound
-        options = self.query_one("#files", OptionList)
-        index = options.highlighted or 0
-        options.clear_options()
-        if not bound:
-            options.add_option(Option(Text("no project in this folder", style=theme.MUTED), disabled=True))
-            return
-        for number, item in enumerate(found):
-            line = Text(item.name[:NAME_WIDTH].ljust(NAME_WIDTH))
-            line.append_text(theme.state_text(item.word))
-            options.add_option(Option(line, id=str(number)))
-        options.highlighted = min(index, max(0, len(found) - 1)) if found else None
-
-    # Right pane
-    def fill(self, node: TreeNode[Path], folder: Path) -> None:
-        node.remove_children()
-        for path in listing(folder):
-            if path.is_dir():
-                node.add(path.name + "/", data=path)
-            else:
-                node.add_leaf(self.label(path), data=path)
-
-    def label(self, path: Path) -> Text:
-        if not sources.is_supported(path):
-            return Text.assemble(("· " + path.name, theme.RULE), ("   unsupported", theme.RULE))
-        return Text(("☑ " if path in self.selected else "☐ ") + path.name)
-
-    def on_tree_node_expanded(self, event: Tree.NodeExpanded[Path]) -> None:
-        node = event.node
-        if node.data is not None and not node.children:
-            self.fill(node, node.data)
-
-    def repaint(self, node: TreeNode[Path]) -> None:
-        for child in node.children:
-            if child.data is not None and not child.data.is_dir():
-                child.set_label(self.label(child.data))
-            self.repaint(child)
-
-    def action_pick(self) -> None:
-        tree = self.query_one("#tree", Tree)
-        if not tree.has_focus or tree.cursor_node is None or tree.cursor_node.data is None:
-            return
-        path = tree.cursor_node.data
-        if path.is_dir():
-            found = set(sources.collect([path]).files)
-            if found <= self.selected:
-                self.selected -= found
-            else:
-                self.selected |= found
-        elif not sources.is_supported(path):
-            self.notify("unsupported file", timeout=2)
-            return
+    def show(self, local: dict[Path, str | None], found: list[sources.ProjectFile], *, bound: bool) -> None:
+        rebuild = local is not self.local
+        self.local, self.no_project = local, not bound
+        self.states = sources.merge(local, found)
+        self.selected &= set(sources.addable_under(self.states, Path()))
+        if rebuild:
+            self.build()
         else:
-            self.selected ^= {path}
-        self.repaint(tree.root)
+            self.repaint()
+        self.query_one("#summary", Label).update(
+            Text("no project in this folder" if self.no_project else summary(self.states), style=theme.MUTED)
+        )
 
-    def action_switch_pane(self) -> None:
-        files, tree = self.query_one("#files", OptionList), self.query_one("#tree", Tree)
-        (files if tree.has_focus else tree).focus()
+    def build(self) -> None:
+        tree = self.query_one("#tree", Tree)
+        first = not tree.root.children
+        opened = {n.data.path for n in self.nodes() if n.data and n.data.is_dir and n.is_expanded}
+        cursor = tree.cursor_node.data.path if tree.cursor_node and tree.cursor_node.data else None
+        tree.clear()
+        tree.root.expand()
+        found: dict[Path, TreeNode[Entry]] = {}
+
+        def add(node: TreeNode[Entry], folder: Folder, prefix: Path) -> bool:
+            """Fill ``node``; True when anything under it is a supported file (it starts open)."""
+
+            useful = False
+            for name, sub in sorted(folder.dirs.items(), key=lambda kv: kv[0].lower()):
+                path = prefix / name
+                child = node.add(self.folder_label(path), data=Entry(path, is_dir=True))
+                found[path] = child
+                inner = add(child, sub, path)
+                if (inner and first) or path in opened:
+                    child.expand()
+                useful = useful or inner
+            for path in folder.files:
+                state = self.states[path]
+                child = node.add_leaf(self.file_label(path), data=Entry(path, is_dir=False))
+                found[path] = child
+                useful = useful or state.state is not State.UNAVAILABLE
+            return useful
+
+        add(tree.root, nest(list(self.states)), Path())
+        if cursor in found:
+            tree.call_after_refresh(tree.move_cursor, found[cursor])
+
+    # Labels
+    def nodes(self) -> Iterator[TreeNode[Entry]]:
+        stack = list(self.query_one("#tree", Tree).root.children)
+        while stack:
+            node = stack.pop()
+            yield node
+            stack.extend(node.children)
+
+    def file_label(self, path: Path) -> Text:
+        state = self.states[path]
+        box = ("☑ " if path in self.selected else "☐ ") if state.state is State.ADDABLE else "  "
+        return Text(box + path.name, style=COLORS[state.state])
+
+    def folder_label(self, path: Path) -> Text:
+        label = Text(path.name + "/")
+        count = len(sources.addable_under(self.states, path))
+        if count:
+            label.append(f"  {count}", style=theme.MUTED)
+        return label
+
+    def repaint(self) -> None:
+        for node in self.nodes():
+            if node.data is None:
+                continue
+            path = node.data.path
+            node.set_label(self.folder_label(path) if node.data.is_dir else self.file_label(path))
+
+    # Selecting
+    def action_pick(self) -> None:
+        node = self.query_one("#tree", Tree).cursor_node
+        if node is None or node.data is None:
+            return
+        path = node.data.path
+        if node.data.is_dir:
+            found = set(sources.addable_under(self.states, path))
+            self.selected = self.selected - found if found <= self.selected else self.selected | found
+        elif self.states[path].state is State.ADDABLE:
+            self.selected ^= {path}
+        else:
+            return
+        self.repaint()
+
+    # Details
+    def show_details(self, path: Path) -> None:
+        state = self.states[path]
+        line = Text(path.name, style=COLORS[state.state])
+        if state.state is State.FAILED:
+            line.append("  " + (state.reason or "parsing failed"), style=theme.FAILED)
+        elif state.state is not State.ADDABLE:
+            if state.state is State.UNAVAILABLE:
+                line.append("  " + state.reason, style=theme.MUTED)
+            else:
+                try:
+                    size = size_text((self.gapp.services.folder / path).stat().st_size)
+                except OSError:
+                    size = ""
+                word = "parsed" if state.state is State.PARSED else "parsing"
+                bits = [b for b in (size, word, f"in {state.source_name}" if state.source_name else "") if b]
+                line.append("  " + " · ".join(bits), style=theme.MUTED)
+        self.query_one("#detail", Label).update(line)
 
     # Actions
     def action_add(self) -> None:
@@ -173,7 +272,8 @@ class SourcesScreen(AppScreen):
         elif not self.selected:
             self.notify("select files first (space)", timeout=3)
         else:
-            self.add(sorted(self.selected))
+            folder = self.gapp.services.folder
+            self.add([folder / p for p in sorted(self.selected)])
 
     @work(thread=True, exclusive=True, group="sources-add")
     def add(self, files: list[Path]) -> None:
@@ -191,24 +291,28 @@ class SourcesScreen(AppScreen):
             self.app.call_from_thread(self.notify, str(error), severity="error")
             self.app.call_from_thread(setattr, frame, "border_subtitle", "")
             return
-        summary = f"added {result.added}, already there {result.already}, failed {len(result.failed)}"
-        self.app.call_from_thread(self.added, summary)
+        text = f"added {result.added}, already there {result.already}, failed {len(result.failed)}"
+        self.app.call_from_thread(self.added, text)
 
-    def added(self, summary: str) -> None:
+    def added(self, text: str) -> None:
         self.query_one("#frame").border_subtitle = ""
         self.selected.clear()
-        self.repaint(self.query_one("#tree", Tree).root)
-        self.notify(summary, timeout=4)
-        self.load_files()
+        self.notify(text, timeout=4)
+        self.load(rescan=False)
 
     def action_remove(self) -> None:
-        options = self.query_one("#files", OptionList)
-        if not options.has_focus or options.highlighted is None or not self.files:
+        node = self.query_one("#tree", Tree).cursor_node
+        if node is None or node.data is None or node.data.is_dir:
             return
-        item = self.files[options.highlighted]
+        state = self.states[node.data.path]
+        if not state.source_id:
+            return
+        count = sum(1 for s in self.states.values() if s.source_id == state.source_id)
         self.app.push_screen(
-            ConfirmScreen(f"Remove the source '{item.source_name}' (the whole upload batch)?"),
-            lambda answer: self.remove_confirmed(answer, item.source_id),
+            ConfirmScreen(
+                f"Remove the whole upload batch '{state.source_name}' ({count} files here), not just this file?"
+            ),
+            lambda answer: self.remove_confirmed(answer, state.source_id),
         )
 
     def remove_confirmed(self, answer: Answer | None, source_id: str) -> None:
@@ -222,4 +326,4 @@ class SourcesScreen(AppScreen):
         except RECOVERABLE as error:
             self.app.call_from_thread(self.notify, str(error), severity="error")
             return
-        self.app.call_from_thread(self.load_files)
+        self.app.call_from_thread(self.load, rescan=False)

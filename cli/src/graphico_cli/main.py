@@ -6,12 +6,13 @@ import argparse
 import importlib
 import os
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Final
+from typing import Any, Final
 
 from graphico_cli import (
     __version__,
+    activity,
     connect,
     doctor,
     envfile,
@@ -52,6 +53,8 @@ def build_parser() -> argparse.ArgumentParser:
     cmd.add_argument("--build", action="store_true", help="rebuild the images first")
     cmd.add_argument("-v", "--verbose", action="store_true", help="show compose's progress while starting")
     sub.add_parser("down", help="stop and remove the containers (volumes stay)")
+    reset_parser = sub.add_parser("reset", help="stop the stack and delete its local data (graphico-* volumes only)")
+    reset_parser.add_argument("--yes", action="store_true", help="do not ask")
     cmd = sub.add_parser("status", help="stack, project, sources, graph, gaps, plan")
     cmd.add_argument("--json", action="store_true")
     cmd = sub.add_parser("logs", help="container logs")
@@ -86,6 +89,15 @@ def build_parser() -> argparse.ArgumentParser:
     cmd.add_argument("action", nargs="?", choices=("install", "list"), default="list")
     cmd.add_argument("--json", action="store_true")
     return parser
+
+
+def _confirm(question: str) -> bool:
+    """Yes only when a person at a terminal types y; without a TTY, ``--yes`` is the only way."""
+
+    if not out.is_tty():
+        out.warn("no terminal to ask: pass --yes")
+        return False
+    return input(f"{question} [y/N] ").strip().lower() in {"y", "yes"}
 
 
 def _root() -> Path:
@@ -137,6 +149,10 @@ def cmd_up(args: argparse.Namespace) -> int:
             out.warn(f"{check.name}: {check.detail} -> {check.fix}")
         if blocked:
             return EXIT_FAIL
+    problem = stack.prepare(root)
+    if problem:
+        out.warn(problem)
+        return EXIT_FAIL
     tail: list[str] = []
     if args.verbose:
         code = stack.up(root, build=args.build)
@@ -253,11 +269,46 @@ def cmd_run(args: argparse.Namespace) -> int:
     binding = _bound(Path.cwd())
     if binding is None:
         return EXIT_FAIL
-    run = pipeline.build if args.command == "build" else pipeline.plan
-    final = run(Api(), binding.project_id, out.warn if args.json else out.say, wait=args.wait)
+    emit = out.warn if args.json else out.say
+    api = Api()
+    if args.command == "plan":
+        final = pipeline.plan(api, binding.project_id, emit, wait=args.wait)
+    else:
+        final = _build(api, binding.project_id, emit, wait=args.wait)
     if args.json:
         out.as_json(final)
     return EXIT_FAIL if final.get("status") == "failed" else 0
+
+
+def _build(api: Api, project_id: str, emit: Callable[[str], None], *, wait: bool) -> dict[str, Any]:
+    """Start the build; with ``wait`` print the api's activity lines meanwhile and, on failure, why and the fix."""
+
+    if not wait:
+        return pipeline.build(api, project_id, emit, wait=False)
+    tail = activity.Tail(project_id)
+    try:
+        root = state.load().root()
+    except RuntimeError:
+        return pipeline.build(api, project_id, emit, wait=True)
+
+    def read() -> list[str]:
+        return stack.log_tail(root, "api", stack.API_LOG_LINES)
+
+    tail.prime(read())
+    show = activity.printer(emit, tail, read)
+    final = pipeline.build(api, project_id, emit, wait=True, tick=show)
+    if final.get("status") in ("failed", "partially_succeeded"):
+        events: list[activity.Event] = []
+        for _ in range(4):  # the failure line is written a moment after the status flips
+            show()
+            events = activity.parse_lines(read(), project_id)
+            if activity.last_failure(events) or final.get("status") != "failed":
+                break
+            pipeline.pause(0.5)
+        why = activity.failure(final.get("error_code"), events)
+        emit(why.sentence)
+        emit(f"Fix: {why.fix}")
+    return final
 
 
 def cmd_skills(args: argparse.Namespace) -> int:
@@ -278,6 +329,13 @@ def cmd_stack(args: argparse.Namespace) -> int:
     root = _root()
     if args.command == "down":
         return stack.down(root)
+    if args.command == "reset":
+        if not args.yes and not _confirm("delete all local Graphico data (projects, sources, graph)?"):
+            out.say("nothing deleted")
+            return EXIT_FAIL
+        code = stack.reset(root)
+        out.say("local data deleted; next: graphico up" if code == 0 else "reset failed")
+        return code
     return stack.logs(root, args.service, follow=args.follow)
 
 
@@ -286,6 +344,7 @@ HANDLERS: Final = {
     "setup": cmd_setup,
     "up": cmd_up,
     "down": cmd_stack,
+    "reset": cmd_stack,
     "logs": cmd_stack,
     "status": cmd_status,
     "token": cmd_token,

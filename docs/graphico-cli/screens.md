@@ -43,29 +43,44 @@ Wordmark in a teal→violet gradient. Nodes appear one by one and edges draw bet
 
 Left: the graph glyph, alive. Before the first build it drifts on its own. After a build its
 density follows the real node count, and nodes with open gaps blink amber.
-Right: the pipeline. One word per step. The footer shows only the next action.
+Right: the pipeline, one state word per row, then a "Next" panel. The current step is marked `▸`
+and shows `NEXT` (amber) when it has no state yet; later rows stay `—`; an agent that is not
+connected shows `NOT CONNECTED`. `enter` always does the next step.
 
 ```
 ┌ graphico ─ acme-checkout ─────────────────────────────── ~/work/acme ┐
 │                                │                                     │
-│        ●──●                    │   Stack      RUNNING                │
-│       ╱ ╲  ╲    ●              │   Sources    12 FILES               │
-│      ●   ●──●──╱               │   Graph      BUILDING  ▰▰▰▰▱▱ 61%    │
-│       ╲ ╱   ╲                  │   Gaps       —                      │
-│        ●     ◉  ← open gap     │   Plan       —                      │
-│                                │                                     │
-│                                │   Agent      CONNECTED              │
+│        ●──●                    │     Stack      RUNNING              │
+│       ╱ ╲  ╲    ●              │   ▸ Sources    NEXT                 │
+│      ●   ●──●──╱               │     Graph      —                    │
+│       ╲ ╱   ╲                  │     Gaps       —                    │
+│        ●     ◉  ← open gap     │     Plan       —                    │
+│                                │     Agent      CONNECTED            │
+│                                │  ─────────────────────────────────  │
+│                                │  Add the documents Graphico should  │
+│                                │  read: specs, notes, designs.  enter│
 ├────────────────────────────────┴─────────────────────────────────────┤
-│ s stack  f sources  g graph  i integrations  , settings   q quit     │
+│ s stack  f sources  g graph  i integrations  , settings  enter next  │
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
-When gaps exist, the Gaps row is the hand-off to the agent:
+Next step, first match wins (`next_step` in `tui/home.py`), and what `enter` does:
 
-```
-│   Gaps       14 OPEN   → ask your agent: "answer gaps"   c copy      │
-│   Plan       READY     p generate                                    │
-```
+| State | Sentence | enter |
+|---|---|---|
+| stack not running | Start the stack. | start screen |
+| no project, or the bound one was deleted | Link this folder to a project. (deleted: "This folder's project no longer exists. Link it to a project.") | wizard, project step |
+| no sources | Add the documents Graphico should read... | Sources |
+| files still parsing | Reading your files: N of M. | Sources |
+| graph not built or failed | Build the graph from your N files. | start build |
+| graph building | Building the graph. This takes a few minutes. | Graph |
+| agent not connected | Connect your agent so it can answer gaps. | wizard, agent step |
+| gaps open | Open your agent and say "answer gaps". | copy the prompt |
+| no plan | Generate the implementation plan. | start plan |
+| plan done | Ask your agent what to build first, or export the plan to Jira or Linear (i). | Integrations |
+
+A folder whose `.specflow/config.json` names a deleted project is treated as unbound: the title drops
+the old name and the wizard opens on the project step, which overwrites the file.
 
 ---
 
@@ -197,20 +212,21 @@ reads too).
 
 ## Sources
 
-Left: files already in the project. Right: the current folder, to add more.
-Unsupported files are shown dimmed and can't be selected.
+One tree of the current folder. Colour is the state: white can be added, green parsed, amber queued or
+parsing, red failed, dim unsupported. `space` on a folder selects everything in it that can be added.
 
 ```
 ┌ sources ─────────────────────────────────────────────────────────────┐
-│ In project                     │ ~/work/acme                         │
-│ ▸ spec-v3.pdf        PARSED    │   ▾ materials/                      │
-│   api-notes.md       PARSED    │     ☑ checkout-flow.drawio          │
-│   pricing.xlsx       PARSING   │     ☑ meeting-0412.md               │
-│   arch.drawio        QUEUED    │     ☐ legal.docx                    │
-│                                │     · logo.svg         unsupported  │
-│                                │   ▸ src/                            │
-├────────────────────────────────┴─────────────────────────────────────┤
-│ space select  a add selected  tab switch pane  d remove   esc back   │
+│ ▾ materials/  1                                                      │
+│     ☑ checkout-flow.drawio                                           │
+│     meeting-0412.md                                                  │
+│     broken.pdf                                                       │
+│ ▸ src/                                                               │
+│   spec-v3.pdf                                                        │
+│ broken.pdf  scanned pages, no text layer                             │
+│ 2 parsed · 1 parsing · 1 failed · 2 to add                           │
+├──────────────────────────────────────────────────────────────────────┤
+│ space select  a add  enter details  d remove  r refresh   esc back   │
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -220,21 +236,39 @@ Agent path, same thing: `graphico add materials/` from Bash.
 
 ## Graph
 
-Opens from Home's Graph row. The build's stages, then counts. No graph browsing here; that is
-the agent's job through MCP.
+Opens from Home's Graph row. The build's stages and counts; when the last build failed (or skipped
+parts), why and what to do; below, the api's own log for this project with local timestamps. No graph
+browsing here; that is the agent's job through MCP.
 
 ```
 ┌ graph ───────────────────────────────────────────────────────────────┐
 │   ✔ parse                                                            │
-│   ✔ extract                                                          │
-│   ● link        ▰▰▰▰▰▰▰▱▱▱ 70%                                       │
+│   ✘ build                                                            │
 │   ○ gaps                                                             │
+│   Sources 2     Changes —                                            │
 │                                                                      │
-│   Nodes  412      Edges  1 088      Gaps  —                          │
+│   The LLM gateway did not answer (embedding, openai/text-embedding-  │
+│   3-large, 4 attempts).                                              │
+│   Fix: Check LLM_GATEWAY_URL and your network or VPN; `graphico      │
+│   doctor` tests it.                                                  │
+│   llm_unreachable · InfrastructureUnavailableError                   │
 ├──────────────────────────────────────────────────────────────────────┤
-│ b rebuild                                                 esc back   │
+│ 20:13:26  Build requested, 2 documents                               │
+│ 20:13:27  LLM call retried (embedding, attempt 1, connection), ...   │
+│ 20:13:37  Build failed: llm_unreachable                  (amber)     │
+├──────────────────────────────────────────────────────────────────────┤
+│ b rebuild  c copy error  l api log                        esc back   │
 └──────────────────────────────────────────────────────────────────────┘
 ```
+
+- The log is `activity.parse_lines` over the api container's last 3000 lines: lines with this
+  project's id plus lines sharing a request id with them (model retries). Newest at the bottom;
+  warnings amber, errors red. It refreshes every 2 s while a build runs and stops when the screen
+  is hidden. `l` opens the full api log.
+- The panel text comes from `activity.explain(error_code, fields)`: one sentence and one fix per
+  known build error code, details (model, call class, attempts) from the `api.graph_build.failed`
+  log line. An unknown code shows the code and its error type. `c` copies the panel.
+- `graphico build --wait` prints the same lines as they appear and, on failure, the sentence and fix.
 
 ---
 

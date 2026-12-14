@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 from collections.abc import Callable
 from contextlib import nullcontext
@@ -13,7 +14,7 @@ from typing import Final
 
 import httpx
 
-from graphico_cli import issuer, paths, proc
+from graphico_cli import envfile, issuer, paths, proc
 
 PROJECT: Final = "graphico"
 SERVICES: Final = ("postgres", "issuer", "api", "mcp")
@@ -22,6 +23,14 @@ MCP_PORT: Final = 8102
 API_READY: Final = f"http://127.0.0.1:{API_PORT}/readyz"
 MCP_READY: Final = f"http://127.0.0.1:{MCP_PORT}/readyz"
 WAIT_TIMEOUT: Final = 600
+API_LOG_LINES: Final = 3000  # how far back the activity of a project is read
+DB_CONTAINER: Final = "graphico-postgres"
+DB_USER: Final = "specflow"
+VOLUMES: Final = ("graphico-postgres-data", "graphico-graph-state", "graphico-api-tmp")
+MISMATCH: Final = (
+    "the database was made with other passwords than .env.local now has (was .env.local regenerated?). "
+    "Put the old .env.local back, or run `graphico reset` to delete local Graphico data and start fresh"
+)
 
 
 def compose_argv(root: Path, *args: str) -> list[str]:
@@ -59,8 +68,56 @@ def run(root: Path, *args: str) -> int:
     return proc.run(compose_argv(root, *args), env=compose_env(), cwd=root).returncode
 
 
-def up(root: Path, *, build: bool = False) -> int:
+def prepare(root: Path) -> str:
+    """Before every start: fresh issuer files in a fresh issuer container (it serves a bind mount, which goes stale
+    when ``~/.graphico`` is deleted and made again); and, when a database volume exists, postgres up and its password
+    checked against ``.env.local``. Empty when the start can go on, else what the user must do."""
+
     issuer.write_public()
+    proc.run(compose_argv(root, "rm", "--stop", "--force", "issuer"), env=compose_env(), cwd=root, capture=True)
+    if not volume_exists(VOLUMES[0]):
+        return ""
+    started = proc.run(
+        compose_argv(root, "up", "-d", "--wait", "--wait-timeout", "120", "postgres"),
+        env=compose_env(),
+        cwd=root,
+        capture=True,
+    )
+    if started.returncode != 0:
+        return ""  # the full start reports it
+    password = envfile.read(paths.env_file(root)).get("DATABASE_PASSWORD", "")
+    return "" if database_password_ok(password) else MISMATCH
+
+
+def volume_exists(name: str) -> bool:
+    return proc.run(["docker", "volume", "inspect", name], capture=True).returncode == 0
+
+
+def database_password_ok(password: str) -> bool:
+    """Log in through the container's network address: the image trusts its socket and loopback without a
+    password, and asks for one everywhere else (the api's path). The password goes by environment."""
+
+    login = f'psql -h "$(hostname -i)" -U {DB_USER} -d {DB_USER} -tAc "select 1"'
+    argv = ["docker", "exec", "-e", "PGPASSWORD", DB_CONTAINER, "sh", "-c", login]
+    try:
+        done = proc.run(argv, env={**os.environ, "PGPASSWORD": password}, capture=True, timeout=20)
+    except subprocess.TimeoutExpired:
+        return False
+    return done.returncode == 0
+
+
+def reset(root: Path) -> int:
+    """Stop the stack and delete its data volumes. Never ``down -v``: the merged files also name ``specflow-*``
+    volumes of the team stack."""
+
+    down_code = proc.run(compose_argv(root, "down"), env=compose_env(), cwd=root, capture=True).returncode
+    existing = [name for name in VOLUMES if volume_exists(name)]
+    if not existing:
+        return down_code
+    return proc.run(["docker", "volume", "rm", *existing], capture=True).returncode or down_code
+
+
+def up(root: Path, *, build: bool = False) -> int:
     return proc.run(up_argv(root, build=build), env=compose_env(), cwd=root).returncode
 
 
@@ -69,16 +126,18 @@ def down(root: Path) -> int:
 
 
 def up_stream(root: Path, on_line: Callable[[str], None], *, build: bool = False) -> int:
-    """Like :func:`up` with the output handed to ``on_line`` and stdin closed (for the full-screen UI)."""
+    """Like :func:`up` (after :func:`prepare`) with the output handed to ``on_line`` and stdin closed."""
 
-    issuer.write_public()
+    problem = prepare(root)
+    if problem:
+        on_line(problem)
+        return 1
     return proc.stream(up_argv(root, build=build), on_line, env=compose_env(), cwd=root)
 
 
 def up_quiet(root: Path, *, build: bool = False) -> tuple[int, list[str]]:
     """Start the stack with compose's progress held back; the exit code and the last meaningful lines."""
 
-    issuer.write_public()
     lines: list[str] = []
     code = proc.stream(up_argv(root, build=build), lines.append, env=compose_env(), cwd=root)
     noise = ("Waiting", "Running", "Created", "Creating", "Healthy", "Starting", "Started", "Pulling")
@@ -164,6 +223,18 @@ def service_states(root: Path) -> list[ServiceState]:
     except (OSError, subprocess.TimeoutExpired):
         return []
     return parse_ps(done.stdout) if done.returncode == 0 else []
+
+
+def own_ports() -> set[int]:
+    """Host ports our own containers publish: a half-started stack holds them, which is no conflict."""
+
+    try:
+        done = proc.run(
+            ["docker", "ps", "--filter", "name=^graphico-", "--format", "{{.Ports}}"], capture=True, timeout=10
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return set()
+    return {int(port) for port in re.findall(r":(\d+)->", done.stdout)} if done.returncode == 0 else set()
 
 
 def state_word(item: ServiceState | None) -> str:

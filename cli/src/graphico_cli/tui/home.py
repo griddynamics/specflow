@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, Final, cast
 
@@ -31,6 +31,10 @@ NARROW: Final = 100
 GAPS_PROMPT: Final = "answer gaps"
 BUILT: Final = ("succeeded", "partially_succeeded")
 GRAPH_WORDS: Final = {"running": "BUILDING", "succeeded": "DONE", "partially_succeeded": "PARTIAL", "failed": "FAILED"}
+ADD_DOCUMENTS: Final = (
+    "Add the documents Graphico should read: specs, notes, designs (PDF, DOCX, MD, XLSX, draw.io). "
+    "Or ask your agent to import them from Notion, Confluence, Drive (i)."
+)
 ROW_NAMES: Final = ("Stack", "Sources", "Graph", "Gaps", "Plan", "Agent")
 
 
@@ -39,6 +43,52 @@ class Row:
     label: str
     word: str
     hint: str = ""
+    current: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class NextStep:
+    """What the user should do now: the row it belongs to, one sentence, and what ``enter`` does."""
+
+    row: str
+    sentence: str
+    action: str  # start, project, sources, build, graph, agent, copy, plan, integrations, none
+
+
+def next_step(report: dict[str, Any] | None, *, agent: bool) -> NextStep | None:
+    """The one next step for a status report (None: not loaded yet). Pure: the rows and ``enter`` both use it."""
+
+    if report is None:
+        return None
+    stack, graph, plan = report["stack"], report["graph"]["status"], report["plan"]
+    files = int(report["sources"]["files"])
+    processed = min(int(report["sources"].get("processed", 0)), files)
+    stale = "This folder's project no longer exists. Link it to a project."
+    steps = (
+        (not (report["setup"] and stack["api"] and stack["mcp"]), NextStep("Stack", "Start the stack.", "start")),
+        (
+            report["project"] is None,
+            NextStep("Sources", stale if report.get("project_stale") else "Link this folder to a project.", "project"),
+        ),
+        (not files, NextStep("Sources", ADD_DOCUMENTS, "sources")),
+        (
+            graph not in (*BUILT, "running") and processed < files,
+            NextStep("Sources", f"Reading your files: {processed} of {files}.", "sources"),
+        ),
+        (
+            graph in (None, "idle", "failed"),
+            NextStep("Graph", f"Build the graph from your {files} files.", "build"),
+        ),
+        (graph == "running", NextStep("Graph", "Building the graph. This takes a few minutes.", "graph")),
+        (not agent, NextStep("Agent", "Connect your agent so it can answer gaps.", "agent")),
+        (bool(int(report["gaps_open"])), NextStep("Gaps", f'Open your agent and say "{GAPS_PROMPT}".', "copy")),
+        (plan["status"] == "running", NextStep("Plan", "Writing the plan. This takes a few minutes.", "none")),
+        (not plan["has_plan"], NextStep("Plan", "Generate the implementation plan.", "plan")),
+    )
+    done = NextStep(
+        "Plan", "Ask your agent what to build first, or export the plan to Jira or Linear (i).", "integrations"
+    )
+    return next((step for due, step in steps if due), done)
 
 
 def _stack_word(report: dict[str, Any]) -> str:
@@ -73,12 +123,12 @@ def _plan_row(report: dict[str, Any]) -> Row:
 def build_rows(report: dict[str, Any] | None, *, agent: bool) -> list[Row]:
     """The pipeline rows for a status report (None: not loaded yet)."""
 
-    agent_row = Row("Agent", "CONNECTED" if agent else "—")
     if report is None:
-        return [Row(name, "—") for name in ROW_NAMES[:-1]] + [agent_row]
+        return [Row(name, "—") for name in ROW_NAMES[:-1]] + [Row("Agent", "CONNECTED" if agent else "—")]
+    agent_row = Row("Agent", "CONNECTED" if agent else "NOT CONNECTED")
     files = report["sources"]["files"]
     sources_word = "NO PROJECT" if report["project"] is None else f"{files} FILES" if files else "—"
-    return [
+    rows = [
         Row("Stack", _stack_word(report)),
         Row("Sources", sources_word),
         Row("Graph", GRAPH_WORDS.get(report["graph"]["status"] or "", "—")),
@@ -86,10 +136,18 @@ def build_rows(report: dict[str, Any] | None, *, agent: bool) -> list[Row]:
         _plan_row(report),
         agent_row,
     ]
+    step = next_step(report, agent=agent)
+    if step is None:
+        return rows
+    return [
+        replace(row, word="NEXT" if row.word == "—" else row.word, current=True) if row.label == step.row else row
+        for row in rows
+    ]
 
 
 def render_row(row: Row) -> Text:
     text = Text()
+    text.append("▸ " if row.current else "  ", style=theme.WORKING)
     text.append(f"{row.label:<9}", style=theme.MUTED)
     text.append_text(theme.state_text(row.word))
     if row.hint:
@@ -111,6 +169,7 @@ class HomeScreen(Screen[None]):
         Binding("g", "open('graph')", "graph"),
         Binding("i", "open('integrations')", "integrations"),
         Binding("comma", "open('settings')", "settings", key_display=","),
+        Binding("enter", "next", "next"),
         Binding("q", "quit", "quit"),
         Binding("p", "generate", "generate plan", show=False),
         Binding("c", "copy_gaps", "copy", show=False),
@@ -137,6 +196,7 @@ class HomeScreen(Screen[None]):
             with Vertical(id="pipeline"):
                 for name in ROW_NAMES:
                     yield Static(id=f"row-{name.lower()}")
+                yield Static(id="next")
         yield Footer()
 
     def on_mount(self) -> None:
@@ -217,6 +277,12 @@ class HomeScreen(Screen[None]):
             self.query_one(f"#row-{row.label.lower()}", Static).update(render_row(row))
             self.rows[row.label] = f"{row.word} {row.hint}".strip()
         report = self.report
+        step = next_step(report, agent=self.agent)
+        panel = Text()
+        if step:
+            panel.append(step.sentence + "  ")
+            panel.append("c" if step.action == "copy" else "enter", style=theme.MUTED)
+        self.query_one("#next", Static).update(panel)
         frame = self.query_one("#frame")
         project = report["project"]["name"] if report and report["project"] else ""
         frame.border_title = f"graphico ─ {project}" if project else "graphico"
@@ -230,6 +296,23 @@ class HomeScreen(Screen[None]):
     # Actions
     def action_open(self, name: str) -> None:
         self.gapp.open_screen(name)
+
+    def action_next(self) -> None:
+        step = next_step(self.report, agent=self.agent)
+        if step is None:
+            return
+        app = self.gapp
+        match step.action:
+            case "start":
+                app.open_screen("start")
+            case "project" | "agent":
+                app.open_setup(step.action)
+            case "sources" | "graph" | "integrations":
+                app.open_screen(step.action)
+            case "build" | "plan":
+                app.run_job(step.action)
+            case "copy":
+                self.action_copy_gaps()
 
     def action_quit(self) -> None:
         proc.terminate_all()  # a probe still running would hold the exit back

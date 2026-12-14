@@ -13,8 +13,8 @@ from typing import Final
 
 import httpx
 
-from graphico_cli import envfile, issuer, paths, proc, state
-from graphico_cli.stack import API_PORT, MCP_PORT, health
+from graphico_cli import envfile, issuer, paths, proc, stack, state
+from graphico_cli.stack import API_PORT, MCP_PORT
 
 OK: Final = "ok"
 WARN: Final = "warn"
@@ -76,12 +76,12 @@ def port_free(port: int) -> bool:
 
 
 def check_ports() -> list[Check]:
-    running = health().running
+    ours = stack.own_ports()
     results = []
     for port in (API_PORT, MCP_PORT):
         if port_free(port):
             results.append(Check(f"port {port}", OK, "free"))
-        elif running:
+        elif port in ours:
             results.append(Check(f"port {port}", OK, "used by the graphico stack"))
         else:
             results.append(Check(f"port {port}", FAIL, "in use", f"stop what listens on {port} (lsof -i :{port})"))

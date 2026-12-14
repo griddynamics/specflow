@@ -105,6 +105,11 @@ class Services:
     def log_tail(self, service: str | None) -> list[str]:
         return stack.log_tail(self.root(), service)
 
+    def api_log(self) -> list[str]:
+        """A long tail of the api log: the Graph screen's activity is cut out of it."""
+
+        return stack.log_tail(self.root(), "api", stack.API_LOG_LINES)
+
     def restart_stack(self) -> int:
         return stack.restart(self.root())
 

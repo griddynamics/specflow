@@ -53,8 +53,10 @@ class FakeServices(Services):
         self.env: dict[str, str] = dict(over.get("env", DEFAULT_ENV))
         self.words: dict[str, str] = over.get("words") or {t.key: integrations.NO_MCP for t in integrations.TOOLS}
         self.bound = over.get("bound", True)
+        self.agent = bool(over.get("agent", True))
         self.calls: list[tuple[str, Any]] = []
         self.status_calls = 0
+        self.api_lines: list[str] = list(over.get("api_lines", []))
         self.files = over.get("files") or [sources.ProjectFile("spec-v3.pdf", "PARSED", "s1", "upload")]
 
     def first_run(self) -> bool:
@@ -102,6 +104,9 @@ class FakeServices(Services):
     def log_tail(self, service: str | None) -> list[str]:
         return [f"{service or 'all'}  line {n}" for n in range(3)]
 
+    def api_log(self) -> list[str]:
+        return list(self.api_lines)
+
     def clients(self) -> dict[str, bool]:
         return {"claude": True, "codex": False}
 
@@ -120,7 +125,7 @@ class FakeServices(Services):
         }
 
     def agent_connected(self) -> bool:
-        return True
+        return self.agent
 
     def projects(self) -> list[dict[str, Any]]:
         return [{"id": PID, "name": "payments-v2"}]
