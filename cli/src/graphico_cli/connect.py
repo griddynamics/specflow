@@ -1,0 +1,74 @@
+"""`graphico connect`: register the local MCP server with Claude Code or Codex (short-lived tokens, no stored key)."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shlex
+import shutil
+import sys
+from pathlib import Path
+from typing import Final
+
+from graphico_cli import paths, proc
+from graphico_cli.issuer import MCP_URL
+
+SERVER_NAME: Final = "graphico"
+CODEX_TABLE: Final = f"[mcp_servers.{SERVER_NAME}]"
+
+
+def graphico_command() -> str:
+    """Absolute command that runs this launcher (keeps ``GRAPHICO_HOME`` when it is set)."""
+
+    found = shutil.which("graphico")
+    base = shlex.quote(found) if found else f"{shlex.quote(sys.executable)} -m graphico_cli"
+    prefix = f"{paths.HOME_ENV}={shlex.quote(os.environ[paths.HOME_ENV])} " if os.environ.get(paths.HOME_ENV) else ""
+    return f"{prefix}{base}"
+
+
+def headers_helper() -> str:
+    return f"{graphico_command()} token --audience mcp --headers"
+
+
+def claude_json() -> str:
+    return json.dumps({"type": "http", "url": MCP_URL, "headersHelper": headers_helper()})
+
+
+def claude_argv(scope: str = "user") -> list[str]:
+    return ["claude", "mcp", "add-json", "--scope", scope, SERVER_NAME, claude_json()]
+
+
+def codex_table() -> str:
+    helper = json.dumps(headers_helper())  # a TOML basic string is the JSON string
+    return f'{CODEX_TABLE}\nurl = "{MCP_URL}"\nhttp_headers_helper = {helper}\n'
+
+
+def connect_claude(scope: str = "user") -> tuple[bool, str]:
+    if shutil.which("claude") is None:
+        return False, "claude not found on PATH; run `graphico connect print` and paste the command"
+    proc.run(["claude", "mcp", "remove", "--scope", scope, SERVER_NAME], capture=True)  # a fresh add; may not exist
+    done = proc.run(claude_argv(scope), capture=True)
+    if done.returncode != 0:
+        return False, (done.stderr or done.stdout).strip() or "claude mcp add-json failed"
+    return True, f"Claude Code: added '{SERVER_NAME}' ({scope} scope)"
+
+
+def write_codex(config: Path | None = None) -> tuple[bool, str]:
+    """Add or replace the table in ``~/.codex/config.toml``. Codex asks its helper for a fresh token."""
+
+    target = config or Path.home() / ".codex" / "config.toml"
+    text = target.read_text(encoding="utf-8") if target.is_file() else ""
+    block = re.compile(rf"^{re.escape(CODEX_TABLE)}\n(?:(?!\[).*\n?)*", re.MULTILINE)
+    updated = block.sub("", text).rstrip("\n")
+    updated = (updated + "\n\n" if updated else "") + codex_table()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(updated, encoding="utf-8")
+    return True, f"Codex: wrote {CODEX_TABLE} in {target}"
+
+
+def snippets() -> str:
+    quoted = shlex.join(claude_argv())
+    return f"Claude Code (run once):\n  {quoted}\n\nCodex (~/.codex/config.toml):\n" + "".join(
+        f"  {line}\n" for line in codex_table().splitlines()
+    )

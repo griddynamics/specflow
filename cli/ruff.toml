@@ -1,0 +1,12 @@
+# The launcher follows the repository's strict ruff kit; only scoping is added here.
+extend = "../validation/python/lint/ruff.toml"
+target-version = "py313"
+
+[lint.flake8-tidy-imports.banned-api]
+"time.sleep".msg = "No time.sleep: wait for the condition, not a duration"
+
+[lint.per-file-ignores]
+# The one module that starts other programs, by argv list (never a shell).
+"**/src/graphico_cli/proc.py" = ["S603"]
+# per-file-ignores of the kit are replaced, not merged: the test scoping is repeated, plus lambda stubs.
+"**/tests/**" = ["S101", "ARG001", "ARG005", "PLR2004", "SLF001", "S603", "S108", "INP001", "PT017"]

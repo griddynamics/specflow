@@ -1,0 +1,31 @@
+[project]
+name = "graphico-cli"
+version = "0.1.0"
+description = "graphico: run Graphico locally (stack, sources, graph build, plan) from a terminal"
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "textual>=8,<9",
+    "rich>=13",
+    "httpx>=0.27",
+    "PyJWT[crypto]>=2.8",
+    "cryptography>=42",
+]
+
+[project.scripts]
+graphico = "graphico_cli.main:main"
+
+[dependency-groups]
+dev = ["pytest>=8", "pytest-asyncio>=0.24", "respx>=0.21", "ruff>=0.6", "mypy>=1.10"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/graphico_cli"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_default_fixture_loop_scope = "function"
+pythonpath = ["src"]
