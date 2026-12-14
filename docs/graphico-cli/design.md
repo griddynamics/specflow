@@ -1,3 +1,10 @@
+---
+type: Design
+title: "graphico local launcher: design"
+description: "A terminal launcher that runs Graphico locally without the web frontend: decisions, local sign-in, integrations, commands"
+status: draft
+tags: []
+---
 # Graphico local launcher (`graphico`): design
 
 A terminal app for one person who wants to run Graphico locally, on a laptop or in a

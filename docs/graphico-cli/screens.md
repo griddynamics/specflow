@@ -1,3 +1,10 @@
+---
+type: Design
+title: "graphico: screen mockups"
+description: "Terminal UI mockups for the graphico launcher, screen by screen"
+status: draft
+tags: []
+---
 # graphico: screen mockups
 
 Conventions on every screen: `esc` back, `ctrl+p` command palette, `q` quit (home only).
@@ -13,7 +20,7 @@ Home ─▶ Stack │ Sources │ Graph │ Integrations │ Settings   (each: e
 
 ---
 
-## 1. Splash (≤ 1 s, any key skips)
+## Splash (up to 1 s, any key skips)
 
 Wordmark in a teal→violet gradient. Nodes appear one by one and edges draw between them.
 
@@ -32,7 +39,7 @@ Wordmark in a teal→violet gradient. Nodes appear one by one and edges draw bet
 
 ---
 
-## 2. Home
+## Home
 
 Left: the graph glyph, alive. Before the first build it drifts on its own. After a build its
 density follows the real node count, and nodes with open gaps blink amber.
@@ -62,7 +69,7 @@ When gaps exist, the Gaps row is the hand-off to the agent:
 
 ---
 
-## 3. Setup wizard (first run; later via palette "Setup")
+## Setup wizard (first run; later via palette "Setup")
 
 Five steps, top bar shows where you are. Each step re-checks when you come back.
 
@@ -167,7 +174,7 @@ reads too).
 
 ---
 
-## 4. Stack
+## Stack
 
 ```
 ┌ stack ───────────────────────────────────────────────────────────────┐
@@ -188,7 +195,7 @@ reads too).
 
 ---
 
-## 5. Sources
+## Sources
 
 Left: files already in the project. Right: the current folder, to add more.
 Unsupported files are shown dimmed and can't be selected.
@@ -211,7 +218,7 @@ Agent path, same thing: `graphico add materials/` from Bash.
 
 ---
 
-## 6. Graph
+## Graph
 
 Opens from Home's Graph row. The build's stages, then counts. No graph browsing here; that is
 the agent's job through MCP.
@@ -231,7 +238,7 @@ the agent's job through MCP.
 
 ---
 
-## 7. Settings
+## Settings
 
 All of `.env.local`, grouped. Required first, then optional groups folded.
 
@@ -251,7 +258,7 @@ All of `.env.local`, grouped. Required first, then optional groups folded.
 
 ---
 
-## 8. Integrations (Home key `i`)
+## Integrations (Home key `i`)
 
 Other tools, reached through the user's agent and its MCPs. One word per row; details on
 `enter`. Skills are installed once per folder, for all tools.
@@ -308,7 +315,7 @@ Export detail (Jira) is the same, with the prompt
 
 ---
 
-## 9. Command palette (`ctrl+p`, from anywhere)
+## Command palette (`ctrl+p`, from anywhere)
 
 ```
 ┌──────────────────────────────────────────────┐
@@ -325,7 +332,7 @@ Switch project, Copy MCP snippet, Open logs.
 
 ---
 
-## 10. No TTY (cloud session, agent runs `graphico`)
+## No TTY (cloud session, agent runs `graphico`)
 
 Plain text, no colors when piped. `--json` on every read command.
 
