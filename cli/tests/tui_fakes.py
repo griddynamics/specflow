@@ -112,6 +112,13 @@ class FakeServices(Services):
     def snippet(self) -> str:
         return "claude mcp add-json graphico '{}'"
 
+    def agent_commands(self) -> dict[str, str]:
+        return {
+            "claude": "claude mcp add-json graphico '{}'",
+            "codex": "[mcp_servers.graphico]",
+            "other": self.snippet(),
+        }
+
     def agent_connected(self) -> bool:
         return True
 

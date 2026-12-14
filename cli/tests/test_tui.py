@@ -10,7 +10,7 @@ from textual.pilot import Pilot
 from textual.widgets import Input, OptionList, Static, Tree
 
 from graphico_cli import doctor, integrations
-from graphico_cli.tui import glyph, theme, wizard
+from graphico_cli.tui import glyph, splash, theme, wizard
 from graphico_cli.tui import home as home_module
 from graphico_cli.tui.app import GraphicoApp, GraphicoCommands
 from graphico_cli.tui.base import AppScreen
@@ -50,11 +50,33 @@ async def test_splash_any_key_skips(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_splash_runs_checks_and_ends_after_animation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(splash, "DURATION", 0.2)
+    fake = FakeServices(tmp_path)
+    app = GraphicoApp(fake, splash=True)
+    async with app.run_test(size=SIZE) as pilot:
+        await pilot.pause()
+        assert isinstance(app.screen, SplashScreen)
+        art = app.screen.query_one(splash.SplashArt)
+        art.ready = False
+        assert "loading" in str(art.render())
+        art.ready = True
+        await pilot.pause(0.6)
+        await settle(pilot)
+        assert isinstance(app.screen, HomeScreen)
+        assert fake.status_calls >= 1
+
+
+@pytest.mark.asyncio
 async def test_first_run_opens_setup_then_esc_returns_home(tmp_path: Path) -> None:
     app, _ = make(tmp_path, first=True)
     async with app.run_test(size=SIZE) as pilot:
         await settle(pilot)
         assert isinstance(app.screen, wizard.SetupScreen)
+        assert app.screen.index == 1  # every check passed during the splash: keys first
+        await pilot.press("escape")
+        await settle(pilot)
+        assert app.screen.index == 0
         await pilot.press("escape")
         await settle(pilot)
         assert isinstance(app.screen, HomeScreen)
@@ -75,6 +97,9 @@ async def test_wizard_walks_all_five_steps_and_esc_goes_back(tmp_path: Path) -> 
         await settle(pilot)
         setup = app.screen
         assert isinstance(setup, wizard.SetupScreen)
+        assert setup.index == 1  # checks passed during the splash
+        await pilot.press("escape")  # back to check, which shows them
+        await settle(pilot)
         assert setup.index == 0
         await pilot.press("enter")  # check -> keys
         await settle(pilot)
@@ -513,3 +538,38 @@ def test_glyph_density_follows_the_count_and_gaps_blink() -> None:
     drawn = glyph.draw(40, 12, nodes=20, gap_nodes=frozenset({19}), blink_on=True)
     assert "◉" in drawn.plain
     assert "◉" not in glyph.draw(40, 12, nodes=20, gap_nodes=frozenset({19}), blink_on=False).plain
+
+
+@pytest.mark.asyncio
+async def test_agent_step_shows_and_copies_the_highlighted_command(tmp_path: Path) -> None:
+    app, _ = make(tmp_path, first=True)
+    copied: list[str] = []
+    app.copy_to_clipboard = copied.append  # type: ignore[method-assign]
+    async with app.run_test(size=SIZE) as pilot:
+        await settle(pilot)
+        setup = app.screen
+        assert isinstance(setup, wizard.SetupScreen)
+        setup.go(3)
+        await settle(pilot)
+        command = setup.query_one("#snippet", Static)
+        assert "claude mcp add-json" in str(command.render())
+        await pilot.press("c")
+        await pilot.press("down")
+        await settle(pilot)
+        assert "[mcp_servers.graphico]" in str(command.render())
+        await pilot.click("#snippet")
+        await settle(pilot)
+    assert copied == ["claude mcp add-json graphico '{}'", "[mcp_servers.graphico]"]
+
+
+@pytest.mark.asyncio
+async def test_first_run_waits_for_the_splash(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(splash, "DURATION", 0.6)
+    fake = FakeServices(tmp_path, first=True)
+    app = GraphicoApp(fake, splash=True)
+    async with app.run_test(size=SIZE) as pilot:
+        await pilot.pause(0.2)
+        assert isinstance(app.screen, SplashScreen)  # checks are done, the splash still plays
+        await pilot.pause(0.8)
+        await settle(pilot)
+        assert isinstance(app.screen, wizard.SetupScreen)

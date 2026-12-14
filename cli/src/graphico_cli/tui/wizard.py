@@ -6,7 +6,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, ClassVar, Final, cast
 
 from rich.text import Text
-from textual import work
+from textual import events, work
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
@@ -95,7 +95,8 @@ class CheckStep(Step):
 
     def activate(self) -> None:
         super().activate()
-        self.action_recheck()
+        if self.checks is None:
+            self.action_recheck()
 
     def action_recheck(self) -> None:
         self.checks = None
@@ -353,7 +354,8 @@ class StartStep(Step):
 
 
 class AgentStep(Step):
-    """Detected agents are listed; ``enter`` connects one; the snippet is for anything else."""
+    """Detected agents are listed; ``enter`` connects one. Below, the highlighted row's command in full:
+    ``c`` or a click copies it."""
 
     BINDINGS: ClassVar = [Binding("c", "copy", "copy"), Binding("s", "skip", "skip")]
     ROWS: ClassVar = (("claude", "Claude Code"), ("codex", "Codex"), ("other", "Other"))
@@ -361,7 +363,7 @@ class AgentStep(Step):
     def __init__(self) -> None:
         super().__init__()
         self.words: dict[str, str] = {}
-        self.snippet = ""
+        self.commands: dict[str, str] = {}
 
     def compose(self) -> ComposeResult:
         yield OptionList(id="agents")
@@ -375,17 +377,17 @@ class AgentStep(Step):
     def _detect(self) -> None:
         services = self.gapp.services
         found = services.clients()
-        snippet = services.snippet()
-        self.app.call_from_thread(self.fill, found, snippet)
+        commands = services.agent_commands()
+        self.app.call_from_thread(self.fill, found, commands)
 
-    def fill(self, found: dict[str, bool], snippet: str) -> None:
-        self.snippet = snippet
+    def fill(self, found: dict[str, bool], commands: dict[str, str]) -> None:
+        self.commands = commands
         for key, _ in self.ROWS:
             if key != "other" and self.words.get(key) != "CONNECTED":
                 self.words[key] = "FOUND" if found.get(key) else "MISSING"
         self.words["other"] = "snippet"
         self.paint()
-        self.query_one("#snippet", Static).update(Text(snippet, style=theme.MUTED, no_wrap=True, overflow="ellipsis"))
+        self.show_command()
 
     def paint(self) -> None:
         options = self.query_one(OptionList)
@@ -398,13 +400,30 @@ class AgentStep(Step):
             options.add_option(Option(line, id=key))
         options.highlighted = highlighted
 
+    def highlighted_key(self) -> str:
+        options = self.query_one(OptionList)
+        index = options.highlighted or 0
+        return self.ROWS[index][0] if index < len(self.ROWS) else "other"
+
+    def show_command(self) -> None:
+        text = self.commands.get(self.highlighted_key(), "")
+        self.query_one("#snippet", Static).update(Text(text, style=theme.MUTED))
+
+    def on_option_list_option_highlighted(self, event: OptionList.OptionHighlighted) -> None:
+        event.stop()
+        self.show_command()
+
+    def on_click(self, event: events.Click) -> None:
+        if event.widget is not None and event.widget.id == "snippet":
+            self.action_copy()
+
     def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
         event.stop()
         key = event.option_id or ""
         if key == "other":
             self.action_copy()
         elif self.words.get(key) != "FOUND" and self.words.get(key) != "CONNECTED":
-            self.notify(f"{key} is not on PATH", severity="warning", timeout=3)
+            self.notify(f"{key} is not on PATH: copy the command (c) and run it where it is", severity="warning")
         else:
             self._connect(key)
 
@@ -424,8 +443,10 @@ class AgentStep(Step):
             self.post_message(self.Done())
 
     def action_copy(self) -> None:
-        self.app.copy_to_clipboard(self.snippet)
-        self.notify("snippet copied", timeout=2)
+        text = self.commands.get(self.highlighted_key(), "")
+        if text:
+            self.app.copy_to_clipboard(text)
+            self.notify("copied", timeout=2)
 
     def action_skip(self) -> None:
         self.post_message(self.Done())
@@ -510,11 +531,16 @@ STEP_FACTORIES: Final[dict[str, Callable[[], Step]]] = {
 
 
 class SetupScreen(AppScreen):
-    """The wizard. ``esc`` is one step back; on the first step it leaves."""
+    """The wizard. ``esc`` is one step back; on the first step it leaves.
 
-    def __init__(self) -> None:
+    ``checks`` are environment checks already run (during the splash): the check step shows them, and when none
+    failed the wizard opens on the keys step.
+    """
+
+    def __init__(self, checks: list[doctor.Check] | None = None) -> None:
         super().__init__()
         self.index = 0
+        self.checks = checks
 
     def compose(self) -> ComposeResult:
         yield Static(id="stepbar")
@@ -526,7 +552,12 @@ class SetupScreen(AppScreen):
         yield Footer()
 
     def on_mount(self) -> None:
-        self.go(0)
+        if self.checks is None:
+            self.go(0)
+            return
+        check = self.query_one(f"#{STEPS[0]}", CheckStep)
+        check.show(self.checks)
+        self.go(0 if any(c.status == doctor.FAIL for c in self.checks) else 1)
 
     @property
     def step(self) -> Step:

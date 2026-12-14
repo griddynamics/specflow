@@ -1,4 +1,6 @@
-"""Screen 1: the splash. Under a second, any key skips: nodes appear one by one, edges draw, the wordmark fades in."""
+"""Screen 1: the splash. Nodes appear one by one, edges draw, the wordmark fades in while the startup checks run.
+
+It ends when the animation is done and the app says the checks are done (`ready`); any key skips it at once."""
 
 from __future__ import annotations
 
@@ -21,16 +23,20 @@ WORDMARK: Final = (
     " ██████  ██   ██ ██   ██ ██      ██   ██ ██  ██████  ██████ ",
 )
 TAGLINE: Final = "graph · gap · plan"
-DURATION: Final = 0.9
+DURATION: Final = 6.0
 STEP: Final = 0.04
 ART_WIDTH: Final = 62
 GRAPH_HEIGHT: Final = 6
 TAGLINE_AT: Final = 0.8
+LOADING: Final = "loading"
+DOTS_EVERY: Final = 0.4
 
 
 class SplashArt(Widget):
-    DEFAULT_CSS = "SplashArt { width: 64; height: 14; }"
+    DEFAULT_CSS = "SplashArt { width: 64; height: 16; }"
     progress = reactive(0.0)
+    dots = reactive(0)
+    ready = reactive(default=False)
 
     def render(self) -> Text:
         p = self.progress
@@ -50,6 +56,10 @@ class SplashArt(Widget):
                 text.append(shown, style=theme.gradient(column / ART_WIDTH))
             text.append("\n")
         text.append(TAGLINE.center(ART_WIDTH), style=theme.MUTED if p > TAGLINE_AT else theme.RULE)
+        text.append("\n\n")
+        if not self.ready:
+            loading = LOADING + "." * self.dots + " " * (3 - self.dots)
+            text.append(loading.center(ART_WIDTH), style=theme.MUTED)
         return text
 
 
@@ -64,9 +74,15 @@ class SplashScreen(Screen[None]):
 
     def _advance(self) -> None:
         self._elapsed += STEP
-        self.query_one(SplashArt).progress = min(1.0, self._elapsed / DURATION)
-        if self._elapsed >= DURATION:
+        art = self.query_one(SplashArt)
+        art.progress = min(1.0, self._elapsed / DURATION)
+        art.dots = int(self._elapsed / DOTS_EVERY) % 4
+        if self._elapsed >= DURATION and art.ready:
             self.finish()
+
+    def mark_ready(self) -> None:
+        """The startup checks are done: stop the loading dots; the splash ends once the animation has too."""
+        self.query_one(SplashArt).ready = True
 
     def on_key(self, event: events.Key) -> None:
         event.stop()

@@ -39,6 +39,12 @@ def claude_argv(scope: str = "user") -> list[str]:
     return ["claude", "mcp", "add-json", "--scope", scope, SERVER_NAME, claude_json()]
 
 
+def claude_command(scope: str = "user") -> str:
+    """The shell line that adds the server to Claude Code."""
+
+    return shlex.join(claude_argv(scope))
+
+
 def codex_table() -> str:
     helper = json.dumps(headers_helper())  # a TOML basic string is the JSON string
     return f'{CODEX_TABLE}\nurl = "{MCP_URL}"\nhttp_headers_helper = {helper}\n'
@@ -76,7 +82,7 @@ def write_codex(config: Path | None = None) -> tuple[bool, str]:
 
 
 def snippets() -> str:
-    quoted = shlex.join(claude_argv())
+    quoted = claude_command()
     return f"Claude Code (run once):\n  {quoted}\n\nCodex (~/.codex/config.toml):\n" + "".join(
         f"  {line}\n" for line in codex_table().splitlines()
     )

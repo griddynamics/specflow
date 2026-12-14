@@ -123,6 +123,7 @@ class HomeScreen(Screen[None]):
         self.rows: dict[str, str] = {}
         self._timer: Timer | None = None
         self._polling = False
+        self.painted = False
         self._agent_checked = -AGENT_RECHECK_SECONDS
         self._last_error = ""
 
@@ -142,7 +143,9 @@ class HomeScreen(Screen[None]):
         frame = self.query_one("#frame")
         frame.border_title = "graphico"
         frame.border_subtitle = home_path(self.gapp.services.folder)
+        self.painted = True
         self.paint()
+        self.gapp.apply_startup()
 
     def on_resize(self) -> None:
         self.set_class(self.size.width < NARROW, "-narrow")

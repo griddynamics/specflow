@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
 
 from graphico_cli import (
+    clipboard,
     connect,
     doctor,
     issuer,
@@ -160,3 +163,16 @@ def test_email_source_is_named() -> None:
     assert setup.pick_email_with_source("a@b.co", "", "") == ("a@b.co", "kept from .env.local")
     assert setup.pick_email_with_source("", "", "g@h.io")[1] == "git config user.email"
     assert setup.pick_email_with_source("", "bad", "")[0] == setup.DEFAULT_EMAIL
+
+
+def test_clipboard_uses_the_first_tool_that_exists(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(clipboard.shutil, "which", lambda name: "/usr/bin/xclip" if name == "xclip" else None)
+    seen: list[tuple[list[str], str | None]] = []
+
+    def fake_run(argv: Any, **kwargs: Any) -> Any:
+        seen.append((list(argv), kwargs.get("stdin_text")))
+        return subprocess.CompletedProcess(list(argv), 0, "", "")
+
+    monkeypatch.setattr(proc, "run", fake_run)
+    assert clipboard.copy("hello")
+    assert seen == [(["xclip", "-selection", "clipboard"], "hello")]

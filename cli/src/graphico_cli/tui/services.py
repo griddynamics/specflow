@@ -124,6 +124,15 @@ class Services:
     def snippet(self) -> str:
         return connect.snippets()
 
+    def agent_commands(self) -> dict[str, str]:
+        """What to run or paste per agent row: the Claude Code command, the Codex table, both for anything else."""
+
+        return {
+            "claude": connect.claude_command(),
+            "codex": connect.codex_table().rstrip("\n"),
+            "other": connect.snippets(),
+        }
+
     def agent_connected(self) -> bool:
         return connect.connected()
 

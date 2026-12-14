@@ -39,8 +39,11 @@ def run(
     capture: bool = False,
     timeout: float | None = None,
     detached: bool = False,
+    stdin_text: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Run ``argv``; output is captured as text when ``capture``, else it goes to the terminal.
+
+    ``stdin_text`` is written to the program's stdin.
 
     ``detached`` also closes stdin, so the program can never ask a question (needed under a full-screen UI).
     """
@@ -50,14 +53,14 @@ def run(
         list(argv),
         env=None if env is None else dict(env),
         cwd=cwd,
-        stdin=subprocess.DEVNULL if detached else None,
+        stdin=subprocess.PIPE if stdin_text is not None else subprocess.DEVNULL if detached else None,
         stdout=pipe,
         stderr=pipe,
         text=True,
     ) as child:
         _track(child)
         try:
-            stdout, stderr = child.communicate(timeout=timeout)
+            stdout, stderr = child.communicate(input=stdin_text, timeout=timeout)
         except subprocess.TimeoutExpired:
             child.kill()
             child.communicate()

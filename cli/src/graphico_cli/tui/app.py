@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
+import os
+import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
-from typing import ClassVar, Final, cast
+from typing import Any, ClassVar, Final, cast
 
-from textual import work
+from textual import events, work
 from textual.app import App
 from textual.command import DiscoveryHit, Hit, Hits, Provider
 from textual.screen import Screen
 
-from graphico_cli import proc
+from graphico_cli import clipboard, doctor, proc
 from graphico_cli.tui import wizard
 from graphico_cli.tui.base import Answer, ConfirmScreen
 from graphico_cli.tui.graph_screen import GraphScreen
@@ -49,6 +52,25 @@ class GraphicoCommands(Provider):
                 yield Hit(score, matcher.highlight(name), callback, help=help_text)
 
 
+DEBUG_LOG: Final = os.environ.get("GRAPHICO_DEBUG_LOG", "")
+
+
+def debug(line: str) -> None:
+    """One line to ``$GRAPHICO_DEBUG_LOG`` when set (startup and key events, for terminal-specific issues)."""
+
+    if DEBUG_LOG:
+        with Path(DEBUG_LOG).open("a", encoding="utf-8") as log:
+            log.write(f"{time.monotonic():.2f} {line}\n")
+
+
+@dataclass(frozen=True)
+class Startup:
+    first_run: bool
+    report: dict[str, Any] | None
+    agent: bool
+    checks: list[doctor.Check] | None = None
+
+
 class GraphicoApp(App[None]):
     CSS_PATH = "graphico.tcss"
     COMMANDS: ClassVar = {GraphicoCommands}
@@ -58,6 +80,21 @@ class GraphicoApp(App[None]):
         super().__init__()
         self.services = services or Services()
         self.splash = splash
+        self.startup: Startup | None = None
+
+    async def on_event(self, event: events.Event) -> None:
+        if DEBUG_LOG and isinstance(event, events.Key | events.ScreenResume):
+            debug(f"{type(event).__name__} {getattr(event, 'key', '')} stack={self.stack_names()}")
+        await super().on_event(event)
+
+    def stack_names(self) -> list[str]:
+        return [type(screen).__name__ for screen in self.screen_stack]
+
+    def copy_to_clipboard(self, text: str) -> None:
+        """OSC 52 (reaches the local clipboard over SSH) plus the platform tool (Terminal.app ignores OSC 52)."""
+
+        super().copy_to_clipboard(text)
+        clipboard.copy(text)
 
     async def action_quit(self) -> None:
         proc.terminate_all()
@@ -68,20 +105,62 @@ class GraphicoApp(App[None]):
         self.push_screen(HomeScreen())
         if self.splash:
             self.push_screen(SplashScreen(), self.after_splash)
-        else:
-            self.check_first_run()
-
-    def after_splash(self, _result: None) -> None:
-        self.check_first_run()
+        self.run_startup_checks()
 
     @work(thread=True, group="first-run", exclusive=True)
-    def check_first_run(self) -> None:
+    def run_startup_checks(self) -> None:
+        """All startup work while the splash plays: first run; then environment checks, or stack status and agent."""
         try:
             first = self.services.first_run()
         except RECOVERABLE:
             first = True
+        report: dict[str, Any] | None = None
+        agent = False
+        checks: list[doctor.Check] | None = None
         if first:
-            self.call_from_thread(self.open_screen, "setup")
+            try:
+                checks = self.services.environment_checks()
+            except RECOVERABLE:
+                checks = None
+        else:
+            try:
+                report = self.services.status()
+            except RECOVERABLE:
+                report = None
+            try:
+                agent = self.services.agent_connected()
+            except RECOVERABLE:
+                agent = False
+        self.call_from_thread(self.startup_done, Startup(first_run=first, report=report, agent=agent, checks=checks))
+
+    def startup_done(self, startup: Startup) -> None:
+        self.startup = startup
+        if isinstance(self.screen, SplashScreen):
+            self.screen.mark_ready()
+        else:
+            self.apply_startup()
+
+    def after_splash(self, _result: None) -> None:
+        self.apply_startup()
+
+    def apply_startup(self) -> None:
+        debug(f"apply_startup startup={self.startup} stack={self.stack_names()}")
+        startup = self.startup
+        if startup is None:
+            return
+        home = next((screen for screen in self.screen_stack if isinstance(screen, HomeScreen)), None)
+        if home is None or not home.painted or isinstance(self.screen, SplashScreen):
+            return  # Home calls this again once it has painted; the splash calls it when it ends
+        self.startup = None
+        if isinstance(home, HomeScreen):
+            if startup.report is not None:
+                home.apply_report(startup.report)
+            if startup.agent:
+                home.set_agent(connected=True)
+        if startup.first_run:
+            while len(self.screen_stack) > BASE_DEPTH:
+                self.pop_screen()
+            self.push_screen(wizard.SetupScreen(startup.checks))
 
     # Navigation
     def make_screen(self, name: str) -> Screen[None] | None:
