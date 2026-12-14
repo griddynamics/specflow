@@ -1,0 +1,95 @@
+# The `graphico` launcher's stack (`graphico up`, compose project `graphico`): postgres, issuer, api, mcp.
+# Layered over docker-compose.yml. No Keycloak and no web UI: a static key server (`issuer`) serves the public
+# key of the token issuer `graphico` runs on the host, and the engine verifies those tokens through its normal
+# OIDC path (issuer, JWKS, audience, client id, expiry, verified email). Nothing here changes the engine, the
+# Helm values or `make up`.
+#
+# Everything is renamed (containers, images, volumes) and moved to other host ports so it can run beside the
+# `make up` stack: api 127.0.0.1:8100, mcp 127.0.0.1:8102, postgres not published.
+# GRAPHICO_ISSUER_PUBLIC (the folder with jwks.json) is set by `graphico up`.
+services:
+  postgres:
+    container_name: graphico-postgres
+    ports: !reset []
+    volumes: !override
+      - graphico-postgres-data:/var/lib/postgresql/data
+      - ./backend/postgres-init:/docker-entrypoint-initdb.d:ro
+
+  issuer:
+    image: busybox:1.37.0
+    container_name: graphico-issuer
+    user: "10001:10001"
+    read_only: true
+    cap_drop:
+      - ALL
+    mem_limit: 32m
+    command: ["httpd", "-f", "-p", "8080", "-h", "/srv"]
+    volumes:
+      - "${GRAPHICO_ISSUER_PUBLIC:?run graphico up}:/srv:ro"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO /dev/null http://127.0.0.1:8080/jwks.json || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 6
+
+  api:
+    image: graphico-api:local
+    container_name: graphico-api
+    ports: !override
+      - "127.0.0.1:8100:8000"
+    volumes: !override
+      - type: volume
+        source: graphico-graph-state
+        target: /var/lib/specflow/graph
+      - type: volume
+        source: graphico-api-tmp
+        target: /var/tmp/specflow
+    depends_on: !override
+      postgres:
+        condition: service_healthy
+      issuer:
+        condition: service_healthy
+    environment:
+      APP_ENV: "local"
+      DATABASE_HOST: "graphico-postgres"
+      OIDC_ISSUER: "http://issuer:8080"
+      AUTH_JWKS_URL: "http://issuer:8080/jwks.json"
+      AUTH_API_AUDIENCE: "graphico-api"
+      AUTH_API_CLIENT_IDS: "graphico-cli"
+      MCP_RESOURCE_URL: "http://localhost:8102/mcp"
+      MCP_CLIENT_IDS: "graphico-mcp"
+
+  mcp:
+    image: graphico-mcp:local
+    container_name: graphico-mcp
+    ports: !override
+      - "127.0.0.1:8102:8102"
+    depends_on: !override
+      issuer:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+    environment:
+      APP_ENV: "local"
+      MCP_PORT: "8102"
+      MCP_RESOURCE_URL: "http://localhost:8102/mcp"
+      MCP_CLIENT_IDS: "graphico-mcp"
+      API_INTERNAL_URL: "http://graphico-api:8000"
+      OIDC_ISSUER: "http://issuer:8080"
+      AUTH_JWKS_URL: "http://issuer:8080/jwks.json"
+      AUTH_API_AUDIENCE: "graphico-api"
+      AUTH_API_CLIENT_IDS: "graphico-cli"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8102/readyz', timeout=4)"]
+      interval: 10s
+      timeout: 6s
+      retries: 6
+      start_period: 30s
+
+volumes:
+  graphico-postgres-data:
+    name: graphico-postgres-data
+  graphico-graph-state:
+    name: graphico-graph-state
+  graphico-api-tmp:
+    name: graphico-api-tmp
