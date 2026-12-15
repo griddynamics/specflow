@@ -37,7 +37,8 @@ ADD_DOCUMENTS: Final = (
 )
 ROW_NAMES: Final = ("Stack", "Sources", "Graph", "Gaps", "Plan", "Agent")
 ROW_SCREENS: Final = {"Stack": "stack", "Sources": "sources", "Graph": "graph", "Agent": "agent"}
-ROW_PROMPTS: Final = {"Gaps": "Answer the open Graphico gaps", "Plan": "Generate the Graphico plan"}
+# The Agent screen step (0-based) a Home row opens.
+ROW_STEPS: Final = {"Gaps": 2, "Plan": 3}
 # The key shown beside the Next sentence: an action key, or the key of the screen the step opens.
 ACTION_KEYS: Final = {
     "start": "u",
@@ -103,6 +104,22 @@ def next_step(report: dict[str, Any] | None, *, agent: bool) -> NextStep | None:
         "Plan", "Ask your agent what to build first, or export the plan to Jira or Linear (i).", "integrations"
     )
     return next((step for due, step in steps if due), done)
+
+
+def how_it_works(report: dict[str, Any] | None) -> list[str]:
+    """Agent screen steps: ``done``, ``next`` (the first not done) or blank (all blank until loaded)."""
+
+    if report is None:
+        return [""] * 4
+    built = report["graph"]["status"] in BUILT
+    done = [
+        int(report["sources"]["files"]) > 0,
+        built,
+        built and not int(report["gaps_open"]),
+        report["plan"]["has_plan"],
+    ]
+    current = done.index(False) if False in done else -1
+    return ["done" if flag else "next" if index == current else "" for index, flag in enumerate(done)]
 
 
 def _stack_word(report: dict[str, Any]) -> str:
@@ -366,8 +383,8 @@ class HomeScreen(Screen[None]):
     def action_open_row(self) -> None:
         """``enter`` only ever opens a screen; the actions have their own keys."""
 
-        if self.selected in ROW_PROMPTS:
-            self.gapp.open_agent(ROW_PROMPTS[self.selected])
+        if self.selected in ROW_STEPS:
+            self.gapp.open_agent(ROW_STEPS[self.selected])
         else:
             self.action_open(ROW_SCREENS[self.selected])
 

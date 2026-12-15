@@ -205,12 +205,12 @@ class GraphicoApp(App[None]):
             self.pop_screen()
         self.push_screen(screen)
 
-    def open_agent(self, prompt: str) -> None:
-        """The agent screen with the sentence ``prompt`` highlighted."""
+    def open_agent(self, step: int) -> None:
+        """The agent screen with step ``step`` (0-based) of "How Graphico works" selected."""
 
         while len(self.screen_stack) > BASE_DEPTH:
             self.pop_screen()
-        self.push_screen(AgentScreen(prompt))
+        self.push_screen(AgentScreen(step))
 
     def open_setup(self, step: str) -> None:
         """The wizard opened on ``step`` (``esc`` still returns to Home)."""
@@ -283,7 +283,7 @@ class GraphicoApp(App[None]):
                 "Pull newer images",
                 lambda: self.confirm("Pull newer images and restart?", lambda: self.stack_action("update")),
             ),
-            ("Agent", "Connect, skills and what to say", go("agent")),
+            ("Agent", "Connect, skills and the steps", go("agent")),
             ("Add files", "Pick files from this folder", go("sources")),
             ("Switch project", "Bind this folder to a project", go("project")),
             ("Copy MCP snippet", "For agents not listed", self.copy_snippet),

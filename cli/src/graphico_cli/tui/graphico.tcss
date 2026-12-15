@@ -93,3 +93,6 @@ CommandList { background: $bg; }
 #filter.-show { display: block; }
 
 Toast { background: $bg; border-left: outer $teal; }
+
+#how { height: auto; margin: 1 0 0 0; border-top: solid $rule; }
+#restart { color: $amber; padding: 1 0 0 0; }

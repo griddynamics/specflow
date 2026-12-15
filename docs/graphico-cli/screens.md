@@ -355,45 +355,40 @@ Export detail (Jira) is the same, with the prompt
 
 ## Agent (Home key `m`)
 
-Connect the agent, check the skills, and the sentences to say to it. The connect list is the
-same widget as the wizard's agent step. After a connect: one line telling the user to restart
-the agent session. `c` copies the highlighted command or sentence; `<link>` and `<KEY>` are
-placeholders the user fills in.
+Connect the agent, install the skills, and see what to say at each step. The agent rows are
+the same widget as the wizard's agent step; here the Skills row joins them and the connect
+command shows only while the highlighted agent is not `CONNECTED` (`FOUND`, `MISSING`, Other).
+After a connect: one line telling the user to restart the agent session. "How Graphico works"
+reads the status report Home uses: `✔` done, `▸ … NEXT` (amber) the first step not done, blank
+later. Done: 1 files added; 2 graph built; 3 built graph with no open gaps; 4 plan exists.
 
 ```
-┌ agent ───────────────────────────────────────────────────────────────┐
-│ ▸ Claude Code    FOUND                                               │
-│   Codex          MISSING                                             │
-│   Other          snippet                                             │
-│                                                                      │
-│   claude mcp add-json --scope user graphico '{"type": "http", ...}'  │
-│   Restart your agent session so it loads the server.                 │
-│                                                                      │
-│   Skills  INSTALLED                                                  │
-│                                                                      │
-│   Say to your agent                                                  │
-│ ▸ Add materials/ to Graphico                                         │
-│   runs graphico add                                                  │
-│   Import the Notion page <link> into Graphico                        │
-│   graphico-import skill; files land in materials/notion/             │
-│   Build the Graphico graph                                           │
-│   runs graphico build --wait                                         │
-│   Answer the open Graphico gaps                                      │
-│   MCP answer_gaps; it asks you for every answer                      │
-│   Generate the Graphico plan                                         │
-│   runs graphico plan --wait                                          │
-│   What should I build first?                                         │
-│   MCP list_tasks and get_task_brief                                  │
-│   Export the Graphico plan to Jira project <KEY>                     │
-│   graphico-export-plan skill                                         │
-├──────────────────────────────────────────────────────────────────────┤
-│ enter connect  c copy  s skills                           esc back   │
-└──────────────────────────────────────────────────────────────────────┘
+┌ agent ───────────────────────────────────────────────────────┐
+│  Claude Code   CONNECTED                                     │
+│  Codex         FOUND                                         │
+│  Other         snippet                                       │
+│  Skills        INSTALLED                                     │
+│                                                              │
+│  claude mcp add-json ...        (only on a row not CONNECTED)│
+├──────────────────────────────────────────────────────────────┤
+│  How Graphico works                                          │
+│   ✔ 1  Add your materials                                    │
+│   ▸ 2  Build the knowledge graph                      NEXT   │
+│     3  Answer the gaps with your agent                       │
+│     4  Generate the plan and export it                       │
+│                                                              │
+│   Say to your agent  "Build the Graphico graph"    or  b     │
+├──────────────────────────────────────────────────────────────┤
+│ ↑↓ select  enter connect  c copy  esc back                   │
+└──────────────────────────────────────────────────────────────┘
 ```
 
-`tab` moves between the connect list and the sentences. `enter` connects on the connect
-list; `c` (or `enter`) copies on the sentences. Skills are `INSTALLED` when both
-`.claude/skills` and `.agents/skills` have them; `s` installs or refreshes.
+`↑↓` moves over both blocks. `enter` connects on an agent row and installs on Skills (so does
+`s`; the footer shows `enter connect` only on an agent row); on a step row it does nothing.
+The detail line is for the selected step; `c` copies its sentence (on an agent row: the
+command). Its key is the local action, working on this screen: `f` Sources, `b` build,
+`p` plan; step 3 has none. Home's Gaps and Plan rows open this screen on step 3 and 4.
+Notion, Jira and the other tools' sentences live in Integrations (`i`).
 
 ---
 

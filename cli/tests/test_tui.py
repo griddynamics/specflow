@@ -14,7 +14,8 @@ from graphico_cli import doctor, integrations, status
 from graphico_cli.api import ApiError
 from graphico_cli.tui import glyph, splash, theme, wizard
 from graphico_cli.tui import home as home_module
-from graphico_cli.tui.agent_screen import PROMPTS, AgentScreen, PromptList
+from graphico_cli.tui.agent_connect import AgentList
+from graphico_cli.tui.agent_screen import STEPS, AgentScreen, StepList
 from graphico_cli.tui.app import GraphicoApp, GraphicoCommands
 from graphico_cli.tui.base import AppScreen
 from graphico_cli.tui.graph_screen import GraphScreen
@@ -638,11 +639,9 @@ async def test_enter_opens_the_selected_row(tmp_path: Path, steps: int, screen: 
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("row_downs", "prompt"), [(0, "Answer the open Graphico gaps"), (1, "Generate the Graphico plan")]
-)
-async def test_gaps_and_plan_rows_open_the_agent_screen_on_their_prompt(
-    tmp_path: Path, row_downs: int, prompt: str
+@pytest.mark.parametrize(("row_downs", "step"), [(0, 2), (1, 3)])
+async def test_gaps_and_plan_rows_open_the_agent_screen_on_their_step(
+    tmp_path: Path, row_downs: int, step: int
 ) -> None:
     app, _ = make(tmp_path)
     async with app.run_test(size=SIZE) as pilot:
@@ -651,9 +650,8 @@ async def test_gaps_and_plan_rows_open_the_agent_screen_on_their_prompt(
         await pilot.press("enter")
         await settle(pilot)
         assert isinstance(app.screen, AgentScreen)
-        options = app.screen.query_one(PromptList)
-        assert options.highlighted is not None
-        assert PROMPTS[options.highlighted][0] == prompt
+        assert app.screen.query_one(StepList).highlighted == step
+        assert isinstance(app.focused, StepList)
 
 
 @pytest.mark.asyncio
@@ -714,6 +712,14 @@ async def test_agent_row_opens_the_agent_screen_when_not_connected(tmp_path: Pat
         assert isinstance(app.screen, AgentScreen)
 
 
+def agent_words(screen: Any) -> list[str]:
+    return [str(o.prompt) for o in screen.query_one("#agents", OptionList).options]
+
+
+def step_lines(screen: Any) -> list[str]:
+    return [str(o.prompt).rstrip() for o in screen.query_one(StepList).options]
+
+
 @pytest.mark.asyncio
 async def test_m_opens_the_agent_screen_and_connects(tmp_path: Path) -> None:
     app, fake = make(tmp_path, agent=False)
@@ -723,22 +729,99 @@ async def test_m_opens_the_agent_screen_and_connects(tmp_path: Path) -> None:
         await settle(pilot)
         assert isinstance(app.screen, AgentScreen)
         assert app.screen.query_one("#frame").border_title == "agent"
-        words = [str(o.prompt) for o in app.screen.query_one("#agents", OptionList).options]
-        assert [w.split()[-1] for w in words] == ["FOUND", "MISSING", "snippet"]
-        assert str(app.screen.query_one("#restart", Static).content) == ""
+        assert [w.split()[-1] for w in agent_words(app.screen)] == ["FOUND", "MISSING", "snippet", "INSTALLED"]
+        snippet = app.screen.query_one("#snippet", Static)
+        assert snippet.display
+        assert "claude mcp add-json" in str(snippet.render())
+        assert not app.screen.query_one("#restart", Static).display
         await pilot.press("enter")  # Claude Code
         await settle(pilot)
         assert ("connect", "claude") in fake.calls
-        restart = str(app.screen.query_one("#restart", Static).content)
-        assert restart == "Restart your agent session so it loads the server."
-        assert "CONNECTED" in str(app.screen.query_one("#agents", OptionList).options[0].prompt)
+        restart = app.screen.query_one("#restart", Static)
+        assert str(restart.content) == "Restart your agent session so it loads the server."
+        assert restart.display
+        assert "CONNECTED" in agent_words(app.screen)[0]
+        assert not snippet.display  # a connected agent needs no command
         await pilot.press("escape")
         await settle(pilot)
         assert isinstance(app.screen, HomeScreen)
 
 
 @pytest.mark.asyncio
-async def test_agent_screen_skills_and_prompt_copy(tmp_path: Path) -> None:
+async def test_agent_screen_shows_the_command_only_for_agents_not_connected(tmp_path: Path) -> None:
+    app, _ = make(tmp_path)  # Claude Code connected, Codex missing
+    async with app.run_test(size=SIZE) as pilot:
+        await settle(pilot)
+        app.open_screen("agent")
+        await settle(pilot)
+        snippet = app.screen.query_one("#snippet", Static)
+        assert "CONNECTED" in agent_words(app.screen)[0]
+        assert not snippet.display
+        await pilot.press("down")
+        await settle(pilot)
+        assert snippet.display
+        assert "[mcp_servers.graphico]" in str(snippet.render())
+        await pilot.press("down", "down")  # Other, Skills
+        await settle(pilot)
+        assert not snippet.display
+
+
+@pytest.mark.asyncio
+async def test_agent_screen_skills_row(tmp_path: Path) -> None:
+    app, fake = make(tmp_path)
+    async with app.run_test(size=SIZE) as pilot:
+        await settle(pilot)
+        app.open_screen("agent")
+        await settle(pilot)
+        assert agent_words(app.screen)[3].split()[-1] == "INSTALLED"
+        await pilot.press("s")
+        await settle(pilot)
+        assert fake.calls.count(("skills", None)) == 1
+        await pilot.press("down", "down", "down", "enter")
+        await settle(pilot)
+        assert fake.calls.count(("skills", None)) == 2
+
+
+STEP_CASES = [
+    (
+        "fresh",
+        {"sources": {"files": 0, "processed": 0}, "graph": {"status": None, "changes": {}}},
+        ["next", "", "", ""],
+    ),
+    ("files", {"graph": {"status": None, "changes": {}}}, ["done", "next", "", ""]),
+    ("built with gaps", {}, ["done", "done", "next", ""]),
+    ("gaps answered", {"gaps_open": 0}, ["done", "done", "done", "next"]),
+    ("plan done", {"gaps_open": 0, "plan": {"status": "idle", "has_plan": True}}, ["done", "done", "done", "done"]),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("name", "over", "states"), STEP_CASES)
+async def test_agent_screen_steps_follow_the_status_report(
+    tmp_path: Path, name: str, over: dict[str, Any], states: list[str]
+) -> None:
+    del name
+    app, _ = make(tmp_path, report=report(**over))
+    async with app.run_test(size=SIZE) as pilot:
+        await settle(pilot)
+        app.open_screen("agent")
+        await settle(pilot)
+        lines = step_lines(app.screen)
+        for number, (line, state) in enumerate(zip(lines, states, strict=True), 1):
+            assert (f"✔ {number}" in line) == (state == "done")
+            assert (f"▸ {number}" in line and line.endswith("NEXT")) == (state == "next")
+        assert [name for name, _, _ in STEPS] == [
+            "Add your materials",
+            "Build the knowledge graph",
+            "Answer the gaps with your agent",
+            "Generate the plan and export it",
+        ]
+        if "next" in states:  # the highlight starts on the step to do
+            assert app.screen.query_one(StepList).highlighted == states.index("next")
+
+
+@pytest.mark.asyncio
+async def test_agent_screen_detail_line_copy_and_local_keys(tmp_path: Path) -> None:
     app, fake = make(tmp_path)
     copied: list[str] = []
     app.copy_to_clipboard = copied.append  # type: ignore[method-assign]
@@ -746,17 +829,51 @@ async def test_agent_screen_skills_and_prompt_copy(tmp_path: Path) -> None:
         await settle(pilot)
         app.open_screen("agent")
         await settle(pilot)
-        assert "INSTALLED" in str(app.screen.query_one("#skills-line", Static).content)
-        await pilot.press("s")
+        detail = app.screen.query_one("#detail", Static)
+        assert str(detail.render()) == 'Say to your agent  "Answer the open Graphico gaps"'  # step 3: no key
+        await pilot.press("down", "down", "down", "down")  # Codex, Other, Skills, then onto the steps
         await settle(pilot)
-        assert ("skills", None) in fake.calls
-        await pilot.press("tab")  # to the sentences
-        await pilot.press("down", "down", "c")
+        assert isinstance(app.focused, StepList)
+        assert app.screen.query_one(StepList).highlighted == 0
+        assert str(detail.render()) == 'Say to your agent  "Add materials/ to Graphico"    or  f'
+        await pilot.press("down", "c")
         await settle(pilot)
-        await pilot.press("enter")
+        assert str(detail.render()) == 'Say to your agent  "Build the Graphico graph"    or  b'
+        await pilot.press("enter")  # nothing special on a step row
+        await pilot.press("b")
         await settle(pilot)
-    assert copied == ["Build the Graphico graph", "Build the Graphico graph"]
-    assert PROMPTS[0][0] == "Add materials/ to Graphico"
+        assert ("build", None) in fake.calls
+        await pilot.press("down", "down")
+        await settle(pilot)
+        assert str(detail.render()).endswith('Jira"    or  p')
+        await pilot.press("p")
+        await settle(pilot)
+        assert ("plan", None) in fake.calls
+        await pilot.press("up", "up", "up", "up")  # back over the edge to the agent rows
+        await settle(pilot)
+        assert isinstance(app.focused, AgentList)
+        await pilot.press("f")
+        await settle(pilot)
+        assert type(app.screen).__name__ == "SourcesScreen"
+    assert copied == ["Build the Graphico graph"]
+
+
+@pytest.mark.asyncio
+async def test_agent_screen_footer_lists_only_the_live_keys(tmp_path: Path) -> None:
+    app, _ = make(tmp_path)
+    async with app.run_test(size=SIZE) as pilot:
+        await settle(pilot)
+        app.open_screen("agent")
+        await settle(pilot)
+
+        def shown() -> list[str]:
+            bindings = app.screen.active_bindings.values()
+            return [b.binding.description for b in bindings if b.binding.show and b.enabled]
+
+        assert shown() == ["select", "connect", "copy", "back"]
+        await pilot.press("down", "down", "down")  # Skills row: enter is not "connect"
+        await settle(pilot)
+        assert shown() == ["select", "copy", "back"]
 
 
 @pytest.mark.asyncio
