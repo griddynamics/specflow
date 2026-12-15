@@ -1,0 +1,98 @@
+/* Graphico palette: monochrome base, colour only as accent. Values mirror theme.py. */
+$bg: #0d0d0d;
+$ink: #f2f2f2;
+$muted: #939393;
+$rule: #333333;
+$teal: #2dd4bf;
+$violet: #8b5cf6;
+$amber: #fbbf24;
+$red: #f87171;
+
+Screen {
+    background: $bg;
+    color: $ink;
+}
+
+Footer {
+    background: $bg;
+    color: $muted;
+    border-top: solid $rule;
+    height: 2;
+}
+Footer FooterKey { background: $bg; color: $muted; }
+Footer FooterKey .footer-key--key { background: $bg; color: $ink; text-style: bold; }
+Footer FooterKey .footer-key--description { background: $bg; color: $muted; }
+
+.panel {
+    border: round $rule;
+    border-title-color: $ink;
+    border-subtitle-color: $muted;
+    padding: 0 1;
+    height: 1fr;
+}
+.muted { color: $muted; }
+.pad { padding: 1 2; }
+
+#home-body { height: 1fr; }
+#glyph { width: 32%; border-right: solid $rule; }
+.-narrow #glyph { display: none; }
+#pipeline { width: 1fr; padding: 1 3; }
+PipelineRow.-selected { background: $rule; }
+#next { height: auto; margin: 1 0 0 0; padding: 1 0 0 0; border-top: solid $rule; }
+#splash { align: center middle; content-align: center middle; }
+
+#stepbar { height: 1; padding: 0 1; color: $muted; border-bottom: solid $rule; height: 2; }
+#steps { height: 1fr; }
+.step { padding: 1 3; height: 1fr; overflow: hidden; }
+Screen { overflow: hidden; }
+.field { height: 1; margin: 0 0 1 0; }
+.field-label { color: $muted; width: 20; }
+.field Input { border: none; height: 1; padding: 0 1; background: #1a1a1a; width: 1fr; }
+.field Input:focus { border: none; background: $rule; }
+.step-log { height: 1fr; border-top: solid $rule; }
+.status-line { color: $muted; padding: 1 0 0 0; }
+
+OptionList {
+    background: $bg;
+    border: none;
+    padding: 0;
+}
+OptionList > .option-list--option-highlighted { background: $rule; color: $ink; text-style: none; }
+OptionList:focus > .option-list--option-highlighted { background: $rule; color: $ink; text-style: bold; }
+OptionList > .option-list--option-disabled { color: $muted; }
+
+Tree { background: $bg; padding: 0; }
+Tree > .tree--cursor { background: $rule; color: $ink; }
+Tree:focus > .tree--cursor { background: $rule; color: $ink; text-style: bold; }
+Tree > .tree--guides { color: $rule; }
+
+Input { background: $bg; border: tall $rule; color: $ink; }
+Input:focus { border: tall $teal; }
+
+RichLog { background: $bg; color: $muted; padding: 0 1; }
+
+#tree { height: 1fr; padding: 0 1; }
+.sources-line { height: 1; padding: 0 2; color: $muted; }
+.pane-title { color: $muted; height: 1; }
+
+ConfirmScreen, EditValueScreen { align: center middle; }
+.dialog {
+    width: 60;
+    height: auto;
+    border: round $rule;
+    background: $bg;
+    padding: 1 2;
+}
+.dialog Input { margin-top: 1; }
+
+CommandPalette > Vertical { background: $bg; }
+CommandPalette Input { background: $bg; }
+CommandList { background: $bg; }
+
+#filter { dock: bottom; display: none; }
+#filter.-show { display: block; }
+
+Toast { background: $bg; border-left: outer $teal; }
+
+#how { height: auto; margin: 1 0 0 0; border-top: solid $rule; }
+#restart { color: $amber; padding: 1 0 0 0; }

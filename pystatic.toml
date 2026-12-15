@@ -12,6 +12,7 @@
 # tests (validation/ci/test_*.py) run in make validate-ci-selftest, part of validate-selftest.
 projects = [
     "backend",
+    "cli",
     "frontend",
     "packages/ui",
     "site",

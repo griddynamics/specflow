@@ -57,6 +57,14 @@ $(HOST_TARGETS): export PGSSLMODE ?= verify-full
 $(HOST_TARGETS): export PGSSLROOTCERT ?= $(POSTGRES_TLS_DIR)/ca.pem
 endif
 
+# The `graphico` launcher (cli/, design: docs/graphico-cli/design.md): install it as a tool, check it (lint, types, tests).
+cli-install:
+	uv tool install --editable ./cli
+
+cli-check: cli-lint
+	cd cli && $(KIT_ENV) uv run mypy --strict src
+	cd cli && $(KIT_ENV) uv run pytest -q
+
 # The local stack (docker-compose.yml). --env-file only fills the ${...} values in it.
 # `env` sets the container-side values of the profiles chosen with WITH; with no profile, a
 # LANGFUSE_* from your shell or the env file passes through unchanged.
@@ -81,7 +89,7 @@ VALIDATE_TRACKS := python-lint python-scripts python-arch sql licences typescrip
 VALIDATE_TARGETS := $(addprefix validate-,$(VALIDATE_TRACKS))
 KIT_ENV := env -u VIRTUAL_ENV
 
-.PHONY: validate validate-list validate-install validate-install-python validate-install-python-clones validate-install-typescript validate-selftest validate-ci-selftest $(VALIDATE_TARGETS)
+.PHONY: cli-install cli-lint cli-check validate validate-list validate-install validate-install-python validate-install-python-clones validate-install-typescript validate-selftest validate-ci-selftest $(VALIDATE_TARGETS)
 
 # Python targets run in backend/ (ENV_FILE is passed down); compose is root-only.
 BACKEND_TARGETS := setup models lint unit-test check test-graph-live graph-bench \
@@ -220,6 +228,12 @@ validate-list:
 validate-python-lint:
 	cd backend && $(KIT_ENV) PYTHONPATH=src MYPYPATH=src:examples:tests IMPORTLINTER_CONFIG=importlinter.toml \
 		uv run --project $(VALIDATION)/python/lint bash $(VALIDATION)/python/lint/run.sh .
+	$(MAKE) --no-print-directory cli-lint
+
+# The `graphico` launcher (cli/): the kit's strict ruff with cli/ruff.toml (it only scopes tests and proc.py).
+cli-lint:
+	cd cli && $(KIT_ENV) uv run --project $(VALIDATION)/python/lint ruff format --config ruff.toml --check .
+	cd cli && $(KIT_ENV) uv run --project $(VALIDATION)/python/lint ruff check --config ruff.toml --ignore-noqa .
 
 # Two runs: the backend checks (backend/pystatic.toml), then source-ownership over the whole
 # repository (pystatic.toml), which only a repository-rooted run can judge. Both always run; the
