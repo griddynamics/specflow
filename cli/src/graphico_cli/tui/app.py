@@ -205,6 +205,13 @@ class GraphicoApp(App[None]):
             self.pop_screen()
         self.push_screen(screen)
 
+    def open_agent(self, prompt: str) -> None:
+        """The agent screen with the sentence ``prompt`` highlighted."""
+
+        while len(self.screen_stack) > BASE_DEPTH:
+            self.pop_screen()
+        self.push_screen(AgentScreen(prompt))
+
     def open_setup(self, step: str) -> None:
         """The wizard opened on ``step`` (``esc`` still returns to Home)."""
 

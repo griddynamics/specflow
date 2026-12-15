@@ -37,6 +37,7 @@ Footer FooterKey .footer-key--description { background: $bg; color: $muted; }
 #glyph { width: 32%; border-right: solid $rule; }
 .-narrow #glyph { display: none; }
 #pipeline { width: 1fr; padding: 1 3; }
+PipelineRow.-selected { background: $rule; }
 #next { height: auto; margin: 1 0 0 0; padding: 1 0 0 0; border-top: solid $rule; }
 #splash { align: center middle; content-align: center middle; }
 

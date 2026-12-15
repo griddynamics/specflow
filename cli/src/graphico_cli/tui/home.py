@@ -36,6 +36,20 @@ ADD_DOCUMENTS: Final = (
     "Or ask your agent to import them from Notion, Confluence, Drive (i)."
 )
 ROW_NAMES: Final = ("Stack", "Sources", "Graph", "Gaps", "Plan", "Agent")
+ROW_SCREENS: Final = {"Stack": "stack", "Sources": "sources", "Graph": "graph", "Agent": "agent"}
+ROW_PROMPTS: Final = {"Gaps": "Answer the open Graphico gaps", "Plan": "Generate the Graphico plan"}
+# The key shown beside the Next sentence: an action key, or the key of the screen the step opens.
+ACTION_KEYS: Final = {
+    "start": "u",
+    "project": "f",
+    "sources": "f",
+    "build": "b",
+    "graph": "g",
+    "agent": "m",
+    "copy": "c",
+    "plan": "p",
+    "integrations": "i",
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,7 +62,7 @@ class Row:
 
 @dataclass(frozen=True, slots=True)
 class NextStep:
-    """What the user should do now: the row it belongs to, one sentence, and what ``enter`` does."""
+    """What the user should do now: the row it belongs to, one sentence, and the action behind its key hint."""
 
     row: str
     sentence: str
@@ -145,9 +159,9 @@ def build_rows(report: dict[str, Any] | None, *, agent: bool) -> list[Row]:
     ]
 
 
-def render_row(row: Row) -> Text:
+def render_row(row: Row, *, selected: bool = False) -> Text:
     text = Text()
-    text.append("▸ " if row.current else "  ", style=theme.WORKING)
+    text.append("▸ " if selected else "  ", style=theme.WORKING)
     text.append(f"{row.label:<9}", style=theme.MUTED)
     text.append_text(theme.state_text(row.word))
     if row.hint:
@@ -162,6 +176,17 @@ def home_path(folder: Path) -> str:
         return str(folder)
 
 
+class PipelineRow(Static):
+    """One pipeline row; a click selects it and opens its screen."""
+
+    def __init__(self, name: str) -> None:
+        super().__init__(id=f"row-{name.lower()}")
+        self.row_name = name
+
+    def on_click(self) -> None:
+        cast("HomeScreen", self.screen).select(self.row_name, open_it=True)
+
+
 class HomeScreen(Screen[None]):
     BINDINGS: ClassVar[list[BindingType]] = [
         Binding("s", "open('stack')", "stack"),
@@ -170,17 +195,29 @@ class HomeScreen(Screen[None]):
         Binding("m", "open('agent')", "agent"),
         Binding("i", "open('integrations')", "integrations"),
         Binding("comma", "open('settings')", "settings", key_display=","),
-        Binding("enter", "next", "next"),
+        Binding("up,k", "move(-1)", "select", key_display="↑↓"),
+        Binding("down,j", "move(1)", "select", show=False),
+        Binding("enter", "open_row", "open", key_display="⏎"),
         Binding("q", "quit", "quit"),
-        Binding("p", "generate", "generate plan", show=False),
+        # The action keys: shown in the footer only while the action is the recommended one (check_action),
+        # and always working through the hidden twin below.
+        Binding("b", "build", "build"),
+        Binding("p", "generate", "plan"),
+        Binding("u", "start_stack", "start stack"),
+        Binding("b", "build_quiet", "build", show=False),
+        Binding("p", "generate_quiet", "generate plan", show=False),
+        Binding("u", "start_stack_quiet", "start stack", show=False),
         Binding("c", "copy_gaps", "copy", show=False),
     ]
+    SHOWN: ClassVar[dict[str, str]] = {"build": "build", "generate": "plan", "start_stack": "start"}
 
     def __init__(self) -> None:
         super().__init__()
         self.report: dict[str, Any] | None = None
         self.agent = False
         self.rows: dict[str, str] = {}
+        self.selected = ROW_NAMES[0]
+        self._moved = False
         self._timer: Timer | None = None
         self._polling = False
         self.painted = False
@@ -196,7 +233,7 @@ class HomeScreen(Screen[None]):
             yield GraphGlyph(id="glyph")
             with Vertical(id="pipeline"):
                 for name in ROW_NAMES:
-                    yield Static(id=f"row-{name.lower()}")
+                    yield PipelineRow(name)
                 yield Static(id="next")
         yield Footer()
 
@@ -273,16 +310,20 @@ class HomeScreen(Screen[None]):
 
     def paint(self) -> None:
         rows = build_rows(self.report, agent=self.agent)
-        self.rows = {}
-        for row in rows:
-            self.query_one(f"#row-{row.label.lower()}", Static).update(render_row(row))
-            self.rows[row.label] = f"{row.word} {row.hint}".strip()
         report = self.report
         step = next_step(report, agent=self.agent)
+        if step and not self._moved:
+            self.selected = step.row
+        self.rows = {}
+        for row in rows:
+            widget = self.query_one(f"#row-{row.label.lower()}", PipelineRow)
+            widget.update(render_row(row, selected=row.label == self.selected))
+            widget.set_class(row.label == self.selected, "-selected")
+            self.rows[row.label] = f"{row.word} {row.hint}".strip()
         panel = Text()
         if step:
             panel.append(step.sentence + "  ")
-            panel.append("c" if step.action == "copy" else "enter", style=theme.MUTED)
+            panel.append(ACTION_KEYS.get(step.action, ""), style=theme.MUTED)
         self.query_one("#next", Static).update(panel)
         frame = self.query_one("#frame")
         project = report["project"]["name"] if report and report["project"] else ""
@@ -296,24 +337,46 @@ class HomeScreen(Screen[None]):
 
     # Actions
     def action_open(self, name: str) -> None:
-        self.gapp.open_screen(name)
+        if name == "sources" and self.report is not None and self.report["project"] is None:
+            self.gapp.open_setup("project")  # nothing to list until the folder is linked
+        else:
+            self.gapp.open_screen(name)
 
-    def action_next(self) -> None:
+    def action_build(self) -> None:
+        self.gapp.run_job("build")
+
+    action_build_quiet = action_build
+
+    def action_start_stack(self) -> None:
+        self.gapp.open_screen("start")
+
+    action_start_stack_quiet = action_start_stack
+
+    def select(self, name: str, *, open_it: bool = False) -> None:
+        self.selected = name
+        self._moved = True
+        self.paint()
+        if open_it:
+            self.action_open_row()
+
+    def action_move(self, step: int) -> None:
+        index = ROW_NAMES.index(self.selected) + step
+        self.select(ROW_NAMES[max(0, min(index, len(ROW_NAMES) - 1))])
+
+    def action_open_row(self) -> None:
+        """``enter`` only ever opens a screen; the actions have their own keys."""
+
+        if self.selected in ROW_PROMPTS:
+            self.gapp.open_agent(ROW_PROMPTS[self.selected])
+        else:
+            self.action_open(ROW_SCREENS[self.selected])
+
+    def check_action(self, action: str, _parameters: tuple[object, ...]) -> bool | None:
+        want = self.SHOWN.get(action)
+        if want is None:
+            return True
         step = next_step(self.report, agent=self.agent)
-        if step is None:
-            return
-        app = self.gapp
-        match step.action:
-            case "start":
-                app.open_screen("start")
-            case "project":
-                app.open_setup(step.action)
-            case "sources" | "graph" | "integrations" | "agent":
-                app.open_screen(step.action)
-            case "build" | "plan":
-                app.run_job(step.action)
-            case "copy":
-                self.action_copy_gaps()
+        return step is not None and step.action == want
 
     def action_quit(self) -> None:
         proc.terminate_all()  # a probe still running would hold the exit back
@@ -330,3 +393,5 @@ class HomeScreen(Screen[None]):
             self.notify("the plan is not ready to start", timeout=3)
             return
         self.gapp.run_job("plan")
+
+    action_generate_quiet = action_generate

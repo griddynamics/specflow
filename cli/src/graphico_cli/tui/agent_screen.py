@@ -43,9 +43,10 @@ class PromptList(OptionList):
 class AgentScreen(AppScreen):
     BINDINGS: ClassVar[list[BindingType]] = [Binding("s", "skills", "skills"), *AppScreen.BINDINGS]
 
-    def __init__(self) -> None:
+    def __init__(self, prompt: str | None = None) -> None:
         super().__init__()
         self.skills = "—"
+        self.prompt = prompt
 
     def compose(self) -> ComposeResult:
         with Vertical(id="frame", classes="panel"):
@@ -63,7 +64,7 @@ class AgentScreen(AppScreen):
             line = Text(prompt)
             line.append("\n" + note, style=theme.MUTED)
             options.add_option(Option(line, id=str(number)))
-        options.highlighted = 0
+        options.highlighted = next((n for n, (text, _) in enumerate(PROMPTS) if text == self.prompt), 0)
         self.query_one(AgentConnect).activate()
         self.paint()
         self._detect()

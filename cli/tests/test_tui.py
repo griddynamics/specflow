@@ -14,7 +14,7 @@ from graphico_cli import doctor, integrations, status
 from graphico_cli.api import ApiError
 from graphico_cli.tui import glyph, splash, theme, wizard
 from graphico_cli.tui import home as home_module
-from graphico_cli.tui.agent_screen import PROMPTS, AgentScreen
+from graphico_cli.tui.agent_screen import PROMPTS, AgentScreen, PromptList
 from graphico_cli.tui.app import GraphicoApp, GraphicoCommands
 from graphico_cli.tui.base import AppScreen
 from graphico_cli.tui.graph_screen import GraphScreen
@@ -593,44 +593,122 @@ async def test_fresh_project_home_shows_next_row_and_sentence(tmp_path: Path) ->
     async with app.run_test(size=SIZE) as pilot:
         await settle(pilot)
         assert str(app.screen.query_one("#row-sources", Static).content).strip() == "▸ Sources  NEXT"
-        assert app.screen.rows["Graph"] == "—"  # type: ignore[attr-defined]
         assert str(app.screen.query_one("#next", Static).content).startswith("Add the documents Graphico should read")
+        assert str(app.screen.query_one("#next", Static).content).endswith("f")
+        assert app.screen.rows["Graph"] == "—"  # type: ignore[attr-defined]
         await pilot.press("enter")
         await settle(pilot)
         assert isinstance(app.screen, SourcesScreen)
 
 
 @pytest.mark.asyncio
-async def test_enter_builds_when_the_graph_is_missing(tmp_path: Path) -> None:
+async def test_selection_starts_on_the_recommended_row_and_moves(tmp_path: Path) -> None:
+    app, _ = make(tmp_path)  # gaps open: recommended row is Gaps
+    async with app.run_test(size=SIZE) as pilot:
+        await settle(pilot)
+        home = app.screen
+        assert home.selected == "Gaps"  # type: ignore[attr-defined]
+        assert str(home.query_one("#row-gaps", Static).content).startswith("▸ ")
+        await pilot.press("down")
+        assert home.selected == "Plan"  # type: ignore[attr-defined]
+        await pilot.press("k", "k", "k")
+        assert home.selected == "Sources"  # type: ignore[attr-defined]
+        assert str(home.query_one("#row-sources", Static).content).startswith("▸ ")
+        assert str(home.query_one("#row-gaps", Static).content).startswith("  ")
+        await pilot.press("j")
+        await settle(pilot)  # a poll does not snap the selection back
+        assert home.selected == "Graph"  # type: ignore[attr-defined]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("steps", "screen"),
+    [(0, StackScreen), (1, SourcesScreen), (2, GraphScreen), (5, AgentScreen)],
+)
+async def test_enter_opens_the_selected_row(tmp_path: Path, steps: int, screen: type) -> None:
+    app, fake = make(tmp_path)
+    async with app.run_test(size=SIZE) as pilot:
+        await settle(pilot)
+        await pilot.press("k", "k", "k")  # Gaps -> Stack
+        await pilot.press(*["down"] * steps)
+        await pilot.press("enter")
+        await settle(pilot)
+        assert isinstance(app.screen, screen)
+    assert not [call for call in fake.calls if call[0] in ("build", "plan")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("row_downs", "prompt"), [(0, "Answer the open Graphico gaps"), (1, "Generate the Graphico plan")]
+)
+async def test_gaps_and_plan_rows_open_the_agent_screen_on_their_prompt(
+    tmp_path: Path, row_downs: int, prompt: str
+) -> None:
+    app, _ = make(tmp_path)
+    async with app.run_test(size=SIZE) as pilot:
+        await settle(pilot)
+        await pilot.press(*["down"] * row_downs)
+        await pilot.press("enter")
+        await settle(pilot)
+        assert isinstance(app.screen, AgentScreen)
+        options = app.screen.query_one(PromptList)
+        assert options.highlighted is not None
+        assert PROMPTS[options.highlighted][0] == prompt
+
+
+@pytest.mark.asyncio
+async def test_clicking_a_row_opens_it(tmp_path: Path) -> None:
+    app, _ = make(tmp_path)
+    async with app.run_test(size=SIZE) as pilot:
+        await settle(pilot)
+        await pilot.click("#row-graph")
+        await settle(pilot)
+        assert isinstance(app.screen, GraphScreen)
+
+
+@pytest.mark.asyncio
+async def test_enter_never_starts_work_but_b_builds(tmp_path: Path) -> None:
     app, fake = make(tmp_path, report=report(graph={"status": None, "changes": {}}, gaps_open=0))
     async with app.run_test(size=SIZE) as pilot:
         await settle(pilot)
+        home = app.screen
+        assert home.selected == "Graph"  # type: ignore[attr-defined]
+        assert str(home.query_one("#next", Static).content).endswith("b")
+        assert home.active_bindings["b"].binding.show
         await pilot.press("enter")
+        await settle(pilot)
+        assert isinstance(app.screen, GraphScreen)
+        assert not [call for call in fake.calls if call[0] == "build"]
+        await pilot.press("escape")
+        await pilot.press("b")
         await settle(pilot)
         assert ("build", None) in fake.calls
 
 
 @pytest.mark.asyncio
-async def test_enter_copies_gaps_prompt_and_generates_plan(tmp_path: Path) -> None:
-    app, fake = make(tmp_path)
+async def test_action_keys_show_in_the_footer_only_when_recommended(tmp_path: Path) -> None:
+    app, fake = make(tmp_path)  # gaps open: neither b nor p is the recommended step
     copied: list[str] = []
     app.copy_to_clipboard = copied.append  # type: ignore[method-assign]
     async with app.run_test(size=SIZE) as pilot:
         await settle(pilot)
-        await pilot.press("enter")
+        shown = {key for key, active in app.screen.active_bindings.items() if active.binding.show}
+        assert "enter" in shown
+        assert not shown & {"b", "p", "u"}
+        await pilot.press("c")
         assert copied == ["answer gaps"]
-        app.screen.report = report(gaps_open=0)  # type: ignore[attr-defined]
-        await pilot.press("enter")
+        await pilot.press("p")  # still works while hidden
         await settle(pilot)
         assert ("plan", None) in fake.calls
 
 
 @pytest.mark.asyncio
-async def test_enter_opens_the_agent_screen_when_not_connected(tmp_path: Path) -> None:
+async def test_agent_row_opens_the_agent_screen_when_not_connected(tmp_path: Path) -> None:
     app, _ = make(tmp_path, agent=False)
     async with app.run_test(size=SIZE) as pilot:
         await settle(pilot)
         assert app.screen.rows["Agent"] == "NOT CONNECTED"  # type: ignore[attr-defined]
+        assert app.screen.selected == "Agent"  # type: ignore[attr-defined]
         await pilot.press("enter")
         await settle(pilot)
         assert isinstance(app.screen, AgentScreen)

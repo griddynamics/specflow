@@ -43,9 +43,13 @@ Wordmark in a teal→violet gradient. Nodes appear one by one and edges draw bet
 
 Left: the graph glyph, alive. Before the first build it drifts on its own. After a build its
 density follows the real node count, and nodes with open gaps blink amber.
-Right: the pipeline, one state word per row, then a "Next" panel. The current step is marked `▸`
-and shows `NEXT` (amber) when it has no state yet; later rows stay `—`; an agent that is not
-connected shows `NOT CONNECTED`. `enter` always does the next step.
+Right: the pipeline, one state word per row, then a "Next" panel. The rows are a selectable list:
+`↑`/`↓` (or `k`/`j`) move the `▸` and the highlight, `enter` (or a click) opens the row's screen:
+Stack, Sources, Graph, Agent; Gaps and Plan open Agent with their sentence highlighted. It starts on
+the recommended step's row. That row keeps `NEXT` (amber, when it has no state yet) wherever the
+selection goes; later rows stay `—`; an agent that is not connected shows `NOT CONNECTED`.
+`enter` never starts work: build, plan, copy and start have their own keys, shown after the Next
+sentence and in the footer only while that action is the recommended one.
 
 ```
 ┌ graphico ─ acme-checkout ─────────────────────────────── ~/work/acme ┐
@@ -58,26 +62,26 @@ connected shows `NOT CONNECTED`. `enter` always does the next step.
 │                                │     Agent      CONNECTED            │
 │                                │  ─────────────────────────────────  │
 │                                │  Add the documents Graphico should  │
-│                                │  read: specs, notes, designs.  enter│
+│                                │  read: specs, notes, designs.     f│
 ├────────────────────────────────┴─────────────────────────────────────┤
-│ s stack f sources g graph m agent i integrations , settings ⏎ next   │
+│ s stack f sources g graph m agent i integrations , settings ⏎ open   │
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
-Next step, first match wins (`next_step` in `tui/home.py`), and what `enter` does:
+Next step, first match wins (`next_step` in `tui/home.py`), and the key shown with it:
 
-| State | Sentence | enter |
+| State | Sentence | Key |
 |---|---|---|
-| stack not running | Start the stack. | start screen |
-| no project, or the bound one was deleted | Link this folder to a project. (deleted: "This folder's project no longer exists. Link it to a project.") | wizard, project step |
-| no sources | Add the documents Graphico should read... | Sources |
-| files still parsing | Reading your files: N of M. | Sources |
-| graph not built or failed | Build the graph from your N files. | start build |
-| graph building | Building the graph. This takes a few minutes. | Graph |
-| agent not connected | Connect your agent so it can answer gaps. | Agent (`m`) |
-| gaps open | Open your agent and say "answer gaps". | copy the prompt |
-| no plan | Generate the implementation plan. | start plan |
-| plan done | Ask your agent what to build first, or export the plan to Jira or Linear (i). | Integrations |
+| stack not running | Start the stack. | `u` start screen |
+| no project, or the bound one was deleted | Link this folder to a project. (deleted: "This folder's project no longer exists. Link it to a project.") | `f` wizard, project step |
+| no sources | Add the documents Graphico should read... | `f` Sources |
+| files still parsing | Reading your files: N of M. | `f` Sources |
+| graph not built or failed | Build the graph from your N files. | `b` start build |
+| graph building | Building the graph. This takes a few minutes. | `g` Graph |
+| agent not connected | Connect your agent so it can answer gaps. | `m` Agent |
+| gaps open | Open your agent and say "answer gaps". | `c` copy the prompt |
+| no plan | Generate the implementation plan. | `p` start plan |
+| plan done | Ask your agent what to build first, or export the plan to Jira or Linear (i). | `i` Integrations |
 
 A folder whose `.specflow/config.json` names a deleted project is treated as unbound: the title drops
 the old name and the wizard opens on the project step, which overwrites the file.
