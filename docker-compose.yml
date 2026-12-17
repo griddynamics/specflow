@@ -194,7 +194,7 @@ services:
   # and the Claude Code sign-in reset. No seed step. Variables fall back to empty, never ${...:?}: a required one would
   # fail every compose command on an older .env.local; `make up` checks them first (check-keycloak-env).
   keycloak:
-    image: quay.io/keycloak/keycloak:26.4.7@sha256:9409c59bdfb65dbffa20b11e6f18b8abb9281d480c7ca402f51ed3d5977e6007
+    image: quay.io/keycloak/keycloak:26.8.3@sha256:d4b6ba7b426d96b94d4b47d631d6eaa435c86a4857785491522aec92c51bc222
     container_name: specflow-keycloak
     mem_limit: 1g
     command: ["start-dev", "--import-realm"]
