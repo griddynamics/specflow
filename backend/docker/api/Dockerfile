@@ -12,7 +12,7 @@
 # the models are in the image and HF_HUB_OFFLINE=1.
 
 # deps: the locked runtime dependencies including the `parse` extra (torch from the CPU index).
-FROM python:3.12.13-slim-bookworm AS deps
+FROM python:3.15.3-slim-bookworm AS deps
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
@@ -53,7 +53,7 @@ RUN uv sync --frozen --no-dev --no-editable --extra api --extra parse
 # docs/github/clone.md). Logs go to stdout (the parser's too); the only files it writes are the temporary clones and
 # the parse's temporary files under TMPDIR (/var/tmp/specflow: compose and the chart mount a disk volume there) and /tmp,
 # so it runs on a read-only root filesystem.
-FROM python:3.12.13-slim-bookworm
+FROM python:3.15.3-slim-bookworm
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     PATH="/app/.venv/bin:${PATH}" \
