@@ -19,6 +19,7 @@ from textual.worker import get_current_worker
 
 from graphico_cli import proc
 from graphico_cli.tui import theme
+from graphico_cli.tui.base import live
 from graphico_cli.tui.glyph import GraphGlyph
 from graphico_cli.tui.services import RECOVERABLE
 
@@ -135,6 +136,9 @@ def _gaps_row(report: dict[str, Any]) -> Row:
     gaps = int(report["gaps_open"])
     if report["graph"]["status"] not in BUILT:
         return Row("Gaps", "—")
+    if report.get("gaps_running"):
+        # BUG-17: the gap run after a build is still looking; "CLEAR" would claim there are none
+        return Row("Gaps", f"{gaps} OPEN", "checking for more…") if gaps else Row("Gaps", "CHECKING")
     if not gaps:
         return Row("Gaps", "CLEAR")
     return Row("Gaps", f"{gaps} OPEN", f'→ ask your agent: "{GAPS_PROMPT}"   c copy')
@@ -237,6 +241,7 @@ class HomeScreen(Screen[None]):
         self._moved = False
         self._timer: Timer | None = None
         self._polling = False
+        self._generation = 0  # each poll's number: a result from an older poll is dropped
         self.painted = False
         self._agent_checked = -AGENT_RECHECK_SECONDS
         self._last_error = ""
@@ -267,8 +272,9 @@ class HomeScreen(Screen[None]):
 
     def on_screen_resume(self) -> None:
         self.query_one(GraphGlyph).resume()
-        self.poll()
-        self.check_agent()
+        # BUG-18: always fetch afresh when coming back (e.g. from the wizard): a poll started before setup must
+        # not paint the old state, nor hold the next poll back until it ends
+        self.poll(fresh=True)
         if self._timer is None:
             self._timer = self.set_interval(POLL_SECONDS, self.poll)
 
@@ -279,13 +285,15 @@ class HomeScreen(Screen[None]):
             self._timer = None
 
     # Data
-    def poll(self) -> None:
-        if not self._polling:
+    def poll(self, *, fresh: bool = False) -> None:
+        if fresh or not self._polling:
             self._polling = True
-            self._fetch()
+            self._generation += 1
+            self._fetch(self._generation)
+        self.check_agent()  # throttled; also notices an agent connected outside the TUI (BUG-21)
 
     @work(thread=True, group="home-poll")
-    def _fetch(self) -> None:
+    def _fetch(self, generation: int) -> None:
         worker = get_current_worker()
         try:
             report: dict[str, Any] | None = self.gapp.services.status()
@@ -295,10 +303,16 @@ class HomeScreen(Screen[None]):
         else:
             message = str(report.get("error", "")) if report else ""
         if not worker.is_cancelled:
-            self.app.call_from_thread(self.apply_report, report, message)
+            self.app.call_from_thread(self.apply_report, report, message, generation)
 
-    def apply_report(self, report: dict[str, Any] | None, error: str = "") -> None:
-        self._polling = False
+    @live
+    def apply_report(self, report: dict[str, Any] | None, error: str = "", generation: int | None = None) -> None:
+        """Paint ``report``; ``generation`` is the poll's number (None: a report from elsewhere, always painted)."""
+
+        if generation is not None:
+            if generation != self._generation:
+                return  # an older poll answered late: a newer one is on its way
+            self._polling = False
         if report is not None:
             self.report = report
         if error and error != self._last_error:
@@ -321,6 +335,7 @@ class HomeScreen(Screen[None]):
             found = False
         self.app.call_from_thread(self.set_agent, connected=found)
 
+    @live
     def set_agent(self, *, connected: bool) -> None:
         self.agent = connected
         self.paint()

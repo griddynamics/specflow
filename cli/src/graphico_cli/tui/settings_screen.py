@@ -12,9 +12,9 @@ from textual.containers import Vertical
 from textual.widgets import Footer, Tree
 from textual.widgets.tree import TreeNode
 
-from graphico_cli import envfile
+from graphico_cli import envfile, gateway
 from graphico_cli.tui import theme
-from graphico_cli.tui.base import Answer, AppScreen, ConfirmScreen, EditValueScreen
+from graphico_cli.tui.base import Answer, AppScreen, ConfirmScreen, EditValueScreen, live
 from graphico_cli.tui.services import RECOVERABLE
 
 LABELS: Final = {
@@ -23,10 +23,11 @@ LABELS: Final = {
     "GRAPH_LLM_MODEL": "Model",
     "GRAPH_SMALL_MODEL": "Small model",
     "GRAPH_EMBEDDING_MODEL": "Embedding model",
+    "GRAPH_EMBEDDING_DIM": "Embedding dimension",
 }
 # (title, keys); the first group is Required and stays open. Keys not listed anywhere go to Advanced.
 GROUPS: Final = (
-    ("Required", envfile.LLM_KEYS),
+    ("Required", (*envfile.LLM_KEYS, "GRAPH_EMBEDDING_DIM")),
     ("Jira sync", ("ATLASSIAN_SITE_URL", "ATLASSIAN_EMAIL", "ATLASSIAN_API_TOKEN")),
     ("Langfuse", ("LANGFUSE_BASE_URL", "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY")),
     (
@@ -38,9 +39,43 @@ GROUPS: Final = (
         ),
     ),
 )
+# What the engine refuses at start-up when only part of it is set (backend/src/settings.py): all or none of these.
+ALL_OR_NONE: Final = (("Jira sync", ("ATLASSIAN_SITE_URL", "ATLASSIAN_EMAIL", "ATLASSIAN_API_TOKEN")),)
+# An OAuth app's client ID turns it on and then needs its secret.
+NEEDS: Final = tuple(
+    (f"{app}_{kind}_ID", f"{app}_{kind}_SECRET")
+    for app, kind in (
+        ("ATLASSIAN", "OAUTH_CLIENT"),
+        ("GITHUB_APP", "CLIENT"),
+        ("LINEAR", "OAUTH_CLIENT"),
+        ("BOX", "OAUTH_CLIENT"),
+        ("DROPBOX", "OAUTH_CLIENT"),
+        ("NOTION", "OAUTH_CLIENT"),
+    )
+)
 ADVANCED: Final = "Advanced"
 ALWAYS_SHOWN: Final = frozenset({"Required", "Jira sync", "Langfuse"})  # the other groups appear when the file has them
 KEY_WIDTH: Final = 28
+
+
+def problems(values: dict[str, str]) -> list[str]:
+    """What would stop the stack from starting with ``values`` (BUG-15: a partly filled group made the api exit
+    with no reason shown), plus an embedding dimension that is not a whole number."""
+
+    found: list[str] = []
+    for title, keys in ALL_OR_NONE:
+        missing = [key for key in keys if not values.get(key, "").strip()]
+        if missing and len(missing) < len(keys):
+            found.append(f"{title} needs all of its values or none: set {', '.join(missing)}, or clear the others")
+    found.extend(
+        f"{need} is needed when {key} is set"
+        for key, need in NEEDS
+        if values.get(key, "").strip() and not values.get(need, "").strip()
+    )
+    dimension = values.get("GRAPH_EMBEDDING_DIM", "")
+    if dimension.strip() and gateway.parse_dimension(dimension) is None:
+        found.append("Embedding dimension must be a whole number, for example 1536 or 3072")
+    return found
 
 
 def grouped(values: dict[str, str]) -> list[tuple[str, list[str]]]:
@@ -99,6 +134,7 @@ class SettingsScreen(AppScreen):
             values = {}
         self.app.call_from_thread(self.build, values)
 
+    @live
     def build(self, values: dict[str, str]) -> None:
         self.values = values
         tree = self.query_one("#tree", Tree)
@@ -153,9 +189,14 @@ class SettingsScreen(AppScreen):
         self.app.push_screen(screen, lambda value: self.stage(key, value))
 
     def stage(self, key: str, value: str | None) -> None:
-        if value is None or value == self.values.get(key, ""):
+        """Queue a change; ``""`` removes the key from the file when saved."""
+
+        if value is None:
             return
-        self.pending[key] = value
+        if value == self.values.get(key, ""):
+            self.pending.pop(key, None)
+        else:
+            self.pending[key] = value
         node = self.leaves[key]
         node.set_label(self.leaf_label(key))
 
@@ -163,20 +204,27 @@ class SettingsScreen(AppScreen):
         if not self.pending:
             self.notify("nothing to save", timeout=2)
             return
+        found = problems({**self.values, **self.pending})
+        if found:
+            self.notify("not saved: " + "; ".join(found), severity="error", timeout=8)
+            return
         self.write(dict(self.pending))
 
     @work(thread=True, exclusive=True, group="settings-save")
     def write(self, updates: dict[str, str]) -> None:
         try:
-            self.gapp.services.write_env(updates)
+            dimension = self.gapp.services.write_env(updates)
         except (*RECOVERABLE, KeyError) as error:
             self.app.call_from_thread(self.notify, str(error), severity="error")
             return
-        self.app.call_from_thread(self.saved)
+        self.app.call_from_thread(self.saved, dimension)
 
-    def saved(self) -> None:
+    @live
+    def saved(self, dimension: int | None = None) -> None:
         self.pending.clear()
-        self.notify("saved", timeout=2)
+        extra = f" · GRAPH_EMBEDDING_DIM set to {dimension} for the new model" if dimension else ""
+        # BUG-04: the running containers keep their old environment until they are recreated
+        self.notify(f"saved{extra} · restart the stack (r on the Stack screen) to apply", timeout=6)
         self.load()
 
     def action_editor(self) -> None:

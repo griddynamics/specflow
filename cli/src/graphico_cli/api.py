@@ -25,6 +25,24 @@ class ApiError(RuntimeError):
         self.code = code
 
 
+class StackUnreachableError(ApiError):
+    """The api could not be reached at all (no HTTP answer): the stack is down or still starting."""
+
+    def __init__(self, message: str) -> None:
+        RuntimeError.__init__(self, message)
+        self.status = 0
+        self.code = "stack_unreachable"
+
+
+NOT_RUNNING: Final = "the stack is not running: start it with `graphico up` (or u on the Home screen)"
+
+
+def _unreachable(error: httpx.TransportError) -> StackUnreachableError:
+    if isinstance(error, httpx.ConnectError):
+        return StackUnreachableError(NOT_RUNNING)
+    return StackUnreachableError(f"the api did not answer ({type(error).__name__}): check `graphico status`")
+
+
 def _error(response: httpx.Response) -> ApiError:
     code, message = "", response.reason_phrase
     try:
@@ -68,7 +86,10 @@ class Api:
 
     def _call(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
         headers = {"Authorization": f"Bearer {self._token()}", **kwargs.pop("headers", {})}
-        response = self._http.request(method, V1 + path, headers=headers, **kwargs)
+        try:
+            response = self._http.request(method, V1 + path, headers=headers, **kwargs)
+        except httpx.TransportError as error:
+            raise _unreachable(error) from error
         if response.status_code >= httpx.codes.BAD_REQUEST:
             raise _error(response)
         return response
@@ -129,6 +150,11 @@ class Api:
     def open_gaps(self, project_id: str, limit: int = 100) -> int:
         page = self._json("GET", f"/projects/{project_id}/gaps", params={"status": "open", "limit": limit})
         return len(page.get("gaps", []))
+
+    def gap_run_status(self, project_id: str) -> str:
+        """The latest gap run: ``idle``, ``queued``, ``running``, ``completed``, ``degraded`` or ``failed``."""
+
+        return str(self._json("GET", f"/projects/{project_id}/gap/runs/latest").get("status") or "idle")
 
     def source_files(self, project_id: str, source_id: str) -> list[dict[str, Any]]:
         """Every file of one source, all pages."""

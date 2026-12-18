@@ -67,9 +67,14 @@ server and `docker-compose.yml`.
   · Gaps · Plan`, one state word each. Footer: the next action and its key. Gaps row says how
   many are open and the line to give the agent ("answer gaps").
 - **Setup**: doctor, keys, start stack, connect agent, project. Re-runnable.
-- **Stack**: services, health, log tail, restart.
-- **Sources**: project files; add from the current folder (tree picker), upload progress.
-- **Settings**: `.env.local` masked, Required then Optional; blank keeps the value;
+- **Stack**: services, health, log tail, restart (recreates the services, so `.env.local` changes apply). A
+  failed start, restart or update names why a service stopped, from its log (for example
+  `api stopped: config.validation.failed: ATLASSIAN_API_TOKEN`).
+- **Sources**: project files; add from the current folder (tree picker), upload progress. The API knows a file
+  only by its name, so `.specflow/uploads.json` records which relative path went into which upload batch (and
+  whether its content was already in the project); a same-named file elsewhere stays addable.
+- **Settings**: `.env.local` masked, Required (with `GRAPH_EMBEDDING_DIM`) then Optional; blank keeps a secret,
+  an emptied value (or ctrl+d) removes it; groups the engine refuses when partly set are checked before saving;
   "open in $EDITOR".
 - `esc` = back on every screen; `ctrl+p` palette lists every command.
 

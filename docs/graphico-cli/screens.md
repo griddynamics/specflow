@@ -118,13 +118,14 @@ silently. Values are masked; a blank field keeps the stored value.
 ```
 ┌ setup ─ ✔ check ─ ● keys ─ ○ start ─ ○ agent ─ ○ project ────────────┐
 │                                                                      │
-│   LLM gateway URL   [ https://openrouter.ai/api                    ] │
+│   LLM gateway URL   [ https://openrouter.ai/api/v1                 ] │
 │   API key           [ ••••••••••••••••••••••••sk3f                 ] │
 │   Model             [ anthropic/claude-sonnet-4.5           ▾      ] │
 │   Small model       [ anthropic/claude-haiku-4.5            ▾      ] │
 │   Embedding model   [ openai/text-embedding-3-small         ▾      ] │
+│   Embedding dim.    [ auto (from the embedding model)              ] │
 │                                                                      │
-│   ✔ gateway answered, 3 models found                                 │
+│   ✔ gateway reachable (1536-dimension embeddings)                    │
 │                                                                      │
 ├──────────────────────────────────────────────────────────────────────┤
 │ t test  enter next                                        esc back   │
@@ -206,7 +207,7 @@ reads too).
 │ ┊ api  parse: spec-v3.pdf done (198 pages, 41 s)                     │
 │ ┊ api  graph: extracting 3/12                                        │
 ├──────────────────────────────────────────────────────────────────────┤
-│ r restart  x stop all  u update images  / filter log      esc back   │
+│ r restart  x stop all  u update (pull, rebuild)  / filter  esc back  │
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -309,7 +310,7 @@ Other tools, reached through the user's agent and its MCPs. One word per row; de
 │   Google Drive    NO MCP                                             │
 │   GitHub          UNKNOWN                                            │
 │ Export plan                                                          │
-│   Jira            READY                                              │
+│   Jira            SIGN IN                                            │
 │   Linear          NO MCP                                             │
 ├──────────────────────────────────────────────────────────────────────┤
 │ Skills  INSTALLED                                                    │
@@ -350,6 +351,9 @@ Other tools, reached through the user's agent and its MCPs. One word per row; de
 
 Export detail (Jira) is the same, with the prompt
 `"Export the Graphico plan to Jira project <KEY>"`.
+
+A row is READY only when the agent reports the MCP as connected. `SIGN IN`: the MCP is added but the agent is not
+signed in yet (the detail says to run `/mcp` in Claude Code). `ERROR`: it is added but fails to connect.
 
 ---
 

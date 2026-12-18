@@ -48,6 +48,7 @@ def test_status_json_with_project_and_running_stack(
             "/sources": {"sources": [{"total": 3}], "processed_documents": 2},
             "/graph_build": {"status": "succeeded", "spec_changes": {"added": 5}},
             "/gaps": {"gaps": [{}, {}]},
+            "/gap/runs/latest": {"status": "completed"},
             "/plan": {"status": "idle", "has_plan": False},
         }[tail]
         return httpx.Response(200, json=body)
@@ -57,6 +58,7 @@ def test_status_json_with_project_and_running_stack(
     assert report["sources"] == {"files": 3, "processed": 2}
     assert report["graph"]["changes"] == {"added": 5}
     assert report["gaps_open"] == 2
+    assert report["gaps_running"] is False
     assert report["next"] == 'ask your agent: "answer gaps"'
     assert json.loads(json.dumps(report))["project"]["name"] == "demo"
     assert "Gaps      2 open" in status.render(report)
@@ -132,8 +134,10 @@ def test_pick_email_prefers_existing_then_flag_then_git() -> None:
     assert setup.pick_email("", "", "") == "dev@example.com"
 
 
-def test_doctor_gateway_check_uses_models_endpoint(tmp_path: Path) -> None:
-    (tmp_path / ".env.local").write_text("LLM_GATEWAY_URL=https://gw.test/\nLLM_GATEWAY_API_KEY=k\n")
+def test_doctor_gateway_check_calls_embeddings_like_the_engine(tmp_path: Path) -> None:
+    (tmp_path / ".env.local").write_text(
+        "LLM_GATEWAY_URL=https://gw.test/\nLLM_GATEWAY_API_KEY=k\nGRAPH_EMBEDDING_MODEL=openai/text-embedding-3-small\n"
+    )
     seen: list[httpx.Request] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -142,9 +146,9 @@ def test_doctor_gateway_check_uses_models_endpoint(tmp_path: Path) -> None:
 
     with httpx.Client(transport=httpx.MockTransport(handler)) as client:
         (check,) = doctor.check_gateway(tmp_path, client)
-    assert seen[0].url == "https://gw.test/v1/models"
+    assert (seen[0].method, str(seen[0].url)) == ("POST", "https://gw.test/embeddings")
     assert seen[0].headers["authorization"] == "Bearer k"
-    assert (check.status, check.detail) == (doctor.FAIL, "HTTP 401")
+    assert (check.status, check.detail, check.fix) == (doctor.FAIL, "HTTP 401", "check LLM_GATEWAY_API_KEY")
 
 
 def test_doctor_version_parse_and_key_mode(home: Path) -> None:

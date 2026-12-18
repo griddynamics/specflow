@@ -126,6 +126,8 @@ def cmd_setup(args: argparse.Namespace) -> int:
     result = setup.run_setup(root, flags, interactive=interactive, email=email)
     out.say(f"env file: {result.env_path} (values are never printed)")
     out.say(f"sign-in email: {result.email} ({result.email_source})")
+    if result.dimension is not None:
+        out.say(f"embedding dimension: GRAPH_EMBEDDING_DIM={result.dimension} (from the embedding model)")
     if result.missing:
         out.warn("still missing: " + ", ".join(result.missing))
         out.warn("pass the flags, set GRAPHICO_* env vars, or run `graphico setup` in a terminal")
@@ -162,9 +164,9 @@ def cmd_up(args: argparse.Namespace) -> int:
     if code == 0:
         out.say("stack is up: api http://127.0.0.1:8100, mcp http://127.0.0.1:8102/mcp")
         return 0
-    for line in tail:
+    # compose says only "container graphico-api exited (2)": add why, from the stopped service's log
+    for line in filter(None, [*tail, stack.stopped_reasons(root), "stack failed to start"]):
         out.warn(line)
-    out.warn("stack failed to start")
     if not was_running:
         out.warn("stopping what was started (`graphico down`)")
         stack.down(root)
@@ -242,7 +244,7 @@ def cmd_add(args: argparse.Namespace) -> int:
     if not found.files:
         out.warn("nothing to add")
         return EXIT_FAIL
-    result = sources.upload(Api(), binding.project_id, found.files, name=args.name)
+    result = sources.upload(Api(), binding.project_id, found.files, name=args.name, folder=Path.cwd())
     left_out = sum(found.unsupported.values())
     kinds = ", ".join(sorted(found.unsupported))
     if args.json:

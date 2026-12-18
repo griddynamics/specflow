@@ -201,12 +201,41 @@ EXPLANATIONS: Final = {
     "registry_unreadable": ("The build's registry could not be read{detail}.", DISK_FIX),
     "registry_unwritable": ("The build's registry could not be written{detail}.", DISK_FIX),
     "unexpected_error": ("The build hit an internal error{detail}.", INTERNAL_FIX),
+    "embedding_dim_mismatch": (
+        "The embedding model returns another dimension than GRAPH_EMBEDDING_DIM{detail}.",
+        "Run `graphico doctor`: it measures the model's dimension. Set GRAPH_EMBEDDING_DIM to it, then build again.",
+    ),
+    "vector_index_mismatch": (
+        "The graph store was created for another embedding dimension than GRAPH_EMBEDDING_DIM.",
+        "Set GRAPH_EMBEDDING_DIM back to the earlier value, or run `graphico reset` to start over.",
+    ),
     "partially_succeeded": (
         "The build finished, but some parts of your files were skipped.",
         "Build again to retry them; the log shows which.",
     ),
 }
 DETAIL_KEYS: Final = ("call_class", "model", "store")
+RESET_NOTE: Final = "`graphico reset` deletes every local project, upload and graph"
+# Configuration errors whose fix needs the failure's own values: code -> (sentence, fix), formatted with them.
+CONFIG_EXPLANATIONS: Final = {
+    "embedding_dim_mismatch": (
+        "The embedding model {model} returns {actual} dimensions, but GRAPH_EMBEDDING_DIM is {expected}.",
+        (
+            "Set GRAPH_EMBEDDING_DIM={actual} (Settings, or .env.local), restart the stack (r on the Stack screen), "
+            "then build again."
+        ),
+    ),
+    "vector_index_mismatch": (
+        (
+            "The graph store was created for {found_dimension}-dimension embeddings, but GRAPH_EMBEDDING_DIM is "
+            "{expected_dimension}."
+        ),
+        (
+            "Use an embedding model with {found_dimension} dimensions and GRAPH_EMBEDDING_DIM={found_dimension}, or "
+            "run `graphico reset` to start over with {expected_dimension} (" + RESET_NOTE + ")."
+        ),
+    ),
+}
 
 
 def explain(error_code: str | None, fields: dict[str, Any] | None = None) -> tuple[str, str]:
@@ -215,6 +244,12 @@ def explain(error_code: str | None, fields: dict[str, Any] | None = None) -> tup
 
     info = fields or {}
     code = error_code or "unknown"
+    config = CONFIG_EXPLANATIONS.get(code)
+    if config is not None:
+        try:
+            return config[0].format(**info), config[1].format(**info)
+        except (KeyError, IndexError, ValueError):
+            pass  # the failure line lacked a value: the generic sentence below
     known = EXPLANATIONS.get(code)
     if known is None:
         kind = f" ({info['error_type']})" if info.get("error_type") else ""

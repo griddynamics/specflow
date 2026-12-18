@@ -42,6 +42,7 @@ AMBER_WORDS: Final = frozenset(
         "SKIPPED",
         "DUPLICATE",
         "CHECKING",
+        "SIGN IN",
         "NEXT",
         "NOT CONNECTED",
     }
