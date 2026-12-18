@@ -24,8 +24,8 @@ command = "x"
 
 def test_parse_claude_list_reads_name_and_url() -> None:
     servers = it.parse_claude_list(CLAUDE_LIST)
-    assert it.Server("claude.ai Notion", "https://mcp.notion.com/mcp") in servers
-    assert it.Server("atlassian", "https://mcp.atlassian.com/v2/mcp") in servers
+    assert it.Server("claude.ai Notion", "https://mcp.notion.com/mcp", it.CONNECTED) in servers
+    assert it.Server("atlassian", "https://mcp.atlassian.com/v2/mcp", it.NEEDS_AUTH) in servers
     assert all(s.name != "local-fs" for s in servers)
 
 
@@ -37,7 +37,7 @@ def test_parse_codex_config() -> None:
 def test_detect_ready_no_mcp_and_unknown() -> None:
     found = it.detect(it.parse_claude_list(CLAUDE_LIST), it.parse_codex_config(CODEX))
     assert found["notion"] == it.READY
-    assert found["jira"] == found["confluence"] == it.READY  # one Atlassian server
+    assert found["jira"] == found["confluence"] == it.SIGN_IN  # one Atlassian server, not signed in (BUG-20)
     assert found["linear"] == it.READY  # from Codex
     assert found["dropbox"] == it.READY
     assert found["box"] == it.NO_MCP  # "DropboxMCP" must not match Box

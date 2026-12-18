@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 from graphico_cli import envfile, paths, project, state
 from graphico_cli.api import Api, ApiError
 from graphico_cli.stack import Health, health
+
+GAP_RUN_BUSY: Final = ("queued", "running")
 
 
 def next_step(report: dict[str, Any]) -> str:
@@ -50,6 +52,7 @@ def collect(folder: Path, api: Api | None = None, stack: Health | None = None) -
         "sources": {"files": 0, "processed": 0},
         "graph": {"status": None, "changes": {}, "error_code": None},
         "gaps_open": 0,
+        "gaps_running": False,  # a gap run is queued or running: the open count is not final yet
         "plan": {"status": None, "has_plan": False},
     }
     if setup_done and beat.api and binding:
@@ -72,6 +75,7 @@ def _fill(report: dict[str, Any], api: Api, project_id: str) -> None:
             "error_code": build.get("error_code"),
         }
         report["gaps_open"] = api.open_gaps(project_id)
+        report["gaps_running"] = _gaps_running(api, project_id)
         plan = api.plan_status(project_id)
         report["plan"] = {"status": plan.get("status"), "has_plan": bool(plan.get("has_plan"))}
     except ApiError as error:
@@ -82,6 +86,15 @@ def _fill(report: dict[str, Any], api: Api, project_id: str) -> None:
             report["error"] = str(error)
     except (OSError, RuntimeError, ValueError) as error:
         report["error"] = str(error)
+
+
+def _gaps_running(api: Api, project_id: str) -> bool:
+    """A gap run is queued or running; False when the api cannot say (an older api without the endpoint)."""
+
+    try:
+        return api.gap_run_status(project_id) in GAP_RUN_BUSY
+    except ApiError:
+        return False
 
 
 def render(report: dict[str, Any]) -> str:
@@ -96,7 +109,7 @@ def render(report: dict[str, Any]) -> str:
         f"Sources   {report['sources']['files']} files, {report['sources']['processed']} processed",
         f"Graph     {(graph['status'] or '-').upper()}"
         + (" " + ", ".join(f"{v} {k}" for k, v in sorted(graph["changes"].items())) if graph["changes"] else ""),
-        f"Gaps      {report['gaps_open']} open",
+        f"Gaps      {report['gaps_open']} open" + (" (checking for more)" if report.get("gaps_running") else ""),
         f"Plan      {(report['plan']['status'] or '-').upper()}{' (has plan)' if report['plan']['has_plan'] else ''}",
     ]
     if report.get("error"):

@@ -56,13 +56,14 @@ async def test_splash_any_key_skips(tmp_path: Path) -> None:
 @pytest.mark.asyncio
 async def test_splash_runs_checks_and_ends_after_animation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(splash, "DURATION", 0.2)
+    # BUG-09: hold the checks' "ready" so the splash stays however long start-up takes on this machine
+    monkeypatch.setattr(splash.SplashScreen, "mark_ready", lambda _self: None)
     fake = FakeServices(tmp_path)
     app = GraphicoApp(fake, splash=True)
     async with app.run_test(size=SIZE) as pilot:
         await pilot.pause()
         assert isinstance(app.screen, SplashScreen)
         art = app.screen.query_one(splash.SplashArt)
-        art.ready = False
         assert "loading" in str(art.render())
         art.ready = True
         await pilot.pause(0.6)
@@ -119,12 +120,14 @@ async def test_wizard_walks_all_five_steps_and_esc_goes_back(tmp_path: Path) -> 
             "GRAPH_EMBEDDING_MODEL": "m3",
         }.items():
             setup.query_one(f"#k-{key}", Input).value = value
-        setup.query_one("#k-GRAPH_EMBEDDING_MODEL", Input).focus()
+        setup.query_one("#k-GRAPH_EMBEDDING_DIM", Input).focus()  # optional: blank takes it from the model
         await pilot.press("enter")  # last field submits
         await settle(pilot)
         saved = next(v for name, v in fake.calls if name == "save_keys")
         assert saved["LLM_GATEWAY_API_KEY"] == CANARY
+        assert "GRAPH_EMBEDDING_DIM" not in saved
         assert setup.index == 2  # start: the fake stack is already running
+        assert not isinstance(app.focused, Input)  # BUG-14: the keys step's reload no longer takes focus back
         await pilot.press("enter")
         await settle(pilot)
         assert setup.index == 3
@@ -530,13 +533,14 @@ async def test_agent_step_shows_and_copies_the_highlighted_command(tmp_path: Pat
 
 @pytest.mark.asyncio
 async def test_first_run_waits_for_the_splash(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(splash, "DURATION", 0.6)
+    monkeypatch.setattr(splash, "DURATION", 60.0)  # longer than any start-up: no race with the clock (BUG-09)
     fake = FakeServices(tmp_path, first=True)
     app = GraphicoApp(fake, splash=True)
     async with app.run_test(size=SIZE) as pilot:
         await pilot.pause(0.2)
         assert isinstance(app.screen, SplashScreen)  # checks are done, the splash still plays
-        await pilot.pause(0.8)
+        monkeypatch.setattr(splash, "DURATION", 0.01)  # the animation ends at the next tick
+        await pilot.pause(0.3)
         await settle(pilot)
         assert isinstance(app.screen, wizard.SetupScreen)
 

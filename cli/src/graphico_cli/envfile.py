@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Final
 
@@ -65,6 +66,23 @@ def update(path: Path, updates: dict[str, str]) -> None:
         if match and match.group(1) in pending and not lines[index].lstrip().startswith("#"):
             lines[index] = f"{match.group(1)}={_render(pending.pop(match.group(1)))}"
     lines.extend(f"{name}={_render(value)}" for name, value in pending.items())
+    _write(path, lines)
+
+
+def remove(path: Path, names: Iterable[str]) -> None:
+    """Delete every (uncommented) line that sets one of ``names``; mode 0600, atomic."""
+
+    gone = set(names)
+    lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+    kept = []
+    for line in lines:
+        match = _LINE.match(line)
+        if not (match and match.group(1) in gone and not line.lstrip().startswith("#")):
+            kept.append(line)
+    _write(path, kept)
+
+
+def _write(path: Path, lines: list[str]) -> None:
     tmp = path.with_name(path.name + f".tmp.{os.getpid()}")
     tmp.write_text("\n".join(lines) + "\n", encoding="utf-8")
     tmp.chmod(0o600)

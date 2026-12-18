@@ -14,8 +14,14 @@ from urllib.parse import urlsplit
 from graphico_cli import proc
 
 READY: Final = "READY"
+SIGN_IN: Final = "SIGN IN"  # the MCP is added but the agent is not signed in to it yet
+ERROR: Final = "ERROR"  # the MCP is added but the agent could not connect to it
 NO_MCP: Final = "NO MCP"
 UNKNOWN: Final = "UNKNOWN"
+# Health of a server as `claude mcp list` reports it after " - " ("" when unknown, as for Codex servers).
+CONNECTED: Final = "connected"
+NEEDS_AUTH: Final = "needs_auth"
+FAILED: Final = "failed"
 LIST_TIMEOUT: Final = 10.0
 
 
@@ -120,6 +126,18 @@ _URL: Final = re.compile(r"https?://\S+")
 class Server:
     name: str
     url: str
+    health: str = ""
+
+
+def parse_health(status: str) -> str:
+    lowered = status.lower()
+    if "needs authentication" in lowered or "auth" in lowered:
+        return NEEDS_AUTH
+    if "connected" in lowered and "not connected" not in lowered:
+        return CONNECTED
+    if "fail" in lowered or "✗" in status or "error" in lowered:
+        return FAILED
+    return ""
 
 
 def parse_claude_list(output: str) -> list[Server]:
@@ -131,7 +149,8 @@ def parse_claude_list(output: str) -> list[Server]:
         if not match:
             continue
         name = line[: match.start()].rstrip().removesuffix(":").strip()
-        servers.append(Server(name, match.group(0).rstrip(")")))
+        status = line[match.end() :].rpartition(" - ")[2] if " - " in line[match.end() :] else ""
+        servers.append(Server(name, match.group(0).rstrip(")"), parse_health(status)))
     return servers
 
 
@@ -174,13 +193,20 @@ def matches(tool: Tool, server: Server) -> bool:
 
 
 def detect(claude: list[Server] | None, codex: list[Server] | None) -> dict[str, str]:
-    """READY when any agent has a matching server; NO MCP when claude answered and none matches; else UNKNOWN."""
+    """READY when an agent has a matching server it can use (connected, or of unknown health as Codex servers are);
+    SIGN IN when the only matches need authentication, ERROR when they fail to connect; NO MCP when claude answered
+    and none matches; else UNKNOWN."""
 
     result: dict[str, str] = {}
     known = [*(claude or []), *(codex or [])]
     for tool in TOOLS:
-        if any(matches(tool, server) for server in known):
+        health = {server.health for server in known if matches(tool, server)}
+        if health & {CONNECTED, ""}:
             result[tool.key] = READY
+        elif NEEDS_AUTH in health:
+            result[tool.key] = SIGN_IN
+        elif health:
+            result[tool.key] = ERROR
         elif claude is not None:
             result[tool.key] = NO_MCP
         else:

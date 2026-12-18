@@ -23,7 +23,7 @@ WORDMARK: Final = (
     " ██████  ██   ██ ██   ██ ██      ██   ██ ██  ██████  ██████ ",
 )
 TAGLINE: Final = "graph · gap · plan"
-DURATION: Final = 6.0
+DURATION: Final = 1.0  # screens.md: "up to 1 s"; it waits longer only while the start-up checks still run
 STEP: Final = 0.04
 ART_WIDTH: Final = 62
 GRAPH_HEIGHT: Final = 6

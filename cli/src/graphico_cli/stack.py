@@ -27,6 +27,7 @@ API_LOG_LINES: Final = 3000  # how far back the activity of a project is read
 DB_CONTAINER: Final = "graphico-postgres"
 DB_USER: Final = "specflow"
 VOLUMES: Final = ("graphico-postgres-data", "graphico-graph-state", "graphico-api-tmp")
+STOPPED_STATES: Final = ("exited", "dead", "restarting")
 MISMATCH: Final = (
     "the database was made with other passwords than .env.local now has (was .env.local regenerated?). "
     "Put the old .env.local back, or run `graphico reset` to delete local Graphico data and start fresh"
@@ -57,9 +58,15 @@ def compose_env() -> dict[str, str]:
     return {**os.environ, "GRAPHICO_ISSUER_PUBLIC": str(paths.public_dir())}
 
 
+def up_args(*, build: bool = False, recreate: bool = False) -> list[str]:
+    """``up`` for the four services, waiting until they are healthy."""
+
+    extra = [*(["--build"] if build else []), *(["--force-recreate"] if recreate else [])]
+    return ["up", "-d", "--wait", "--wait-timeout", str(WAIT_TIMEOUT), *extra, *SERVICES]
+
+
 def up_argv(root: Path, *, build: bool = False) -> list[str]:
-    extra = ["--build"] if build else []
-    return compose_argv(root, "up", "-d", "--wait", "--wait-timeout", str(WAIT_TIMEOUT), *extra, *SERVICES)
+    return compose_argv(root, *up_args(build=build))
 
 
 def run(root: Path, *args: str) -> int:
@@ -145,19 +152,79 @@ def up_quiet(root: Path, *, build: bool = False) -> tuple[int, list[str]]:
     return code, (tail or lines)[-12:]
 
 
-def restart(root: Path) -> int:
-    return proc.run(compose_argv(root, "restart"), env=compose_env(), cwd=root, detached=True).returncode
+_ERROR_WORDS: Final = re.compile(r"error|fail|denied|refused|not found|no such|unable|invalid|missing", re.IGNORECASE)
 
 
-def pull(root: Path) -> int:
-    """Pull newer images, then recreate what changed."""
+def last_error(done: subprocess.CompletedProcess[str]) -> str:
+    """The line that explains a failed compose command: the last one naming an error, else the last line."""
 
-    code = proc.run(compose_argv(root, "pull", *SERVICES), env=compose_env(), cwd=root, detached=True).returncode
-    return code or proc.run(up_argv(root), env=compose_env(), cwd=root, detached=True).returncode
+    lines = [line.strip() for line in f"{done.stdout or ''}\n{done.stderr or ''}".splitlines() if line.strip()]
+    return next((line for line in reversed(lines) if _ERROR_WORDS.search(line)), lines[-1] if lines else "")[:200]
 
 
-def stop(root: Path) -> int:
-    return proc.run(compose_argv(root, "down"), env=compose_env(), cwd=root, detached=True).returncode
+def failure_reason(lines: list[str]) -> str:
+    """Why a service stopped, from its log tail: the last error record. The engine logs JSON lines with a
+    ``message`` (the hint) and, for refused settings, the ``variables`` involved."""
+
+    for raw in reversed(lines):
+        head, sep, rest = raw.partition(" | ")
+        text = (rest if sep and "{" not in head else raw).strip()
+        if not text:
+            continue
+        try:
+            record = json.loads(text)
+        except ValueError:
+            record = None
+        if isinstance(record, dict):
+            if str(record.get("levelname", "")).upper() not in ("ERROR", "CRITICAL"):
+                continue
+            message = str(record.get("message") or record.get("event") or "error")
+            variables = record.get("variables")
+            names = ", ".join(str(item) for item in variables) if isinstance(variables, list) else ""
+            return (f"{message}: {names}" if names else message)[:300]
+        if _ERROR_WORDS.search(text):
+            return text[:300]
+    return ""
+
+
+def _compose(root: Path, *args: str) -> tuple[int, str]:
+    done = proc.run(compose_argv(root, *args), env=compose_env(), cwd=root, detached=True)
+    return done.returncode, "" if done.returncode == 0 else last_error(done)
+
+
+def _start(root: Path, *args: str) -> tuple[int, str]:
+    """An ``up``: on failure, why a service stopped when its log says so (compose itself only says "container
+    graphico-api exited (2)"), else compose's error line."""
+
+    code, detail = _compose(root, *args)
+    return code, (stopped_reasons(root) or detail) if code else ""
+
+
+def restart(root: Path) -> tuple[int, str]:
+    """Recreate every service, so a changed ``.env.local`` applies (``compose restart`` keeps the environment the
+    containers were created with)."""
+
+    problem = prepare(root)
+    if problem:
+        return 1, problem
+    return _start(root, *up_args(recreate=True))
+
+
+def pull(root: Path) -> tuple[int, str]:
+    """Pull newer registry images (postgres, issuer), then rebuild the local ones (api, mcp: built from this
+    checkout, in no registry) and recreate what changed."""
+
+    code, detail = _compose(root, "pull", "--ignore-buildable", *SERVICES)
+    if code:
+        return code, detail
+    problem = prepare(root)
+    if problem:
+        return 1, problem
+    return _start(root, *up_args(build=True))
+
+
+def stop(root: Path) -> tuple[int, str]:
+    return _compose(root, "down")
 
 
 def log_tail(root: Path, service: str | None, lines: int = 200) -> list[str]:
@@ -209,6 +276,19 @@ def parse_ps(output: str) -> list[ServiceState]:
             str(row.get("RunningFor", "")),
         )
     return [found[name] for name in SERVICES if name in found]
+
+
+def stopped_reasons(root: Path) -> str:
+    """``api stopped: config.validation.failed: ATLASSIAN_API_TOKEN`` for each stopped service whose log names
+    an error; empty when none does."""
+
+    found = []
+    for item in service_states(root):
+        if item.state in STOPPED_STATES:
+            reason = failure_reason(log_tail(root, item.name))
+            if reason:
+                found.append(f"{item.name} stopped: {reason}")
+    return "; ".join(found)
 
 
 def service_states(root: Path) -> list[ServiceState]:

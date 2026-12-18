@@ -45,7 +45,9 @@ def run(
 
     ``stdin_text`` is written to the program's stdin.
 
-    ``detached`` also closes stdin, so the program can never ask a question (needed under a full-screen UI).
+    ``capture`` and ``detached`` close stdin, so the program can never ask a question or read the terminal. Under
+    the full-screen UI a captured program that kept the terminal as stdin (``claude mcp list`` while the
+    Integrations screen opens) could take the keys meant for the UI: esc was sometimes lost.
     """
 
     pipe = subprocess.PIPE if capture or detached else None
@@ -53,7 +55,7 @@ def run(
         list(argv),
         env=None if env is None else dict(env),
         cwd=cwd,
-        stdin=subprocess.PIPE if stdin_text is not None else subprocess.DEVNULL if detached else None,
+        stdin=subprocess.PIPE if stdin_text is not None else subprocess.DEVNULL if capture or detached else None,
         stdout=pipe,
         stderr=pipe,
         text=True,

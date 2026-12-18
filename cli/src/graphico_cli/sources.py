@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import contextlib
+from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
 from typing import Final
 
+from graphico_cli import manifest
 from graphico_cli.api import Api
 from graphico_cli.formats import LEGACY, format_of
 
@@ -87,14 +89,34 @@ def upload(
     *,
     name: str | None = None,
     on_file: Callable[[Path, str], None] | None = None,
+    folder: Path | None = None,
 ) -> AddResult:
-    """Start a batch, stream each file, end the batch."""
+    """Start a batch, stream each file, end the batch. With ``folder`` (the bound folder), each uploaded file's
+    batch and outcome are recorded in its upload manifest, even when the batch stops part way."""
 
     result = AddResult()
     if not files:
         return result
     batch = api.start_upload(project_id, len(files), name)
     result.source_id = str(batch["source"]["id"])
+    outcomes: dict[Path, tuple[str, str]] = {}
+    try:
+        _send(api, project_id, files, result=result, outcomes=outcomes, on_file=on_file)
+    finally:
+        if folder is not None and outcomes:
+            manifest.record(folder, project_id, outcomes)
+    return result
+
+
+def _send(
+    api: Api,
+    project_id: str,
+    files: list[Path],
+    *,
+    result: AddResult,
+    outcomes: dict[Path, tuple[str, str]],
+    on_file: Callable[[Path, str], None] | None,
+) -> None:
     for path in files:
         spec = format_of(path)
         media_type = spec.media_type if spec else "application/octet-stream"
@@ -105,10 +127,11 @@ def upload(
             outcome = "failed"
         else:
             outcome = str(answer.get("outcome", ""))
-            if outcome == "added":
+            if outcome == manifest.ADDED:
                 result.added += 1
             else:
                 result.already += 1
+            outcomes[path] = (result.source_id, manifest.ADDED if outcome == manifest.ADDED else manifest.DUPLICATE)
         if on_file:
             on_file(path, outcome)
     api.end_upload(project_id, result.source_id)
@@ -117,7 +140,6 @@ def upload(
         with contextlib.suppress(RuntimeError):
             api.remove_source(project_id, result.source_id)
             result.source_id = ""
-    return result
 
 
 FILE_WORDS: Final = {
@@ -202,6 +224,7 @@ class State(StrEnum):
     PARSED = "parsed"
     WORKING = "working"  # queued or parsing
     FAILED = "failed"
+    DUPLICATE = "duplicate"  # its content was already in the project when it was added (another file name)
     UNAVAILABLE = "unavailable"  # unsupported, too big, empty: never selectable
 
 
@@ -223,26 +246,48 @@ _WORD_STATE: Final = {
 _RANK: Final = {State.PARSED: 0, State.WORKING: 1, State.FAILED: 2}
 
 
-def merge(local: Mapping[Path, str | None], project: Iterable[ProjectFile]) -> dict[Path, FileState]:
+DUPLICATE_REASON: Final = "its content is already in the project"
+
+
+def merge(
+    local: Mapping[Path, str | None],
+    project: Iterable[ProjectFile],
+    uploaded: Mapping[Path, manifest.Entry] | None = None,
+) -> dict[Path, FileState]:
     """The state of each local file: what the project says about it, else addable or unavailable.
 
-    The API's file records carry no content hash, size or path, only the uploaded file name, so a local file is
-    matched by its file name. Two local files with the same name in different folders therefore share one state
-    (both look parsed once either was added); the cost is one false green, never a lost file.
+    The API's file records carry only the uploaded file name, so a file is matched through ``uploaded`` (the
+    folder's upload manifest, current records only): its batch and name give its state, and a file whose content
+    was already in the project is DUPLICATE. A file without a record (uploaded before the manifest existed, or by
+    another tool) falls back to its file name, but only when no other local file has that name and no recorded file
+    claims it: two same-named files are never both shown as uploaded when only one was (BUG-03).
     A name present in several sources keeps the best state (parsed, then working, then failed).
     """
 
+    records = uploaded or {}
     best: dict[str, tuple[State, ProjectFile]] = {}
+    exact: dict[tuple[str, str], tuple[State, ProjectFile]] = {}
     for item in project:
         state = _WORD_STATE.get(item.word)
         if state is None:
             continue
+        exact.setdefault((item.source_id, item.name), (state, item))
         known = best.get(item.name)
         if known is None or _RANK[state] < _RANK[known[0]]:
             best[item.name] = (state, item)
+    claimed = {entry.name for entry in records.values()}
+    names = Counter(path.name for path in local)
     merged: dict[Path, FileState] = {}
     for path, reason in local.items():
-        hit = best.get(path.name)
+        entry = records.get(path)
+        hit: tuple[State, ProjectFile] | None = None
+        if entry is not None and entry.outcome == manifest.DUPLICATE:
+            merged[path] = FileState(State.DUPLICATE, DUPLICATE_REASON, entry.source_id)
+            continue
+        if entry is not None:
+            hit = exact.get((entry.source_id, entry.name))
+        elif names[path.name] == 1 and path.name not in claimed:
+            hit = best.get(path.name)
         if hit is not None:
             state, item = hit
             merged[path] = FileState(state, item.reason, item.source_id, item.source_name)

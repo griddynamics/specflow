@@ -49,11 +49,18 @@ def test_merge_states() -> None:
     assert merged[Path("logo.svg")] == FileState(State.UNAVAILABLE, "unsupported")
 
 
-def test_merge_matches_by_file_name_in_any_folder_and_keeps_the_best_state() -> None:
-    local: dict[Path, str | None] = {Path("materials/spec.pdf"): None, Path("other/spec.pdf"): None}
+def test_merge_matches_a_unique_name_in_any_folder_and_keeps_the_best_state() -> None:
+    local: dict[Path, str | None] = {Path("other/spec.pdf"): None}
     merged = sources.merge(local, [pf("spec.pdf", "FAILED", "s1"), pf("spec.pdf", "PARSED", "s2")])
-    assert {s.state for s in merged.values()} == {State.PARSED}
+    assert merged[Path("other/spec.pdf")].state is State.PARSED
     assert merged[Path("other/spec.pdf")].source_id == "s2"
+
+
+def test_merge_never_marks_two_same_named_files_uploaded_without_a_record() -> None:
+    # BUG-03: without the upload manifest the name alone cannot tell which of the two was uploaded.
+    local: dict[Path, str | None] = {Path("a/README.md"): None, Path("b/README.md"): None}
+    merged = sources.merge(local, [pf("README.md", "PARSED", "s1")])
+    assert {s.state for s in merged.values()} == {State.ADDABLE}
 
 
 def test_merge_ignores_unknown_words_and_duplicates() -> None:

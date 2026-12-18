@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import ClassVar, Final
 
+from rich.markup import escape
 from rich.text import Text
 from textual import work
 from textual.app import ComposeResult
@@ -16,7 +17,7 @@ from textual.widgets.option_list import Option
 
 from graphico_cli import stack
 from graphico_cli.tui import theme
-from graphico_cli.tui.base import Answer, AppScreen, ConfirmScreen
+from graphico_cli.tui.base import Answer, AppScreen, ConfirmScreen, live
 from graphico_cli.tui.services import RECOVERABLE
 
 POLL_SECONDS: Final = 2.0
@@ -55,7 +56,7 @@ class StackScreen(Polling):
     BINDINGS: ClassVar[list[BindingType]] = [
         Binding("r", "restart", "restart"),
         Binding("x", "stop_all", "stop all"),
-        Binding("u", "update", "update images"),
+        Binding("u", "update", "update (pull, rebuild)"),
         Binding("slash", "filter", "filter log", key_display="/"),
         *AppScreen.BINDINGS,
     ]
@@ -71,7 +72,7 @@ class StackScreen(Polling):
         with Vertical(id="frame", classes="panel"):
             yield OptionList(id="services")
             yield RichLog(id="log", classes="step-log", max_lines=TAIL, wrap=False, markup=False)
-        yield FilterInput(placeholder="filter log", id="filter")
+            yield FilterInput(placeholder="filter log (esc clears)", id="filter")
         yield Footer()
 
     def on_mount(self) -> None:
@@ -91,6 +92,7 @@ class StackScreen(Polling):
     def refresh_data(self) -> None:
         self._fetch()
 
+    @live
     def apply(self, states: list[stack.ServiceState], lines: list[str]) -> None:
         self.states = {s.name: s for s in states}
         self.lines = lines
@@ -112,6 +114,8 @@ class StackScreen(Polling):
 
     def paint_log(self) -> None:
         needle = self.query_one("#filter", Input).value.lower()
+        title = f"stack · filter: {escape(needle)}" if needle else "stack"
+        self.query_one("#frame").border_title = title
         wanted = tuple(line for line in self.lines if needle in line.lower())
         if wanted == self.shown:
             return
@@ -146,7 +150,9 @@ class StackScreen(Polling):
         self.app.push_screen(ConfirmScreen("Stop all services?"), self._confirmed("stop"))
 
     def action_update(self) -> None:
-        self.app.push_screen(ConfirmScreen("Pull newer images and restart?"), self._confirmed("update"))
+        self.app.push_screen(
+            ConfirmScreen("Pull newer images, rebuild api and mcp, and restart?"), self._confirmed("update")
+        )
 
     def _confirmed(self, kind: str) -> Callable[[Answer | None], None]:
         def done(answer: Answer | None) -> None:
@@ -187,6 +193,7 @@ class LogScreen(Polling):
     def refresh_data(self) -> None:
         self._fetch()
 
+    @live
     def apply(self, lines: list[str], states: dict[str, stack.ServiceState]) -> None:
         if self.service:
             item = states.get(self.service)
