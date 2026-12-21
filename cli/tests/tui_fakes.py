@@ -6,7 +6,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from graphico_cli import doctor, integrations, sources, stack
+from graphico_cli import doctor, integrations, manifest, sources, stack
 from graphico_cli.tui.services import Services
 
 PID = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
@@ -58,6 +58,7 @@ class FakeServices(Services):
         self.status_calls = 0
         self.api_lines: list[str] = list(over.get("api_lines", []))
         self.files = over.get("files") or [sources.ProjectFile("spec-v3.pdf", "PARSED", "s1", "upload")]
+        self.upload_records: dict[Path, manifest.Entry] = over.get("uploaded") or {}
 
     def first_run(self) -> bool:
         return self.first
@@ -72,9 +73,10 @@ class FakeServices(Services):
     def read_env(self) -> dict[str, str]:
         return dict(self.env)
 
-    def write_env(self, updates: dict[str, str]) -> None:
+    def write_env(self, updates: dict[str, str]) -> int | None:
         self.calls.append(("write_env", dict(updates)))
         self.env.update(updates)
+        return None
 
     def env_path(self) -> Path:
         return self.folder / ".env.local"
@@ -140,6 +142,9 @@ class FakeServices(Services):
     def project_files(self) -> list[sources.ProjectFile]:
         return list(self.files)
 
+    def uploaded(self) -> dict[Path, manifest.Entry]:
+        return dict(self.upload_records)
+
     def add_files(self, files: list[Path], on_file: Callable[[Path, str], None]) -> sources.AddResult:
         self.calls.append(("add", list(files)))
         for path in files:
@@ -169,14 +174,14 @@ class FakeServices(Services):
         self.calls.append(("run_add_line", tool.key))
         return True, "added"
 
-    def restart_stack(self) -> int:
+    def restart_stack(self) -> tuple[int, str]:
         self.calls.append(("restart", None))
-        return 0
+        return 0, ""
 
-    def stop_stack(self) -> int:
+    def stop_stack(self) -> tuple[int, str]:
         self.calls.append(("stop", None))
-        return 0
+        return 0, ""
 
-    def update_images(self) -> int:
+    def update_images(self) -> tuple[int, str]:
         self.calls.append(("update", None))
-        return 0
+        return 0, ""

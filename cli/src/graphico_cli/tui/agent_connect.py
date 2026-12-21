@@ -18,6 +18,7 @@ from textual.widgets import OptionList, Static
 from textual.widgets.option_list import Option
 
 from graphico_cli.tui import theme
+from graphico_cli.tui.base import live
 from graphico_cli.tui.services import RECOVERABLE
 
 if TYPE_CHECKING:
@@ -115,6 +116,7 @@ class AgentConnect(Vertical):
             return
         self.app.call_from_thread(self.fill, found, commands, connected)
 
+    @live
     def fill(self, found: dict[str, bool], commands: dict[str, str], connected: frozenset[str] = frozenset()) -> None:
         self.commands = commands
         for key, _ in ROWS[:2]:
@@ -178,12 +180,14 @@ class AgentConnect(Vertical):
             ok, message = False, str(error)
         self.app.call_from_thread(self.connected, key, message, ok=ok)
 
+    @live
     def connected(self, key: str, message: str, *, ok: bool) -> None:
         self.notify(message, severity="information" if ok else "error", timeout=4)
         if ok:
             self.words[key] = "CONNECTED"
             self.paint()
             self.show_command()
+            self.gapp.agent_connected()
             self.post_message(self.Connected(key))
 
     def action_copy(self) -> None:

@@ -14,7 +14,7 @@ from textual.widgets.option_list import Option
 
 from graphico_cli import integrations
 from graphico_cli.tui import theme
-from graphico_cli.tui.base import AppScreen
+from graphico_cli.tui.base import AppScreen, live
 from graphico_cli.tui.services import RECOVERABLE
 
 CHECKING: Final = "—"
@@ -71,6 +71,7 @@ class IntegrationsScreen(AppScreen):
             Text.assemble(("Skills  ", theme.MUTED), theme.state_text(self.skills))
         )
 
+    @live
     def action_recheck(self) -> None:
         self._detect()
 
@@ -84,6 +85,7 @@ class IntegrationsScreen(AppScreen):
             return
         self.app.call_from_thread(self.apply, found, skills)
 
+    @live
     def apply(self, found: dict[str, str], skills: str) -> None:
         self.words.update(found)
         self.skills = skills
@@ -101,6 +103,7 @@ class IntegrationsScreen(AppScreen):
             return
         self.app.call_from_thread(self.skills_done, count)
 
+    @live
     def skills_done(self, count: int) -> None:
         self.skills = "INSTALLED"
         self.notify(f"installed {count} skill files", timeout=3)
@@ -137,6 +140,12 @@ class IntegrationDetail(AppScreen):
     def ready(self) -> bool:
         return self.word == integrations.READY
 
+    @property
+    def added(self) -> bool:
+        """The MCP is in the agent's config but not usable yet (sign-in needed, or it fails to connect)."""
+
+        return self.word in (integrations.SIGN_IN, integrations.ERROR)
+
     def compose(self) -> ComposeResult:
         with Vertical(id="frame", classes="panel"):
             yield Static(id="detail", classes="pad")
@@ -148,7 +157,9 @@ class IntegrationDetail(AppScreen):
     def check_action(self, action: str, _parameters: tuple[object, ...]) -> bool | None:
         if action == "copy_prompt":
             return self.ready
-        if action in ("run", "copy_command", "recheck"):
+        if action in ("run", "copy_command"):
+            return not self.ready and not self.added
+        if action == "recheck":
             return not self.ready
         return True
 
@@ -163,6 +174,12 @@ class IntegrationDetail(AppScreen):
                 text.append(f"Files land in materials/{tool.key}/ and are added to the project.\n", style=theme.MUTED)
             else:
                 text.append("One issue per task; running it again updates, never duplicates.\n", style=theme.MUTED)
+        elif self.word == integrations.SIGN_IN:
+            text.append("The MCP is added, but your agent is not signed in to it yet.\n\n", style=theme.MUTED)
+            text.append(f"Open Claude Code, run /mcp and sign in to {tool.name}. Then press r to check again.\n")
+        elif self.word == integrations.ERROR:
+            text.append("The MCP is added, but your agent could not connect to it.\n\n", style=theme.MUTED)
+            text.append("Run `claude mcp list` to see why, fix it, then press r to check again.\n")
         else:
             text.append("Add the MCP, then restart your agent session:\n", style=theme.MUTED)
             text.append(f"{tool.add_line}\n\n")
@@ -197,6 +214,7 @@ class IntegrationDetail(AppScreen):
         if ok:
             self.app.call_from_thread(self.action_recheck)
 
+    @live
     def action_recheck(self) -> None:
         self._detect()
 
@@ -208,6 +226,7 @@ class IntegrationDetail(AppScreen):
             return
         self.app.call_from_thread(self.rechecked, found)
 
+    @live
     def rechecked(self, found: dict[str, str]) -> None:
         self.words.update(found)
         self.paint()

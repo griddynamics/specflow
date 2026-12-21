@@ -6,14 +6,13 @@ import re
 import shutil
 import socket
 import subprocess
-from contextlib import nullcontext
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Final
 
 import httpx
 
-from graphico_cli import envfile, issuer, paths, proc, stack, state
+from graphico_cli import envfile, gateway, issuer, paths, proc, stack, state
 from graphico_cli.stack import API_PORT, MCP_PORT
 
 OK: Final = "ok"
@@ -22,7 +21,6 @@ FAIL: Final = "fail"
 MIN_COMPOSE: Final = (2, 24)
 MIN_MEMORY_GB: Final = 8
 MIN_DISK_GB: Final = 15
-GATEWAY_TIMEOUT: Final = 5.0
 GIB: Final = 1024**3
 REQUIRED_ENV: Final = ("POSTGRES_ADMIN_PASSWORD", "DATABASE_PASSWORD", *envfile.LLM_KEYS)
 
@@ -110,18 +108,31 @@ def check_env(root: Path | None) -> list[Check]:
 
 
 def check_gateway(root: Path | None, client: httpx.Client | None = None) -> list[Check]:
+    """One embeddings request as the engine sends it: URL, key and embedding model, then the vector dimension."""
+
     values = envfile.read(paths.env_file(root)) if root else {}
     url, key = values.get("LLM_GATEWAY_URL", ""), values.get("LLM_GATEWAY_API_KEY", "")
-    if not url or not key:
+    model = values.get("GRAPH_EMBEDDING_MODEL", "")
+    if not url or not key or not model:
         return [Check("LLM gateway", FAIL, "not configured", "run `graphico setup`")]
-    try:
-        with nullcontext(client) if client else httpx.Client(timeout=GATEWAY_TIMEOUT) as http:
-            status = http.get(f"{url.rstrip('/')}/v1/models", headers={"Authorization": f"Bearer {key}"}).status_code
-    except httpx.HTTPError as error:
-        return [Check("LLM gateway", FAIL, type(error).__name__, "check LLM_GATEWAY_URL and the network")]
-    if status == httpx.codes.OK:
-        return [Check("LLM gateway", OK, "reachable")]
-    return [Check("LLM gateway", FAIL, f"HTTP {status}", "check LLM_GATEWAY_API_KEY")]
+    result = gateway.probe(url, key, model, client)
+    if result.status is None:
+        return [Check("LLM gateway", FAIL, result.error, gateway.hint(result, url))]
+    if result.status != httpx.codes.OK:
+        return [Check("LLM gateway", FAIL, f"HTTP {result.status}", gateway.hint(result, url))]
+    if result.dimension is None:
+        return [Check("LLM gateway", FAIL, result.error or "no embedding returned", gateway.hint(result, url))]
+    configured = gateway.parse_dimension(values.get("GRAPH_EMBEDDING_DIM", "")) or gateway.DEFAULT_DIM
+    if result.dimension != configured:
+        return [
+            Check(
+                "LLM gateway",
+                FAIL,
+                f"{model} returns {result.dimension} dimensions, GRAPH_EMBEDDING_DIM is {configured}",
+                f"set GRAPH_EMBEDDING_DIM={result.dimension} in .env.local (Settings), then `graphico up`",
+            )
+        ]
+    return [Check("LLM gateway", OK, f"reachable ({result.dimension}-dimension embeddings)")]
 
 
 def check_tools() -> list[Check]:

@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final
 
-from graphico_cli import envfile, issuer, out, paths, proc, state
+from graphico_cli import envfile, gateway, issuer, out, paths, proc, state
 
 DEFAULT_EMAIL: Final = "dev@example.com"
 _EMAIL: Final = re.compile(r"^[A-Za-z0-9._:/@+=-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$")
@@ -33,6 +33,7 @@ class SetupResult:
     key_created: bool = False
     email: str = ""
     email_source: str = ""
+    dimension: int | None = None  # GRAPH_EMBEDDING_DIM when this run set it
 
 
 def git_email() -> str:
@@ -94,6 +95,22 @@ def apply_settings(
     return envfile.missing(after, REQUIRED)
 
 
+def fill_dimension(env_path: Path, *, refresh: bool = False) -> int | None:
+    """Set GRAPH_EMBEDDING_DIM for the embedding model when it is unset, or always with ``refresh`` (the model
+    changed): a known model's dimension, else the length of one embedding from the gateway. The engine creates the
+    graph store with this dimension on the first build and cannot change it later, so it must be right before then.
+    Returns the value written, or None (nothing written: already set, or the model is unknown and unreachable)."""
+
+    values = envfile.read(env_path)
+    if values.get("GRAPH_EMBEDDING_DIM", "").strip() and not refresh:
+        return None
+    dimension = gateway.embedding_dimension(values)
+    if dimension is None or values.get("GRAPH_EMBEDDING_DIM", "").strip() == str(dimension):
+        return None
+    envfile.update(env_path, {"GRAPH_EMBEDDING_DIM": str(dimension)})
+    return dimension
+
+
 def _ask(name: str, *, secret: bool) -> str:
     prompt = f"{name}{' (hidden)' if secret else ''}: "
     return (getpass.getpass(prompt) if secret else input(prompt)).strip()
@@ -105,6 +122,7 @@ def run_setup(
     *,
     interactive: bool,
     email: str = "",
+    refresh_dimension: bool = False,
 ) -> SetupResult:
     env_path = paths.env_file(root)
     current = envfile.read(env_path)
@@ -115,6 +133,7 @@ def run_setup(
         message = "scripts/env-local.sh failed"
         raise RuntimeError(message)
     missing = apply_settings(env_path, flags, interactive=interactive)
+    dimension = None if missing else fill_dimension(env_path, refresh=refresh_dimension)
     final_email = envfile.read(env_path).get("LOCAL_TEST_USER_EMAIL", chosen).lower()
     created = issuer.ensure_keys()
     config = state.load()
@@ -125,4 +144,4 @@ def run_setup(
     out.say(f"issuer key: {'created' if created else 'kept'} in {paths.issuer_dir()}")
     if final_email != chosen:
         source = "chosen in the setup script"
-    return SetupResult(env_path, missing, created, final_email, source)
+    return SetupResult(env_path, missing, created, final_email, source, dimension)

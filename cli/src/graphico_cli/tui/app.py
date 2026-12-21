@@ -29,9 +29,9 @@ from graphico_cli.tui.stack_screen import LogScreen, StackScreen
 
 BASE_DEPTH: Final = 2  # the default screen and Home
 STACK_JOBS = {
-    "restart": ("restarting…", "restarted", "restart_stack"),
+    "restart": ("restarting (recreating the services)…", "restarted", "restart_stack"),
     "stop": ("stopping…", "stopped", "stop_stack"),
-    "update": ("updating images…", "images updated", "update_images"),
+    "update": ("pulling images and rebuilding api and mcp…", "updated", "update_images"),
 }
 
 
@@ -177,6 +177,13 @@ class GraphicoApp(App[None]):
                 self.pop_screen()
             self.push_screen(wizard.SetupScreen(startup.checks, start=step))
 
+    def agent_connected(self) -> None:
+        """An agent was just connected (Agent screen or wizard): Home shows it at once (BUG-21)."""
+
+        home = next((screen for screen in self.screen_stack if isinstance(screen, HomeScreen)), None)
+        if home is not None:
+            home.set_agent(connected=True)
+
     # Navigation
     def make_screen(self, name: str) -> Screen[None] | None:
         factories: dict[str, Callable[[], Screen[None]]] = {
@@ -244,12 +251,15 @@ class GraphicoApp(App[None]):
         start, done, method = STACK_JOBS[kind]
         self.call_from_thread(self.notify, start, timeout=2)
         try:
-            code = getattr(self.services, method)()
+            code, detail = getattr(self.services, method)()
         except RECOVERABLE as error:
             self.call_from_thread(self.notify, str(error), severity="error", timeout=6)
             return
-        ok = code == 0
-        self.call_from_thread(self.notify, done if ok else f"{kind} failed", severity="information" if ok else "error")
+        if code == 0:
+            self.call_from_thread(self.notify, done, severity="information")
+        else:
+            message = f"{kind} failed: {detail}" if detail else f"{kind} failed"
+            self.call_from_thread(self.notify, message, severity="error", timeout=10)
 
     @work(thread=True, group="snippet")
     def copy_snippet(self) -> None:
@@ -280,8 +290,10 @@ class GraphicoApp(App[None]):
             ),
             (
                 "Update images",
-                "Pull newer images",
-                lambda: self.confirm("Pull newer images and restart?", lambda: self.stack_action("update")),
+                "Pull newer images and rebuild api and mcp",
+                lambda: self.confirm(
+                    "Pull newer images, rebuild api and mcp, and restart?", lambda: self.stack_action("update")
+                ),
             ),
             ("Agent", "Connect, skills and the steps", go("agent")),
             ("Add files", "Pick files from this folder", go("sources")),

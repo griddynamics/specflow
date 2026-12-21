@@ -19,6 +19,7 @@ from graphico_cli import (
     doctor,
     envfile,
     integrations,
+    manifest,
     paths,
     pipeline,
     proc,
@@ -61,8 +62,20 @@ class Services:
         except state.SetupMissingError:
             return {}
 
-    def write_env(self, updates: dict[str, str]) -> None:
-        envfile.update(self.env_path(), updates)
+    def write_env(self, updates: dict[str, str]) -> int | None:
+        """Set ``updates``; an empty value removes the key. A changed embedding model without a dimension given
+        gets its own GRAPH_EMBEDDING_DIM: the value written, else None."""
+
+        path = self.env_path()
+        values = {key: value for key, value in updates.items() if value}
+        if values:
+            envfile.update(path, values)
+        removed = [key for key, value in updates.items() if not value]
+        if removed:
+            envfile.remove(path, removed)
+        if "GRAPH_EMBEDDING_MODEL" in values and "GRAPH_EMBEDDING_DIM" not in updates:
+            return setup.fill_dimension(path, refresh=True)
+        return None
 
     def first_run(self) -> bool:
         """No required env keys yet, or no issuer key."""
@@ -93,7 +106,9 @@ class Services:
         root = self.root()
         if values:
             envfile.update(paths.env_file(root), values)
-        return setup.run_setup(root, {}, interactive=False).missing
+        # A new embedding model needs its own dimension unless one was typed (BUG-01: a wrong one locks the store).
+        refresh = "GRAPH_EMBEDDING_MODEL" in values and "GRAPH_EMBEDDING_DIM" not in values
+        return setup.run_setup(root, {}, interactive=False, refresh_dimension=refresh).missing
 
     # Stack
     def start_stack(self, on_line: Callable[[str], None]) -> int:
@@ -110,13 +125,13 @@ class Services:
 
         return stack.log_tail(self.root(), "api", stack.API_LOG_LINES)
 
-    def restart_stack(self) -> int:
+    def restart_stack(self) -> tuple[int, str]:
         return stack.restart(self.root())
 
-    def stop_stack(self) -> int:
+    def stop_stack(self) -> tuple[int, str]:
         return stack.stop(self.root())
 
-    def update_images(self) -> int:
+    def update_images(self) -> tuple[int, str]:
         return stack.pull(self.root())
 
     # Agent
@@ -162,17 +177,24 @@ class Services:
         binding = self.binding()
         return sources.project_files(self.api(), binding.project_id) if binding else []
 
+    def uploaded(self) -> dict[Path, manifest.Entry]:
+        """This folder's upload records that still match their file (see ``manifest``)."""
+
+        binding = self.binding()
+        return manifest.current(self.folder, binding.project_id) if binding else {}
+
     def add_files(self, files: list[Path], on_file: Callable[[Path, str], None]) -> sources.AddResult:
         binding = self.binding()
         if binding is None:
             message = "no project in this folder"
             raise RuntimeError(message)
-        return sources.upload(self.api(), binding.project_id, files, on_file=on_file)
+        return sources.upload(self.api(), binding.project_id, files, on_file=on_file, folder=self.folder)
 
     def remove_source(self, source_id: str) -> None:
         binding = self.binding()
         if binding:
             self.api().remove_source(binding.project_id, source_id)
+            manifest.forget_source(self.folder, binding.project_id, source_id)
 
     # Pipeline
     def start_build(self) -> None:

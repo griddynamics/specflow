@@ -89,7 +89,8 @@ CommandPalette > Vertical { background: $bg; }
 CommandPalette Input { background: $bg; }
 CommandList { background: $bg; }
 
-#filter { dock: bottom; display: none; }
+/* Inside the stack panel, under the log: docked to the bottom it sat behind the footer (BUG-19). */
+#filter { display: none; height: 1; border: none; padding: 0 1; background: $rule; }
 #filter.-show { display: block; }
 
 Toast { background: $bg; border-left: outer $teal; }

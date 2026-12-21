@@ -16,6 +16,7 @@ from textual.widgets import Footer, RichLog, Static
 
 from graphico_cli import activity
 from graphico_cli.tui import theme
+from graphico_cli.tui.base import live
 from graphico_cli.tui.services import RECOVERABLE
 from graphico_cli.tui.stack_screen import Polling
 
@@ -118,6 +119,7 @@ class GraphScreen(Polling):
     def refresh_data(self) -> None:
         self._fetch()
 
+    @live
     def apply(self, report: dict[str, Any], events: list[activity.Event] | None = None) -> None:
         self.report = report
         self.events = events if events is not None else self.events or []

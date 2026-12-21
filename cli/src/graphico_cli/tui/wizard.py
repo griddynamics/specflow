@@ -15,10 +15,10 @@ from textual.timer import Timer
 from textual.widgets import ContentSwitcher, Footer, Input, Label, OptionList, RichLog, Static
 from textual.widgets.option_list import Option
 
-from graphico_cli import doctor, stack
+from graphico_cli import doctor, gateway, stack
 from graphico_cli.tui import theme
 from graphico_cli.tui.agent_connect import AgentConnect
-from graphico_cli.tui.base import AppScreen
+from graphico_cli.tui.base import AppScreen, live
 from graphico_cli.tui.services import KEY_FIELDS, RECOVERABLE
 
 if TYPE_CHECKING:
@@ -31,15 +31,21 @@ KEY_LABELS: Final = {
     "GRAPH_LLM_MODEL": "Model",
     "GRAPH_SMALL_MODEL": "Small model",
     "GRAPH_EMBEDDING_MODEL": "Embedding model",
+    "GRAPH_EMBEDDING_DIM": "Embedding dimension",
 }
+# The required keys, then the optional embedding dimension (blank: taken from the model when saving).
+WIZARD_FIELDS: Final = (*KEY_FIELDS, "GRAPH_EMBEDDING_DIM")
 KEY_HINTS: Final = {
-    "LLM_GATEWAY_URL": "https://openrouter.ai/api",
+    "LLM_GATEWAY_URL": "https://openrouter.ai/api/v1",
     "GRAPH_LLM_MODEL": "anthropic/claude-sonnet-4.5",
     "GRAPH_SMALL_MODEL": "anthropic/claude-haiku-4.5",
     "GRAPH_EMBEDDING_MODEL": "openai/text-embedding-3-small",
+    "GRAPH_EMBEDDING_DIM": "auto (from the embedding model)",
 }
 SECRET_KEYS: Final = frozenset({"LLM_GATEWAY_API_KEY"})
 POLL_SECONDS: Final = 2.0
+# Compose words that end a service's PULLING / BUILDING phase.
+ACTIVITY_DONE: Final = ("built", "pulled", "creat", "start", "running", "healthy", "recreat")
 LOG_LINES: Final = 200
 OPTIONAL_TOOLS: Final = frozenset({"claude", "codex"})
 
@@ -54,6 +60,7 @@ class Step(Vertical):
         """The step is finished: the host moves on."""
 
     DEFAULT_CLASSES = "step"
+    entered_forward = True  # set by the wizard before ``activate``: False when the user came back with esc
 
     @property
     def gapp(self) -> GraphicoApp:
@@ -110,6 +117,7 @@ class CheckStep(Step):
         found = services.all_checks() if self.full else services.environment_checks()
         self.app.call_from_thread(self.show, found)
 
+    @live
     def show(self, found: list[doctor.Check]) -> None:
         self.checks = found
         text = Text()
@@ -146,7 +154,7 @@ class KeysStep(Step):
         self.busy = False
 
     def compose(self) -> ComposeResult:
-        for key in KEY_FIELDS:
+        for key in WIZARD_FIELDS:
             with Horizontal(classes="field"):
                 yield Label(KEY_LABELS[key], classes="field-label")
                 yield Input(
@@ -167,29 +175,38 @@ class KeysStep(Step):
             values = {}
         self.app.call_from_thread(self.fill, values)
 
+    @live
     def fill(self, values: dict[str, str]) -> None:
         self.stored = values
-        for key in KEY_FIELDS:
+        for key in WIZARD_FIELDS:
             box = self.query_one(f"#k-{key}", Input)
             if key in SECRET_KEYS:
                 box.placeholder = "•••••••• (blank keeps)" if values.get(key) else ""
             elif values.get(key) and not box.value:
                 box.value = values[key]
-        self.query_one(f"#k-{KEY_FIELDS[0]}", Input).focus()
+        if self.is_current():
+            self.query_one(f"#k-{KEY_FIELDS[0]}", Input).focus()
+
+    def is_current(self) -> bool:
+        """This step is the one on screen (a late load must not take focus from the next step, BUG-14)."""
+
+        switcher = self.parent
+        return isinstance(switcher, ContentSwitcher) and switcher.current == self.id and self.screen.is_current
 
     def typed(self) -> dict[str, str]:
-        found = {key: self.query_one(f"#k-{key}", Input).value.strip() for key in KEY_FIELDS}
+        found = {key: self.query_one(f"#k-{key}", Input).value.strip() for key in WIZARD_FIELDS}
         return {key: value for key, value in found.items() if value and value != self.stored.get(key)}
 
     def missing(self) -> list[str]:
         return [k for k in KEY_FIELDS if not (self.typed().get(k) or self.stored.get(k, "")).strip()]
 
+    @live
     def status(self, text: Text | str) -> None:
         self.query_one("#keys-status", Static).update(text)
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         event.stop()
-        fields = [f"k-{key}" for key in KEY_FIELDS]
+        fields = [f"k-{key}" for key in WIZARD_FIELDS]
         index = fields.index(event.input.id or "")
         if index + 1 < len(fields):
             self.query_one(f"#{fields[index + 1]}", Input).focus()
@@ -203,10 +220,19 @@ class KeysStep(Step):
         if absent:
             self.status(Text("✘ missing: " + ", ".join(absent), style=theme.FAILED))
             return
+        if self.bad_dimension():
+            return
         self._save(test=False)
 
+    def bad_dimension(self) -> bool:
+        typed = self.typed().get("GRAPH_EMBEDDING_DIM")
+        if typed is not None and gateway.parse_dimension(typed) is None:
+            self.status(Text("✘ embedding dimension: a whole number such as 1536 or 3072", style=theme.FAILED))
+            return True
+        return False
+
     def action_test(self) -> None:
-        if not self.busy:
+        if not self.busy and not self.bad_dimension():
             self._save(test=True)
 
     @work(thread=True, exclusive=True, group="keys-save")
@@ -226,17 +252,20 @@ class KeysStep(Step):
             )
         elif check is not None:
             ok = check.status == doctor.OK
-            line = Text(f"{'✔' if ok else '✘'} gateway {check.detail}", style=theme.OK if ok else theme.FAILED)
+            fix = "" if ok or not check.fix else f"  → {check.fix}"
+            line = Text(f"{'✔' if ok else '✘'} gateway {check.detail}{fix}", style=theme.OK if ok else theme.FAILED)
             self.app.call_from_thread(self.finish, line, advance=False)
         else:
             self.app.call_from_thread(self.finish, Text("✔ saved", style=theme.OK), advance=True)
 
+    @live
     def finish(self, line: Text, *, advance: bool) -> None:
         self.busy = False
         self.status(line)
-        self._load()
         if advance:
             self.post_message(self.Done())
+        else:
+            self._load()
 
 
 class StartStep(Step):
@@ -266,8 +295,8 @@ class StartStep(Step):
         self.paint()
         if self._timer is None:
             self._timer = self.set_interval(POLL_SECONDS, self._poll)
-        if not self.running and self.code != 0:
-            self.action_retry()
+        if not self.running and self.code != 0 and self.entered_forward:
+            self.action_retry()  # coming back with esc never starts the stack: `r` does
 
     def deactivate(self) -> None:
         if self._timer is not None:
@@ -296,18 +325,32 @@ class StartStep(Step):
             found = services.service_states()
         except RECOVERABLE:
             found = []
+        for item in found:
+            if item.state in stack.STOPPED_STATES:
+                try:
+                    reason = stack.failure_reason(services.log_tail(item.name))
+                except RECOVERABLE:
+                    reason = ""
+                if reason:
+                    self.app.call_from_thread(self.on_line, f"✘ {item.name} stopped: {reason}")
         self.app.call_from_thread(self.finish, code, found)
 
+    @live
     def on_line(self, line: str) -> None:
         self.query_one("#start-log", RichLog).write(line)
         lowered = line.lower()
         for name in stack.SERVICES:
-            if name in lowered:
+            if name not in lowered:
+                continue
+            if any(word in lowered for word in ACTIVITY_DONE):
+                self.activity.pop(name, None)  # built or pulled: the polled container state takes over
+            else:
                 for key, word in (("pull", "PULLING"), ("build", "BUILDING")):
                     if key in lowered:
                         self.activity[name] = word
         self.paint()
 
+    @live
     def finish(self, code: int, found: list[stack.ServiceState]) -> None:
         self.running = False
         self.code = code
@@ -322,8 +365,11 @@ class StartStep(Step):
             return
         self.app.call_from_thread(self.apply_states, found)
 
+    @live
     def apply_states(self, found: list[stack.ServiceState]) -> None:
         self.states = {item.name: item for item in found}
+        for name in self.states:
+            self.activity.pop(name, None)  # a container exists: its image is built or pulled (BUG-12)
         self.paint()
 
     def word(self, name: str) -> str:
@@ -351,7 +397,7 @@ class StartStep(Step):
         return ready
 
     def action_full_log(self) -> None:
-        self.gapp.open_log(None)
+        self.gapp.open_log(None, push=True)  # on top of the wizard: esc comes back to this step
 
 
 class AgentStep(Step):
@@ -407,6 +453,7 @@ class ProjectStep(Step):
             return
         self.app.call_from_thread(self.fill, found, "")
 
+    @live
     def fill(self, found: list[dict[str, Any]], error: str) -> None:
         self.projects = found
         options = self.query_one("#existing", OptionList)
@@ -437,6 +484,7 @@ class ProjectStep(Step):
             return
         self.app.call_from_thread(self.bound, chosen)
 
+    @live
     def bound(self, name: str) -> None:
         self.notify(f"project {name}", timeout=3)
         self.post_message(self.Done())
@@ -491,7 +539,9 @@ class SetupScreen(AppScreen):
 
     def go(self, index: int) -> None:
         self.step.deactivate()
+        forward = index >= self.index
         self.index = index
+        self.step.entered_forward = forward
         self.query_one(ContentSwitcher).current = STEPS[index]
         self.paint_bar()
         self.call_after_refresh(self.step.activate)  # focus only works once the step is displayed
@@ -521,7 +571,9 @@ class SetupScreen(AppScreen):
             self.notify("ready", timeout=2)
 
     def action_back(self) -> None:
-        if self.index > 0:
+        """One step back, but never before the step the wizard opened on: esc there returns to Home."""
+
+        if self.index > self.start:
             self.go(self.index - 1)
         else:
             self.step.deactivate()

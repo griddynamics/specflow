@@ -16,10 +16,10 @@ from textual.timer import Timer
 from textual.widgets import Footer, Label, Tree
 from textual.widgets.tree import TreeNode
 
-from graphico_cli import formats, sources
+from graphico_cli import formats, manifest, sources
 from graphico_cli.sources import FileState, State
 from graphico_cli.tui import theme
-from graphico_cli.tui.base import Answer, AppScreen, ConfirmScreen
+from graphico_cli.tui.base import Answer, AppScreen, ConfirmScreen, live
 from graphico_cli.tui.services import RECOVERABLE
 
 POLL_SECONDS: Final = 3.0
@@ -29,6 +29,7 @@ COLORS: Final = {
     State.PARSED: theme.OK,
     State.WORKING: theme.WORKING,
     State.FAILED: theme.FAILED,
+    State.DUPLICATE: theme.MUTED,
     State.UNAVAILABLE: theme.MUTED,
 }
 
@@ -65,6 +66,7 @@ def summary(states: dict[Path, FileState]) -> str:
         (count[State.PARSED], "parsed"),
         (count[State.WORKING], "parsing"),
         (count[State.FAILED], "failed"),
+        (count[State.DUPLICATE], "duplicate"),
         (count[State.ADDABLE], "to add"),
     )
     return " · ".join(f"{n} {word}" for n, word in parts if n)
@@ -154,15 +156,24 @@ class SourcesScreen(AppScreen):
             local = sources.scan(services.folder) if rescan or self.local is None else self.local
             bound = services.binding() is not None
             found = services.project_files() if bound else []
+            uploaded = services.uploaded() if bound else {}
         except RECOVERABLE as error:
             self.app.call_from_thread(self.notify, str(error), severity="error")
             return
-        self.app.call_from_thread(self.show, local, found, bound=bound)
+        self.app.call_from_thread(self.show, local, found, uploaded, bound=bound)
 
-    def show(self, local: dict[Path, str | None], found: list[sources.ProjectFile], *, bound: bool) -> None:
+    @live
+    def show(
+        self,
+        local: dict[Path, str | None],
+        found: list[sources.ProjectFile],
+        uploaded: dict[Path, manifest.Entry],
+        *,
+        bound: bool,
+    ) -> None:
         rebuild = local is not self.local
         self.local, self.no_project = local, not bound
-        self.states = sources.merge(local, found)
+        self.states = sources.merge(local, found, uploaded)
         self.selected &= set(sources.addable_under(self.states, Path()))
         if rebuild:
             self.build()
@@ -203,6 +214,9 @@ class SourcesScreen(AppScreen):
         add(tree.root, nest(list(self.states)), Path())
         if cursor in found:
             tree.call_after_refresh(tree.move_cursor, found[cursor])
+        elif tree.root.children:
+            # BUG-16: a fresh tree has no cursor node, so space (select) did nothing until an arrow key was pressed
+            tree.call_after_refresh(tree.move_cursor, tree.root.children[0])
 
     # Labels
     def nodes(self) -> Iterator[TreeNode[Entry]]:
@@ -252,6 +266,8 @@ class SourcesScreen(AppScreen):
         line = Text(path.name, style=COLORS[state.state])
         if state.state is State.FAILED:
             line.append("  " + (state.reason or "parsing failed"), style=theme.FAILED)
+        elif state.state is State.DUPLICATE:
+            line.append("  duplicate · " + state.reason, style=theme.MUTED)
         elif state.state is not State.ADDABLE:
             if state.state is State.UNAVAILABLE:
                 line.append("  " + state.reason, style=theme.MUTED)
@@ -294,6 +310,7 @@ class SourcesScreen(AppScreen):
         text = f"added {result.added}, already there {result.already}, failed {len(result.failed)}"
         self.app.call_from_thread(self.added, text)
 
+    @live
     def added(self, text: str) -> None:
         self.query_one("#frame").border_subtitle = ""
         self.selected.clear()

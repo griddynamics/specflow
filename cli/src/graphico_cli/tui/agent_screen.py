@@ -14,7 +14,7 @@ from textual.widgets.option_list import Option
 
 from graphico_cli.tui import theme
 from graphico_cli.tui.agent_connect import RESTART, AgentConnect
-from graphico_cli.tui.base import AppScreen
+from graphico_cli.tui.base import AppScreen, live
 from graphico_cli.tui.home import how_it_works
 from graphico_cli.tui.services import RECOVERABLE
 
@@ -130,6 +130,7 @@ class AgentScreen(AppScreen):
             return
         self.app.call_from_thread(self.apply_report, report)
 
+    @live
     def apply_report(self, report: dict[str, Any] | None) -> None:
         self.report = report
         states = how_it_works(report)
@@ -144,7 +145,7 @@ class AgentScreen(AppScreen):
             skills = "INSTALLED" if self.gapp.services.skills_installed() else "MISSING"
         except RECOVERABLE:
             return
-        self.app.call_from_thread(self.query_one(AgentConnect).set_word, "skills", skills)
+        self.app.call_from_thread(self.skills_word, skills)
 
     def on_agent_connect_connected(self, event: AgentConnect.Connected) -> None:
         event.stop()
@@ -168,6 +169,11 @@ class AgentScreen(AppScreen):
             return
         self.app.call_from_thread(self.skills_done, count)
 
+    @live
+    def skills_word(self, word: str) -> None:
+        self.query_one(AgentConnect).set_word("skills", word)
+
+    @live
     def skills_done(self, count: int) -> None:
         self.notify(f"installed {count} skill files", timeout=3)
         self.query_one(AgentConnect).set_word("skills", "INSTALLED")
